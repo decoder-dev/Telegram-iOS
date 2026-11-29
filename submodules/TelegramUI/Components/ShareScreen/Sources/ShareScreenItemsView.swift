@@ -42,7 +42,7 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         self.update(component: component, environment: environment, availableWidth: self.bounds.width, visibleBounds: self.visibleBounds, peers: self.pagePeers, filterId: self.pageFilterId, isLoading: self.pageLoading, transition: .immediate)
     }
 
-    func update(component: ShareScreenContentComponent, environment: ViewControllerComponentContainer.Environment, availableWidth: CGFloat, visibleBounds: CGRect, peers: [EnginePeer], filterId: Int32, isLoading: Bool, transition: ComponentTransition) {
+    func update(component: ShareScreenContentComponent, environment: ViewControllerComponentContainer.Environment, availableWidth: CGFloat, visibleBounds: CGRect, peers: [EnginePeer] = [], filterId: Int32, isLoading: Bool, transition: ComponentTransition) {
         self.isUpdating = true
         defer { self.isUpdating = false }
         let model = component.model

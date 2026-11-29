@@ -1603,6 +1603,22 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         }
     }
     
+    override public func canSelectText(at point: CGPoint) -> Bool {
+        let textNode = self.textNode.textNode
+        let localPoint = self.view.convert(point, to: textNode.view)
+        return textNode.bounds.contains(localPoint) && textNode.attributesAtPoint(localPoint, orNearest: false) != nil
+    }
+
+    override public func selectText(at point: CGPoint, messageAction: (title: String, perform: () -> Void)) -> Bool {
+        self.updateIsExtractedToContextPreview(true)
+        guard let selection = self.textSelectionNode else { return false }
+        selection.messageAction = messageAction
+        selection.cancelSelectionOnOutsideTap = true
+        if selection.selectWord(at: self.view.convert(point, to: selection.view)) { return true }
+        selection.cancelSelection()
+        return false
+    }
+
     override public func updateIsExtractedToContextPreview(_ value: Bool) {
         if value {
             if self.textSelectionNode == nil, let item = self.item, let rootNode = item.controllerInteraction.chatControllerNode() {

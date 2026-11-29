@@ -10867,7 +10867,15 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let self else {
                 return
             }
-            let disposable = self.context.sharedContext.openUserGeneratedUrl(context: self.context, peerId: self.contentData?.state.peerView?.peerId, url: url, webpage: nil, concealed: concealed, forceConcealed: false, skipUrlAuth: skipUrlAuth, skipConcealedAlert: skipConcealedAlert, forceDark: false, present: { [weak self] c in
+            var confirmHiddenDestination = concealed
+            if concealed,
+               let message, message.id.peerId == self.chatLocation.peerId,
+               let author = message.author as? TelegramUser, author.id == message.id.peerId, author.botInfo != nil,
+               let webUrl = canonicalExternalUrl(from: url), let host = webUrl.host, !host.isEmpty,
+               let scheme = webUrl.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                confirmHiddenDestination = false
+            }
+            let disposable = self.context.sharedContext.openUserGeneratedUrl(context: self.context, peerId: self.contentData?.state.peerView?.peerId, url: url, webpage: nil, concealed: confirmHiddenDestination, forceConcealed: false, skipUrlAuth: skipUrlAuth, skipConcealedAlert: skipConcealedAlert, forceDark: false, present: { [weak self] c in
                 self?.present(c, in: .window(.root))
             }, openResolved: { [weak self] resolved in
                 self?.openResolved(result: resolved, sourceMessageId: message?.id, progress: progress, forceExternal: forceExternal, concealed: concealed, commit: commit)

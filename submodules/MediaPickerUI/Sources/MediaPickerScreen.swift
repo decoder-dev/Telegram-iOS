@@ -295,6 +295,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
     public var createFromScratch: () -> Void = {}
     public var presentFilePicker: () -> Void = {}
     public var openAvatarEditor: () -> Void = {}
+    public var isFromSystemShare = false
     
     private var completed = false
     public var legacyCompletion: (_ fromGallery: Bool, _ signals: [Any], _ silently: Bool, _ scheduleTime: Int32?, ChatSendMessageActionSheetController.SendParameters?, @escaping (String) -> UIView?, @escaping () -> Void) -> Void = { _, _, _, _, _, _, _ in }
