@@ -32,6 +32,7 @@ import TelegramUIPreferences
 import ShareWithPeersScreen
 import ChatEmptyNode
 import NewsScreen
+import AnvaThreadsScreen
 
 private class DetailsChatPlaceholderNode: ASDisplayNode, NavigationDetailsPlaceholderNode {
     private var presentationData: PresentationData
@@ -78,6 +79,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     public var rootTabController: TabBarController?
     
     public var contactsController: ContactsController?
+    public var anvaThreadsController: AnvaThreadsScreen?
     public var callListController: CallListController?
     public var chatListController: ChatListController?
     public var accountSettingsController: PeerInfoScreen?
@@ -221,6 +223,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.currentShowContactsTab = self.context.sharedContext.immediateForkExtrasSettings.showContactsTab
         let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings, contentFontSize: self.presentationData.listsFontSize.baseDisplaySize)
         tabBarController.navigationPresentation = .master
+        let anvaThreadsController = AnvaThreadsScreen(context: self.context)
+        anvaThreadsController.configureOpenedChatController = { chatController in
+            if let chatController = chatController as? ChatControllerImpl { chatController.hideTopicsPanel = true }
+        }
         let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild)
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
             chatListController.tabBarItem.badgeValue = sharedContext.switchingData.chatListBadge
@@ -229,7 +235,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         // Created even when hidden, like the calls tab: `updateRootControllers` shows and hides it.
         let newsController = NewsScreen(context: self.context)
         
-        var controllers: [ViewController] = []
+        var controllers: [ViewController] = [anvaThreadsController]
         
         let contactsController = ContactsController(context: self.context)
         contactsController.switchToChatsController = {  [weak self] in
@@ -282,9 +288,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         accountSettingsController.parentController = self
         controllers.append(accountSettingsController)
                 
-        let chatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
-        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : chatsIndex)
-        
+        let initialIndex = controllers.firstIndex(where: { $0 === anvaThreadsController }) ?? 0
+        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : initialIndex)
+        self.anvaThreadsController = anvaThreadsController
         self.contactsController = contactsController
         self.callListController = callListController
         self.newsController = newsController
@@ -324,6 +330,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         var controllers: [ViewController] = []
+        if let anvaThreadsController = self.anvaThreadsController { controllers.append(anvaThreadsController) }
         if self.currentShowContactsTab {
             controllers.append(self.contactsController!)
         }
@@ -363,6 +370,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.chatListController?.activateCompose()
     }
     
+    public func openAnvaBotNewThread(botPeerId: EnginePeer.Id? = nil, sharedLink: URL? = nil, sharedPhotos: [UIImage] = []) {
+        guard let rootTabController = self.rootTabController, let anvaThreadsController = self.anvaThreadsController else { return }
+        self.popToRoot(animated: false)
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === anvaThreadsController }) { rootTabController.selectedIndex = index }
+        anvaThreadsController.openBotNewThread(botPeerId: botPeerId, sharedLink: sharedLink, presentPhotoPreview: sharedPhotos.isEmpty ? nil : { chat in
+            (chat as? ChatControllerImpl)?.displayPasteMenu(sharedPhotos.map { .image($0) }, isFromSystemShare: true)
+        })
+    }
+
     public func openRootCamera() {
         guard let controller = self.viewControllers.last as? ViewController else {
             return
