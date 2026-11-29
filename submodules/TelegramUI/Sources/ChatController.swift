@@ -461,6 +461,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var forcedNavigationBarTheme: PresentationTheme?
     var forcedWallpaper: TelegramWallpaper?
     var hideTopPanels: Bool = false
+    var hideTopicsPanel: Bool = false {
+        didSet {
+            if self.hideTopicsPanel != oldValue, self.isNodeLoaded {
+                self.updateRightNavigationButtons(presentationInterfaceState: self.presentationInterfaceState, transition: .immediate)
+                if let layout = self.validLayout { self.containerLayoutUpdated(layout, transition: .immediate) }
+            }
+        }
+    }
     
     var automaticMediaDownloadSettings: MediaAutoDownloadSettings
     var automaticMediaDownloadSettingsDisposable: Disposable?
@@ -9611,7 +9619,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 defaultThreadId = EngineMessage.newTopicThreadId
             }
         case let .replyThread(replyThreadMessage):
-            if let effectiveMessageId = replyThreadMessage.effectiveMessageId {
+            if replyThreadMessage.threadId == EngineMessage.newTopicThreadId {
+                defaultThreadId = EngineMessage.newTopicThreadId
+            } else if let effectiveMessageId = replyThreadMessage.effectiveMessageId {
                 defaultReplyMessageSubject = EngineMessageReplySubject(messageId: effectiveMessageId, quote: nil, innerSubject: nil)
             }
         case .customChatContents:

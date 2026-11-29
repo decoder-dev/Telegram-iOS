@@ -128,7 +128,9 @@ func rightNavigationButtonForChatInterfaceState(context: AccountContext, present
         }
     }
     
-    if let user = presentationInterfaceState.renderedPeer?.peer as? TelegramUser, user.isForum, case .peer = presentationInterfaceState.chatLocation {
+    if let user = presentationInterfaceState.renderedPeer?.peer as? TelegramUser,
+       user.isForum, case .peer = presentationInterfaceState.chatLocation,
+       user.botInfo?.flags.contains(.forumManagedByUser) != true {
         let displaySearch = hasMessages
         
         if displaySearch {
