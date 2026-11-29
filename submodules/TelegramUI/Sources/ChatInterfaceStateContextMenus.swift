@@ -2200,7 +2200,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         // Regram port: Repeat / Repeat without quote / Forward without author. Only offered where this account may send,
         // never for copy-protected content, secret chats, service messages or messages that are not on the server.
-        if extras.repeatMessageMenu, canSendMessagesToChat(chatPresentationInterfaceState), !isCopyProtected, message.id.namespace == Namespaces.Message.Cloud, message.id.peerId.namespace != Namespaces.Peer.SecretChat, !message.flags.contains(.Failed), !message.flags.isSending, message.id.peerId == chatPresentationInterfaceState.chatLocation.peerId {
+        if extras.repeatMessageMenu, canSendMessagesToChat(chatPresentationInterfaceState), !isCopyProtected, message.id.namespace == Namespaces.Message.Cloud, (message.id.peerId.namespace != Namespaces.Peer.SecretChat || ForkAyuForwardSettings.enabled), !message.flags.contains(.Failed), !message.flags.isSending, message.id.peerId == chatPresentationInterfaceState.chatLocation.peerId {
             var isRepeatable = true
             var repeatedMedia: Media?
             for media in message.media {
@@ -3112,7 +3112,7 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                         }
                         // AyuForward: offer Forward even for blurred view-once / short-TTL media.
                         if (!message.shouldDrawSecretMediaBlur || ForkAyuForwardSettings.enabled) && !isAction && !isShareProtected {
-                            if message.id.peerId.namespace != Namespaces.Peer.SecretChat && (!message.isCopyProtected() || ForkAyuForwardSettings.enabled) {
+                            if (message.id.peerId.namespace != Namespaces.Peer.SecretChat || ForkAyuForwardSettings.enabled) && (!message.isCopyProtected() || ForkAyuForwardSettings.enabled) {
                                 if !(message.flags.isSending || message.flags.contains(.Failed)) {
                                     optionsMap[id]!.insert(.forward)
                                 }
@@ -3127,7 +3127,7 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                             }
                         }
                     } else if let group = peer as? TelegramGroup {
-                        if message.id.peerId.namespace != Namespaces.Peer.SecretChat && (!message.shouldDrawSecretMediaBlur || ForkAyuForwardSettings.enabled) {
+                        if (message.id.peerId.namespace != Namespaces.Peer.SecretChat || ForkAyuForwardSettings.enabled) && (!message.shouldDrawSecretMediaBlur || ForkAyuForwardSettings.enabled) {
                             if !isAction && (!message.isCopyProtected() || ForkAyuForwardSettings.enabled) && !isShareProtected {
                                 if !(message.flags.isSending || message.flags.contains(.Failed)) {
                                     optionsMap[id]!.insert(.forward)
@@ -3147,7 +3147,7 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                             optionsMap[id]!.insert(.report)
                         }
                     } else if let user = peer as? TelegramUser {
-                        if !isScheduled && message.id.peerId.namespace != Namespaces.Peer.SecretChat && (!message.shouldDrawSecretMediaBlur || ForkAyuForwardSettings.enabled) && !isAction && !message.id.peerId.isReplies && (!message.isCopyProtected() || ForkAyuForwardSettings.enabled) && !isShareProtected {
+                        if !isScheduled && (message.id.peerId.namespace != Namespaces.Peer.SecretChat || ForkAyuForwardSettings.enabled) && (!message.shouldDrawSecretMediaBlur || ForkAyuForwardSettings.enabled) && !isAction && !message.id.peerId.isReplies && (!message.isCopyProtected() || ForkAyuForwardSettings.enabled) && !isShareProtected {
                             if !(message.flags.isSending || message.flags.contains(.Failed)) {
                                 optionsMap[id]!.insert(.forward)
                             }
