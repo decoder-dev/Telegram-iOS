@@ -20,6 +20,7 @@ import PresentationDataUtils
 import UndoUI
 
 import AvatarNode
+import CallScreen
 import TelegramAudio
 import LegacyComponents
 import TooltipUI
