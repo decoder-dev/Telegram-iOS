@@ -189,7 +189,7 @@ public struct AnvaStrings {
             return self.localized("Anva.MediaGame")
         case .action:
             return ""
-        case .expiredContent, .unsupported, .webFile, .giveaway, .giveawayResults, .paidContent, .liveStream, .widget, .custom:
+        case .expiredContent, .unsupported, .webFile, .giveaway, .giveawayResults, .paidContent, .liveStream, .custom:
             return self.localized("Anva.MediaMessage")
         }
     }

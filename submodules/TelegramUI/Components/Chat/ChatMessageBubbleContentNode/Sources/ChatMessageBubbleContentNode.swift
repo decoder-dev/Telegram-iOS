@@ -330,6 +330,9 @@ open class ChatMessageBubbleContentNode: ASDisplayNode {
     open func updateIsExtractedToContextPreview(_ value: Bool) {
     }
 
+    open func resignTextSelection() {
+    }
+
     open func canSelectText(at point: CGPoint) -> Bool { return false }
 
     open func selectText(at point: CGPoint, messageAction: (title: String, perform: () -> Void)) -> Bool { return false }
