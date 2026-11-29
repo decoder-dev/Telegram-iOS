@@ -796,6 +796,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         }
         
         let isChinese = self.strings.baseLanguageCode.lowercased().hasPrefix("zh")
+        let isRussian = self.strings.baseLanguageCode.lowercased().hasPrefix("ru")
         
         let overlayView = UIView(frame: self.bounds)
         overlayView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
@@ -817,7 +818,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         titleLabel.font = Font.semibold(20.0)
         titleLabel.textColor = self.theme.list.itemPrimaryTextColor
         titleLabel.textAlignment = .center
-        titleLabel.text = isChinese ? "扫码登录 Anva Chat" : "Log in by QR Code"
+        titleLabel.text = isChinese ? "扫码登录" : isRussian ? "Вход по QR-коду" : "Log in by QR Code"
         cardView.addSubview(titleLabel)
         
         let qrContainerView = UIView()
@@ -842,12 +843,14 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         subtitleLabel.numberOfLines = 0
         subtitleLabel.text = isChinese
             ? "1. 打开手机上已登录的 Telegram\n2. 前往「设置」→「设备」→「关联桌面设备」\n3. 将摄像头对准此二维码即可直接登录"
+            : isRussian
+            ? "1. Откройте Telegram на устройстве, где выполнен вход\n2. Перейдите в «Настройки» → «Устройства» → «Подключить устройство»\n3. Наведите камеру на этот QR-код"
             : "1. Open Telegram on your logged-in device\n2. Go to Settings → Devices → Link Desktop Device\n3. Point your camera at this QR code to log in"
         cardView.addSubview(subtitleLabel)
         
         let closeButton = UIButton(type: .system)
         closeButton.titleLabel?.font = Font.semibold(16.0)
-        closeButton.setTitle(isChinese ? "关闭" : "Close", for: .normal)
+        closeButton.setTitle(isChinese ? "关闭" : isRussian ? "Закрыть" : "Close", for: .normal)
         closeButton.setTitleColor(self.theme.list.itemAccentColor, for: .normal)
         closeButton.addTarget(self, action: #selector(self.closeQrPressed), for: .touchUpInside)
         cardView.addSubview(closeButton)
