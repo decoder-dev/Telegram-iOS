@@ -13,4 +13,16 @@ public enum GhostSettings {
             UserDefaults.standard.set(newValue, forKey: "GhostProfileV2")
         }
     }
+
+    public static var profileCover: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: "GhostProfileCover") == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: "GhostProfileCover")
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "GhostProfileCover")
+        }
+    }
 }
