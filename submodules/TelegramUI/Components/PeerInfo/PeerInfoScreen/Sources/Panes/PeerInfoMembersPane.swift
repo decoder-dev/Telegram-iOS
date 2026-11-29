@@ -672,6 +672,7 @@ extension PeerInfoMembersPaneNode {
             let _ = ctx.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: ctx.engine, peerId: self.peerId, memberId: member.id, bannedRights: TelegramChatBannedRights(flags: [.banReadMessages], untilDate: Int32.max)).start(completed: {})
         }
     }
+}
 
 final class PeerInfoMemberExtractedContentSource: ContextExtractedContentSource {
     var keepInPlace: Bool
