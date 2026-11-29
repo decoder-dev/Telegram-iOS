@@ -223,10 +223,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.currentShowContactsTab = self.context.sharedContext.immediateForkExtrasSettings.showContactsTab
         let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings, contentFontSize: self.presentationData.listsFontSize.baseDisplaySize)
         tabBarController.navigationPresentation = .master
-        let anvaThreadsController = AnvaThreadsScreen(context: self.context)
-        anvaThreadsController.configureOpenedChatController = { chatController in
-            if let chatController = chatController as? ChatControllerImpl { chatController.hideTopicsPanel = true }
-        }
         let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild)
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
             chatListController.tabBarItem.badgeValue = sharedContext.switchingData.chatListBadge
@@ -235,7 +231,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         // Created even when hidden, like the calls tab: `updateRootControllers` shows and hides it.
         let newsController = NewsScreen(context: self.context)
         
-        var controllers: [ViewController] = [anvaThreadsController]
+        var controllers: [ViewController] = []
         
         let contactsController = ContactsController(context: self.context)
         contactsController.switchToChatsController = {  [weak self] in
@@ -288,9 +284,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         accountSettingsController.parentController = self
         controllers.append(accountSettingsController)
                 
-        let initialIndex = controllers.firstIndex(where: { $0 === anvaThreadsController }) ?? 0
+        let initialIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
         tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : initialIndex)
-        self.anvaThreadsController = anvaThreadsController
         self.contactsController = contactsController
         self.callListController = callListController
         self.newsController = newsController
@@ -330,7 +325,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         var controllers: [ViewController] = []
-        if let anvaThreadsController = self.anvaThreadsController { controllers.append(anvaThreadsController) }
         if self.currentShowContactsTab {
             controllers.append(self.contactsController!)
         }

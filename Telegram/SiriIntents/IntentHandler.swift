@@ -1100,7 +1100,7 @@ private final class WidgetIntentHandler {
             //let presentationData = WidgetPresentationData.getForExtension()
             
             let error = NSError(domain: "Locked", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Open Anva Chat and enter passcode to edit widget."
+                NSLocalizedDescriptionKey: "Open Telegram and enter passcode to edit widget."
             ])
             
             completion(nil, error)
