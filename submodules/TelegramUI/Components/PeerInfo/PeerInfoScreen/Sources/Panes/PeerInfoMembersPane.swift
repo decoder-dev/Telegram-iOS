@@ -43,16 +43,19 @@ enum PeerMembersListAction {
 }
 
 private enum PeerMembersListEntryStableId: Hashable {
+    case banAll
     case addMember
     case peer(EnginePeer.Id)
 }
 
 private enum PeerMembersListEntry: Comparable, Identifiable {
+    case banAll(PresentationTheme, String)
     case addMember(PresentationTheme, String)
     case member(theme: PresentationTheme, index: Int, member: PeerInfoMember, displayRank: String?)
         
     var stableId: PeerMembersListEntryStableId {
         switch self {
+            case .banAll: return .banAll
             case .addMember:
                 return .addMember
             case let .member(_, _, member, _):
@@ -62,6 +65,9 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
     
     static func ==(lhs: PeerMembersListEntry, rhs: PeerMembersListEntry) -> Bool {
         switch lhs {
+            case let .banAll(lhsTheme, lhsText):
+                if case let .banAll(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText { return true }
+                return false
             case let .addMember(lhsTheme, lhsText):
                 if case let .addMember(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
                     return true
@@ -79,8 +85,12 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
     
     static func <(lhs: PeerMembersListEntry, rhs: PeerMembersListEntry) -> Bool {
         switch lhs {
+            case .banAll:
+                if case .banAll = rhs { return false }
+                return true
             case .addMember:
                 switch rhs {
+                    case .banAll: return false
                     case .addMember:
                         return false
                     case .member:
@@ -88,6 +98,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 }
             case let .member(_, lhsIndex, _, _):
                 switch rhs {
+                    case .banAll: return false
                     case .addMember:
                         return false
                     case let .member(_, rhsIndex, _, _):
@@ -96,8 +107,10 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
         }
     }
     
-    func item(context: AccountContext, presentationData: PresentationData, enclosingPeer: EnginePeer, addMemberAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void, contextAction: ((PeerInfoMember, ASDisplayNode, ContextGesture?) -> Void)?) -> ListViewItem {
+    func item(context: AccountContext, presentationData: PresentationData, enclosingPeer: EnginePeer, addMemberAction: @escaping () -> Void, banAllAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void, contextAction: ((PeerInfoMember, ASDisplayNode, ContextGesture?) -> Void)?) -> ListViewItem {
         switch self {
+            case let .banAll(_, text):
+                return ItemListPeerActionItem(presentationData: ItemListPresentationData(presentationData), icon: PresentationResourcesItemList.addPersonIcon(presentationData.theme), title: text, alwaysPlain: true, sectionId: 0, height: .compactPeerList, color: .destructive, editing: false, action: { banAllAction() })
             case let .addMember(_, text):
                 return ItemListPeerActionItem(presentationData: ItemListPresentationData(presentationData), icon: PresentationResourcesItemList.addPersonIcon(presentationData.theme), title: text, alwaysPlain: true, sectionId: 0, height: .compactPeerList, color: .accent, editing: false, action: {
                     addMemberAction()
@@ -275,12 +288,12 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
     }
 }
 
-private func preparedTransition(from fromEntries: [PeerMembersListEntry], to toEntries: [PeerMembersListEntry], context: AccountContext, presentationData: PresentationData, enclosingPeer: EnginePeer, addMemberAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void, contextAction: ((PeerInfoMember, ASDisplayNode, ContextGesture?) -> Void)?) -> PeerMembersListTransaction {
+private func preparedTransition(from fromEntries: [PeerMembersListEntry], to toEntries: [PeerMembersListEntry], context: AccountContext, presentationData: PresentationData, enclosingPeer: EnginePeer, addMemberAction: @escaping () -> Void, banAllAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void, contextAction: ((PeerInfoMember, ASDisplayNode, ContextGesture?) -> Void)?) -> PeerMembersListTransaction {
     let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromEntries, rightList: toEntries)
     
     let deletions = deleteIndices.map { ListViewDeleteItem(index: $0, directionHint: nil) }
-    let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, enclosingPeer: enclosingPeer, addMemberAction: addMemberAction, action: action, contextAction: contextAction), directionHint: nil) }
-    let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, enclosingPeer: enclosingPeer, addMemberAction: addMemberAction, action: action, contextAction: contextAction), directionHint: nil) }
+    let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, enclosingPeer: enclosingPeer, addMemberAction: addMemberAction, banAllAction: banAllAction, action: action, contextAction: contextAction), directionHint: nil) }
+    let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, enclosingPeer: enclosingPeer, addMemberAction: addMemberAction, banAllAction: banAllAction, action: action, contextAction: contextAction), directionHint: nil) }
     
     return PeerMembersListTransaction(deletions: deletions, insertions: insertions, updates: updates, animated: toEntries.count < fromEntries.count, entries: toEntries)
 }
@@ -299,6 +312,7 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     private var currentEntries: [PeerMembersListEntry] = []
     private var displayedEntries: [PeerMembersListEntry] = []
     private var enclosingPeer: EnginePeer?
+    private let peerId: EnginePeer.Id
     private var currentState: PeerInfoMembersState?
     private var canLoadMore: Bool = false
     private var enqueuedTransactions: [PeerMembersListTransaction] = []
@@ -328,6 +342,7 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     init(context: AccountContext, peerId: EnginePeer.Id, membersContext: PeerInfoMembersContext, addMemberAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void) {
         self.context = context
         self.membersContext = membersContext
+        self.peerId = peerId
         self.addMemberAction = addMemberAction
         self.action = action
         
@@ -448,6 +463,10 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     
     private func updateState(enclosingPeer: EnginePeer, state: PeerInfoMembersState, presentationData: PresentationData) {
         var entries: [PeerMembersListEntry] = []
+        if self.canBanAll(enclosingPeer: enclosingPeer) {
+            let language = presentationData.strings.primaryComponent.languageCode.lowercased()
+            entries.append(.banAll(presentationData.theme, language.hasPrefix("ru") ? "Забанить всех" : "Ban All"))
+        }
         if state.canAddMembers {
             entries.append(.addMember(presentationData.theme, presentationData.strings.GroupInfo_AddParticipant))
         }
@@ -457,6 +476,7 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
         
         let transaction = preparedTransition(from: self.currentEntries, to: entries, context: self.context, presentationData: presentationData, enclosingPeer: enclosingPeer, addMemberAction: { [weak self] in
             self?.addMemberAction()
+        }, banAllAction: { [weak self] in self?.confirmBanAll(presentationData: presentationData)
         }, action: { [weak self] member, action in
             guard let self else {
                 return
@@ -595,6 +615,31 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     }
     
     func updateSelectedMessages(animated: Bool) {
+    }
+}
+
+extension PeerInfoMembersPaneNode {
+    // Joker Mod: admin-only 'Ban All'.
+    func canBanAll(enclosingPeer: EnginePeer) -> Bool {
+        switch enclosingPeer {
+        case let .channel(channel):
+            return channel.hasPermission(.banMembers)
+        case .legacyGroup:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func banAll() {
+        guard let enclosingPeer = self.enclosingPeer, self.canBanAll(enclosingPeer: enclosingPeer) else { return }
+        let ctx = self.context
+        let members = self.currentState?.members ?? []
+        for member in members {
+            if member.id == ctx.account.peerId { continue }
+            if member.role == .creator || member.role == .admin { continue }
+            let _ = ctx.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: ctx.engine, peerId: self.peerId, memberId: member.id, bannedRights: TelegramChatBannedRights(flags: [.banReadMessages], untilDate: Int32.max)).start(completed: {})
+        }
     }
 }
 
