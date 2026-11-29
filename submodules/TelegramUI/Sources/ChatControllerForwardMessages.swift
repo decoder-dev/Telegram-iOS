@@ -63,6 +63,10 @@ extension ChatControllerImpl {
     }
 
     func forwardMessages(messages: [EngineRawMessage], options: ChatInterfaceForwardOptionsState? = nil, resetCurrent: Bool) {
+        if ForkAyuForwardSettings.enabled, !messages.isEmpty, messages.allSatisfy({ $0.id.peerId.namespace == Namespaces.Peer.SecretChat }) {
+            self.forwardSecretChatMessagesAsCopy(messages: messages)
+            return
+        }
         let _ = self.presentVoiceMessageDiscardAlert(action: { [weak self] in
             guard let self else {
                 return
