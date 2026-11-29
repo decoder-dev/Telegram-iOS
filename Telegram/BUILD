@@ -176,6 +176,7 @@ ios_build_test(
     name = "ExtensionLibrariesBuildCheck",
     minimum_os_version = minimum_os_version,
     targets = [
+        ":AnvaNewThreadIntentApp",
         ":ShareExtensionLib",
         ":NotificationContentExtensionLib",
         ":WidgetExtensionLib",
@@ -403,6 +404,15 @@ objc_library(
 )
 
 swift_library(
+    name = "AnvaNewThreadIntentApp",
+    module_name = "AnvaNewThreadIntents",
+    srcs = ["//Telegram/ControlIntents:AnvaNewThreadIntent.swift"],
+    defines = ["ANVA_MAIN_APP"],
+    linkopts = ["-Wl,-weak_framework,AppIntents"],
+    deps = ["//submodules/TelegramUI:TelegramUI"],
+)
+
+swift_library(
     name = "Lib",
     module_name = "Lib",
     srcs = glob([
@@ -467,6 +477,7 @@ plist_fragment(
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>tg</string>
+                <string>anva</string>
                 <string>tonsite</string>
                 <string>ton</string>
                 <string>tc</string>
@@ -1009,6 +1020,7 @@ framework_exported_symbols(
     clients = [
         ":Main",
         ":Lib",
+        ":AnvaNewThreadIntentApp",
         ":ShareExtensionLib",
         ":NotificationContentExtensionLib",
         ":BroadcastUploadExtensionLib",
@@ -1118,6 +1130,7 @@ swift_library(
     deps = [
         "//submodules/TelegramUI",
         "//submodules/PasscodeCore",
+        "//submodules/TelegramIntents",
         "//submodules/TelegramUI/Components/ShareExtensionContext",
         "//third-party/libxray:LibXray",
     ],
@@ -1316,6 +1329,7 @@ swift_library(
         ":WidgetAssets",
     ],
     deps = [
+        "//Telegram/ControlIntents:AnvaNewThreadIntentWidget",
         "//submodules/BuildConfig:BuildConfig",
         "//submodules/WidgetItems:WidgetItems_iOS14",
         "//submodules/WidgetItemsUtils:WidgetItemsUtils",
@@ -1350,6 +1364,7 @@ genrule(
 
 ios_extension(
     name = "WidgetExtension",
+    app_intents = ["//Telegram/ControlIntents:AnvaNewThreadIntentWidget"],
     bundle_id = "{telegram_bundle_id}.Widget".format(
         telegram_bundle_id = telegram_bundle_id,
     ),
@@ -1943,6 +1958,7 @@ apple_bundle_import(
 
 ios_application(
     name = "Telegram",
+    app_intents = [":AnvaNewThreadIntentApp"],
     bundle_id = "{telegram_bundle_id}".format(
         telegram_bundle_id = telegram_bundle_id,
     ),
@@ -2001,6 +2017,7 @@ ios_application(
     deps = [
         ":Main",
         ":Lib",
+        ":AnvaNewThreadIntentApp",
     ],
     visibility = ["//visibility:public"],
 )
