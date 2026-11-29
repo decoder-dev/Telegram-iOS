@@ -315,6 +315,7 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     private let peerId: EnginePeer.Id
     private var currentState: PeerInfoMembersState?
     private var canLoadMore: Bool = false
+    private var isLoadingAllForBanAll = false
     private var enqueuedTransactions: [PeerMembersListTransaction] = []
     
     private var currentParams: (size: CGSize, isScrollingLockedAtTop: Bool)?
@@ -513,6 +514,7 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
         self.currentEntries = entries
         self.enqueuedTransactions.append(transaction)
         self.dequeueTransaction()
+        self.continueBanAllIfNeeded()
     }
     
     private func dequeueTransaction() {
@@ -624,24 +626,52 @@ extension PeerInfoMembersPaneNode {
         switch enclosingPeer {
         case let .channel(channel):
             return channel.hasPermission(.banMembers)
-        case .legacyGroup:
-            return true
+        case let .legacyGroup(group):
+            switch group.role {
+            case .creator: return true
+            case let .admin(rights, _): return rights.rights.contains(.canBanUsers)
+            default: return false
+            }
         default:
             return false
         }
     }
 
-    func banAll() {
+    func confirmBanAll(presentationData: PresentationData) {
+        guard let enclosingPeer = self.enclosingPeer, self.canBanAll(enclosingPeer: enclosingPeer), !self.isLoadingAllForBanAll else { return }
+        let members = (self.currentState?.members ?? []).filter { $0.id != self.context.account.peerId && $0.role != .creator && $0.role != .admin }
+        guard !members.isEmpty else { return }
+        let russian = presentationData.strings.primaryComponent.languageCode.lowercased().hasPrefix("ru")
+        let alert = textAlertController(context: self.context, title: russian ? "Забанить всех участников?" : "Ban all members?", text: russian ? "Администраторы и владелец не будут затронуты." : "Admins and the owner will be preserved.", actions: [
+            TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+            TextAlertAction(type: .destructiveAction, title: russian ? "Забанить всех" : "Ban All", action: { [weak self] in self?.beginBanAll() })
+        ])
+        self.parentController?.present(alert, in: .window(.root))
+    }
+
+    private func beginBanAll() {
+        if self.canLoadMore {
+            self.isLoadingAllForBanAll = true
+            self.membersContext.loadMore()
+        } else { self.performBanAllLoaded() }
+    }
+
+    private func continueBanAllIfNeeded() {
+        guard self.isLoadingAllForBanAll else { return }
+        if self.canLoadMore { self.membersContext.loadMore() } else {
+            self.isLoadingAllForBanAll = false
+            self.performBanAllLoaded()
+        }
+    }
+
+    private func performBanAllLoaded() {
         guard let enclosingPeer = self.enclosingPeer, self.canBanAll(enclosingPeer: enclosingPeer) else { return }
         let ctx = self.context
-        let members = self.currentState?.members ?? []
-        for member in members {
-            if member.id == ctx.account.peerId { continue }
-            if member.role == .creator || member.role == .admin { continue }
+        for member in self.currentState?.members ?? [] {
+            if member.id == ctx.account.peerId || member.role == .creator || member.role == .admin { continue }
             let _ = ctx.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: ctx.engine, peerId: self.peerId, memberId: member.id, bannedRights: TelegramChatBannedRights(flags: [.banReadMessages], untilDate: Int32.max)).start(completed: {})
         }
     }
-}
 
 final class PeerInfoMemberExtractedContentSource: ContextExtractedContentSource {
     var keepInPlace: Bool
