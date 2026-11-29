@@ -44,21 +44,21 @@ final class InstantPageV2CodeBandTests: XCTestCase {
     func testCodeBandContributesItsTextNotItsFrame() {
         let band = makeCodeItem(frame: CGRect(x: 0.0, y: 0.0, width: 320.0, height: 40.0))
         // makeCodeItem's text item is block-local [9, 109] inside a band at x = 0.
-        XCTAssertEqual(instantPageV2FitWidthMaxX(band), 109.0, accuracy: 0.01)
+        XCTAssertEqual(instantPageV2FitWidthMaxX(band), 109.0 + instantPageV2CodeCopyButtonReserveWidth, accuracy: 0.01)
     }
 
     /// The band's own frame is offset into the contribution, because the nested frames are
     /// block-local — a band that is not at x = 0 would otherwise under-report its text's reach.
     func testCodeBandContributionIsOffsetByTheBandOrigin() {
         let band = makeCodeItem(frame: CGRect(x: 12.0, y: 0.0, width: 200.0, height: 40.0))
-        XCTAssertEqual(instantPageV2FitWidthMaxX(band), 121.0, accuracy: 0.01)
+        XCTAssertEqual(instantPageV2FitWidthMaxX(band), 121.0 + instantPageV2CodeCopyButtonReserveWidth, accuracy: 0.01)
     }
 
     /// A language line wider than the code drives the width instead.
     func testCodeBandContributionTakesTheWiderOfTextAndLanguage() {
         let band = makeCodeItem(frame: CGRect(x: 0.0, y: 0.0, width: 320.0, height: 40.0),
                                 languageWidth: 200.0)
-        XCTAssertEqual(instantPageV2FitWidthMaxX(band), 209.0, accuracy: 0.01)
+        XCTAssertEqual(instantPageV2FitWidthMaxX(band), 209.0 + instantPageV2CodeCopyButtonReserveWidth, accuracy: 0.01)
     }
 
     /// Everything else contributes its own frame, unchanged.
@@ -140,9 +140,11 @@ final class InstantPageV2CodeBandTests: XCTestCase {
         instantPageV2StretchCodeBands(in: &items, contentWidth: contentWidth)
 
         // The code TEXT (block-local maxX 109) is wider than the paragraph (100), so it decides the
-        // width — 109 + the 9pt right margin. The band's own 320pt frame never enters it.
-        XCTAssertEqual(contentWidth, 118.0, accuracy: 0.01, "the band's frame must not drive the shrink")
-        XCTAssertEqual(items[1].frame.width, 118.0, accuracy: 0.01, "the band spans the surviving width")
+        // width — 109 + the copy control's reserve + the 9pt right margin. The band's own 320pt frame
+        // never enters it.
+        let expectedWidth = 109.0 + instantPageV2CodeCopyButtonReserveWidth + horizontalInset
+        XCTAssertEqual(contentWidth, expectedWidth, accuracy: 0.01, "the band's frame must not drive the shrink")
+        XCTAssertEqual(items[1].frame.width, expectedWidth, accuracy: 0.01, "the band spans the surviving width")
     }
 
     /// THE REGRESSION (reported on device, 2026-08-18): a message whose widest content is its code

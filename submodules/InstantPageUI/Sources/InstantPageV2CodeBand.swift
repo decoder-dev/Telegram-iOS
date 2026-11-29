@@ -21,6 +21,16 @@ public struct InstantPageV2ChildBleed: Equatable {
     public static let none = InstantPageV2ChildBleed(minXSide: 0.0, maxXSide: 0.0)
 }
 
+/// Hit target and spacing of a code block's copy control. The target is chrome and does not scale
+/// with the message text size; the symbol does, following the editor's inline-symbol convention.
+/// `layoutCodeBlock` reserves this width so long lines never draw underneath it.
+let instantPageV2CodeCopyButtonSize = CGSize(width: 24.0, height: 24.0)
+let instantPageV2CodeCopyButtonSpacing: CGFloat = 4.0
+let instantPageV2CodeCopySymbolFontScale: CGFloat = 0.9
+var instantPageV2CodeCopyButtonReserveWidth: CGFloat {
+    return instantPageV2CodeCopyButtonSize.width + instantPageV2CodeCopyButtonSpacing
+}
+
 /// A code block's band: its ordinary content column, grown outward by the bleed.
 ///
 /// At top level (`horizontalInset` 9, bleed 9/9) this is `[0, boundingWidth]` — the full container.
@@ -53,7 +63,7 @@ func instantPageV2FitWidthMaxX(_ item: InstantPageV2LaidOutItem) -> CGFloat {
     if let languageItem = block.languageItem {
         maxX = max(maxX, block.frame.minX + languageItem.frame.maxX)
     }
-    return maxX
+    return maxX + instantPageV2CodeCopyButtonReserveWidth
 }
 
 /// Re-widens every code band to the width that SURVIVED the `fitToWidth` shrink.

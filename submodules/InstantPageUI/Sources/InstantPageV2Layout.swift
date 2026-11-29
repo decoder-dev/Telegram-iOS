@@ -2855,7 +2855,7 @@ private func layoutCodeBlock(
 
     // The text measure is the paragraph measure at this level — the same width a sibling paragraph
     // gets, which is what makes the two align on BOTH edges.
-    let innerWidth = boundingWidth - horizontalInset * 2.0
+    let innerWidth = max(1.0, boundingWidth - horizontalInset * 2.0 - instantPageV2CodeCopyButtonReserveWidth)
 
     // The bold language line, when present. It mirrors the QUOTE AUTHOR's derivation — the caption
     // category's family and colour, pushed to bold at the paragraph size — rather than carrying a
