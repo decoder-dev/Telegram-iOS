@@ -630,6 +630,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         self.state = state
         self.peer = peer
+        if self.isAvatarExpanded, GhostSettings.profileV2, GhostSettings.profileCover, let peer, peer.profileImageRepresentations.isEmpty {
+            self.isAvatarExpanded = false
+        }
         self.threadData = threadData
         self.isSearching = isSearching
         self.avatarListNode.listContainerNode.peer = peer
@@ -2595,6 +2598,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     avatarSize: apparentAvatarFrame.size,
                     defaultHeight: backgroundDefaultHeight,
                     avatarTransitionFraction: max(0.0, min(1.0, titleCollapseFraction)),
+                    isAvatarExpanded: self.isAvatarExpanded,
                     statusBarHeight: statusBarHeight,
                     topLeftButtonsSize: CGSize(width: (self.isSettings ? 57.0 : 47.0), height: 46.0),
                     topRightButtonsSize: CGSize(width: 76.0 + (self.isMyProfile ? 38.0 : 0.0), height: 46.0),

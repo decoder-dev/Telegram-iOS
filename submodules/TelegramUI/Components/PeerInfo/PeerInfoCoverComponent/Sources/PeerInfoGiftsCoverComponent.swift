@@ -26,6 +26,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
     public let avatarSize: CGSize
     public let defaultHeight: CGFloat
     public let avatarTransitionFraction: CGFloat
+    public let isAvatarExpanded: Bool
     public let statusBarHeight: CGFloat
     public let topLeftButtonsSize: CGSize
     public let topRightButtonsSize: CGSize
@@ -46,6 +47,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
         avatarSize: CGSize,
         defaultHeight: CGFloat,
         avatarTransitionFraction: CGFloat,
+        isAvatarExpanded: Bool,
         statusBarHeight: CGFloat,
         topLeftButtonsSize: CGSize,
         topRightButtonsSize: CGSize,
@@ -63,6 +65,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
         self.avatarSize = avatarSize
         self.defaultHeight = defaultHeight
         self.avatarTransitionFraction = avatarTransitionFraction
+        self.isAvatarExpanded = isAvatarExpanded
         self.statusBarHeight = statusBarHeight
         self.topLeftButtonsSize = topLeftButtonsSize
         self.topRightButtonsSize = topRightButtonsSize
@@ -81,6 +84,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
         if lhs.avatarSize != rhs.avatarSize { return false }
         if lhs.defaultHeight != rhs.defaultHeight { return false }
         if lhs.avatarTransitionFraction != rhs.avatarTransitionFraction { return false }
+        if lhs.isAvatarExpanded != rhs.isAvatarExpanded { return false }
         if lhs.statusBarHeight != rhs.statusBarHeight { return false }
         if lhs.topLeftButtonsSize != rhs.topLeftButtonsSize { return false }
         if lhs.topRightButtonsSize != rhs.topRightButtonsSize { return false }
@@ -144,7 +148,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
             let location = gestureRecognizer.location(in: self)
             switch gestureRecognizer.state {
             case .began:
-                guard GhostSettings.profileV2, self.orbitFraction < 0.001 else { return }
+                guard GhostSettings.profileV2, self.component?.isAvatarExpanded == false, self.orbitFraction < 0.001 else { return }
                 for (id, iconLayer) in self.iconLayers {
                     if iconLayer.frame.insetBy(dx: -10.0, dy: -10.0).contains(location) {
                         self.draggingId = id
@@ -233,7 +237,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
         }
 
         private func updateOrbitLink() {
-            let needed = GhostSettings.profileV2 && self.isCurrentlyInHierarchy && self.orbitFraction < 0.001 && !self.iconLayers.isEmpty
+            let needed = GhostSettings.profileV2 && self.isCurrentlyInHierarchy && self.component?.isAvatarExpanded == false && self.orbitFraction < 0.001 && !self.iconLayers.isEmpty
             if needed, self.orbitLink == nil {
                 let link = CADisplayLink(target: OrbitTarget(view: self), selector: #selector(OrbitTarget.tick))
                 link.preferredFrameRateRange = CAFrameRateRange(minimum: 30.0, maximum: 60.0, preferred: 60.0)
@@ -298,7 +302,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
 
         override public var accessibilityElements: [Any]? {
             get {
-                guard let component = self.component, component.avatarTransitionFraction < 0.999 else { return [] }
+                guard let component = self.component, !component.isAvatarExpanded, component.avatarTransitionFraction < 0.999 else { return [] }
                 let dateTimeFormat = component.context.sharedContext.currentPresentationData.with { $0 }.dateTimeFormat
                 var elements: [(frame: CGRect, element: GiftAccessibilityElement)] = []
                 var validIds = Set<AnyHashable>()
@@ -336,6 +340,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
         }
 
         public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            if self.component?.isAvatarExpanded == true { return false }
             for (_, iconLayer) in self.iconLayers {
                 let hitFrame = GhostSettings.profileV2 ? iconLayer.frame.insetBy(dx: -8.0, dy: -8.0) : iconLayer.frame
                 if iconLayer.opacity > 0.01, hitFrame.contains(point) { return true }
@@ -346,7 +351,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
         func updateAnimations() {
             var index = 0
             for (_, iconLayer) in self.iconLayers {
-                if self.isCurrentlyInHierarchy {
+                if self.isCurrentlyInHierarchy && self.component?.isAvatarExpanded == false {
                     iconLayer.startAnimations(index: index)
                 } else {
                     iconLayer.stopAnimations()
@@ -549,6 +554,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
             for id in removeIds {
                 self.iconLayers.removeValue(forKey: id)
             }
+            self.updateAnimations()
             self.updateOrbitLink()
             return availableSize
         }
