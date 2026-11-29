@@ -1880,19 +1880,15 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             return
         }
         
-        if !item.context.isPremium, case .inProgress = self.audioTranscriptionState {
+        if !(item.context.sharedContext.immediateExperimentalUISettings.localTranscription || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple) && !item.context.isPremium, case .inProgress = self.audioTranscriptionState {
             return
         }
         
         let presentationData = item.context.sharedContext.currentPresentationData.with { $0 }
         let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
         
-        // On-device (Apple) transcription doesn't use Telegram's paid server-side feature, so it
-        // bypasses the Premium paywall — mirrors ChatMessageInteractiveFileNode.transcribe().
-        let useLocalTranscription = item.context.sharedContext.immediateExperimentalUISettings.localTranscription || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple
-
         let transcriptionText = transcribedText(message: EngineMessage(item.message))
-        if transcriptionText == nil && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost && !useLocalTranscription {
+        if transcriptionText == nil && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost && !(item.context.sharedContext.immediateExperimentalUISettings.localTranscription || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple) {
             if premiumConfiguration.audioTransciptionTrialCount > 0 {
                 if !item.associatedData.isPremium {
                     if self.presentAudioTranscriptionTooltip(finished: false) {
@@ -1951,16 +1947,10 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             if self.transcribeDisposable == nil {
                 self.audioTranscriptionState = .inProgress
                 self.requestUpdateLayout(true)
-
-                if useLocalTranscription {
-                    let context = item.context
-                    let messageId = item.message.id
+                
+                if (item.context.sharedContext.immediateExperimentalUISettings.localTranscription || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple) || item.context.sharedContext.immediateExperimentalUISettings.localTranscription {
                     let appLocale = presentationData.strings.baseLanguageCode
-
-                    // The round video's mp4 is fed to SFSpeechURLRecognitionRequest directly
-                    // (it reads the audio track of an MPEG-4 container); no Opus→AAC step is
-                    // needed, unlike voice notes.
-                    let signal: Signal<LocallyTranscribedAudio?, NoError> = context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: messageId))
+                    let signal: Signal<LocallyTranscribedAudio?, NoError> = item.context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: item.message.id))
                     |> mapToSignal { message -> Signal<String?, NoError> in
                         guard let message = message else {
                             return .single(nil)
@@ -1968,34 +1958,58 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         guard let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile else {
                             return .single(nil)
                         }
-                        return context.engine.resources.data(id: EngineMediaResource.Id(file.resource.id))
+                        let resourceId = EngineMediaResource.Id(file.resource.id)
+                        return item.context.engine.resources.data(id: resourceId)
                         |> take(1)
                         |> mapToSignal { data -> Signal<String?, NoError> in
-                            if !data.isComplete {
-                                return .single(nil)
+                            if data.isComplete {
+                                return .single(data.path)
                             }
-                            return .single(data.path)
+                            // Joker: the video file is not downloaded yet. Start the download and wait
+                            // for it (up to 30s) instead of failing with "No speech detected".
+                            return Signal { subscriber in
+                                let fetchDisposable = messageMediaFileInteractiveFetched(context: item.context, message: message._asMessage(), file: file, userInitiated: true).startStandalone()
+                                let startedAt = Date()
+                                func check() {
+                                    let _ = item.context.engine.resources.data(id: resourceId).startStandalone(next: { data in
+                                        if data.isComplete {
+                                            subscriber.putNext(data.path)
+                                            subscriber.putCompletion()
+                                        } else if Date().timeIntervalSince(startedAt) > 30.0 {
+                                            subscriber.putNext(nil)
+                                            subscriber.putCompletion()
+                                        } else {
+                                            Queue.mainQueue().after(0.5, check)
+                                        }
+                                    })
+                                }
+                                check()
+                                return ActionDisposable {
+                                    fetchDisposable.dispose()
+                                }
+                            }
                         }
                     }
                     |> mapToSignal { result -> Signal<LocallyTranscribedAudio?, NoError> in
                         guard let result = result else {
                             return .single(nil)
                         }
+                        // Joker: hand the original resource path to the transcription engine. It reads
+                        // AVFoundation-compatible files (AAC/MP4) directly and only converts Opus when
+                        // needed, with its own timeout.
                         return transcribeAudio(path: result, appLocale: appLocale)
                     }
-
                     self.transcribeDisposable = (signal
                     |> deliverOnMainQueue).startStrict(next: { [weak self] result in
-                        guard let strongSelf = self else {
+                        guard let strongSelf = self, let item = strongSelf.item else {
                             return
                         }
-
                         if let result = result {
-                            let _ = context.engine.messages.storeLocallyTranscribedAudio(messageId: messageId, text: result.text, isFinal: result.isFinal, error: nil).startStandalone()
+                            let _ = item.context.engine.messages.storeLocallyTranscribedAudio(messageId: item.message.id, text: result.text, isFinal: result.isFinal, error: nil).startStandalone()
                         } else {
-                            strongSelf.audioTranscriptionState = .collapsed
-                            strongSelf.requestUpdateLayout(true)
-                            strongSelf.updateTranscriptionExpanded?(strongSelf.audioTranscriptionState)
+                            // Joker: surface the failure in the bubble (with a retry) instead of collapsing silently
+                            // and leaving the transcription spinner running forever.
+                            let _ = item.context.engine.messages.storeLocallyTranscribedAudio(messageId: item.message.id, text: "", isFinal: true, error: .generic).startStandalone()
                         }
                     }, completed: { [weak self] in
                         guard let strongSelf = self else {
@@ -2012,8 +2026,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         }
                         strongSelf.transcribeDisposable?.dispose()
                         strongSelf.transcribeDisposable = nil
-
-                        if let item = strongSelf.item, !item.associatedData.isPremium && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                        
+                        if let item = strongSelf.item, !(item.context.sharedContext.immediateExperimentalUISettings.localTranscription || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple) && !item.associatedData.isPremium && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
                             Queue.mainQueue().after(0.1, {
                                 let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
                             })
