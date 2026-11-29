@@ -41,6 +41,11 @@ private struct FetchControls {
     let cancel: () -> Void
 }
 
+// Joker Mod: free on-device voice-to-text transcription (Telegram Premium unlock).
+private func jokerVoiceToTextEnabled() -> Bool {
+    return (UserDefaults.standard.object(forKey: "joker_voice_to_text") as? Bool) ?? true
+}
+
 public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     public final class Arguments {
         public let context: AccountContext
@@ -505,7 +510,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         strongSelf.transcribeDisposable?.dispose()
                         strongSelf.transcribeDisposable = nil
                         
-                        if let arguments = strongSelf.arguments, !arguments.associatedData.isPremium && !arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                        if let arguments = strongSelf.arguments, !jokerVoiceToTextEnabled() && !arguments.associatedData.isPremium && !arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
                             Queue.mainQueue().after(0.1, {
                                 let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
                             })
@@ -532,7 +537,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     }
     
     private func presentAudioTranscriptionTooltip(finished: Bool) -> Bool {
-        guard let arguments = self.arguments, !arguments.associatedData.isPremium else {
+        guard let arguments = self.arguments, !jokerVoiceToTextEnabled() && !arguments.associatedData.isPremium else {
             return false
         }
         

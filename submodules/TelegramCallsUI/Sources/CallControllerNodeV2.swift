@@ -82,6 +82,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var currentAudioOutput: AudioSessionOutput?
     private var isMicrophoneMutedDisposable: Disposable?
     private var audioLevelDisposable: Disposable?
+    private var callRecordingDisposable: Disposable?
     private var audioOutputCheckTimer: Foundation.Timer?
     
     private var applicationInForegroundDisposable: Disposable?
@@ -110,7 +111,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         self.containerView = UIView()
         self.containerView.clipsToBounds = true
         self.callScreen = PrivateCallScreen()
-        
+
         super.init()
         
         self.view.addSubview(self.containerView)
@@ -162,8 +163,15 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             guard let self else {
                 return
             }
-            
             self.call.toggleIsMuted()
+        }
+        self.callScreen.recordAction = { [weak self] in
+            guard let self else {
+                return
+            }
+            let rawName = self.callScreenState?.name ?? ""
+            let peerName = (rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rawName == " ") ? "" : rawName
+            CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName)
         }
         self.callScreen.endCallAction = { [weak self] in
             guard let self else {
@@ -242,6 +250,13 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             }
             self.callScreen.addIncomingAudioLevel(value: audioLevel)
         })
+        self.callRecordingDisposable = (CallRecording.shared.stateSignal
+        |> deliverOnMainQueue).startStrict(next: { [weak self] isRecording in
+            guard let self else {
+                return
+            }
+            self.callScreen.recordPillView?.setRecording(isRecording)
+        })
         
         self.view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:))))
         
@@ -301,9 +316,16 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         self.peerAvatarDisposable?.dispose()
         self.isMicrophoneMutedDisposable?.dispose()
         self.audioLevelDisposable?.dispose()
+        self.callRecordingDisposable?.dispose()
         self.audioOutputCheckTimer?.invalidate()
         self.signalQualityTimer?.invalidate()
         self.applicationInForegroundDisposable?.dispose()
+        // Joker Mod: end any active call recording when the call screen goes away, and send it.
+        if CallRecording.shared.isRecording {
+            let rawName = self.callScreenState?.name ?? ""
+            let peerName = (rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rawName == " ") ? "" : rawName
+            CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName)
+        }
     }
     
     func updateAudioOutputs(availableOutputs: [AudioSessionOutput], currentOutput: AudioSessionOutput?) {
