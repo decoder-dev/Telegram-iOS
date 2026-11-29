@@ -1369,6 +1369,24 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         
         let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
+        let isAudioBroadcastFile = message.effectiveMedia.contains { media in
+            if let file = media as? TelegramMediaFile {
+                let mime = file.mimeType.lowercased()
+                return file.isVoice || file.isMusic || file.isVideo || mime.hasPrefix("audio") || mime.hasPrefix("video")
+            }
+            return false
+        }
+        if !isExpired, isAudioBroadcastFile, message.id.peerId.namespace == Namespaces.Peer.CloudGroup || message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
+            let isBroadcastingThis = ChatAudioBroadcast.shared.isBroadcasting(messageId: message.id)
+            let sample = chatPresentationInterfaceState.strings.Common_Back
+            let text = isBroadcastingThis ? ChatAudioBroadcast.broadcastStopTitle(sample: sample) : ChatAudioBroadcast.broadcastPlayTitle(sample: sample)
+            actions.append(.action(ContextMenuActionItem(text: text, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/VoiceChat"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                ChatAudioBroadcast.shared.toggle(context: context, message: message)
+                f(.default)
+            })))
+        }
         let saveRestricted = isCopyProtected && !ForkBypassDownloadRestrictionsSettings.enabled
         if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
             if !isExpired {
