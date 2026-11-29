@@ -1,3 +1,4 @@
+#if false
 import AnvaNewThreadIntents
 import SwiftUI
 import WidgetKit
@@ -14,3 +15,5 @@ struct AnvaNewThreadControl: ControlWidget {
         .description("Start a new thread with your most recently active bot.")
     }
 }
+
+#endif
