@@ -247,6 +247,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     )
 }
 
+@MainActor
+public func openAnvaNewThreadFromControl() {
+    guard let delegate = UIApplication.shared.delegate as? AppDelegate, let url = URL(string: "anva://new_thread") else { return }
+    delegate.openUrlWhenReady(url: url)
+}
+
 @objc(AppDelegate) class AppDelegate: UIResponder, UIApplicationDelegate, PKPushRegistryDelegate, UNUserNotificationCenterDelegate, URLSessionDelegate, URLSessionTaskDelegate {
     @objc var window: UIWindow?
     var nativeWindow: (UIWindow & WindowHost)?
@@ -3337,7 +3343,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }))
     }
     
-    private func openChatWhenReady(accountId: AccountRecordId?, peerId: PeerId, threadId: Int64?, messageId: MessageId? = nil, activateInput: Bool = false, storyId: StoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false) {
+    private func openChatWhenReady(accountId: AccountRecordId?, peerId: PeerId, threadId: Int64?, messageId: MessageId? = nil, notificationMessageId: MessageId? = nil, activateInput: Bool = false, storyId: StoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false) {
         if let messageId, messageId.namespace == Namespaces.Message.Cloud,
            peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(777000)) {
             if self.walletTonConnectNotifications.enqueue(accountId: accountId, messageId: messageId, alwaysKeepMessageId: alwaysKeepMessageId) {
@@ -3363,9 +3369,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
         }
         self.openChatWhenReadyDisposable.set((signal
-        |> deliverOnMainQueue).start(next: { context in
-            context.openChatWithPeerId(peerId: peerId, threadId: threadId, messageId: messageId, activateInput: activateInput, storyId: storyId, openAppIfAny: openAppIfAny, alwaysKeepMessageId: alwaysKeepMessageId)
-        }))
+        |> deliverOnMainQueue
+        |> mapToSignal { context in
+            return context.openChatWithPeerId(peerId: peerId, threadId: threadId, messageId: messageId, notificationMessageId: notificationMessageId, activateInput: activateInput, storyId: storyId, openAppIfAny: openAppIfAny, alwaysKeepMessageId: alwaysKeepMessageId)
+        }).start())
     }
     
     private var walletTonConnectNotifications = WalletTonConnectNotificationQueue<AccountRecordId, MessageId>()
@@ -3394,8 +3401,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             if isWalletAvailable, let message, let request = walletTonConnectRequestRoute(message: message, accountPeerId: context.context.account.peerId) {
                 context.context.walletContext?.openTonConnectRequest(sessionId: request.sessionId, messageId: request.messageId)
             } else {
-                context.openChatWithPeerId(peerId: route.messageId.peerId, threadId: nil, messageId: route.messageId,
-                    activateInput: false, storyId: nil, openAppIfAny: false, alwaysKeepMessageId: route.alwaysKeepMessageId)
+                let _ = context.openChatWithPeerId(peerId: route.messageId.peerId, threadId: nil, messageId: route.messageId,
+                    activateInput: false, storyId: nil, openAppIfAny: false, alwaysKeepMessageId: route.alwaysKeepMessageId).startStandalone()
                 if !isWalletAvailable {
                     self.presentWalletUnavailable(in: context)
                 }
@@ -3406,7 +3413,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
 
     private var openUrlInProgress: URL?
-    private func openUrlWhenReady(accountId: AccountRecordId? = nil, url: URL, external: Bool = false) {
+    fileprivate func openUrlWhenReady(accountId: AccountRecordId? = nil, url: URL, external: Bool = false) {
         self.openUrlInProgress = url
         
         let signal = self.sharedContextPromise.get()
@@ -3459,12 +3466,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                     }
                 } else {
                     if let (peerId, threadId) = peerIdFromNotification(response.notification) {
-                        var messageId: MessageId? = nil
-                        if response.notification.request.content.categoryIdentifier == "c" || response.notification.request.content.categoryIdentifier == "t" {
-                            messageId = messageIdFromNotification(peerId: peerId, notification: response.notification)
-                        }
+                        let category = response.notification.request.content.categoryIdentifier
+                        let notificationMessageId = messageIdFromNotification(peerId: peerId, notification: response.notification)
+                        let messageId = category == "c" || category == "t" ? notificationMessageId : nil
                         let storyId = storyIdFromNotification(peerId: peerId, notification: response.notification)
-                        self.openChatWhenReady(accountId: accountId, peerId: peerId, threadId: threadId, messageId: messageId, storyId: storyId)
+                        self.openChatWhenReady(accountId: accountId, peerId: peerId, threadId: threadId, messageId: messageId, notificationMessageId: notificationMessageId, storyId: storyId)
                     }
                 }
                 completionHandler()
@@ -3826,7 +3832,9 @@ private func accountIdFromNotification(_ notification: UNNotification, sharedCon
 
 @available(iOS 10.0, *)
 private func peerIdFromNotification(_ notification: UNNotification) -> (peerId: PeerId, threadId: Int64?)? {
-    let threadId = notification.request.content.userInfo["threadId"] as? Int64
+    let payload = notification.request.content.userInfo
+    let threadId = notificationInteger(payload["threadId"]).flatMap { $0 > 0 ? $0 : nil }
+        ?? notificationInteger(payload["topic_id"]).flatMap { $0 > 0 ? $0 : nil }
     
     if let peerId = notification.request.content.userInfo["peerId"] as? Int64 {
         return (PeerId(peerId), threadId)
@@ -3835,7 +3843,6 @@ private func peerIdFromNotification(_ notification: UNNotification) -> (peerId: 
     } else if let peerIdString = notification.request.content.userInfo["peerId"] as? String, let peerId = Int64(peerIdString) {
         return (PeerId(peerId), threadId)
     } else {
-        let payload = notification.request.content.userInfo
         var peerId: PeerId?
         if let fromId = payload["from_id"] {
             let fromIdValue = fromId as! NSString
@@ -3865,10 +3872,15 @@ private func messageIdFromNotification(peerId: PeerId, notification: UNNotificat
         return MessageId(peerId: peerId, namespace: messageIdNamespace, id: messageIdId)
     }
     
-    if let msgId = payload["msg_id"] {
-        let msgIdValue = msgId as! NSString
-        return MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: Int32(msgIdValue.intValue))
+    if let value = notificationInteger(payload["msg_id"]), value > 0, let messageId = Int32(exactly: value) {
+        return MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: messageId)
     }
+    return nil
+}
+
+private func notificationInteger(_ value: Any?) -> Int64? {
+    if let value = value as? Int64 { return value }
+    if let value = value as? String { return Int64(value) }
     return nil
 }
 
