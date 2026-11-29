@@ -83,6 +83,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         public var isEnergySavingEnabled: Bool
         public var isConferencePossible: Bool
         public var enableVideoSharpening: Bool
+        public var isRecording: Bool
         public var palette: CallScreenPalette
         
         public init(
@@ -101,6 +102,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             isEnergySavingEnabled: Bool,
             isConferencePossible: Bool,
             enableVideoSharpening: Bool,
+            isRecording: Bool = false,
             palette: CallScreenPalette = .classicDay
         ) {
             self.strings = strings
@@ -118,6 +120,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             self.isEnergySavingEnabled = isEnergySavingEnabled
             self.isConferencePossible = isConferencePossible
             self.enableVideoSharpening = enableVideoSharpening
+            self.isRecording = isRecording
             self.palette = palette
         }
         
@@ -167,6 +170,9 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             if lhs.enableVideoSharpening != rhs.enableVideoSharpening {
                 return false
             }
+            if lhs.isRecording != rhs.isRecording {
+                return false
+            }
             if lhs.palette != rhs.palette {
                 return false
             }
@@ -204,6 +210,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
     private let avatarLayer: AvatarLayer
     private let titleView: TextView
     private let backButtonView: BackButtonView
+    public var recordPillView: JokerRecordPillView?
     public var recordPillView: JokerRecordPillView?
     private var conferenceButtonView: ConferenceButtonView?
     
@@ -257,6 +264,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
     public var flipCameraAction: (() -> Void)?
     public var videoAction: (() -> Void)?
     public var microhoneMuteAction: (() -> Void)?
+    public var recordAction: (() -> Void)?
     public var recordAction: (() -> Void)?
     public var endCallAction: (() -> Void)?
     public var backAction: (() -> Void)?
@@ -325,6 +333,8 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         }
         
         self.addSubview(self.backButtonView)
+        self.recordPillView = JokerRecordPillView(action: { [weak self] in self?.recordAction?() })
+        self.addSubview(self.recordPillView!)
         self.recordPillView = JokerRecordPillView(action: { [weak self] in
             guard let self else {
                 return
@@ -970,6 +980,15 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         }
         transition.setFrame(view: self.backButtonView, frame: backButtonFrame)
         genericAlphaTransition.setAlpha(view: self.backButtonView, alpha: (currentAreControlsHidden || self.isAnimatedOutToGroupCall) ? 0.0 : 1.0)
+        if let recordPillView = self.recordPillView {
+            let recordSize = recordPillView.currentPillSize
+            let recordFrame = CGRect(origin: CGPoint(x: backButtonFrame.maxX + 8.0, y: backButtonFrame.midY - recordSize.height * 0.5), size: recordSize)
+            transition.setFrame(view: recordPillView, frame: recordFrame)
+            let recordAlpha: CGFloat = (currentAreControlsHidden || self.isAnimatedOutToGroupCall) ? 0.0 : 1.0
+            genericAlphaTransition.setAlpha(view: recordPillView, alpha: recordAlpha)
+            recordPillView.isUserInteractionEnabled = recordAlpha > 0.0
+            self.bringSubviewToFront(recordPillView)
+        }
 
         // Joker Mod: local recording button sits exactly next to the back button.
         if let recordPillView = self.recordPillView {
