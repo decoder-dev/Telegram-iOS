@@ -205,5 +205,7 @@
 			</dict>
 		</dict>
 	</array>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>We need this to transcribe voice messages on this device.</string>
 </dict>
 </plist>

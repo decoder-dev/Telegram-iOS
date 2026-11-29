@@ -434,27 +434,45 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         guard let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile else {
                             return .single(nil)
                         }
-                        return context.engine.resources.data(id: EngineMediaResource.Id(file.resource.id))
+                        let resourceId = EngineMediaResource.Id(file.resource.id)
+                        return context.engine.resources.data(id: resourceId)
                         |> take(1)
                         |> mapToSignal { data -> Signal<String?, NoError> in
-                            if !data.isComplete {
-                                return .single(nil)
+                            if data.isComplete {
+                                return .single(data.path)
                             }
-                            return .single(data.path)
+                            // Joker: the voice file is not downloaded yet. Start the download and wait
+                            // for it (up to 30s) instead of failing with "No speech detected".
+                            return Signal { subscriber in
+                                let fetchDisposable = messageMediaFileInteractiveFetched(context: context, message: message._asMessage(), file: file, userInitiated: true).startStandalone()
+                                let startedAt = Date()
+                                func check() {
+                                    let _ = context.engine.resources.data(id: resourceId).startStandalone(next: { data in
+                                        if data.isComplete {
+                                            subscriber.putNext(data.path)
+                                            subscriber.putCompletion()
+                                        } else if Date().timeIntervalSince(startedAt) > 30.0 {
+                                            subscriber.putNext(nil)
+                                            subscriber.putCompletion()
+                                        } else {
+                                            Queue.mainQueue().after(0.5, check)
+                                        }
+                                    })
+                                }
+                                check()
+                                return ActionDisposable {
+                                    fetchDisposable.dispose()
+                                }
+                            }
                         }
-                    }
-                    |> mapToSignal { result -> Signal<String?, NoError> in
-                        guard let result = result else {
-                            return .single(nil)
-                        }
-                        return convertOpusToAAC(sourcePath: result, allocateTempFile: {
-                            return EngineTempBox.shared.tempFile(fileName: "audio.m4a").path
-                        })
                     }
                     |> mapToSignal { result -> Signal<LocallyTranscribedAudio?, NoError> in
                         guard let result = result else {
                             return .single(nil)
                         }
+                        // Joker: hand the original resource path to the transcription engine. It reads
+                        // AVFoundation-compatible files (AAC/MP4) directly and only converts Opus when
+                        // needed, with its own timeout.
                         return transcribeAudio(path: result, appLocale: appLocale)
                     }
                     
@@ -467,8 +485,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         if let result = result {
                             let _ = arguments.context.engine.messages.storeLocallyTranscribedAudio(messageId: arguments.message.id, text: result.text, isFinal: result.isFinal, error: nil).startStandalone()
                         } else {
-                            strongSelf.audioTranscriptionState = .collapsed
-                            strongSelf.requestUpdateLayout(true)
+                            // Joker: surface the failure in the bubble (with a retry) instead of collapsing silently
+                            // and leaving the transcription spinner running forever.
+                            let _ = arguments.context.engine.messages.storeLocallyTranscribedAudio(messageId: arguments.message.id, text: "", isFinal: true, error: .generic).startStandalone()
                         }
                     }, completed: { [weak self] in
                         guard let strongSelf = self else {
