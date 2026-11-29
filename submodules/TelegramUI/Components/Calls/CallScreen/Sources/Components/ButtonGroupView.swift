@@ -289,7 +289,7 @@ final class ButtonGroupView: OverlayMaskContainerView {
                 isActive = false
                 isDestructive = true
             case let .record(isRecording):
-                title = jokerLocalize(sample: strings.Common_Back, arValue: "تسجيل", enValue: "REC")
+                title = taloLocalize(sample: strings.Common_Back, arValue: "تسجيل", enValue: "REC")
                 image = isRecording ? generateFilledRoundedRectImage(size: CGSize(width: 15.0, height: 15.0), cornerRadius: 3.5, color: .white) : generateFilledCircleImage(diameter: 15.0, color: .white)
                 isActive = false
                 isDestructive = true
