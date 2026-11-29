@@ -29,6 +29,7 @@ final class ShareScreenTopicsComponent: Component {
     final class TopicButton: UIControl {
         let icon = ComponentView<Empty>()
         let title = ComponentView<Empty>()
+        lazy var newThreadIcon = UIImageView(image: UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 24.0, weight: .medium)))
         var action: (() -> Void)?
         override init(frame: CGRect) {
             super.init(frame: frame)

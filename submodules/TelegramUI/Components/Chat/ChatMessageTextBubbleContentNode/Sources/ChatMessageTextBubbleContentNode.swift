@@ -1591,7 +1591,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
     }
     
     override public func willUpdateIsExtractedToContextPreview(_ value: Bool) {
-        if !value {
+        if !value, self.textSelectionNode?.messageAction == nil {
             if let textSelectionNode = self.textSelectionNode {
                 self.textSelectionNode = nil
                 textSelectionNode.highlightAreaNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
@@ -1617,7 +1617,16 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 }
                 
                 let textSelectionNode = TextSelectionNode(theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: item.presentationData.theme.theme.overallDarkAppearance), strings: item.presentationData.strings, textNodeOrView: .node(self.textNode.textNode), updateIsActive: { [weak self] value in
-                    self?.updateIsTextSelectionActive?(value)
+                    guard let self else {
+                        return
+                    }
+                    if !value, let selection = self.textSelectionNode, selection.messageAction != nil {
+                        selection.messageAction = nil
+                        selection.isUserInteractionEnabled = false
+                        self.updateIsExtractedToContextPreview(false)
+                    } else if self.textSelectionNode?.messageAction == nil {
+                        self.updateIsTextSelectionActive?(value)
+                    }
                 }, present: { [weak self] c, a in
                     guard let self, let item = self.item else {
                         return
@@ -1696,7 +1705,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 textSelectionNode.highlightAreaNode.frame = self.textNode.textNode.frame
             }
         } else {
-            if let textSelectionNode = self.textSelectionNode {
+            if let textSelectionNode = self.textSelectionNode, textSelectionNode.messageAction == nil {
                 self.textSelectionNode = nil
                 self.updateIsTextSelectionActive?(false)
                 textSelectionNode.highlightAreaNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
@@ -1706,7 +1715,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 })
             }
             
-            if self.displayContentsUnderSpoilers.value {
+            if self.textSelectionNode?.messageAction == nil && self.displayContentsUnderSpoilers.value {
                 self.updateDisplayContentsUnderSpoilers(value: false, at: nil)
             }
         }

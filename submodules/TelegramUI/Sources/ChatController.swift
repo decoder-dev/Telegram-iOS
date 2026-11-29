@@ -3537,7 +3537,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         instantPage.progress?.set(.single(false))
                         
                         guard let webpageResult else {
-                            self.openUrl(instantPage.url, concealed: true)
+                            self.openUrl(instantPage.url, concealed: instantPage.concealed, message: instantPage.message)
                             return
                         }
                         
