@@ -568,7 +568,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: environment.theme.list.itemCheckColors.fillColor,
                         foreground: environment.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8),
@@ -617,7 +617,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: environment.theme.list.itemAccentColor.withMultipliedAlpha(0.1),
                             foreground: environment.theme.list.itemAccentColor,
                             pressedColor: environment.theme.list.itemAccentColor.withMultipliedAlpha(0.8),
@@ -659,7 +659,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.1),
                             foreground: environment.theme.list.itemCheckColors.fillColor,
                             pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8),
@@ -1075,7 +1075,7 @@ private final class ChatScheduleTimeScreenComponent: Component {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     externalState: self.sheetExternalState,

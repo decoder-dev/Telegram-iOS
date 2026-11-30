@@ -456,7 +456,7 @@ private final class CommunitiesScreenComponent: Component {
                 let createItems: [AnyComponentWithIdentity<Empty>] = [
                     AnyComponentWithIdentity(id: "create", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.Community_List_CreateCommunity,
@@ -483,7 +483,7 @@ private final class CommunitiesScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: createItems
@@ -551,7 +551,7 @@ private final class CommunitiesScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.Community_List_AddToExistingHeader,

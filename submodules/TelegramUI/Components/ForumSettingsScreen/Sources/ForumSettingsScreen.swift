@@ -428,7 +428,7 @@ final class ForumSettingsScreenComponent: Component {
             var generalSectionItems: [AnyComponentWithIdentity<Empty>] = []
             generalSectionItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                 theme: environment.theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -452,7 +452,7 @@ final class ForumSettingsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: generalSectionItems
@@ -476,7 +476,7 @@ final class ForumSettingsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.PeerInfo_Topics_DisplayAs,

@@ -314,7 +314,7 @@ final class CreateBotContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.CreateBot_SectionName,
@@ -327,7 +327,7 @@ final class CreateBotContentComponent: Component {
                     items: [
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListMultilineTextFieldItemComponent(
                             externalState: self.nameInputState,
-                            style: .glass,
+                            style: .legacy,
                             context: component.context,
                             theme: environment.theme,
                             strings: environment.strings,
@@ -439,7 +439,7 @@ final class CreateBotContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.CreateBot_SectionUsername,
@@ -467,7 +467,7 @@ final class CreateBotContentComponent: Component {
                     items: [
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListMultilineTextFieldItemComponent(
                             externalState: usernameInputState,
-                            style: .glass,
+                            style: .legacy,
                             context: component.context,
                             theme: environment.theme,
                             strings: environment.strings,
@@ -1006,7 +1006,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.actionSheet.primaryTextColor.withMultipliedAlpha(0.1).blitOver(component.theme.list.blocksBackgroundColor, alpha: 1.0),
                         foreground: component.theme.actionSheet.primaryTextColor,
                         pressedColor: component.theme.actionSheet.primaryTextColor.withMultipliedAlpha(0.1).withMultipliedAlpha(0.9)
@@ -1037,7 +1037,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

@@ -266,7 +266,7 @@ private final class CommunityAddContentComponent: Component {
         ) -> AnyComponentWithIdentity<Empty> {
             return AnyComponentWithIdentity(id: id, component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: "title", component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -371,7 +371,7 @@ private final class CommunityAddContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: [
@@ -400,7 +400,7 @@ private final class CommunityAddContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Community_Add_VisibilityHeader,
@@ -455,7 +455,7 @@ private final class CommunityAddContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -743,7 +743,7 @@ private final class CommunityAddScreenComponent: Component {
                             self?.performAdd()
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

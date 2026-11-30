@@ -324,7 +324,7 @@ private final class ButtonEditorSheetContent: Component {
             let previewSize = self.previewSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .glass, header: nil, footer: nil,
+                    theme: theme, style: .legacy, header: nil, footer: nil,
                     items: [AnyComponentWithIdentity(id: "preview", component: AnyComponent(
                         ButtonPreviewItemComponent(context: component.context, theme: theme,
                                                    strings: strings, button: component.button)
@@ -343,7 +343,7 @@ private final class ButtonEditorSheetContent: Component {
             // Label, and URL when the action is editable.
             var fieldItems: [AnyComponentWithIdentity<Empty>] = [
                 AnyComponentWithIdentity(id: "label", component: AnyComponent(ListTextFieldItemComponent(
-                    style: .glass, theme: theme,
+                    style: .legacy, theme: theme,
                     initialText: component.button.labelText,
                     placeholder: strings.RichText_ButtonLabelPlaceholder,
                     hasClearButton: true,
@@ -361,7 +361,7 @@ private final class ButtonEditorSheetContent: Component {
             ]
             if case let .url(url) = component.button.action {
                 fieldItems.append(AnyComponentWithIdentity(id: "url", component: AnyComponent(ListTextFieldItemComponent(
-                    style: .glass, theme: theme,
+                    style: .legacy, theme: theme,
                     initialText: url,
                     placeholder: strings.RichText_ButtonURLPlaceholder,
                     hasClearButton: true,
@@ -383,7 +383,7 @@ private final class ButtonEditorSheetContent: Component {
             let fieldsSize = self.fieldsSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .glass,
+                    theme: theme, style: .legacy,
                     header: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(
                         string: strings.RichText_ButtonSectionContent, font: headerFont,
                         textColor: theme.list.freeTextColor
@@ -423,7 +423,7 @@ private final class ButtonEditorSheetContent: Component {
             let styleSize = self.styleSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .glass,
+                    theme: theme, style: .legacy,
                     header: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(
                         string: strings.RichText_ButtonSectionStyle, font: headerFont,
                         textColor: theme.list.freeTextColor
@@ -443,7 +443,7 @@ private final class ButtonEditorSheetContent: Component {
             let deleteSize = self.deleteSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .glass, header: nil, footer: nil,
+                    theme: theme, style: .legacy, header: nil, footer: nil,
                     items: [AnyComponentWithIdentity(id: "delete", component: AnyComponent(
                         ButtonStyleRowComponent(
                             theme: theme,

@@ -166,7 +166,7 @@ private final class CommunityAdminApprovalContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -204,7 +204,7 @@ private final class CommunityAdminApprovalContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.08),
                         foreground: theme.list.itemPrimaryTextColor,
                         pressedColor: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.14)
@@ -329,7 +329,7 @@ private final class CommunityAdminApprovalScreenComponent: Component {
                             self?.presentNoThanksAlert()
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

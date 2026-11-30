@@ -71,7 +71,7 @@ public func presentPollAttachmentScreen(
     let attachmentController = AttachmentController(
         context: context,
         updatedPresentationData: updatedPresentationData,
-        style: .glass,
+        style: .legacy,
         chatLocation: nil,
         isScheduledMessages: false,
         buttons: availableButtons,
@@ -148,7 +148,7 @@ public func presentPollAttachmentScreen(
             let controller = MediaPickerScreenImpl(
                 context: context,
                 updatedPresentationData: updatedPresentationData,
-                style: .glass,
+                style: .legacy,
                 peer: nil,
                 threadTitle: nil,
                 chatLocation: nil,
@@ -190,7 +190,7 @@ public func presentPollAttachmentScreen(
                     let controller = MediaPickerScreenImpl(
                         context: context,
                         updatedPresentationData: updatedPresentationData,
-                        style: .glass,
+                        style: .legacy,
                         peer: nil,
                         threadTitle: nil,
                         chatLocation: nil,
@@ -253,7 +253,7 @@ public func presentPollAttachmentScreen(
         case .location:
             let controller = LocationPickerController(
                 context: context,
-                style: .glass,
+                style: .legacy,
                 updatedPresentationData: updatedPresentationData,
                 mode: .share(peer: nil, selfPeer: nil, hasLiveLocation: false),
                 source: .poll(locationPickerPollSubject),

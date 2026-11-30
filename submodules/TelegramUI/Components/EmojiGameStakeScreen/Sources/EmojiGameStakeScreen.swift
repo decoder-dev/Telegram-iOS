@@ -278,7 +278,7 @@ private final class SheetContent: CombinedComponent {
             let amountSection = amountSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.EmojiStake_StakeTitle.uppercased(),
@@ -311,7 +311,7 @@ private final class SheetContent: CombinedComponent {
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -488,7 +488,7 @@ private final class EmojiGameStakeSheetComponent: CombinedComponent {
 //                    bottomItem: AnyComponent(
 //                        ButtonComponent(
 //                            background: ButtonComponent.Background(
-//                                style: .glass,
+//                                style: .legacy,
 //                                color: theme.list.itemCheckColors.fillColor,
 //                                foreground: theme.list.itemCheckColors.foregroundColor,
 //                                pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

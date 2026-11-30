@@ -543,14 +543,14 @@ private final class DebugCompanionScreenComponent: Component {
                     let title = NSMutableAttributedString(string: row["title"] as? String ?? "", font: Font.regular(floor(fontSize * 16.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor)
                     title.append(NSAttributedString(string: "\n" + (self.loadingKey == key ? "Loading…" : name), font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: theme.list.itemSecondaryTextColor))
                     items.append(AnyComponentWithIdentity(id: key, component: AnyComponent(ListActionItemComponent(
-                        theme: theme, style: .glass,
+                        theme: theme, style: .legacy,
                         title: AnyComponent(MultilineTextComponent(text: .plain(title), maximumNumberOfLines: 2)),
                         accessory: self.loadingKey == key ? .activity : .arrow,
                         action: { [weak self] sourceView in self?.openOptions(row, sourceView: sourceView) }
                     ))))
                 }
                 let size = section.update(transition: transition, component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .glass, background: .none(clipped: false),
+                    theme: theme, style: .legacy, background: .none(clipped: false),
                     header: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: group, font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: theme.list.itemSecondaryTextColor)))),
                     footer: nil, items: items
                 )), environment: {}, containerSize: CGSize(width: panelWidth - 16, height: 10000))

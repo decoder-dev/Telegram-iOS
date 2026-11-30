@@ -714,7 +714,7 @@ final class GiftValueSheetComponent: CombinedComponent {
                         animateOut: animateOut,
                         getController: controller
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

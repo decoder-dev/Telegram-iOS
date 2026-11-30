@@ -1724,7 +1724,7 @@ private final class CommunityEditScreenComponent: Component {
         ) -> AnyComponentWithIdentity<Empty> {
             return AnyComponentWithIdentity(id: id, component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: "title", component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -1776,7 +1776,7 @@ private final class CommunityEditScreenComponent: Component {
             }
             return AnyComponentWithIdentity(id: id, component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: title,
@@ -1836,7 +1836,7 @@ private final class CommunityEditScreenComponent: Component {
         ) -> AnyComponentWithIdentity<Empty> {
             return AnyComponentWithIdentity(id: "addChat", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: presentationData.strings.Community_Edit_AddChat,
@@ -1941,7 +1941,7 @@ private final class CommunityEditScreenComponent: Component {
         ) -> AnyComponentWithIdentity<Empty> {
             return AnyComponentWithIdentity(id: "delete", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: presentationData.strings.Community_Edit_DeleteCommunity,
@@ -2047,12 +2047,12 @@ private final class CommunityEditScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: [
                         AnyComponentWithIdentity(id: "title", component: AnyComponent(ListTextFieldItemComponent(
-                            style: .glass,
+                            style: .legacy,
                             theme: theme,
                             initialText: self.currentTitle,
                             resetText: resetTitleText.flatMap { ListTextFieldItemComponent.ResetText(value: $0) },
@@ -2094,7 +2094,7 @@ private final class CommunityEditScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: presentationData.strings.Community_Edit_WhoCanAddChats,
@@ -2184,7 +2184,7 @@ private final class CommunityEditScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: managementItems
@@ -2244,7 +2244,7 @@ private final class CommunityEditScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: self.chatsHeaderTitle(presentationData: presentationData),
@@ -2279,7 +2279,7 @@ private final class CommunityEditScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: [

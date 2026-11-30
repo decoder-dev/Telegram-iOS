@@ -430,7 +430,7 @@ private final class FormulaEditorSheetContent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.RichText_FormulaSectionSourceTitle,
@@ -443,7 +443,7 @@ private final class FormulaEditorSheetContent: Component {
                     items: [
                         AnyComponentWithIdentity(id: "latex", component: AnyComponent(
                             ListTextFieldItemComponent(
-                                style: .glass,
+                                style: .legacy,
                                 theme: theme,
                                 initialText: component.initialLatex,
                                 placeholder: component.placeholderLatex,
@@ -499,7 +499,7 @@ private final class FormulaEditorSheetContent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.RichText_FormulaSectionResultTitle,
@@ -706,7 +706,7 @@ private final class FormulaEditorSheetComponent: Component {
                             self?.dismiss(animated: true)
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .blur(.dark),
                     followContentSizeChanges: true,
                     clipsContent: true,

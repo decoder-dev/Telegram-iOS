@@ -637,7 +637,7 @@ public final class ChatTimerPickerContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
@@ -677,7 +677,7 @@ public final class ChatTimerPickerContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: foregroundColor.withMultipliedAlpha(0.1),
                             foreground: foregroundColor,
                             pressedColor: foregroundColor.withMultipliedAlpha(0.2)
@@ -943,7 +943,7 @@ private final class ChatTimerSheetComponent: Component {
                             self?.dismiss()
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(backgroundColor),
                     followContentSizeChanges: true,
                     animateOut: self.sheetAnimateOut

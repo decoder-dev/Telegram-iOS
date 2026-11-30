@@ -268,7 +268,7 @@ final class QrStudioGiftsTabView: UIView, UIScrollViewDelegate {
                 transition: isNew || self.isRevealingSelection ? .immediate : .easeInOut(duration: 0.2),
                 component: AnyComponent(GiftItemComponent(
                     context: params.context,
-                    style: .glass,
+                    style: .legacy,
                     theme: params.theme,
                     strings: params.strings,
                     subject: .uniqueGift(gift: gift.gift, price: nil),

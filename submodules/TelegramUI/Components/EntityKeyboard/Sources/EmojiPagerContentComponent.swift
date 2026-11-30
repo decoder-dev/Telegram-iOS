@@ -3546,7 +3546,7 @@ public final class EmojiPagerContentComponent: Component {
                             transition: groupPremiumButtonTransition,
                             component: AnyComponent(ButtonComponent(
                                 background: ButtonComponent.Background(
-                                    style: .glass,
+                                    style: .legacy,
                                     color: backgroundColor,
                                     foreground: foregroundColor,
                                     pressedColor: backgroundColor.withMultipliedAlpha(0.8),
