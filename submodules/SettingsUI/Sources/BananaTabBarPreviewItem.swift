@@ -130,7 +130,8 @@ private final class BananaTabBarPreviewItemNode: ListViewItemNode, ItemListItemN
                 outerInsets: .zero,
                 axis: .horizontal,
                 isCompact: false,
-                layout: item.layout
+                layout: item.layout,
+                usesClassicAppearance: true
             )),
             environment: {},
             containerSize: CGSize(width: max(1.0, width - 24.0), height: 64.0)

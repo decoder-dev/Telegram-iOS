@@ -60,7 +60,6 @@ enum DebugLocalizedString {
             "knockoutWallpaper": "Knockout Wallpaper",
             "experimentalCompatibility": "Experimental Compatibility",
             "debugDataDisplay": "Debug Data Display",
-            "fakeGlass": "Fake glass",
             "forceClearGlass": "Force clear glass",
             "debugRipple": "Debug Ripple",
             "forceTextFieldV2": "Force Text Field v2",
@@ -138,7 +137,6 @@ enum DebugLocalizedString {
             "knockoutWallpaper": "Knockout обои",
             "experimentalCompatibility": "Экспериментальная совместимость",
             "debugDataDisplay": "Показ отладочных данных",
-            "fakeGlass": "Фейковый glass",
             "forceClearGlass": "Принудительно clear glass",
             "debugRipple": "Отладка ripple",
             "forceTextFieldV2": "Форсировать поле ввода v2",
@@ -232,7 +230,6 @@ enum DebugLocalizedString {
     static var knockoutWallpaper: String { string("knockoutWallpaper") }
     static var experimentalCompatibility: String { string("experimentalCompatibility") }
     static var debugDataDisplay: String { string("debugDataDisplay") }
-    static var fakeGlass: String { string("fakeGlass") }
     static var forceClearGlass: String { string("forceClearGlass") }
     static var debugRipple: String { string("debugRipple") }
     static var forceTextFieldV2: String { string("forceTextFieldV2") }

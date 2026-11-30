@@ -8,6 +8,11 @@ on:
         type: choice
         options: [xcode27, xcode26]
         default: xcode27
+      scope:
+        description: Screens and transitions to capture
+        type: choice
+        options: [full, classic-navigation]
+        default: full
 
 permissions:
   contents: read
@@ -210,6 +215,8 @@ jobs:
           test -s qa-artifacts/first-launch.mp4
 
       - name: Open an offline fixture account and capture the signed-in screens
+        env:
+          QA_SCOPE: ${{ inputs.scope }}
         run: |
           set -euo pipefail
           BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"
@@ -272,24 +279,59 @@ jobs:
             "app url:tg://settings/language" "app url:tg://settings/power-saving" "app url:tg://settings/calls"
             "app url:tg://settings/premium"
           )
-          # One launch per screen: `capture <appearance> <theme> <target> [language]` saves qa-artifacts/screens/<appearance>-<name>.png
-          # unless that screenshot already exists. 12 s covers the launch, the 3 s before the screen opens, and its push (8 s left pushed screens mid-animation, or not yet open).
+          # One launch per screen: `capture <appearance> <theme> <target> [language] [video]`.
+          # 12 s covers launch, the 3 s before the screen opens, and its transition.
           capture() {
-            local appearance="$1" theme="$2" target="$3" language="${4:-}"
-            local name
+            local appearance="$1" theme="$2" target="$3" language="${4:-}" video="${5:-}"
+            local name recording
             name="$(echo "$target" | sed -E 's#^url:##; s#^tg://##; s#[^A-Za-z0-9]+#-#g; s#-+$##')"
             [ -f "qa-artifacts/screens/$appearance-$name.png" ] && return 0
+            if [ -n "$video" ]; then
+              mkdir -p qa-artifacts/navigation
+              local recording_path="qa-artifacts/navigation/$appearance-$name.mp4"
+              xcrun simctl io "$UDID" recordVideo --codec h264 --force "$recording_path" > "$recording_path.log" 2>&1 &
+              recording=$!
+              trap 'kill -INT "$recording" 2>/dev/null || true' EXIT
+              for _ in $(seq 1 50); do
+                if grep -q 'Recording started' "$recording_path.log"; then break; fi
+                sleep 0.1
+              done
+              grep -q 'Recording started' "$recording_path.log"
+            fi
             if [ -n "$language" ]; then
               xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-keep-data --ui-test-theme "$theme" --ui-test-language "$language" --ui-test-screen "$target" ${QA_ARGS:-} > /dev/null
             else
               xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-keep-data --ui-test-theme "$theme" --ui-test-screen "$target" ${QA_ARGS:-} > /dev/null
             fi
             sleep 12
+            if [ -n "$video" ]; then
+              kill -INT "$recording"
+              wait "$recording" || true
+              trap - EXIT
+              test -s "$recording_path"
+            fi
             xcrun simctl io "$UDID" screenshot "qa-artifacts/screens/$appearance-$name.png" > /dev/null 2>&1 || echo "screenshot failed: $appearance-$name"
             xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
           }
           declare -f capture > "$RUNNER_TEMP/qa-capture.sh"
           printf '%s\n' "${SCREENS[@]}" > "$RUNNER_TEMP/qa-screens.txt"
+          if [ "$QA_SCOPE" = classic-navigation ]; then
+            for appearance in light dark; do
+              theme=day
+              if [ "$appearance" = dark ]; then theme=night; fi
+              xcrun simctl ui "$UDID" appearance "$appearance"
+              for target in chats settings search contacts chat:user:1001; do
+                if [ "$target" = settings ] || [ "$target" = search ]; then
+                  capture "$appearance" "$theme" "$target" "" video
+                else
+                  capture "$appearance" "$theme" "$target"
+                fi
+                name="${target//:/-}"
+                test -s "qa-artifacts/screens/$appearance-$name.png"
+              done
+            done
+            exit 0
+          fi
           # First the screens under work right now, in English and Russian, uploaded on their own a few minutes in
           # (the next step) so they can be looked at long before the full set is done.
           PRIORITY=(chats saved chat:user:1001 chat:user:1002 chat:channel:2001 settings extras extras:messages extras:sending
@@ -329,10 +371,12 @@ jobs:
           name: telegram-ios-simulator-qa-first-${{ github.run_number }}
           path: |
             qa-artifacts/screens/
+            qa-artifacts/navigation/
             qa-artifacts/app-logs/
           if-no-files-found: warn
 
       - name: Capture every other screen
+        if: inputs.scope != 'classic-navigation'
         run: |
           set -euo pipefail
           BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"

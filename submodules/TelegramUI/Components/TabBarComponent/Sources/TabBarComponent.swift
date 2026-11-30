@@ -26,8 +26,9 @@ public final class NavigationSearchView: UIView {
         let isActive: Bool
         let integrated: Bool
         let isHighlighted: Bool
+        let showsIdleBackground: Bool
 
-        init(size: CGSize, theme: PresentationTheme, strings: PresentationStrings, contentFontSize: CGFloat, isActive: Bool, integrated: Bool, isHighlighted: Bool) {
+        init(size: CGSize, theme: PresentationTheme, strings: PresentationStrings, contentFontSize: CGFloat, isActive: Bool, integrated: Bool, isHighlighted: Bool, showsIdleBackground: Bool) {
             self.size = size
             self.theme = theme
             self.strings = strings
@@ -35,6 +36,7 @@ public final class NavigationSearchView: UIView {
             self.isActive = isActive
             self.integrated = integrated
             self.isHighlighted = isHighlighted
+            self.showsIdleBackground = showsIdleBackground
         }
 
         static func ==(lhs: Params, rhs: Params) -> Bool {
@@ -52,6 +54,7 @@ public final class NavigationSearchView: UIView {
             }
             if lhs.integrated != rhs.integrated { return false }
             if lhs.isHighlighted != rhs.isHighlighted { return false }
+            if lhs.showsIdleBackground != rhs.showsIdleBackground { return false }
             if lhs.isActive != rhs.isActive {
                 return false
             }
@@ -102,8 +105,8 @@ public final class NavigationSearchView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public func update(size: CGSize, theme: PresentationTheme, strings: PresentationStrings, contentFontSize: CGFloat, isActive: Bool, integrated: Bool = false, isHighlighted: Bool = false, transition: ComponentTransition) {
-        let params = Params(size: size, theme: theme, strings: strings, contentFontSize: contentFontSize, isActive: isActive, integrated: integrated, isHighlighted: isHighlighted)
+    public func update(size: CGSize, theme: PresentationTheme, strings: PresentationStrings, contentFontSize: CGFloat, isActive: Bool, integrated: Bool = false, isHighlighted: Bool = false, showsIdleBackground: Bool = true, transition: ComponentTransition) {
+        let params = Params(size: size, theme: theme, strings: strings, contentFontSize: contentFontSize, isActive: isActive, integrated: integrated, isHighlighted: isHighlighted, showsIdleBackground: showsIdleBackground)
         if self.params == params {
             return
         }
@@ -129,7 +132,7 @@ public final class NavigationSearchView: UIView {
 
         // Inside the tab bar the button uses the bar's glass. The own glass is turned off with isVisible, like other glass
         // in the app, not with alpha: iOS 26 animates glass in and out by its effect, and the icon stays in its content.
-        self.backgroundView.update(size: backgroundSize, cornerRadius: backgroundSize.height * 0.5, isDark: params.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, isVisible: !params.integrated || params.isActive, transition: transition)
+        self.backgroundView.update(size: backgroundSize, cornerRadius: backgroundSize.height * 0.5, isDark: params.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, isVisible: params.isActive || (params.showsIdleBackground && !params.integrated), transition: transition)
 
         if self.iconView.image == nil {
             self.iconView.image = UIImage(bundleImageName: "Navigation/Search")?.withRenderingMode(.alwaysTemplate)
@@ -405,6 +408,7 @@ public final class TabBarComponent: Component {
     /// Icons without labels, on either axis.
     public let isCompact: Bool
     public let layout: BananaTabBarLayout
+    public let usesClassicAppearance: Bool
     
     public init(
         theme: PresentationTheme,
@@ -418,7 +422,8 @@ public final class TabBarComponent: Component {
         outerInsets: UIEdgeInsets,
         axis: Axis,
         isCompact: Bool,
-        layout: BananaTabBarLayout = BananaTabBarLayout.current
+        layout: BananaTabBarLayout = BananaTabBarLayout.current,
+        usesClassicAppearance: Bool = false
     ) {
         self.theme = theme
         self.tintSelectedItem = tintSelectedItem
@@ -432,6 +437,7 @@ public final class TabBarComponent: Component {
         self.axis = axis
         self.isCompact = isCompact
         self.layout = layout
+        self.usesClassicAppearance = usesClassicAppearance
     }
     
     public static func ==(lhs: TabBarComponent, rhs: TabBarComponent) -> Bool {
@@ -460,6 +466,7 @@ public final class TabBarComponent: Component {
             return false
         }
         if lhs.layout != rhs.layout { return false }
+        if lhs.usesClassicAppearance != rhs.usesClassicAppearance { return false }
         if lhs.outerInsets != rhs.outerInsets {
             return false
         }
@@ -474,7 +481,8 @@ public final class TabBarComponent: Component {
     
     public final class View: UIView, UIGestureRecognizerDelegate {
         private let backgroundContainer: GlassBackgroundContainerView
-        private let liquidLensView: LiquidLensView
+        private var liquidLensView: LiquidLensView?
+        private var classicBackground: (node: NavigationBackgroundNode, separator: UIView)?
         private let contextGestureContainerView: ContextControllerSourceView
         
         private var measureItemViews: [AnyHashable: ComponentView<Empty>] = [:]
@@ -502,7 +510,6 @@ public final class TabBarComponent: Component {
         
         public override init(frame: CGRect) {
             self.backgroundContainer = GlassBackgroundContainerView()
-            self.liquidLensView = LiquidLensView(kind: .externalContainer)
             
             self.contextGestureContainerView = ContextControllerSourceView()
             self.contextGestureContainerView.isGestureEnabled = true
@@ -517,7 +524,6 @@ public final class TabBarComponent: Component {
             self.addSubview(self.backgroundContainer)
             self.backgroundContainer.contentView.addSubview(self.contextGestureContainerView)
             
-            self.contextGestureContainerView.addSubview(self.liquidLensView)
             let tabSelectionRecognizer = TabSelectionRecognizer(target: self, action: #selector(self.onTabSelectionGesture(_:)))
             self.tabSelectionRecognizer = tabSelectionRecognizer
             self.contextGestureContainerView.addGestureRecognizer(tabSelectionRecognizer)
@@ -747,7 +753,33 @@ public final class TabBarComponent: Component {
         }
         
         func update(component: TabBarComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let usesClassicAppearance = component.usesClassicAppearance
+            if usesClassicAppearance {
+                if let lens = self.liquidLensView {
+                    self.liquidLensView = nil
+                    lens.removeFromSuperview()
+                    self.selectedItemViews.removeAll()
+                }
+                if self.classicBackground == nil {
+                    let node = NavigationBackgroundNode(color: component.theme.rootController.tabBar.backgroundColor)
+                    node.isUserInteractionEnabled = false
+                    let separator = UIView()
+                    node.view.addSubview(separator)
+                    self.insertSubview(node.view, belowSubview: self.backgroundContainer)
+                    self.classicBackground = (node, separator)
+                }
+            } else {
+                self.classicBackground?.node.view.removeFromSuperview()
+                self.classicBackground = nil
+                if self.liquidLensView == nil {
+                    let lens = LiquidLensView(kind: .externalContainer)
+                    self.contextGestureContainerView.addSubview(lens)
+                    self.liquidLensView = lens
+                }
+            }
+
             let innerInset: CGFloat = 4.0
+            let classicBackgroundWidth = availableSize.width + component.outerInsets.left + component.outerInsets.right
             let availableSize = CGSize(width: component.layout.wide ? availableSize.width : min(500.0, availableSize.width), height: availableSize.height)
             
             let previousComponent = self.component
@@ -837,14 +869,6 @@ public final class TabBarComponent: Component {
                     self.itemViews[item.id] = itemView
                 }
                 
-                let selectedItemView: ComponentView<Empty>
-                if let current = self.selectedItemViews[item.id] {
-                    selectedItemView = current
-                } else {
-                    selectedItemView = ComponentView()
-                    self.selectedItemViews[item.id] = selectedItemView
-                }
-                
                 let isItemSelected: Bool
                 if let overrideSelectedItemId = self.overrideSelectedItemId {
                     isItemSelected = overrideSelectedItemId == item.id
@@ -852,84 +876,88 @@ public final class TabBarComponent: Component {
                     isItemSelected = component.selectedId == item.id
                 }
                 
+                let searchIsActive = search?.isActive == true
                 let _ = itemView.update(
                     transition: itemTransition,
                     component: AnyComponent(ItemComponent(
                         item: item,
                         theme: component.theme,
                         contentFontSize: component.contentFontSize,
-                        isSearchActive: search?.isActive == true,
+                        isSearchActive: searchIsActive,
                         showsTitle: !component.isCompact,
-                        isSelected: false,
+                        isSelected: usesClassicAppearance && isItemSelected,
                         tintSelectedItem: component.tintSelectedItem,
                         isUnconstrained: false
                     )),
                     environment: {},
                     containerSize: itemSize
                 )
-                let _ = selectedItemView.update(
-                    transition: itemTransition,
-                    component: AnyComponent(ItemComponent(
-                        item: item,
-                        theme: component.theme,
-                        contentFontSize: component.contentFontSize,
-                        isSearchActive: search?.isActive == true,
-                        showsTitle: !component.isCompact,
-                        isSelected: true,
-                        tintSelectedItem: component.tintSelectedItem,
-                        isUnconstrained: false
-                    )),
-                    environment: {},
-                    containerSize: itemSize
-                )
-                
+
                 if isItemSelected {
                     selectedItemFrame = itemFrame
+                    if searchIsActive {
+                        itemFrame.origin.x = floor((48.0 - itemSize.width) * 0.5)
+                    }
                 }
-                
-                if let itemComponentView = itemView.view as? ItemComponent.View, let selectedItemComponentView = selectedItemView.view as? ItemComponent.View {
-                    let itemAlphaTransition: ComponentTransition = transition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.25)
 
-                    if itemComponentView.superview == nil {
+                let itemAlpha: CGFloat = !searchIsActive || isItemSelected ? 1.0 : 0.0
+                let itemBlur: CGFloat = itemAlpha.isZero ? 10.0 : 0.0
+                let itemAlphaTransition: ComponentTransition = transition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.25)
+                let shouldPlaySelectionAnimation = previousComponent.map { $0.selectedId != item.id && isItemSelected } ?? false
+                if let itemComponentView = itemView.view as? ItemComponent.View {
+                    let host = self.liquidLensView?.contentView ?? self.contextGestureContainerView
+                    if itemComponentView.superview !== host {
                         itemComponentView.isUserInteractionEnabled = false
-                        selectedItemComponentView.isUserInteractionEnabled = false
-
-                        self.liquidLensView.contentView.addSubview(itemComponentView)
-                        self.liquidLensView.selectedContentView.addSubview(selectedItemComponentView)
+                        host.addSubview(itemComponentView)
                     }
-
-                    if let search, search.isActive {
-                        if isItemSelected {
-                            itemFrame.origin.x = floor((48.0 - itemSize.width) * 0.5)
-                            itemTransition.setAlpha(view: itemComponentView, alpha: 1.0)
-                            itemAlphaTransition.setBlur(layer: itemComponentView.layer, radius: 0.0)
-                            itemTransition.setAlpha(view: selectedItemComponentView, alpha: 1.0)
-                            itemAlphaTransition.setBlur(layer: selectedItemComponentView.layer, radius: 0.0)
-                        } else {
-                            itemTransition.setAlpha(view: itemComponentView, alpha: 0.0)
-                            itemAlphaTransition.setBlur(layer: itemComponentView.layer, radius: 10.0)
-                            itemTransition.setAlpha(view: selectedItemComponentView, alpha: 0.0)
-                            itemAlphaTransition.setBlur(layer: selectedItemComponentView.layer, radius: 10.0)
-                        }
-                    } else {
-                        itemTransition.setAlpha(view: itemComponentView, alpha: 1.0)
-                        itemAlphaTransition.setBlur(layer: itemComponentView.layer, radius: 0.0)
-                        itemTransition.setAlpha(view: selectedItemComponentView, alpha: 1.0)
-                        itemAlphaTransition.setBlur(layer: selectedItemComponentView.layer, radius: 0.0)
-                    }
-
+                    itemTransition.setAlpha(view: itemComponentView, alpha: itemAlpha)
+                    itemAlphaTransition.setBlur(layer: itemComponentView.layer, radius: itemBlur)
                     itemTransition.setFrame(view: itemComponentView, frame: itemFrame)
-                    itemTransition.setPosition(view: selectedItemComponentView, position: itemFrame.center)
-                    itemTransition.setBounds(view: selectedItemComponentView, bounds: CGRect(origin: CGPoint(), size: itemFrame.size))
-                    itemTransition.setScale(view: selectedItemComponentView, scale: (self.selectionGestureState != nil && component.isLiftedStateEnabled) ? 1.15 : 1.0)
-                    
-                    if let previousComponent, previousComponent.selectedId != item.id, isItemSelected {
+                    if shouldPlaySelectionAnimation {
                         itemComponentView.playSelectionAnimation()
-                        selectedItemComponentView.playSelectionAnimation()
+                    }
+                }
+
+                if let lens = self.liquidLensView {
+                    let selectedItemView: ComponentView<Empty>
+                    if let current = self.selectedItemViews[item.id] {
+                        selectedItemView = current
+                    } else {
+                        selectedItemView = ComponentView()
+                        self.selectedItemViews[item.id] = selectedItemView
+                    }
+                    let _ = selectedItemView.update(
+                        transition: itemTransition,
+                        component: AnyComponent(ItemComponent(
+                            item: item,
+                            theme: component.theme,
+                            contentFontSize: component.contentFontSize,
+                            isSearchActive: searchIsActive,
+                            showsTitle: !component.isCompact,
+                            isSelected: true,
+                            tintSelectedItem: component.tintSelectedItem,
+                            isUnconstrained: false
+                        )),
+                        environment: {},
+                        containerSize: itemSize
+                    )
+                    if let selectedItemComponentView = selectedItemView.view as? ItemComponent.View {
+                        if selectedItemComponentView.superview == nil {
+                            selectedItemComponentView.isUserInteractionEnabled = false
+                            lens.selectedContentView.addSubview(selectedItemComponentView)
+                        }
+                        itemTransition.setAlpha(view: selectedItemComponentView, alpha: itemAlpha)
+                        itemAlphaTransition.setBlur(layer: selectedItemComponentView.layer, radius: itemBlur)
+                        itemTransition.setPosition(view: selectedItemComponentView, position: itemFrame.center)
+                        itemTransition.setBounds(view: selectedItemComponentView, bounds: CGRect(origin: CGPoint(), size: itemFrame.size))
+                        itemTransition.setScale(view: selectedItemComponentView, scale: (self.selectionGestureState != nil && component.isLiftedStateEnabled) ? 1.15 : 1.0)
+                        if shouldPlaySelectionAnimation {
+                            selectedItemComponentView.playSelectionAnimation()
+                        }
                     }
                 }
             }
-            
+
             var removeIds: [AnyHashable] = []
             for (id, itemView) in self.itemViews {
                 if !validIds.contains(id) {
@@ -952,24 +980,26 @@ public final class TabBarComponent: Component {
             }
 
             transition.setFrame(view: self.contextGestureContainerView, frame: tabsFrame)
-            transition.setFrame(view: self.liquidLensView, frame: CGRect(origin: CGPoint(), size: tabsSize))
-            
-            var lensSize: CGSize = tabsSize
-            var lensSelectionFrame = tabBarLensSelectionFrame(
-                axis: component.axis,
-                barSize: tabsSize,
-                selectedItemFrame: selectedItemFrame,
-                drag: self.selectionGestureState.map { (origin: $0.current, itemLength: $0.itemLength) }
-            )
-            var isLensCollapsed = false
-            if let search, search.isActive {
-                isLensCollapsed = true
-                lensSize = CGSize(width: 48.0, height: 48.0)
-                lensSelectionFrame = CGRect(x: 0.0, y: 0.0, width: 48.0, height: 48.0)
+            if let liquidLensView = self.liquidLensView {
+                transition.setFrame(view: liquidLensView, frame: CGRect(origin: CGPoint(), size: tabsSize))
+
+                var lensSize: CGSize = tabsSize
+                var lensSelectionFrame = tabBarLensSelectionFrame(
+                    axis: component.axis,
+                    barSize: tabsSize,
+                    selectedItemFrame: selectedItemFrame,
+                    drag: self.selectionGestureState.map { (origin: $0.current, itemLength: $0.itemLength) }
+                )
+                var isLensCollapsed = false
+                if let search, search.isActive {
+                    isLensCollapsed = true
+                    lensSize = CGSize(width: 48.0, height: 48.0)
+                    lensSelectionFrame = CGRect(x: 0.0, y: 0.0, width: 48.0, height: 48.0)
+                }
+
+                // With the search inside the bar the dragged selection reaches the search button too: releasing it there opens the search.
+                liquidLensView.update(size: lensSize, cornerRadius: component.axis == .vertical ? lensSize.width * 0.5 : nil, selectionOrigin: lensSelectionFrame.origin, selectionSize: lensSelectionFrame.size, inset: 4.0, isDark: component.theme.overallDarkAppearance, isLifted: self.selectionGestureState != nil && component.isLiftedStateEnabled, isCollapsed: isLensCollapsed, transition: transition.withUserData(LiquidLensView.TransitionInfo(disableAnimationWorkarounds: !component.isLiftedStateEnabled)))
             }
-            
-            // With the search inside the bar the dragged selection reaches the search button too: releasing it there opens the search.
-            self.liquidLensView.update(size: lensSize, cornerRadius: component.axis == .vertical ? lensSize.width * 0.5 : nil, selectionOrigin: lensSelectionFrame.origin, selectionSize: lensSelectionFrame.size, inset: 4.0, isDark: component.theme.overallDarkAppearance, isLifted: self.selectionGestureState != nil && component.isLiftedStateEnabled, isCollapsed: isLensCollapsed, transition: transition.withUserData(LiquidLensView.TransitionInfo(disableAnimationWorkarounds: !component.isLiftedStateEnabled)))
 
             var size = tabsSize
 
@@ -1012,7 +1042,7 @@ public final class TabBarComponent: Component {
                     self.backgroundContainer.contentView.addSubview(searchView)
                     searchView.frame = CGRect(origin: CGPoint(x: availableSize.width + 50.0, y: 0.0), size: searchSize)
                 }
-                searchView.update(size: searchSize, theme: component.theme, strings: component.strings, contentFontSize: component.contentFontSize, isActive: search.isActive, integrated: integratedSearch, isHighlighted: integratedSearch && component.tintSelectedItem && self.selectionGestureState?.isOverSearch == true, transition: searchViewTransition)
+                searchView.update(size: searchSize, theme: component.theme, strings: component.strings, contentFontSize: component.contentFontSize, isActive: search.isActive, integrated: integratedSearch, isHighlighted: integratedSearch && component.tintSelectedItem && self.selectionGestureState?.isOverSearch == true, showsIdleBackground: !usesClassicAppearance, transition: searchViewTransition)
                 transition.setFrame(view: searchView, frame: searchFrame)
             } else {
                 if let searchView = self.searchView {
@@ -1024,6 +1054,23 @@ public final class TabBarComponent: Component {
                         searchView.removeFromSuperview()
                     })
                 }
+            }
+
+            if let classicBackground = self.classicBackground {
+                let tabBarTheme = component.theme.rootController.tabBar
+                let frame: CGRect
+                if component.axis == .horizontal {
+                    frame = CGRect(x: (size.width - classicBackgroundWidth) * 0.5, y: 0.0, width: classicBackgroundWidth, height: size.height + component.outerInsets.bottom)
+                } else {
+                    frame = CGRect(origin: .zero, size: size)
+                }
+                let classicTransition = transition.containedViewLayoutTransition
+                classicBackground.node.updateColor(color: tabBarTheme.backgroundColor, transition: classicTransition)
+                classicTransition.updateFrame(node: classicBackground.node, frame: frame)
+                classicBackground.node.update(size: frame.size, transition: classicTransition)
+                classicBackground.separator.backgroundColor = tabBarTheme.separatorColor
+                classicBackground.separator.isHidden = component.axis != .horizontal
+                transition.setFrame(view: classicBackground.separator, frame: CGRect(x: 0.0, y: 0.0, width: frame.width, height: UIScreenPixel))
             }
 
             transition.setFrame(view: self.backgroundContainer, frame: CGRect(origin: CGPoint(), size: size))
