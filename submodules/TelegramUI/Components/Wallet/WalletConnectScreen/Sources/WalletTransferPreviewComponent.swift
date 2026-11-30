@@ -508,7 +508,7 @@ final class WalletTransferPreviewComponent: Component {
         ) -> AnyComponent<Empty> {
             return AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(WalletTransactionItemComponent(
                     context: component.context,
                     theme: theme,
@@ -569,7 +569,7 @@ final class WalletTransferPreviewComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: self.text(component.request.messages.count == 1 ? environment.strings.Wallet_Transfer_Header : environment.strings.Wallet_Transfer_HeaderMultiple, font: Font.regular(13.0), color: sectionTitleColor),
                     footer: nil,
                     items: transfers
@@ -618,7 +618,7 @@ final class WalletTransferPreviewComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: self.text(component.request.method == .signMessage ? environment.strings.Wallet_Transfer_DetailsHeader : environment.strings.Wallet_Transfer_PreviewHeader, font: Font.regular(13.0), color: sectionTitleColor),
                     footer: self.text(
                         feeText,

@@ -340,7 +340,7 @@ private final class SendInviteLinkContentComponent: Component {
                     transition: premiumItemsTransition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: premiumButtonGradientColors[0],
                             foreground: .white,
                             pressedColor: premiumButtonGradientColors[0],
@@ -760,7 +760,7 @@ private final class SendInviteLinkActionButtonComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

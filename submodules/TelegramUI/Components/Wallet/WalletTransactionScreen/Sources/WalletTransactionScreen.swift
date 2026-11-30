@@ -3661,7 +3661,7 @@ private final class WalletTransactionContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -3897,7 +3897,7 @@ private final class WalletTransactionSheetComponent: CombinedComponent {
                         pagerPosition: context.component.pagerPosition,
                         sheetScreenSize: context.availableSize
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

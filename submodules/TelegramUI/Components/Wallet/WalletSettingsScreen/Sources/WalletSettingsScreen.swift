@@ -1692,7 +1692,7 @@ private final class WalletSettingsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Wallet_SecretPhrase.uppercased(),
@@ -1712,7 +1712,7 @@ private final class WalletSettingsScreenComponent: Component {
                     items: [
                         AnyComponentWithIdentity(id: "showRecoveryPhrase", component: AnyComponent(ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: canEnterRecoveryPhrase ? environment.strings.Wallet_Settings_EnterSecretPhrase : environment.strings.Wallet_ShowSecretPhrase,
@@ -1756,7 +1756,7 @@ private final class WalletSettingsScreenComponent: Component {
             if canEnableBackup {
                 backupItems.append(AnyComponentWithIdentity(id: "enableBackup", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Wallet_Settings_EnableBackup,
@@ -1774,7 +1774,7 @@ private final class WalletSettingsScreenComponent: Component {
             if canDisableBackup {
                 backupItems.append(AnyComponentWithIdentity(id: "disableBackup", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Wallet_Settings_DisableBackup,
@@ -1795,7 +1795,7 @@ private final class WalletSettingsScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.Wallet_Settings_Backup.uppercased(),
@@ -1840,13 +1840,13 @@ private final class WalletSettingsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: [
                         AnyComponentWithIdentity(id: "deleteWallet", component: AnyComponent(ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: environment.strings.Wallet_Settings_DeleteWallet,
@@ -1938,7 +1938,7 @@ private final class WalletSettingsScreenComponent: Component {
 
                     return AnyComponentWithIdentity(id: wallet.id, component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(MultilineTextComponent(
                             text: .plain(text),
                             maximumNumberOfLines: 0
@@ -1961,7 +1961,7 @@ private final class WalletSettingsScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.Wallet_Settings_PreviousWallets.uppercased(),
@@ -2007,13 +2007,13 @@ private final class WalletSettingsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: [
                         AnyComponentWithIdentity(id: "deleteMnemonic", component: AnyComponent(ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: "Delete Mnemonic from Keychain",

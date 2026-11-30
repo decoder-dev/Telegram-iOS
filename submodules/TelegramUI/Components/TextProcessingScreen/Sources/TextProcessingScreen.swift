@@ -1193,7 +1193,7 @@ final class TextProcessingContentComponent: Component {
                 if let copyTranslation = component.copyCurrentResult {
                     actionsSectionItems.append(AnyComponentWithIdentity(id: "copy", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(
                             MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -1213,7 +1213,7 @@ final class TextProcessingContentComponent: Component {
                 if let translateChat = component.translateChat {
                     actionsSectionItems.append(AnyComponentWithIdentity(id: "translate", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(
                             MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -1241,7 +1241,7 @@ final class TextProcessingContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: actionsSectionItems
@@ -2653,7 +2653,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -2690,7 +2690,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

@@ -933,7 +933,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                 transition: ComponentTransition(profileAudioTransition),
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: buttonBackgroundColor,
                         foreground: self.presentationData.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: buttonBackgroundColor

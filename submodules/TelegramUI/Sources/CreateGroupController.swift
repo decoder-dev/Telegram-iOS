@@ -1048,7 +1048,7 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
     }, changeLocation: {
         endEditingImpl?()
                  
-        let controller = LocationPickerController(context: context, style: .glass, mode: .pick, completion: { location, _, _, address, _ in
+        let controller = LocationPickerController(context: context, style: .legacy, mode: .pick, completion: { location, _, _, address, _ in
             let addressSignal: Signal<String, NoError>
             if let address = address {
                 addressSignal = .single(address)

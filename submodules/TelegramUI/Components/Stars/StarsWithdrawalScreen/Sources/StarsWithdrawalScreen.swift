@@ -333,7 +333,7 @@ private final class SheetContent: CombinedComponent {
                             simple: true
                         ),
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         customLayout: TabSelectorComponent.CustomLayout(
                             font: Font.medium(floor(fontSize * 14.0 / 17.0)),
                             spacing: 10.0
@@ -528,7 +528,7 @@ private final class SheetContent: CombinedComponent {
             let amountSection = amountSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: amountTitle.uppercased(),
@@ -600,14 +600,14 @@ private final class SheetContent: CombinedComponent {
                 let onlyTonSection = onlyTonSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: onlyTonFooter,
                         items: [AnyComponentWithIdentity(
                             id: "switch",
                             component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -700,14 +700,14 @@ private final class SheetContent: CombinedComponent {
                 let timestampSection = timestampSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: timestampFooter,
                         items: [AnyComponentWithIdentity(
                             id: "timestamp",
                             component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -784,14 +784,14 @@ private final class SheetContent: CombinedComponent {
                 let periodSection = periodSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: periodFooter,
                         items: [AnyComponentWithIdentity(
                             id: "timestamp",
                             component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -938,7 +938,7 @@ private final class SheetContent: CombinedComponent {
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -1296,7 +1296,7 @@ private final class StarsWithdrawSheetComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: false,
                     clipsContent: true,

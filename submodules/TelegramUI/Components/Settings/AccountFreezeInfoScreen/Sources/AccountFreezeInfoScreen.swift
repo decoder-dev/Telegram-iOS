@@ -199,7 +199,7 @@ private final class SheetContent: CombinedComponent {
             let actionButton = actionButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: environment.theme.list.itemCheckColors.fillColor,
                         foreground: environment.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -229,7 +229,7 @@ private final class SheetContent: CombinedComponent {
             let closeButton = closeButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.1),
                         foreground: theme.list.itemCheckColors.fillColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
@@ -313,7 +313,7 @@ private final class SheetContainerComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     externalState: sheetExternalState,

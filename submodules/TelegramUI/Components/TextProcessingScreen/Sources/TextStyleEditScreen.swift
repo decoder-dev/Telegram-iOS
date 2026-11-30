@@ -340,7 +340,7 @@ final class TextStyleEditContentComponent: Component {
             var titleSectionItems: [AnyComponentWithIdentity<Empty>] = []
             titleSectionItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListMultilineTextFieldItemComponent(
                 externalState: component.externalState.titleInputState,
-                style: .glass,
+                style: .legacy,
                 context: component.context,
                 theme: environment.theme,
                 strings: environment.strings,
@@ -361,7 +361,7 @@ final class TextStyleEditContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: titleSectionItems
@@ -383,7 +383,7 @@ final class TextStyleEditContentComponent: Component {
             var textSectionItems: [AnyComponentWithIdentity<Empty>] = []
             textSectionItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListMultilineTextFieldItemComponent(
                 externalState: component.externalState.textInputState,
-                style: .glass,
+                style: .legacy,
                 context: component.context,
                 theme: environment.theme,
                 strings: environment.strings,
@@ -405,7 +405,7 @@ final class TextStyleEditContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: textSectionItems
@@ -430,12 +430,12 @@ final class TextStyleEditContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: [AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                             theme: environment.theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(VStack([
                                 AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
@@ -1080,7 +1080,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

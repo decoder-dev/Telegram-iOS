@@ -694,7 +694,7 @@ private final class WalletTransferActionsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.1),
                         foreground: component.theme.list.itemPrimaryTextColor,
                         pressedColor: component.theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.16),
@@ -727,7 +727,7 @@ private final class WalletTransferActionsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),

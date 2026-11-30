@@ -193,7 +193,7 @@ private final class LazySectionView: UIView {
         self.itemLayout = WalletItemsLayout(itemHeights: items.map(\.height))
         self.configuration = ListSectionContentView.Configuration(
             theme: theme,
-            style: .glass,
+            style: .legacy,
             displaySeparators: true,
             extendsItemHighlightToSection: false,
             background: .all
@@ -1271,7 +1271,7 @@ private final class WalletScreenComponent: Component {
             func appendItem(id: String, title: NSAttributedString, action: @escaping () -> Void) {
                 items.append(AnyComponentWithIdentity(id: id, component: AnyComponent(ListActionItemComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(MultilineTextComponent(
                         text: .plain(title),
                         maximumNumberOfLines: 0
@@ -1288,7 +1288,7 @@ private final class WalletScreenComponent: Component {
             if self.existingWaltBalance?.hasBalance == true {
                 items.append(AnyComponentWithIdentity(id: "walt", component: AnyComponent(ListActionItemComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Wallet_WaltBalance,
@@ -1374,7 +1374,7 @@ private final class WalletScreenComponent: Component {
                 transition: sectionTransition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: environment.theme.overallDarkAppearance ? environment.theme.list.itemBlocksBackgroundColor : textColor.withMultipliedAlpha(0.04),
                     header: nil,
                     footer: nil,
@@ -3420,7 +3420,7 @@ private final class WalletScreenComponent: Component {
             let sendButtonWidth = cardWidth - buttonsSpacing - addFundsButtonWidth
             let buttonsOriginY = cardOriginY + cardSize.height + self.cardSpacing
             let buttonBackground = ButtonComponent.Background(
-                style: .glass,
+                style: .legacy,
                 color: environment.theme.list.itemCheckColors.fillColor,
                 foreground: environment.theme.list.itemCheckColors.foregroundColor,
                 pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -3525,13 +3525,13 @@ private final class WalletScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: [
                             AnyComponentWithIdentity(id: "accountProtection", component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
                                         string: environment.strings.Wallet_ProtectAccount,
@@ -3619,7 +3619,7 @@ private final class WalletScreenComponent: Component {
                         component: { [weak self] in
                             return AnyComponent(ListActionItemComponent(
                                 theme: itemTheme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(WalletTransactionItemComponent(
                                     context: itemContext,
                                     theme: itemTheme,

@@ -1679,7 +1679,7 @@ private final class WalletCollectibleContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -1882,7 +1882,7 @@ private final class WalletCollectibleSheetComponent: CombinedComponent {
                         animateOut: animateOut,
                         screenSize: context.availableSize
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(context.component.collectible.kind == .gift ? environment.theme.list.modalPlainBackgroundColor : environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

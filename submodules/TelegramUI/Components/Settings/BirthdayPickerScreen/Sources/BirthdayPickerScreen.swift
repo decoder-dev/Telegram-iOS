@@ -163,7 +163,7 @@ private final class BirthdayPickerSheetContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: environment.theme.list.itemCheckColors.fillColor,
                         foreground: environment.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
@@ -333,7 +333,7 @@ private final class BirthdayPickerScreenComponent: Component {
                             controller.requestLayout(forceUpdate: true, transition: transition)
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.list.modalPlainBackgroundColor),
                     followContentSizeChanges: true,
                     isScrollEnabled: false,

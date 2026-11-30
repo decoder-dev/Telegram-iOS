@@ -477,7 +477,7 @@ final class GiftListItemComponent: Component {
                                 content: AnyComponent(
                                     GiftItemComponent(
                                         context: component.context,
-                                        style: .glass,
+                                        style: .legacy,
                                         theme: component.theme,
                                         strings: presentationData.strings,
                                         peer: nil,

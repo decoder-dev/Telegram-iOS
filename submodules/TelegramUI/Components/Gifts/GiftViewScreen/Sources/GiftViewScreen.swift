@@ -5693,7 +5693,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
             
             let buttonBackground = ButtonComponent.Background(
-                style: .glass,
+                style: .legacy,
                 color: theme.list.itemCheckColors.fillColor,
                 foreground: theme.list.itemCheckColors.foregroundColor,
                 pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -6793,7 +6793,7 @@ final class GiftViewSheetComponent: CombinedComponent {
                         maximumHeight: maximumContentHeight
                     )),
                     headerContent: headerContent,
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

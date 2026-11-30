@@ -659,7 +659,7 @@ private final class PeerWalletOverlayComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: buttonColor,
                         foreground: buttonForegroundColor,
                         pressedColor: buttonColor.withMultipliedAlpha(0.9),

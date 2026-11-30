@@ -742,7 +742,7 @@ final class GiftsListView: UIView {
                     component: AnyComponent(
                         GiftItemComponent(
                             context: self.context,
-                            style: .glass,
+                            style: .legacy,
                             theme: params.presentationData.theme,
                             strings: params.presentationData.strings,
                             peer: peer,
@@ -1102,7 +1102,7 @@ final class GiftsListView: UIView {
                 component: AnyComponent(
                     ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: presentationData.theme.list.itemCheckColors.fillColor,
                             foreground: presentationData.theme.list.itemCheckColors.foregroundColor,
                             pressedColor: presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
