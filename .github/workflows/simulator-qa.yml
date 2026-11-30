@@ -130,7 +130,7 @@ jobs:
             --overrideXcodeVersion \
             --bazelUserRoot="$BAZEL_USER_ROOT" \
             --cacheDir="$BAZEL_CACHE_DIR" \
-            build \
+            build --continueOnError \
             --configurationPath=build-system/sideload-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --buildNumber=10000 \

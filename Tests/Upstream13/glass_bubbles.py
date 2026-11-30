@@ -23,7 +23,12 @@ class ClassicSurfaces(unittest.TestCase):
         self.assertIn('strongSelf.backgroundNode.setType(type: backgroundType', item)
         self.assertIn('strongSelf.backgroundWallpaperNode.setType(type: backgroundType', item)
         self.assertNotIn('.setGlass(', item)
-        self.assertNotIn('hidesContentForGlass', read(f'{BACKGROUND}/ChatMessageBackground.swift'))
+        background = read(f'{BACKGROUND}/ChatMessageBackground.swift')
+        message_background = background.split('public final class ChatMessageBubbleBackdrop:')[0]
+        self.assertIn('public var customHighlightColor:', message_background)
+        self.assertIn('public var backgroundFrame:', message_background)
+        self.assertIn('public var hasImage:', message_background)
+        self.assertNotIn('hidesContentForGlass', background)
         self.assertFalse((ROOT / BACKGROUND / 'ChatMessageGlassBubble.swift').exists())
 
     def test_old_settings_cannot_enable_glass_bubbles(self):

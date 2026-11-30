@@ -76,6 +76,18 @@ public class ChatMessageBackground: ASDisplayNode {
     private var tearBands: [BubbleTearBand] = []
     private var tearMaskView: BubbleTearMaskView?
 
+    public var customHighlightColor: UIColor? {
+        didSet {
+            self.imageView?.tintColor = self.customHighlightColor
+        }
+    }
+
+    public var backgroundFrame: CGRect = .zero
+
+    public var hasImage: Bool {
+        self.imageViewImage != nil
+    }
+
     public override init() {
         self.outlineImageNode = ASImageNode()
         self.outlineImageNode.displaysAsynchronously = false
@@ -100,7 +112,6 @@ public class ChatMessageBackground: ASDisplayNode {
         if let imageFrame = self.imageFrame {
             imageView.frame = imageFrame
         }
-
     }
     
     public func updateLayout(size: CGSize, transition: ContainedViewLayoutTransition) {
