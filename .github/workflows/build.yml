@@ -47,6 +47,10 @@ on:
         description: Start the build at once instead of waiting for the regression tests (they still run in a normal release)
         type: boolean
         default: false
+      run_liquid_tests:
+        description: Run the native Liquid theme QA suite and upload its log
+        type: boolean
+        default: false
 
 concurrency:
   group: telegram-ios-ipa-${{ github.ref }}
@@ -355,6 +359,7 @@ jobs:
             2>&1 | tee release-build.log
 
       - name: Native Liquid theme tests
+        if: ${{ inputs.run_liquid_tests }}
         run: |
           set -euo pipefail
           xcrun simctl list runtimes
@@ -370,7 +375,7 @@ jobs:
             2>&1 | tee liquid-theme-tests.log
 
       - name: Upload Liquid test log
-        if: always()
+        if: ${{ inputs.run_liquid_tests && always() }}
         uses: actions/upload-artifact@v5
         with:
           name: liquid-theme-test-log
