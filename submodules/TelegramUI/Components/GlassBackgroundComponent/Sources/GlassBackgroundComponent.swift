@@ -1135,8 +1135,8 @@ extension GlassBackgroundView {
             let inset = tintColor.innerInset
             glassCornerRadiiKeyframes(innerBackgroundView, radii: cornerRadii.map { $0.insetBy(inset) }, timing: timing)
         }
-        if let legacyMask = self.backgroundView?.layer.mask as? CAShapeLayer {
-            addNavigationKeyframes(to: legacyMask, key: "navigationGlass.path", keyPath: "path", values: zip(sizes, cornerRadii).map { GlassBackgroundView.generateRoundedRectPath(size: $0.0, cornerRadii: $0.1) }, timing: timing)
+        if let surfaceMask = self.backgroundView.layer.mask as? CAShapeLayer {
+            addNavigationKeyframes(to: surfaceMask, key: "navigationGlass.path", keyPath: "path", values: zip(sizes, cornerRadii).map { GlassBackgroundView.generateRoundedRectPath(size: $0.0, cornerRadii: $0.1) }, timing: timing)
         }
     }
 
