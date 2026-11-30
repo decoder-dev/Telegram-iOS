@@ -350,7 +350,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         self.buttonsContainerNode = SparseNode()
         self.buttonsContainerNode.clipsToBounds = true
         
-        self.buttonsBackgroundNode = NavigationBackgroundNode(color: .clear, enableBlur: true, enableSaturation: false)
+        self.buttonsBackgroundNode = NavigationBackgroundNode(color: .clear, enableBlur: false, enableSaturation: false)
         self.buttonsBackgroundNode.isUserInteractionEnabled = false
         self.buttonsContainerNode.addSubnode(self.buttonsBackgroundNode)
         self.buttonsMaskView = UIView()
@@ -794,8 +794,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             
             let baseButtonBackgroundColor: UIColor
             if presentationData.theme.bananaGramReference != nil {
-                // BananaGram themes: a light veil over the profile colour instead of a dark plate, so the action
-                // capsules read as frosted glass tinted by the profile and keep their white glyphs legible.
+                // BananaGram themes lighten the profile color for the action buttons.
                 baseButtonBackgroundColor = UIColor(white: 1.0, alpha: presentationData.theme.overallDarkAppearance ? 0.16 : 0.22)
             } else if presentationData.theme.overallDarkAppearance {
                 baseButtonBackgroundColor = UIColor(white: 0.0, alpha: 0.25)
@@ -813,8 +812,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             
             let baseButtonBackgroundColor: UIColor
             if presentationData.theme.bananaGramReference != nil {
-                // BananaGram themes: a light veil over the profile colour instead of a dark plate, so the action
-                // capsules read as frosted glass tinted by the profile and keep their white glyphs legible.
+                // BananaGram themes lighten the profile color for the action buttons.
                 baseButtonBackgroundColor = UIColor(white: 1.0, alpha: presentationData.theme.overallDarkAppearance ? 0.16 : 0.22)
             } else if presentationData.theme.overallDarkAppearance {
                 baseButtonBackgroundColor = UIColor(white: 0.0, alpha: 0.25)
@@ -2392,10 +2390,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         transition.updateFrameAdditive(node: self.buttonsBackgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: buttonRightOrigin.y), size: CGSize(width: width, height: buttonSize.height + 40.0)))
         self.buttonsBackgroundNode.update(size: self.buttonsBackgroundNode.bounds.size, transition: transition)
-        self.buttonsBackgroundNode.updateColor(color: contentButtonBackgroundColor, enableBlur: true, transition: transition)
-        if isReduceTransparencyEnabled() {
-            self.buttonsBackgroundNode.alpha = 0.1
-        }
+        self.buttonsBackgroundNode.updateColor(color: contentButtonBackgroundColor, transition: transition)
         
         for buttonKey in buttonKeys.reversed() {
             let buttonNode: PeerInfoHeaderButtonNode

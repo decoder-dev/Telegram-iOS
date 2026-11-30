@@ -104,7 +104,23 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                         return
                     }
                     context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: rootController, context: context, chatLocation: .peer(peer), completion: { controller in
-                        guard let chat = controller as? ChatControllerImpl, variant == "keyboard" || variant == "roundtrip" else {
+                        guard let chat = controller as? ChatControllerImpl, let variant else {
+                            return
+                        }
+                        switch variant {
+                        case "file-actions":
+                            Queue.mainQueue().after(1.0) {
+                                chat.presentFileMediaPickerOptions(editingMessage: false)
+                            }
+                            return
+                        case "profile":
+                            Queue.mainQueue().after(1.0) {
+                                chat.openPeer(peer: peer, navigation: .info(nil), fromMessage: nil)
+                            }
+                            return
+                        case "keyboard", "roundtrip":
+                            break
+                        default:
                             return
                         }
                         Queue.mainQueue().after(1.0) {

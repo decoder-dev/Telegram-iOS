@@ -7,7 +7,7 @@ import TelegramPresentationData
 import GlassBackgroundComponent
 import NewsFeedSupport
 
-/// The channel bar's island (spec §2): one glass capsule whose paint, shine and label change on the Feed2 mockup's
+/// The channel bar's island (spec §2): one rounded control whose fill and label change on the Feed2 mockup's
 /// clocks. The parent sets this view's frame to the whole panel; the capsule is laid out inside it, between
 /// `leftLimit` and `rightLimit`, and only the capsule takes touches. It sits outside the panel's glass container: inside
 /// the mockup's equivalent the press scaled the glass about the container's origin.
@@ -44,9 +44,7 @@ public final class NewsChannelIslandView: UIView {
     /// The capsule: it carries the press.
     public let capsuleView = UIView()
 
-    /// The menu's source: the native glass itself, so UIKit's liquid morph (iOS 26+) grows the menu out of the island
-    /// with its backdrop and contents, as the navigation bar's single-button capsules do. Targeting a wrapper leaves
-    /// the glass behind on screen.
+    /// Source view for the channel action menu.
     public var menuSourceView: UIView {
         return self.glassView.transitionView
     }
@@ -68,11 +66,8 @@ public final class NewsChannelIslandView: UIView {
         self.layoutCapsule(now: now)
         self.updateLink(now: now)
     }
-    private var glassView = GlassBackgroundView()
+    private let glassView = GlassBackgroundView()
     private let paintLayer = SimpleLayer()
-    private let shineLayer = SimpleLayer()
-    private let shineMaskLayer = SimpleShapeLayer()
-    private let bandLayers: [SimpleGradientLayer]
     private let labelContainer = SimpleLayer()
     private let button = HighlightTrackingButton()
     private let haptic = HapticFeedback()
@@ -97,23 +92,12 @@ public final class NewsChannelIslandView: UIView {
     private static let pressUpSettle = NewsSpring.islandPressUp.settlingDuration
 
     override public init(frame: CGRect) {
-        self.bandLayers = NewsIslandDye.bands.map { _ in SimpleGradientLayer() }
-
         super.init(frame: frame)
 
         self.addSubview(self.capsuleView)
         self.capsuleView.addSubview(self.glassView)
         let contentView = self.glassView.contentView
         contentView.layer.addSublayer(self.paintLayer)
-        self.shineLayer.mask = self.shineMaskLayer
-        // Plus-lighter over the paint: the masked group composites as one.
-        self.shineLayer.compositingFilter = "plusL"
-        for band in self.bandLayers {
-            band.startPoint = CGPoint(x: 0.0, y: 0.5)
-            band.endPoint = CGPoint(x: 1.0, y: 0.5)
-            self.shineLayer.addSublayer(band)
-        }
-        contentView.layer.addSublayer(self.shineLayer)
         contentView.layer.addSublayer(self.labelContainer)
         contentView.addSubview(self.button)
 
@@ -183,9 +167,6 @@ public final class NewsChannelIslandView: UIView {
         self.content = content
 
         let target = newsIslandWidth(labelWidth: self.incoming?.size.width ?? 0.0, available: rightLimit - leftLimit)
-        if let previous, previous != content, !animated, let width = self.width, abs(width.to - target) >= 0.5 {
-            self.moveToNewGlassView()
-        }
         if previous == nil || !animated {
             self.width = (target, target, now)
         } else if let width = self.width, width.to != target {
@@ -206,24 +187,6 @@ public final class NewsChannelIslandView: UIView {
 
         self.layoutCapsule(now: now)
         self.updateLink(now: now)
-    }
-
-    /// A width change applied while the menu is open (`animated: false`) moves the island's contents into a new glass
-    /// view. The menu closes by morphing into the island's glass, and a close that takes over the still-running opening
-    /// keeps UIKit's morph item for the glass the opening started from: it lands where that glass was, at its old width,
-    /// and UIKit keeps that glass hidden until the morph ends. A new glass is a destination the morph has not seen.
-    /// Nothing is copied: the paint, the shine, the label and the button move.
-    private func moveToNewGlassView() {
-        let previous = self.glassView
-        let glassView = GlassBackgroundView()
-        self.capsuleView.insertSubview(glassView, aboveSubview: previous)
-        let contentView = glassView.contentView
-        contentView.layer.addSublayer(self.paintLayer)
-        contentView.layer.addSublayer(self.shineLayer)
-        contentView.layer.addSublayer(self.labelContainer)
-        contentView.addSubview(self.button)
-        previous.removeFromSuperview()
-        self.glassView = glassView
     }
 
     private func makeLabel(content: Content, labels: Labels) -> NewsIslandLabel {
@@ -329,8 +292,7 @@ public final class NewsChannelIslandView: UIView {
         self.capsuleView.transform = scale == 1.0 ? .identity : CGAffineTransform(scaleX: scale, y: scale)
         self.glassView.frame = CGRect(origin: CGPoint(), size: size)
         self.glassView.update(size: size, cornerRadius: size.height * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: self.preferClearGlass ? .clear : .panel), isInteractive: true, transition: .immediate)
-        // Set on every layout: the glass may replace its native view.
-        self.glassView.transitionView.morphsIntoContextMenu = true
+
         self.button.frame = CGRect(origin: CGPoint(), size: size)
 
         let dye: NewsIslandDye
@@ -347,22 +309,6 @@ public final class NewsChannelIslandView: UIView {
         self.paintLayer.backgroundColor = theme.list.itemCheckColors.fillColor.cgColor
         self.paintLayer.opacity = Float(dye.fill)
 
-        self.shineLayer.frame = inner
-        self.shineMaskLayer.frame = CGRect(origin: CGPoint(), size: inner.size)
-        self.shineMaskLayer.path = UIBezierPath(roundedRect: self.shineMaskLayer.bounds, cornerRadius: inner.height * 0.5).cgPath
-        self.shineLayer.opacity = Float(dye.shineAlpha)
-        self.shineLayer.isHidden = dye.shineAlpha < 0.001
-        let shineCentre = CGPoint(x: dye.shine * inner.width, y: inner.height * 0.5)
-        for (band, spec) in zip(self.bandLayers, NewsIslandDye.bands) {
-            let halfWidth = spec.halfWidth * inner.width
-            band.colors = [UIColor(white: 1.0, alpha: 0.0).cgColor, UIColor(white: 1.0, alpha: spec.peak).cgColor, UIColor(white: 1.0, alpha: 0.0).cgColor]
-            // Tall enough to cross the capsule at the tilt; the gradient runs along its x-axis, turned to the normal.
-            band.bounds = CGRect(x: 0.0, y: 0.0, width: 2.0 * halfWidth, height: inner.width + inner.height)
-            band.position = shineCentre
-            band.transform = CATransform3DMakeRotation(-NewsIslandMetrics.shineAngle, 0.0, 0.0, 1.0)
-        }
-
-        // White on paint, the panel's control colour on glass.
         let color = theme.chat.inputPanel.panelControlColor.mixedWith(theme.list.itemCheckColors.foregroundColor, alpha: dye.fill).cgColor
         var rollProgress: CGFloat?
         if let rollStart = self.rollStart, now - rollStart < NewsLabelRoll.duration {

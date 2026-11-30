@@ -3,13 +3,11 @@ import UIKit
 import AppBundle
 import Display
 import ComponentFlow
-import GlassBackgroundComponent
 import TelegramPresentationData
 
 final class WalletSendAnimatedRateButton: UIControl {
     private let contentView = UIView()
     private let backgroundView = WalletSendCommentBackgroundView(frame: .zero)
-    private let glassHighlightRecognizer = GlassHighlightGestureRecognizer(target: nil, action: nil)
     private let title = ComponentView<Empty>()
     private var titleSize = CGSize.zero
     private let gramIcon = UIImageView()
@@ -39,8 +37,6 @@ final class WalletSendAnimatedRateButton: UIControl {
         self.isExclusiveTouch = true
         self.isAccessibilityElement = true
         self.accessibilityTraits = .button
-        self.addGestureRecognizer(self.glassHighlightRecognizer)
-        self.glassHighlightRecognizer.isEnabled = false
         self.contentView.isUserInteractionEnabled = false
         self.contentView.clipsToBounds = true
         self.contentView.layer.cornerRadius = 13.0
@@ -61,7 +57,6 @@ final class WalletSendAnimatedRateButton: UIControl {
             }
         }
         self.addTarget(self, action: #selector(self.pressed), for: .touchUpInside)
-        NotificationCenter.default.addObserver(self, selector: #selector(self.applicationWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.stopAnimations), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.reduceMotionStatusChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.resumePresentation), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -73,45 +68,28 @@ final class WalletSendAnimatedRateButton: UIControl {
         NotificationCenter.default.removeObserver(self)
     }
 
-    @objc private func applicationWillResignActive() {
-        self.updateTouchEffect(isActive: false)
-    }
-
     @objc private func stopAnimations() {
-        self.updateTouchEffect(isActive: false)
         self.finishMotion()
     }
 
     @objc private func resumePresentation() {
-        self.updateTouchEffect()
         self.setNeedsLayout()
     }
 
     @objc private func reduceMotionStatusChanged() {
-        self.updateTouchEffect()
         self.finishMotion()
     }
 
     @objc private func pressed() { self.action?() }
 
-    override var isEnabled: Bool {
+    override var isHighlighted: Bool {
         didSet {
-            self.updateTouchEffect()
-        }
-    }
-
-    private func updateTouchEffect(isActive: Bool = true) {
-        let isEnabled = isActive && UIApplication.shared.applicationState == .active && self.window != nil && self.visible && self.isEnabled && !UIAccessibility.isReduceMotionEnabled
-        self.glassHighlightRecognizer.isEnabled = isEnabled
-        if !isEnabled {
-            self.layer.removeAnimation(forKey: "sublayerTransform")
-            self.layer.sublayerTransform = CATransform3DIdentity
+            self.contentView.alpha = self.isHighlighted ? 0.65 : 1.0
         }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        self.updateTouchEffect()
         if self.window == nil { self.finishMotion() }
     }
 

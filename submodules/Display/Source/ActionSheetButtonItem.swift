@@ -99,14 +99,14 @@ public class ActionSheetButtonNode: ActionSheetItemNode {
         let highlighted = highlighted && self.item?.enabled == true
         self.highlightedUpdated(highlighted)
         if highlighted {
-            self.backgroundNode.backgroundColor = self.theme.effectiveItemHighlightedBackgroundColor
+            self.backgroundNode.backgroundColor = self.theme.itemHighlightedBackgroundColor
         } else {
             if animated {
                 UIView.animate(withDuration: 0.3, animations: {
-                    self.backgroundNode.backgroundColor = self.theme.effectiveItemBackgroundColor
+                    self.backgroundNode.backgroundColor = self.theme.itemBackgroundColor
                 })
             } else {
-                self.backgroundNode.backgroundColor = self.theme.effectiveItemBackgroundColor
+                self.backgroundNode.backgroundColor = self.theme.itemBackgroundColor
             }
         }
     }

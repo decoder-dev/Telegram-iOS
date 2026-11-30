@@ -325,9 +325,9 @@ jobs:
               theme=day
               if [ "$appearance" = dark ]; then theme=night; fi
               xcrun simctl ui "$UDID" appearance "$appearance"
-              for target in chats settings search contacts chat:user:1001 chat:user:1002:keyboard chat:user:1001:roundtrip chat-list-edit; do
+              for target in chats settings search contacts chat:user:1001 chat:user:1002:keyboard chat:user:1001:roundtrip chat:user:1001:profile chat:user:1001:file-actions extras:appearance chat-list-edit; do
                 case "$target" in
-                  settings|search|chat-list-edit|*:keyboard|*:roundtrip) capture "$appearance" "$theme" "$target" "" video ;;
+                  settings|search|chat-list-edit|*:keyboard|*:roundtrip|*:profile|*:file-actions|extras:appearance) capture "$appearance" "$theme" "$target" "" video ;;
                   *) capture "$appearance" "$theme" "$target" ;;
                 esac
                 name="${target//:/-}"
@@ -342,7 +342,7 @@ jobs:
             theme=day
             if [ "$appearance" = dark ]; then theme=night; fi
             xcrun simctl ui "$UDID" appearance "$appearance"
-            for target in chat:user:1001:roundtrip chat:user:1002:keyboard search 'url:tg://user?id=1001' extras:appearance; do
+            for target in chat:user:1001:roundtrip chat:user:1002:keyboard search chat:user:1001:profile chat:user:1001:file-actions extras:appearance; do
               capture "$appearance" "$theme" "$target" "" video
             done
           done

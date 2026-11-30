@@ -43,6 +43,13 @@ class ClassicSurfaces(unittest.TestCase):
         self.assertIn('self.isFlat ? .flat : .plain', waves)
         self.assertNotIn('LiquidGlassBackdropLayers(', waves)
 
+    def test_action_sheets_and_context_menus_use_classic_appearance(self):
+        sheet = read('submodules/Display/Source/ActionSheetItemGroupNode.swift')
+        self.assertIn('groupCornerRadius: CGFloat = 16.0', sheet)
+        self.assertNotIn('.systemMaterial', sheet)
+        menu = read(f'{COMPONENTS}/LensTransition/Sources/LensTransitionContainer.swift')
+        self.assertIn('isMorphSupported = false', menu)
+
 
 class ChatTitleSize(unittest.TestCase):
     def test_title_does_not_outgrow_its_capsule(self):

@@ -98,10 +98,10 @@ public class ActionSheetCheckboxItemNode: ActionSheetItemNode {
         self.button.highligthedChanged = { [weak self] highlighted in
             if let strongSelf = self {
                 if highlighted {
-                    strongSelf.backgroundNode.backgroundColor = strongSelf.theme.effectiveItemHighlightedBackgroundColor
+                    strongSelf.backgroundNode.backgroundColor = strongSelf.theme.itemHighlightedBackgroundColor
                 } else {
                     UIView.animate(withDuration: 0.3, animations: {
-                        strongSelf.backgroundNode.backgroundColor = strongSelf.theme.effectiveItemBackgroundColor
+                        strongSelf.backgroundNode.backgroundColor = strongSelf.theme.itemBackgroundColor
                     })
                 }
             }

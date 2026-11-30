@@ -2,11 +2,8 @@ import UIKit
 import AsyncDisplayKit
 
 final class ActionSheetItemGroupNode: ASDisplayNode, ASScrollViewDelegate {
-    /// Corner radius of a group. The glass sheets of iOS 26 are rounder than the flat ones.
-    private static func cornerRadius(for theme: ActionSheetControllerTheme) -> CGFloat {
-        return theme.usesGlass ? 26.0 : 16.0
-    }
-    
+    private static let groupCornerRadius: CGFloat = 16.0
+
     private let theme: ActionSheetControllerTheme
     
     private let centerDimView: UIImageView
@@ -29,7 +26,7 @@ final class ActionSheetItemGroupNode: ASDisplayNode, ASScrollViewDelegate {
         self.theme = theme
         
         self.centerDimView = UIImageView()
-        self.centerDimView.image = generateStretchableFilledCircleImage(radius: ActionSheetItemGroupNode.cornerRadius(for: self.theme), color: nil, backgroundColor: self.theme.dimColor)
+        self.centerDimView.image = generateStretchableFilledCircleImage(radius: ActionSheetItemGroupNode.groupCornerRadius, color: nil, backgroundColor: self.theme.dimColor)
         
         self.topDimView = UIView()
         self.topDimView.backgroundColor = self.theme.dimColor
@@ -44,7 +41,7 @@ final class ActionSheetItemGroupNode: ASDisplayNode, ASScrollViewDelegate {
         
         self.clippingNode = ASDisplayNode()
         self.clippingNode.clipsToBounds = true
-        self.clippingNode.cornerRadius = ActionSheetItemGroupNode.cornerRadius(for: self.theme)
+        self.clippingNode.cornerRadius = ActionSheetItemGroupNode.groupCornerRadius
         if UIAccessibility.isReduceTransparencyEnabled {
             self.clippingNode.backgroundColor = self.theme.itemBackgroundColor.withAlphaComponent(1.0)
         }
@@ -52,8 +49,6 @@ final class ActionSheetItemGroupNode: ASDisplayNode, ASScrollViewDelegate {
         let backgroundEffect: UIVisualEffect?
         if UIAccessibility.isReduceTransparencyEnabled {
             backgroundEffect = nil
-        } else if #available(iOS 26.0, *) {
-            backgroundEffect = UIBlurEffect(style: .systemMaterial)
         } else {
             backgroundEffect = UIBlurEffect(style: self.theme.backgroundType == .light ? .light : .dark)
         }

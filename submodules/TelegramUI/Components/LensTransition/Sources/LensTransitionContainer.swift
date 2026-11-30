@@ -29,12 +29,7 @@ public final class LensTransitionContainer: UIView {
     private var sourceLease: ContextMenuSourceLease?
     private var replacementVisibilityAssertion: AnyObject?
 
-    public static var isMorphSupported: Bool {
-        if #available(iOS 26.0, *) {
-            return LiquidMorphTransition.isSupported
-        }
-        return false
-    }
+    public static let isMorphSupported = false
 
     public var contentsView: UIView {
         return self.backgroundView.contentView
