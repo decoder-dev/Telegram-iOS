@@ -175,7 +175,7 @@ private enum ForkMessageMenuEntry: ItemListNodeEntry {
         case let .itemsHeader(text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .menuItem(_, item, title, isShown):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: isShown, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: title, value: isShown, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.toggle(item, value)
             }, action: {
                 arguments.openMove(item)
@@ -183,11 +183,11 @@ private enum ForkMessageMenuEntry: ItemListNodeEntry {
         case let .itemsFooter(text), let .selectFooter(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .select(title, isShown):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: isShown, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: title, value: isShown, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.toggle(.select, value)
             })
         case let .reset(title):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.reset()
             })
         }

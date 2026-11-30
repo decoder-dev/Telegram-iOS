@@ -370,20 +370,20 @@ private enum MessageSavingDeletedChatsEntry: ItemListNodeEntry {
         let russian = ForkPresentationLanguage.prefersRussianStrings
         switch self {
         case let .search(query):
-            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(), text: query, placeholder: russian ? "Поиск по тексту" : "Search Text", type: .regular(capitalization: false, autocorrection: false), clearType: .always, sectionId: self.section, textUpdated: { value in
+            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(), text: query, placeholder: russian ? "Поиск по тексту" : "Search Text", type: .regular(capitalization: false, autocorrection: false), clearType: .always, sectionId: self.section, textUpdated: { value in
                 arguments.updateQuery(value)
             }, action: {})
         case let .empty(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .chat(_, peerId, peer, title, detail):
             guard let peer else {
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: detail, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: title, label: detail, sectionId: self.section, style: .blocks, action: {
                     arguments.openChat(peerId)
                 })
             }
             return ItemListPeerItem(
                 presentationData: presentationData,
-                systemStyle: .glass,
+                systemStyle: .legacy,
                 dateTimeFormat: PresentationDateTimeFormat(),
                 nameDisplayOrder: .firstLast,
                 context: arguments.context,
@@ -414,7 +414,7 @@ private enum MessageSavingDeletedChatsEntry: ItemListNodeEntry {
                 arguments.openChat(peerId)
             })
         case let .deleteAll(enabled):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: russian ? "Удалить все" : "Delete All", kind: enabled ? .destructive : .disabled, alignment: .center, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: russian ? "Удалить все" : "Delete All", kind: enabled ? .destructive : .disabled, alignment: .center, sectionId: self.section, style: .blocks, action: {
                 if enabled {
                     arguments.deleteAll()
                 }

@@ -1053,13 +1053,13 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             case .about: icon = renderSettingsSymbolIcon(systemName: "info.circle.fill", color: .systemGray); detail = nil
             case .deletedMessages: icon = nil; detail = nil
             }
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: title, label: "", additionalDetailLabel: detail, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: icon, title: title, label: "", additionalDetailLabel: detail, sectionId: self.section, style: .blocks, action: {
                 arguments.openDestination(destination)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .audioHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: ForkPresentationLanguage.prefersRussianStrings ? "ЗВУК И ЗАПИСЬ" : "AUDIO AND RECORDING", sectionId: self.section)
         case let .musicPolicy(id, title, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: title, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateMusicPolicy(id, value)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .designFooter(_, text):
@@ -1067,24 +1067,24 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         case let .designHeader(_, title):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: title.uppercased(), sectionId: self.section)
         case let .brandTheme(dark):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: dark ? "BananaGram Graphite" : "BananaGram Cream", label: ForkPresentationLanguage.prefersRussianStrings ? "Предпросмотр" : "Preview", sectionId: self.section, style: .blocks, action: { arguments.openBrandTheme(dark) }, tag: BananaSettingsItemTag(id: self.stableId))
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: dark ? "BananaGram Graphite" : "BananaGram Cream", label: ForkPresentationLanguage.prefersRussianStrings ? "Предпросмотр" : "Preview", sectionId: self.section, style: .blocks, action: { arguments.openBrandTheme(dark) }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .profileV2(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Profile v2", value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Profile v2", value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 GhostSettings.profileV2 = value
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .profileCover(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ForkPresentationLanguage.prefersRussianStrings ? "Большая обложка" : "Large Profile Cover", value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: ForkPresentationLanguage.prefersRussianStrings ? "Большая обложка" : "Large Profile Cover", value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 GhostSettings.profileCover = value
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .tabPreview(layout):
             return BananaTabBarPreviewItem(context: arguments.context, theme: presentationData.theme, strings: presentationData.strings, sectionId: self.section, layout: layout)
         case let .callsTab(value):
             // The fork's own label next to "Contacts Tab": the language pack's Calls_TabTitle is the bare tab name.
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ForkPresentationLanguage.prefersRussianStrings ? "Вкладка «Звонки»" : "Calls Tab", value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: arguments.updateCallsTab, tag: BananaSettingsItemTag(id: self.stableId))
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: ForkPresentationLanguage.prefersRussianStrings ? "Вкладка «Звонки»" : "Calls Tab", value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: arguments.updateCallsTab, tag: BananaSettingsItemTag(id: self.stableId))
         case let .settingFooter(_, _, text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .settingToggle(_, _, title, value, keyPath):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: title, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateAppearance(keyPath, value)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .appearanceToggle(id, title, value, keyPath):
@@ -1099,50 +1099,50 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             default:
                 description = nil
             }
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, text: description, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: title, text: description, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateAppearance(keyPath, value)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubAppearance:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.appearance, title: ForkPresentationLanguage.prefersRussianStrings ? "Оформление" : "Appearance", label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.appearance, title: ForkPresentationLanguage.prefersRussianStrings ? "Оформление" : "Appearance", label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.appearance)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubNinja:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.savedMessages, title: ForkExtrasLocalizedString.hubNinja, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.savedMessages, title: ForkExtrasLocalizedString.hubNinja, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.ninja)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubGhost:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.stories, title: ForkExtrasLocalizedString.hubGhost, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.stories, title: ForkExtrasLocalizedString.hubGhost, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.ghost)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubPrivacy:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.security, title: ForkExtrasLocalizedString.hubPrivacy, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.security, title: ForkExtrasLocalizedString.hubPrivacy, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.privacy)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubChatList:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.chatFolders, title: ForkExtrasLocalizedString.hubChatList, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.chatFolders, title: ForkExtrasLocalizedString.hubChatList, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.chatList)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubTabBar:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.topics, title: ForkExtrasLocalizedString.hubTabBar, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.topics, title: ForkExtrasLocalizedString.hubTabBar, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.tabBar)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubMessages:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.messages, title: ForkExtrasLocalizedString.hubMessages, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.messages, title: ForkExtrasLocalizedString.hubMessages, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.messages)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubMedia:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.voices, title: ForkExtrasLocalizedString.hubMedia, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.voices, title: ForkExtrasLocalizedString.hubMedia, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.media)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubProfile:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.myProfile, title: ForkExtrasLocalizedString.hubProfile, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.myProfile, title: ForkExtrasLocalizedString.hubProfile, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.profile)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubCard:
             let russian = ForkPresentationLanguage.prefersRussianStrings
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: renderSettingsSymbolIcon(systemName: "sparkles", color: .systemYellow), title: russian ? "Дополнительные функции" : "Extra Features", titleFont: .bold, label: "", additionalDetailLabel: russian ? "Тонкая настройка клиента" : "Fine-tune the client", sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil, tag: BananaSettingsItemTag(id: self.stableId))
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: renderSettingsSymbolIcon(systemName: "sparkles", color: .systemYellow), title: russian ? "Дополнительные функции" : "Extra Features", titleFont: .bold, label: "", additionalDetailLabel: russian ? "Тонкая настройка клиента" : "Fine-tune the client", sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil, tag: BananaSettingsItemTag(id: self.stableId))
         case let .connectionStatus(title, detail, viaProxy):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: renderSettingsSymbolIcon(systemName: viaProxy ? "shield.fill" : "wifi", color: viaProxy ? .systemGreen : .systemBlue), title: title, titleFont: .bold, label: "", additionalDetailLabel: detail, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: renderSettingsSymbolIcon(systemName: viaProxy ? "shield.fill" : "wifi", color: viaProxy ? .systemGreen : .systemBlue), title: title, titleFont: .bold, label: "", additionalDetailLabel: detail, sectionId: self.section, style: .blocks, action: {
                 arguments.openDestination(.proxy)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubSectionsHeader:
@@ -1150,33 +1150,33 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         case .hubLookHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: ForkPresentationLanguage.prefersRussianStrings ? "ИНТЕРФЕЙС" : "INTERFACE", sectionId: self.section)
         case .hubNetwork:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.proxy, title: ForkExtrasLocalizedString.hubNetwork, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.proxy, title: ForkExtrasLocalizedString.hubNetwork, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.network)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .ghostModeMaster(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.ghostModeMaster, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.ghostModeMaster, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateGhostModeMaster(value)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .ghostReadOnInteract(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.ghostReadOnInteract, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.ghostReadOnInteract, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateGhostReadOnInteract(value)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .ghostScheduleMessages(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.ghostScheduleMessages, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.ghostScheduleMessages, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateGhostScheduleMessages(value)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .accentSaturation(percent):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.accentSaturation, label: "\(percent)%", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.accentSaturation, label: "\(percent)%", sectionId: self.section, style: .blocks, action: {
                 arguments.openAccentSaturation()
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .translationBackend(backend):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.translationBackend, label: forkTranslationBackendTitle(backend), sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.translationBackend, label: forkTranslationBackendTitle(backend), sectionId: self.section, style: .blocks, action: {
                 arguments.openTranslationBackend()
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .translationApiKey(_, title, value, service):
             // Typed in a secure field: the key is the user's own and should not show up in screenshots or recordings.
             // Kept in the Keychain, not with the other settings (`ForkTranslationAPIKeys`).
-            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: title, textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: ForkPresentationLanguage.prefersRussianStrings ? "Ключ API" : "API Key", type: .password, spacing: 10.0, clearType: .always, maxLength: 128, tag: BananaSettingsItemTag(id: self.stableId), sectionId: self.section, textUpdated: { value in
+            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(string: title, textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: ForkPresentationLanguage.prefersRussianStrings ? "Ключ API" : "API Key", type: .password, spacing: 10.0, clearType: .always, maxLength: 128, tag: BananaSettingsItemTag(id: self.stableId), sectionId: self.section, textUpdated: { value in
                 ForkTranslationAPIKeys.setKey(value, for: service)
             }, action: {})
         case let .transcriptionBackend(backend):
@@ -1187,36 +1187,36 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             case .apple:
                 label = ForkExtrasLocalizedString.backendApple
             }
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.transcriptionBackend, label: label, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.transcriptionBackend, label: label, sectionId: self.section, style: .blocks, action: {
                 arguments.openTranscriptionBackend()
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .scrollToNextChat(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.scrollToNextChat, value: !value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.scrollToNextChat, value: !value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateScrollToNextChatDisabled(!value)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .deletedMessageMark(value):
-            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: ForkExtrasLocalizedString.deletedMessageMark, textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: "🧹", type: .regular(capitalization: false, autocorrection: false), spacing: 10.0, clearType: .always, maxLength: 8, sectionId: self.section, textUpdated: { value in
+            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(string: ForkExtrasLocalizedString.deletedMessageMark, textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: "🧹", type: .regular(capitalization: false, autocorrection: false), spacing: 10.0, clearType: .always, maxLength: 8, sectionId: self.section, textUpdated: { value in
                 arguments.updateDeletedMessageMark(value)
             }, action: {})
         case let .editedMessageMark(value):
-            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: ForkExtrasLocalizedString.editedMessageMark, textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: "", type: .regular(capitalization: false, autocorrection: false), spacing: 10.0, clearType: .always, maxLength: 8, sectionId: self.section, textUpdated: { value in
+            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(string: ForkExtrasLocalizedString.editedMessageMark, textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: "", type: .regular(capitalization: false, autocorrection: false), spacing: 10.0, clearType: .always, maxLength: 8, sectionId: self.section, textUpdated: { value in
                 arguments.updateEditedMessageMark(value)
             }, action: {})
         case .exportMessageSavingDatabase:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.exportMessageSaving, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.exportMessageSaving, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.exportMessageSavingDatabase()
             })
         case .importMessageSavingDatabase:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.importMessageSaving, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.importMessageSaving, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.importMessageSavingDatabase()
             })
         case let .regexFiltersPatterns(value):
-            return ItemListMultilineInputItem(presentationData: presentationData, systemStyle: .glass, text: value, placeholder: ForkExtrasLocalizedString.regexFiltersPatterns, maxLength: ItemListMultilineInputItemTextLimit(value: 4000, display: false), sectionId: self.section, style: .blocks, capitalization: false, autocorrection: false, textUpdated: { value in
+            return ItemListMultilineInputItem(presentationData: presentationData, systemStyle: .legacy, text: value, placeholder: ForkExtrasLocalizedString.regexFiltersPatterns, maxLength: ItemListMultilineInputItemTextLimit(value: 4000, display: false), sectionId: self.section, style: .blocks, capitalization: false, autocorrection: false, textUpdated: { value in
                 arguments.updateRegexFilterPatternsText(value)
             })
         case let .textReplacementRules(value):
             let russian = ForkPresentationLanguage.prefersRussianStrings
-            return ItemListMultilineInputItem(presentationData: presentationData, systemStyle: .glass, text: value, placeholder: russian ? "привет = здравствуйте" : "hi = hello", maxLength: ItemListMultilineInputItemTextLimit(value: 4000, display: false), sectionId: self.section, style: .blocks, capitalization: false, autocorrection: false, textUpdated: { value in
+            return ItemListMultilineInputItem(presentationData: presentationData, systemStyle: .legacy, text: value, placeholder: russian ? "привет = здравствуйте" : "hi = hello", maxLength: ItemListMultilineInputItemTextLimit(value: 4000, display: false), sectionId: self.section, style: .blocks, capitalization: false, autocorrection: false, textUpdated: { value in
                 arguments.updateTextReplacementRulesText(value)
             })
         case let .regexFiltersFooter(unusable):
@@ -1226,11 +1226,11 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             }
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .intChoice(id, title, label):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: title, label: label, sectionId: self.section, style: .blocks, action: {
                 arguments.openIntChoice(id)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .stickerSize(percent):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.stickerSize, label: "\(percent)%", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.stickerSize, label: "\(percent)%", sectionId: self.section, style: .blocks, action: {
                 arguments.openStickerSize()
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .outgoingPhotoQuality(value):
@@ -1245,12 +1245,12 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             default:
                 label = russian ? "Обычное" : "Default"
             }
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ForkExtrasLocalizedString.outgoingPhotoQuality, label: label, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ForkExtrasLocalizedString.outgoingPhotoQuality, label: label, sectionId: self.section, style: .blocks, action: {
                 arguments.openOutgoingPhotoQuality()
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .visualPhoneNumber(value):
             let accountManager = arguments.context.sharedContext.accountManager
-            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: ForkPresentationLanguage.prefersRussianStrings ? "Номер" : "Number", textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: "+888 0156 2794", type: .regular(capitalization: false, autocorrection: false), spacing: 10.0, clearType: .always, maxLength: 24, tag: BananaSettingsItemTag(id: self.stableId), sectionId: self.section, textUpdated: { value in
+            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(string: ForkPresentationLanguage.prefersRussianStrings ? "Номер" : "Number", textColor: presentationData.theme.list.itemPrimaryTextColor), text: value, placeholder: "+888 0156 2794", type: .regular(capitalization: false, autocorrection: false), spacing: 10.0, clearType: .always, maxLength: 24, tag: BananaSettingsItemTag(id: self.stableId), sectionId: self.section, textUpdated: { value in
                 let _ = updateForkExtrasSettingsInteractively(accountManager: accountManager) { current in
                     var updated = current
                     updated.visualPhoneNumber = value

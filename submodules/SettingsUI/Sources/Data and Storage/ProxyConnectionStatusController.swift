@@ -103,19 +103,19 @@ private enum ProxyConnectionStatusEntry: ItemListNodeEntry {
         switch self {
         case let .card(title, detail, _):
             // The state and the server, as a row with its value: no card, no icon.
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: detail, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: title, label: detail, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
         case let .header(text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .route(title, value), let .state(title, value), let .lastResponse(title, value):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: title, label: value, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
         case let .footer(text), let .datacentersFooter(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .datacentersHeader(text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .datacenter(id, value):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "DC\(id)", label: value, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: "DC\(id)", label: value, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
         case let .checkDatacentersAgain(title):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.checkDatacentersAgain()
             })
         }

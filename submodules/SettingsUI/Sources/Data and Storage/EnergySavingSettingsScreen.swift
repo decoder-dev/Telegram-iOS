@@ -190,7 +190,7 @@ private enum EnergeSavingSettingsScreenEntry: ItemListNodeEntry {
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .all(value):
             return EnergyUsageBatteryLevelItem(
-                systemStyle: .glass,
+                systemStyle: .legacy,
                 theme: presentationData.theme,
                 strings: presentationData.strings,
                 listFontSize: presentationData.fontSize.baseDisplaySize,
@@ -206,7 +206,7 @@ private enum EnergeSavingSettingsScreenEntry: ItemListNodeEntry {
             return ItemListSectionHeaderItem(presentationData: presentationData, text: presentationData.strings.PowerSavingScreen_OptionsHeader, sectionId: self.section)
         case let .item(_, type, value, enabled):
             let (icon, title, text) = type.title(strings: presentationData.strings)
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: title, text: text, value: value, enableInteractiveChanges: true, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, icon: icon, title: title, text: text, value: value, enableInteractiveChanges: true, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.toggleItem(type)
             }, activatedWhileDisabled: {
                 arguments.displayDisabledTooltip()

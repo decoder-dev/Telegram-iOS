@@ -36,7 +36,7 @@ private enum ForkChoiceEntry: ItemListNodeEntry {
         let arguments = arguments as! ForkChoiceArguments
         switch self {
         case let .option(index, title, checked):
-            return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: title, style: .right, checked: checked, zeroSeparatorInsets: false, sectionId: self.section, action: {
+            return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .legacy, title: title, style: .right, checked: checked, zeroSeparatorInsets: false, sectionId: self.section, action: {
                 arguments.select(index)
             })
         }
