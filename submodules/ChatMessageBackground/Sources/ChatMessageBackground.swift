@@ -209,9 +209,8 @@ public class ChatMessageBackground: ASDisplayNode {
             let tintColor = tint.withAlphaComponent(style.tintAlpha)
             if self.appliedGlassTint != tintColor {
                 let effect = UIBlurEffect(style: .systemMaterial)
-                effect.tintColor = tintColor
-                effect.isInteractive = false
                 glassView.effect = effect
+                glassView.backgroundColor = tintColor
                 self.appliedGlassTint = tintColor
             }
             if self.glassShapeImage !== shapeImage {
