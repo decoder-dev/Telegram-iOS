@@ -94,7 +94,8 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         default:
             // `chat:user:<id>` / `chat:channel:<id>` opens a fixture chat; `extras:<page>` an Extras page.
             let parts = screen.split(separator: ":").map(String.init)
-            if parts.count == 3, parts[0] == "chat", let id = Int64(parts[2]) {
+            if (3 ... 4).contains(parts.count), parts[0] == "chat", let id = Int64(parts[2]) {
+                let variant = parts.count == 4 ? parts[3] : nil
                 let namespace = parts[1] == "channel" ? Namespaces.Peer.CloudChannel : Namespaces.Peer.CloudUser
                 let peerId = EnginePeer.Id(namespace: namespace, id: EnginePeer.Id.Id._internalFromInt64Value(id))
                 let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
@@ -102,7 +103,25 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                     guard let peer else {
                         return
                     }
-                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: rootController, context: context, chatLocation: .peer(peer)))
+                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: rootController, context: context, chatLocation: .peer(peer), completion: { controller in
+                        guard let chat = controller as? ChatControllerImpl, variant == "keyboard" || variant == "roundtrip" else {
+                            return
+                        }
+                        Queue.mainQueue().after(1.0) {
+                            chat.activateInput(type: .text)
+                            chat.updateChatPresentationInterfaceState(interactive: true, { state in
+                                return state.updatedInterfaceState { $0.withUpdatedComposeInputState(ChatTextInputState(inputText: NSAttributedString(string: "A short draft\nA second line for the composer."))) }
+                            })
+                        }
+                        if variant == "roundtrip" {
+                            Queue.mainQueue().after(3.0) {
+                                chat.chatDisplayNode.dismissInput()
+                            }
+                            Queue.mainQueue().after(4.5) {
+                                let _ = rootController.popViewController(animated: true)
+                            }
+                        }
+                    }))
                 })
             } else if parts.count == 2, parts[0] == "extras" {
                 let focus: ForkExtrasControllerFocus?

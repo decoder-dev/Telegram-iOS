@@ -316,9 +316,8 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         }
     }
     
-    /// Whether the server has switched the liquid glass blob off, bringing back the previous one.
     private var isGlassRecordingBlobDisabled: Bool {
-        return ChatRecordingBlobKillswitch.isActive(appConfigurationValue: self.context.getAppConfigValue)
+        return GlassBackgroundView.useCustomGlassImpl || ChatRecordingBlobKillswitch.isActive(appConfigurationValue: self.context.getAppConfigValue)
     }
 
     private var micDecorationValue: (UIView & TGModernConversationInputMicButtonDecoration)?

@@ -261,6 +261,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private let inputPanelOverlayNode: SparseNode
     private let inputPanelClippingNode: SparseNode
     let inputPanelBackgroundNode: NavigationBackgroundNode
+    private let inputPanelSeparator = ASDisplayNode()
     
     private var intrinsicInputPanelBackgroundNodeSize: CGSize?
     private var inputPanelBottomBackgroundSeparatorBaseOffset: CGFloat = 0.0
@@ -303,8 +304,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var headerPanelsView: ComponentView<Empty>?
     private var footerPanelsView: ComponentView<Empty>?
     
-    private var topBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?
-    private var bottomBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?
     
     private(set) var inputPanelNode: ChatInputPanelNode?
     private weak var currentDismissedInputPanelNode: ChatInputPanelNode?
@@ -857,10 +856,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.inputPanelClippingNode = SparseNode()
         
         if case let .color(color) = self.chatPresentationInterfaceState.chatWallpaper, UIColor(rgb: color).isEqual(self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColorNoWallpaper) {
-            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: .clear)
+            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColorNoWallpaper)
             self.usePlainInputSeparator = true
         } else {
-            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: .clear)
+            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColor)
             self.usePlainInputSeparator = false
             self.plainInputSeparatorAlpha = nil
         }
@@ -981,6 +980,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.inputPanelContainerNode.addSubnode(self.inputPanelClippingNode)
         self.inputPanelContainerNode.addSubnode(self.inputPanelOverlayNode)
         self.inputPanelClippingNode.addSubnode(self.inputPanelBackgroundNode)
+        self.inputPanelSeparator.isLayerBacked = true
+        self.inputPanelSeparator.backgroundColor = self.chatPresentationInterfaceState.theme.chat.inputPanel.panelSeparatorColor
+        self.inputPanelBackgroundNode.addSubnode(self.inputPanelSeparator)
         
         self.wrappingNode.contentNode.addSubnode(self.messageTransitionNode.overlayContainerNode)
 
@@ -2557,46 +2559,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
         }
         
-        let edgeEffectAlpha: CGFloat
-        if case .image = self.chatPresentationInterfaceState.chatWallpaper {
-            edgeEffectAlpha = 0.7
-        } else {
-            edgeEffectAlpha = self.chatPresentationInterfaceState.chatWallpaper.singleColor != nil ? 0.85 : 0.75
-        }
-        
-        var bottomBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?
-        if self.historyNode.rotated && !isOverlay {
-            if let current = self.bottomBackgroundEdgeEffectNode {
-                bottomBackgroundEdgeEffectNode = current
-            } else {
-                if let value = self.backgroundNode.makeEdgeEffectNode() {
-                    bottomBackgroundEdgeEffectNode = value
-                    self.bottomBackgroundEdgeEffectNode = value
-                    value.isUserInteractionEnabled = false
-                    self.historyNodeContainer.view.superview?.insertSubview(value.view, aboveSubview: self.messageTransitionNode.view)
-                }
-            }
-        } else {
-            if let bottomBackgroundEdgeEffectNode = self.bottomBackgroundEdgeEffectNode {
-                self.bottomBackgroundEdgeEffectNode = nil
-                bottomBackgroundEdgeEffectNode.view.removeFromSuperview()
-            }
-        }
-        if let bottomBackgroundEdgeEffectNode {
-            var blurFrame = inputBackgroundFrame
-            blurFrame.origin.y -= 20.0
-            blurFrame.size.height = max(100.0, layout.size.height - blurFrame.origin.y)
-            transition.updateFrame(node: bottomBackgroundEdgeEffectNode, frame: blurFrame)
-            bottomBackgroundEdgeEffectNode.update(
-                rect: blurFrame,
-                edge: WallpaperEdgeEffectEdge(edge: .bottom, size: min(60.0, blurFrame.height)),
-                alpha: edgeEffectAlpha,
-                blur: false,
-                containerSize: wallpaperBounds.size,
-                transition: transition
-            )
-        }
-        
         let additionalScrollDistance: CGFloat = 0.0
         var scrollToTop = false
         if dismissedInputByDragging && self.historyNode.didInteractivelyDragFromTopOrigin {
@@ -2771,39 +2733,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
         })
         
-        var topBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?
-        if self.historyNode.rotated && !isOverlay {
-            if let current = self.topBackgroundEdgeEffectNode {
-                topBackgroundEdgeEffectNode = current
-            } else {
-                if let value = self.backgroundNode.makeEdgeEffectNode() {
-                    topBackgroundEdgeEffectNode = value
-                    self.topBackgroundEdgeEffectNode = value
-                    value.isUserInteractionEnabled = false
-                    self.historyNodeContainer.view.superview?.insertSubview(value.view, aboveSubview: self.messageTransitionNode.view)
-                }
-            }
-        } else {
-            if let topBackgroundEdgeEffectNode = self.topBackgroundEdgeEffectNode {
-                self.topBackgroundEdgeEffectNode = nil
-                topBackgroundEdgeEffectNode.view.removeFromSuperview()
-            }
-        }
-        if let topBackgroundEdgeEffectNode {
-            let topExtent: CGFloat = 34.0
-            var blurFrame = CGRect(origin: CGPoint(), size: CGSize(width: layout.size.width, height: max(100.0, listInsets.bottom + topExtent)))
-            blurFrame.origin.y = listInsets.bottom + topExtent - blurFrame.height
-            transition.updateFrame(node: topBackgroundEdgeEffectNode, frame: blurFrame)
-            topBackgroundEdgeEffectNode.update(
-                rect: blurFrame,
-                edge: WallpaperEdgeEffectEdge(edge: .top, size: 80.0),
-                alpha: edgeEffectAlpha,
-                blur: true,
-                containerSize: wallpaperBounds.size,
-                transition: transition
-            )
-        }
-        
         if self.isScrollingLockedAtTop {
             switch self.historyNode.visibleContentOffset() {
             case let .known(value) where value <= CGFloat.ulpOfOne:
@@ -2863,6 +2792,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         transition.updatePosition(node: self.inputPanelOverlayNode, position: CGRect(origin: apparentInputBackgroundFrame.origin, size: layout.size).center, beginWithCurrentState: true)
         transition.updateBounds(node: self.inputPanelOverlayNode, bounds: CGRect(origin: CGPoint(x: 0.0, y: apparentInputBackgroundFrame.origin.y), size: layout.size), beginWithCurrentState: true)
         transition.updateFrame(node: self.inputPanelBackgroundNode, frame: apparentInputBackgroundFrame, beginWithCurrentState: true)
+        let hasInputPanel = apparentInputBackgroundFrame.height > 0.0 && !self.dismissedAsOverlay
+        let inputVisible = (layout.inputHeight ?? 0.0) > 0.0 || self.inputNode != nil
+        let bottom = layout.size.height - bottomOverflowOffset - (inputVisible ? insets.bottom : 0.0)
+        let backdropSize = CGSize(width: apparentInputBackgroundFrame.width, height: max(apparentInputBackgroundFrame.height, bottom - apparentInputBackgroundFrame.minY))
+        self.inputPanelBackgroundNode.update(size: hasInputPanel ? backdropSize : .zero, transition: transition)
+        self.inputPanelBackgroundNode.isHidden = !hasInputPanel
+        transition.updateFrame(node: self.inputPanelSeparator, frame: CGRect(x: 0.0, y: 0.0, width: backdropSize.width, height: UIScreenPixel))
         
         if let headerPanelsComponentView = self.headerPanelsView?.view, let headerPanelsSize {
             sidePanelTopInset += 8.0
@@ -3645,8 +3581,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     inlineSearchResultsView.layer.allowsGroupOpacity = true
                     if let emptyNode = self.emptyNode {
                         self.contentContainerNode.contentNode.view.insertSubview(inlineSearchResultsView, aboveSubview: emptyNode.view)
-                    } else if let bottomBackgroundEdgeEffectNode = self.bottomBackgroundEdgeEffectNode {
-                        self.contentContainerNode.contentNode.view.insertSubview(inlineSearchResultsView, aboveSubview: bottomBackgroundEdgeEffectNode.view)
                     } else {
                         self.contentContainerNode.contentNode.view.insertSubview(inlineSearchResultsView, aboveSubview: self.historyNodeContainer.view)
                     }
@@ -3890,6 +3824,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     self.plainInputSeparatorAlpha = nil
                 }
                                 
+                let inputPanelTheme = self.chatPresentationInterfaceState.theme.chat.inputPanel
+                self.inputPanelBackgroundNode.updateColor(color: self.usePlainInputSeparator ? inputPanelTheme.panelBackgroundColorNoWallpaper : inputPanelTheme.panelBackgroundColor, transition: .immediate)
+                self.inputPanelSeparator.backgroundColor = inputPanelTheme.panelSeparatorColor
                 self.updatePlainInputSeparator(transition: .immediate)
 
                 self.backgroundNode.updateBubbleTheme(bubbleTheme: chatPresentationInterfaceState.theme, bubbleCorners: chatPresentationInterfaceState.bubbleCorners)
@@ -5707,7 +5644,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             resolvedValue = 1.0
         }
         
-        resolvedValue = resolvedValue * (1.0 - self.inputPanelContainerNode.expansionFraction)
+        resolvedValue *= 1.0 - self.inputPanelContainerNode.expansionFraction
+        transition.updateAlpha(node: self.inputPanelSeparator, alpha: resolvedValue)
     }
     
     private var previousConfettiAnimationTimestamp: Double?

@@ -9,7 +9,6 @@ import SearchUI
 import AccountContext
 import TelegramCore
 import StoryPeerListComponent
-import EdgeEffect
 import GlassBackgroundComponent
 import SideColumnLayout
 import NavigationBarComponent
@@ -243,7 +242,8 @@ public final class ChatListNavigationBar: Component {
     public static let storiesScrollHeight: CGFloat = storiesHeightValue()
 
     public final class View: UIView {
-        private let edgeEffectView: EdgeEffectView
+        private let edgeEffectView: BlurredBackgroundView
+        private let headerSeparator = UIView()
         private let largeTitleContainer = UIView()
         private let largeTitleLabel = UILabel()
         /// The account's status sticker beside the large title; the small title's own fades out meanwhile.
@@ -345,7 +345,7 @@ public final class ChatListNavigationBar: Component {
         fileprivate var currentEdgeEffectColor: UIColor?
         
         override public init(frame: CGRect) {
-            self.edgeEffectView = EdgeEffectView()
+            self.edgeEffectView = BlurredBackgroundView(color: .clear, enableBlur: true)
             
             self.headerBackgroundContainer = SparseContainerView()
             self.headerBackgroundContainer.layer.anchorPoint = CGPoint()
@@ -356,7 +356,9 @@ public final class ChatListNavigationBar: Component {
             super.init(frame: frame)
             
             self.addSubview(self.contentView)
+            self.edgeEffectView.isUserInteractionEnabled = false
             self.contentView.addSubview(self.edgeEffectView)
+            self.edgeEffectView.addSubview(self.headerSeparator)
             self.contentView.addSubview(self.bottomContentsContainer)
             self.largeTitleContainer.clipsToBounds = true
             self.largeTitleContainer.isUserInteractionEnabled = false
@@ -619,18 +621,16 @@ public final class ChatListNavigationBar: Component {
                 }
             }
             
-            var edgeEffectHeight: CGFloat = currentLayout.size.height + 14.0 - geometry.titleOffset
-            if component.search != nil {
-                if component.activeSearch != nil {
-                } else {
-                    edgeEffectHeight -= embeddedSearchBarExpansionHeight
-                }
-            } else if component.activeSearch != nil {
+            var edgeEffectHeight = currentLayout.size.height - geometry.titleOffset
+            if component.search != nil && component.activeSearch == nil {
+                edgeEffectHeight -= embeddedSearchBarExpansionHeight
             }
             edgeEffectHeight = max(0.0, edgeEffectHeight)
             let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: currentLayout.size.width, height: edgeEffectHeight))
             transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
-            self.edgeEffectView.update(content: nil, blur: true, alpha: ChatListNavigationBar.View.edgeEffectTintAlpha, rect: edgeEffectFrame, edge: .top, edgeSize: min(ChatListNavigationBar.View.edgeEffectEdgeLength, edgeEffectHeight), transition: transition)
+            self.edgeEffectView.update(size: edgeEffectFrame.size, transition: transition.containedViewLayoutTransition)
+            self.headerSeparator.backgroundColor = component.theme.rootController.navigationBar.separatorColor
+            transition.setFrame(view: self.headerSeparator, frame: CGRect(x: 0.0, y: edgeEffectHeight - UIScreenPixel, width: edgeEffectFrame.width, height: UIScreenPixel))
             
             let headerTransition = transition
             
@@ -1041,9 +1041,9 @@ public final class ChatListNavigationBar: Component {
             if let edgeEffectColor = component.edgeEffectColor {
                 color = edgeEffectColor
             } else {
-                var defaultColor = component.theme.list.plainBackgroundColor
+                var defaultColor = component.theme.rootController.navigationBar.blurredBackgroundColor
                 if component.activeSearch == nil {
-                    defaultColor = component.theme.list.plainBackgroundColor.mixedWith(component.theme.chatList.pinnedItemBackgroundColor, alpha: self.pinnedFraction)
+                    defaultColor = defaultColor.mixedWith(component.theme.chatList.pinnedItemBackgroundColor, alpha: self.pinnedFraction)
                 }
                 if !component.hasEdgeEffect {
                     defaultColor = component.theme.list.itemModalBlocksBackgroundColor
@@ -1051,7 +1051,7 @@ public final class ChatListNavigationBar: Component {
                 color = defaultColor
             }
             self.currentEdgeEffectColor = color
-            self.edgeEffectView.updateColor(color: color, transition: transition)
+            self.edgeEffectView.updateColor(color: color, transition: transition.containedViewLayoutTransition)
         }
         
         func update(component: ChatListNavigationBar, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {

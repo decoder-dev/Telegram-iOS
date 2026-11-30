@@ -513,7 +513,7 @@ public struct PresentationResourcesChat {
     
     public static func chatInputPanelAttachmentButtonImage(_ theme: PresentationTheme) -> UIImage? {
         return theme.image(PresentationResourceKey.chatInputPanelAttachmentButtonImage.rawValue, { theme in
-            return UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22.0, weight: .regular))?.withRenderingMode(.alwaysTemplate)
+            return UIImage(bundleImageName: "Chat/Input/Text/IconAttachment")?.withRenderingMode(.alwaysTemplate)
         })
     }
     

@@ -325,9 +325,9 @@ jobs:
               theme=day
               if [ "$appearance" = dark ]; then theme=night; fi
               xcrun simctl ui "$UDID" appearance "$appearance"
-              for target in chats settings search contacts chat:user:1001 chat-list-edit; do
+              for target in chats settings search contacts chat:user:1001 chat:user:1002:keyboard chat:user:1001:roundtrip chat-list-edit; do
                 case "$target" in
-                  settings|search|chat-list-edit) capture "$appearance" "$theme" "$target" "" video ;;
+                  settings|search|chat-list-edit|*:keyboard|*:roundtrip) capture "$appearance" "$theme" "$target" "" video ;;
                   *) capture "$appearance" "$theme" "$target" ;;
                 esac
                 name="${target//:/-}"

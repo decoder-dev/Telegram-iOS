@@ -232,8 +232,6 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
         let transition = ComponentTransition(transition)
         
         if let contentData = self.contentData {
-            let displayBackground: Bool = true
-            
             let titleSize = self.title.update(
                 transition: transition,
                 component: AnyComponent(ChatTitleComponent(
@@ -243,7 +241,7 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
                     strings: contentData.strings,
                     dateTimeFormat: contentData.dateTimeFormat,
                     nameDisplayOrder: contentData.nameDisplayOrder,
-                    displayBackground: displayBackground,
+                    displayBackground: false,
                     content: contentData.content,
                     activities: self.activities,
                     networkState: self.networkState,

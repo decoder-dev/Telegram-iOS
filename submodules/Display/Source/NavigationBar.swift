@@ -23,6 +23,11 @@ public final class NavigationBarTheme {
     public let badgeBackgroundColor: UIColor
     public let badgeTextColor: UIColor
     public let edgeEffectColor: UIColor?
+    public let classicBackgroundColor: UIColor?
+    public let classicSeparatorColor: UIColor
+    public var usesClassicAppearance: Bool {
+        return self.classicBackgroundColor != nil
+    }
     public let accentButtonColor: UIColor
     public let accentDisabledButtonColor: UIColor
     public let accentForegroundColor: UIColor
@@ -31,7 +36,7 @@ public final class NavigationBarTheme {
     /// buttons over a cover colour or its expanded avatar. Nil: the panel glass (or clear, by `glassStyle`).
     public let glassTintColor: UIColor?
     
-    public init(overallDarkAppearance: Bool, buttonColor: UIColor, disabledButtonColor: UIColor, primaryTextColor: UIColor, badgeBackgroundColor: UIColor, badgeTextColor: UIColor, edgeEffectColor: UIColor? = nil, accentButtonColor: UIColor, accentDisabledButtonColor: UIColor, accentForegroundColor: UIColor, glassStyle: NavigationBar.GlassStyle = .default, glassTintColor: UIColor? = nil) {
+    public init(overallDarkAppearance: Bool, buttonColor: UIColor, disabledButtonColor: UIColor, primaryTextColor: UIColor, badgeBackgroundColor: UIColor, badgeTextColor: UIColor, edgeEffectColor: UIColor? = nil, accentButtonColor: UIColor, accentDisabledButtonColor: UIColor, accentForegroundColor: UIColor, glassStyle: NavigationBar.GlassStyle = .default, glassTintColor: UIColor? = nil, classicBackgroundColor: UIColor? = nil, classicSeparatorColor: UIColor = .clear) {
         self.overallDarkAppearance = overallDarkAppearance
         self.buttonColor = buttonColor
         self.disabledButtonColor = disabledButtonColor
@@ -39,6 +44,8 @@ public final class NavigationBarTheme {
         self.badgeBackgroundColor = badgeBackgroundColor
         self.badgeTextColor = badgeTextColor
         self.edgeEffectColor = edgeEffectColor
+        self.classicBackgroundColor = classicBackgroundColor
+        self.classicSeparatorColor = classicSeparatorColor
         self.accentButtonColor = accentButtonColor
         self.accentDisabledButtonColor = accentDisabledButtonColor
         self.accentForegroundColor = accentForegroundColor
