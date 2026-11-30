@@ -106,12 +106,13 @@ class GlassBubbleRows(unittest.TestCase):
 
 
 class GlassBubbleRendering(unittest.TestCase):
-    def test_glass_api_is_only_touched_on_ios_26(self):
+    def test_optional_bubble_blur_is_only_enabled_on_ios_26(self):
         source = read(BACKGROUND)
         update = method(source, 'private func updateGlass() {')
         guard = update.index('if #available(iOS 26.0, *), let style = self.glassStyle, let tint = self.glassTint, let shapeImage {')
-        self.assertGreater(update.index('UIGlassEffect(style: .clear)'), guard)
-        self.assertEqual(source.count('UIGlassEffect('), 1)
+        self.assertGreater(update.index('UIBlurEffect(style: .systemMaterial)'), guard)
+        self.assertIn('glassView.effect = effect', update)
+        self.assertNotIn('UIGlassEffect', source)
         glass = read(GLASS)
         self.assertNotIn('UIGlassEffect', glass)
         self.assertIn('if #available(iOS 26.0, *) {\n            return true', glass)

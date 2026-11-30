@@ -1740,7 +1740,7 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .designHeader(2470, russian ? "Оформление профиля" : "Profile Appearance"),
             .profileV2(GhostSettings.profileV2),
             .profileCover(GhostSettings.profileCover),
-            .designFooter(2471, russian ? "Большая обложка открывает профиль с фото на всю ширину. В компактном виде подарки вращаются вокруг аватара и объединяются в Dynamic Island. Изменение обложки применяется при следующем открытии профиля." : "Large Cover opens profiles with a full-width photo. In the compact layout, gifts orbit the avatar and merge into Dynamic Island. Cover changes apply the next time a profile opens."),
+            .designFooter(2471, russian ? "Большая обложка показывает фото на всю ширину. В компактном виде подарки вращаются вокруг аватара и сливаются в Dynamic Island. Вступает в силу при открытии профиля." : "Large Cover shows a full-width photo. In compact view, gifts orbit the avatar and merge into Dynamic Island. Changes apply the next time the profile opens."),
             .settingToggle(55, .privacy, ForkExtrasLocalizedString.showDC, settings.showDC, \.showDC),
             .settingToggle(56, .privacy, ForkExtrasLocalizedString.showProfileId, settings.showProfileId, \.showProfileId),
             .appearanceToggle(1551, russian ? "Точное время «был(а) в сети»" : "Exact Last Seen Time", settings.exactLastSeen, \.exactLastSeen),

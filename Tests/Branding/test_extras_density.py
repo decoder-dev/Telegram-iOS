@@ -100,7 +100,7 @@ class ExtrasDensity(unittest.TestCase):
         # local badge, visual label and the generic numeric choices.
         self.assertEqual(text.count('selected: '), 9)
         choice = (ROOT / 'submodules/SettingsUI/Sources/ForkChoiceController.swift').read_text(encoding='utf-8')
-        self.assertIn('ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: title, style: .right, checked: checked', choice)
+        self.assertIn('ItemListCheckboxItem(presentationData: presentationData, systemStyle: .legacy, title: title, style: .right, checked: checked', choice)
         self.assertIn('select(index)\n        popImpl?()', choice)
 
 
