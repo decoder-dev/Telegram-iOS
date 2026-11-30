@@ -4,7 +4,7 @@ import Display
 import LiquidGlassShapes
 
 /// The call status bar's waves: three morphing waves filled with the call state gradient, following the WaveLab
-/// prototype and drawn by `LiquidGlassShapesLayer` (liquid glass on iOS 26 and later). This layer only moves them:
+/// prototype and drawn by `LiquidGlassShapesLayer`. This layer only moves them:
 /// it times their shapes and smooths the audio level.
 final class CallStatusBarWavesLayer: SimpleLayer {
     /// Space below the bar that the layer extends into. The crests rest on the bar's bottom edge. The random points
@@ -165,8 +165,6 @@ final class CallStatusBarWavesLayer: SimpleLayer {
         prewarmLiquidGlassShapes([.crest])
 
         self.isOpaque = false
-        // The crests run across the bar, so the map and the mask only need the screen scale vertically.
-        self.shapesLayer.glassMapScale = CGSize(width: 1.0, height: UIScreenScale)
         self.shapesLayer.source = self
         self.shapesLayer.isAnimating = true
         self.addSublayer(self.shapesLayer)

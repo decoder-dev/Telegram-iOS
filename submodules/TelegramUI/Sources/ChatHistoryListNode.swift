@@ -2176,8 +2176,6 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             // Donutgram chat appearance read at layout time: coloured replies, sticker checks,
             // mention avatars, quick share button.
             var chatAppearance: [Bool]
-            // Liquid Glass bubbles: the switch and its four levels, read by the bubble node at layout time.
-            var glassBubbles: [Int32]
             // Regram port: message id in the status line, spoilers shown without a tap.
             var regramChat: [Bool]
             // "Hide AI features": the bubbles drop the summary button and any open summary.
@@ -2223,7 +2221,6 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 replyDecorations: [settings.hideStickerReplyColors, settings.hideStickerReplyEmoji, settings.hideStickerReplyBackground, settings.hidePremiumReplyEmoji],
                 stickerShape: settings.stickerShape,
                 chatAppearance: [settings.disableColoredReplies, settings.hideStickerChecks, settings.mentionAvatars, settings.hideShareButton],
-                glassBubbles: [settings.glassBubbles ? 1 : 0, settings.glassBubbleTint, settings.glassBubbleRimTop, settings.glassBubbleRimSides, settings.glassBubbleRimBottom],
                 regramChat: [settings.showMessageId, settings.autoRevealSpoilers],
                 hidesAIFeatures: settings.hideAIButton,
                 showsHiddenAdminBadges: settings.showHiddenAdminBadges

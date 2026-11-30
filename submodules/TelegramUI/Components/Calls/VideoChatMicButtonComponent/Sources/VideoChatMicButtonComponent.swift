@@ -286,7 +286,6 @@ public final class VideoChatMicButtonComponent: Component {
         private var glowView: GlowView?
         private var blobView: BlobView?
 
-        private var chromeView: UIImageView?
         
         private var component: VideoChatMicButtonComponent?
         private var isUpdating: Bool = false
@@ -773,28 +772,6 @@ public final class VideoChatMicButtonComponent: Component {
                 }
             }
             
-            if component.isCompact {
-                let chromeView: UIImageView
-                var chromeTransition = transition
-                if let current = self.chromeView {
-                    chromeView = current
-                } else {
-                    chromeTransition = .immediate
-                    chromeView = UIImageView()
-                    self.chromeView = chromeView
-                        self.addSubview(chromeView)
-                    
-                    chromeView.layer.compositingFilter = "overlayBlendMode"
-                    chromeView.alpha = 0.8
-                    chromeView.image = GlassBackgroundView.generateForegroundImage(size: size, isDark: false, fillColor: .clear)
-                }
-                chromeTransition.setFrame(view: chromeView, frame: CGRect(origin: .zero, size: size))
-            } else if let chromeView = self.chromeView {
-                self.chromeView = nil
-                chromeView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.15, removeOnCompletion: false, completion: { _ in
-                    chromeView.removeFromSuperview()
-                })
-            }
             
             return size
         }

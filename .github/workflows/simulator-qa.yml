@@ -336,6 +336,16 @@ jobs:
             done
             exit 0
           fi
+          # Capture shared surfaces in motion before the exhaustive stills. The fixtures
+          # include both chat bubble directions, the composer, profile actions and theme settings.
+          for appearance in light dark; do
+            theme=day
+            if [ "$appearance" = dark ]; then theme=night; fi
+            xcrun simctl ui "$UDID" appearance "$appearance"
+            for target in chat:user:1001:roundtrip chat:user:1002:keyboard search 'url:tg://user?id=1001' extras:appearance; do
+              capture "$appearance" "$theme" "$target" "" video
+            done
+          done
           # First the screens under work right now, in English and Russian, uploaded on their own a few minutes in
           # (the next step) so they can be looked at long before the full set is done.
           PRIORITY=(chats saved chat:user:1001 chat:user:1002 chat:channel:2001 settings extras extras:messages extras:sending

@@ -58,8 +58,6 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
     
     let backgroundContainerView: UIView
     let backgroundView: UIView
-    /// The thin light rim that makes the capsule read as glass. It is outside the blur mask, so it is drawn on its own.
-    private var glassEdgeView: UIView?
     
     init(key: PeerInfoHeaderButtonKey, action: @escaping (PeerInfoHeaderButtonNode, ContextGesture?) -> Void) {
         self.key = key
@@ -345,24 +343,9 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
         
         transition.updateSublayerTransformScale(node: self.contentNode, scale: 1.0 * fraction + 0.001 * (1.0 - fraction))
         
-        // Capsules, not tiles: the radius is half the height, which follows the header as it collapses.
+        // The capsule radius follows its height as the header collapses.
         let capsuleRadius = backgroundFrame.height * 0.5
         transition.updateCornerRadius(layer: self.backgroundView.layer, cornerRadius: capsuleRadius)
-        let glassEdgeView: UIView
-        if let current = self.glassEdgeView {
-            glassEdgeView = current
-        } else {
-            glassEdgeView = UIView()
-            glassEdgeView.isUserInteractionEnabled = false
-            glassEdgeView.backgroundColor = .clear
-            glassEdgeView.layer.borderWidth = UIScreenPixel
-            self.referenceNode.view.insertSubview(glassEdgeView, at: 0)
-            self.glassEdgeView = glassEdgeView
-        }
-        glassEdgeView.layer.borderColor = UIColor(white: 1.0, alpha: presentationData.theme.overallDarkAppearance ? 0.20 : 0.34).cgColor
-        transition.updateFrame(view: glassEdgeView, frame: backgroundFrame)
-        transition.updateCornerRadius(layer: glassEdgeView.layer, cornerRadius: capsuleRadius)
-        transition.updateAlpha(layer: glassEdgeView.layer, alpha: fraction)
         // The context source contains only the foreground; its backdrop is a
         // separate shared-blur mask. Match both its rounded shape and its visible
         // bounds, including a partially collapsed header.

@@ -38,20 +38,9 @@ private func encodeShapeKernel<Parameters>(commandBuffer: MTLCommandBuffer, pipe
     return output
 }
 
-/// Three stacked shapes (outer, middle, main) in a source's style: liquid glass on iOS 26 and later, the plain masked
-/// color before it, the main shape alone when flat.
-///
-/// Everything is rendered by MetalEngine: a compute kernel builds the shapes from each one's points, and the layer
-/// stack is evaluated per pixel as an affine function of the content behind the layer, which a multiply layer and an
-/// additive layer reproduce exactly whether or not the layer is composited as an offscreen group. On iOS 26 and later
-/// a slightly blurred backdrop layer refracts the content behind the layer along each edge through a
-/// `displacementMap` filter.
+/// Renders the outer, middle and main shapes as tinted masks.
 public final class LiquidGlassShapesLayer: SimpleLayer, MetalEngineSubject {
     private enum Constants {
-        /// Blur of the content under the shapes.
-        static let glassBlurRadius: CGFloat = 1.0
-        /// The backdrop is blurred anyway, so it is captured at 1x, as the legacy glass (LegacyGlassView) captures it.
-        static let backdropScale: CGFloat = 1.0
         static let colorTransitionDuration: Double = 0.3
         static let edgeInset = 2
     }
@@ -64,9 +53,6 @@ public final class LiquidGlassShapesLayer: SimpleLayer, MetalEngineSubject {
     public var internalData: MetalEngineSubjectInternalData?
     public weak var source: LiquidGlassShapesSource?
 
-    /// Pixels per point of the displacement map and the backdrop mask. Both are smooth except across an edge, so a
-    /// source whose edges run one way only needs the screen scale across them.
-    public var glassMapScale: CGSize = CGSize(width: UIScreenScale, height: UIScreenScale)
 
     /// Whether to give the MetalEngine surfaces back while the layer is out of the window, for a layer kept long
     /// after it was last shown. They are allocated again, and the shapes redrawn, when it returns.
@@ -102,7 +88,6 @@ public final class LiquidGlassShapesLayer: SimpleLayer, MetalEngineSubject {
     public var isFlat: Bool = false {
         didSet {
             if self.isFlat != oldValue {
-                self.updateStyle()
                 self.updateDisplayLink()
                 self.setNeedsUpdate()
             }
@@ -136,8 +121,6 @@ public final class LiquidGlassShapesLayer: SimpleLayer, MetalEngineSubject {
     }
 
     private let contentLayer: MetalEngineSubjectLayer
-    private var multiplyLayer: MetalEngineSubjectLayer?
-    private var backdropLayers: LiquidGlassBackdropLayers?
 
     /// Shape samples written by a kernel and read by every pass of the same frame.
     private let crestBuffer: PooledBuffer
@@ -163,8 +146,6 @@ public final class LiquidGlassShapesLayer: SimpleLayer, MetalEngineSubject {
 
         self.isOpaque = false
         self.addSublayer(self.contentLayer)
-
-        self.updateStyle()
     }
 
     override public init(layer: Any) {
@@ -192,8 +173,6 @@ public final class LiquidGlassShapesLayer: SimpleLayer, MetalEngineSubject {
     public func updateLayout() {
         let bounds = CGRect(origin: CGPoint(), size: self.bounds.size)
         self.contentLayer.frame = bounds
-        self.multiplyLayer?.frame = bounds
-        self.backdropLayers?.updateFrame(bounds)
 
         self.setNeedsUpdate()
     }
@@ -214,54 +193,8 @@ public final class LiquidGlassShapesLayer: SimpleLayer, MetalEngineSubject {
         self.setNeedsUpdate()
     }
 
-    /// The glass style needs the refracting backdrop. Without it (before iOS 26, or if the backdrop or the filter is
-    /// unavailable) the shapes are drawn as the plain masked color.
-    private var usesGlass: Bool {
-        return self.backdropLayers != nil
-    }
-
     private func releaseSurfaces() {
         self.contentLayer.releaseSurface()
-        self.multiplyLayer?.releaseSurface()
-        self.backdropLayers?.backdropMaskLayer.releaseSurface()
-        self.backdropLayers?.displacementMapLayer.releaseSurface()
-    }
-
-    private func updateStyle() {
-        let bounds = CGRect(origin: CGPoint(), size: self.bounds.size)
-
-        var wantsGlass = false
-        if #available(iOS 26.0, *) {
-            wantsGlass = !self.isFlat
-        }
-        if wantsGlass {
-            if self.backdropLayers == nil, let backdropLayers = LiquidGlassBackdropLayers(blurRadius: Constants.glassBlurRadius, scale: Constants.backdropScale) {
-                backdropLayers.updateFrame(bounds)
-                self.insertSublayer(backdropLayers.containerLayer, at: 0)
-                self.backdropLayers = backdropLayers
-            }
-        } else if let backdropLayers = self.backdropLayers {
-            // Dropping the layers releases their MetalEngine surfaces.
-            self.backdropLayers = nil
-            backdropLayers.containerLayer.removeFromSuperlayer()
-        }
-
-        if self.usesGlass {
-            if self.multiplyLayer == nil {
-                let multiplyLayer = MetalEngineSubjectLayer()
-                multiplyLayer.compositingFilter = "multiplyBlendMode"
-                multiplyLayer.frame = bounds
-                self.insertSublayer(multiplyLayer, below: self.contentLayer)
-                self.multiplyLayer = multiplyLayer
-            }
-            self.contentLayer.compositingFilter = "plusL"
-        } else {
-            if let multiplyLayer = self.multiplyLayer {
-                self.multiplyLayer = nil
-                multiplyLayer.removeFromSuperlayer()
-            }
-            self.contentLayer.compositingFilter = nil
-        }
     }
 
     private var isAnimatingShapes: Bool {
@@ -336,14 +269,7 @@ public final class LiquidGlassShapesLayer: SimpleLayer, MetalEngineSubject {
             return encodeShapeKernel(commandBuffer: commandBuffer, pipelineState: state.pipelineState, parameters: parameters, sampleCount: Kind.sampleCount, output: buffer)
         })
 
-        let mode: LiquidGlassRenderMode
-        if self.isFlat {
-            mode = .flat
-        } else if self.usesGlass {
-            mode = .glass
-        } else {
-            mode = .plain
-        }
+        let mode: LiquidGlassRenderMode = self.isFlat ? .flat : .plain
         let baseUniforms = LiquidGlassShapesUniforms(
             appearance: source.liquidGlassAppearance(mode: mode, isDarkAppearance: self.isDarkAppearance),
             colors: self.colors,
@@ -380,12 +306,5 @@ public final class LiquidGlassShapesLayer: SimpleLayer, MetalEngineSubject {
 
         let screenScale = CGSize(width: UIScreenScale, height: UIScreenScale)
         render(LiquidGlassContentPass.self, layer: self.contentLayer, scale: screenScale)
-        if let multiplyLayer = self.multiplyLayer {
-            render(LiquidGlassMultiplyPass.self, layer: multiplyLayer, scale: screenScale)
-        }
-        if let backdropLayers = self.backdropLayers {
-            render(LiquidGlassBackdropMaskPass.self, layer: backdropLayers.backdropMaskLayer, scale: self.glassMapScale)
-            render(LiquidGlassDisplacementPass.self, layer: backdropLayers.displacementMapLayer, scale: self.glassMapScale)
-        }
     }
 }

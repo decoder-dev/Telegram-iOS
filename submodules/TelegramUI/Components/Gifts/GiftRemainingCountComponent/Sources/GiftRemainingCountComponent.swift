@@ -128,7 +128,6 @@ public class GiftRemainingCountComponent: Component {
         private let activeTitleLabel = ComponentView<Empty>()
         private let activeValueLabel = ComponentView<Empty>()
         
-        private let activeChromeView = UIImageView()
                         
         override init(frame: CGRect) {
             self.container = UIView()
@@ -150,11 +149,7 @@ public class GiftRemainingCountComponent: Component {
             self.container.layer.addSublayer(self.inactiveBackground)
             self.container.addSubview(self.activeContainer)
             self.activeContainer.layer.addSublayer(self.activeBackground)
-            //self.activeContainer.addSubview(self.activeChromeView)
             
-            self.activeChromeView.layer.compositingFilter = "overlayBlendMode"
-            self.activeChromeView.alpha = 0.8
-            self.activeChromeView.image = GlassBackgroundView.generateForegroundImage(size: CGSize(width: 30.0, height: 30.0), isDark: false, fillColor: .clear)
             
             self.isUserInteractionEnabled = false
         }
@@ -348,7 +343,6 @@ public class GiftRemainingCountComponent: Component {
                     progressTransition.setFrame(layer: self.activeBackground, frame: CGRect(origin: CGPoint(x: -activityPosition, y: 0.0), size: CGSize(width: containerFrame.width * 1.35, height: lineHeight)))
                 }
                 
-                progressTransition.setFrame(view: self.activeChromeView, frame: CGRect(origin: CGPoint(x: -activityPosition, y: 0.0), size: CGSize(width: activeWidth, height: lineHeight)))
                 
                 if self.activeBackground.animation(forKey: "movement") == nil {
                     self.activeBackground.position = CGPoint(x: -self.activeContainer.frame.width * 0.35, y: lineHeight / 2.0)

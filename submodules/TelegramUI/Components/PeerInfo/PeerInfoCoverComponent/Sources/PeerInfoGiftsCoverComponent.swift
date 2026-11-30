@@ -14,7 +14,6 @@ import LokiRng
 import TextFormat
 import HierarchyTrackingLayer
 import PeerInfoPaneNode
-import GlassBackgroundComponent
 import TelegramStringFormatting
 
 public final class PeerInfoGiftsCoverComponent: Component {
@@ -661,29 +660,9 @@ private class GiftIconLayer: SimpleLayer {
     let starsLayer = StarsEffectLayer()
     let animationLayer: InlineStickerItemLayer
     let bubbleLayer = SimpleLayer()
-    let bubbleTintLayer = CAGradientLayer()
-    let bubbleShineLayer = CAGradientLayer()
-    let bubbleBackdropLayer: CALayer? = GhostSettings.profileV2 ? createBackdropLayer() : nil
-
     private func setupBubble(color: UIColor) {
         guard GhostSettings.profileV2 else { return }
-        if let backdropLayer = self.bubbleBackdropLayer {
-            backdropLayer.setValue(1.0 as NSNumber, forKey: "scale")
-            backdropLayer.contentsScale = UIScreen.main.scale
-            backdropLayer.rasterizationScale = UIScreen.main.scale
-            if let blurFilter = CALayer.blur() {
-                blurFilter.setValue(5.0 as NSNumber, forKey: "inputRadius")
-                backdropLayer.filters = [blurFilter]
-            }
-            self.bubbleLayer.addSublayer(backdropLayer)
-        }
-        self.bubbleTintLayer.colors = [
-            color.mixedWith(.white, alpha: 0.3).withAlphaComponent(0.45).cgColor,
-            color.withAlphaComponent(0.22).cgColor
-        ]
-        self.bubbleTintLayer.startPoint = CGPoint(x: 0.2, y: 0.0)
-        self.bubbleTintLayer.endPoint = CGPoint(x: 0.8, y: 1.0)
-        self.bubbleLayer.addSublayer(self.bubbleTintLayer)
+        self.bubbleLayer.backgroundColor = color.cgColor
         self.bubbleLayer.addSublayer(self.particleContainer)
         if case let .unique(uniqueGift) = self.gift.gift {
             for attribute in uniqueGift.attributes {
@@ -694,15 +673,7 @@ private class GiftIconLayer: SimpleLayer {
                 }
             }
         }
-        self.bubbleLayer.borderWidth = 1.0
-        self.bubbleLayer.borderColor = UIColor(white: 1.0, alpha: 0.45).cgColor
         self.bubbleLayer.masksToBounds = true
-        self.bubbleShineLayer.colors = [
-            UIColor(white: 1.0, alpha: 0.4).cgColor,
-            UIColor(white: 1.0, alpha: 0.0).cgColor
-        ]
-        self.bubbleShineLayer.locations = [0.0, 0.55]
-        self.bubbleLayer.addSublayer(self.bubbleShineLayer)
         self.shadowLayer.isHidden = true
         self.insertSublayer(self.bubbleLayer, at: 0)
         self.addWobble()
@@ -938,10 +909,7 @@ private class GiftIconLayer: SimpleLayer {
         let bubbleFrame = CGRect(origin: .zero, size: self.bounds.size).insetBy(dx: -8.0, dy: -8.0)
         self.bubbleLayer.frame = bubbleFrame
         self.bubbleLayer.cornerRadius = bubbleFrame.width / 2.0
-        self.bubbleShineLayer.frame = CGRect(origin: .zero, size: bubbleFrame.size)
-        self.bubbleTintLayer.frame = CGRect(origin: .zero, size: bubbleFrame.size)
         self.particleContainer.frame = CGRect(origin: .zero, size: bubbleFrame.size)
-        self.bubbleBackdropLayer?.frame = CGRect(origin: .zero, size: bubbleFrame.size)
         self.animationLayer.bounds = CGRect(origin: .zero, size: self.bounds.size)
         self.animationLayer.position = CGPoint(x: self.bounds.width / 2.0, y: self.bounds.height / 2.0)
     }

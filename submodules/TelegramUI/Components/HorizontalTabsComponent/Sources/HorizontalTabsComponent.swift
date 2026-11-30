@@ -605,7 +605,6 @@ public final class HorizontalTabsComponent: Component {
         }
         
         public func setOverlayContainerView(overlayContainerView: UIView) {
-            self.lensView.setLiftedContainer(view: overlayContainerView)
         }
         
         override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

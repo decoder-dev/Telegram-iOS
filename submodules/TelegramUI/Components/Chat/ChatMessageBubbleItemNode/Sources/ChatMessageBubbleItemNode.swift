@@ -4091,40 +4091,6 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         strongSelf.backgroundWallpaperNode.setType(type: backgroundType, theme: item.presentationData.theme, essentialGraphics: graphics, maskMode: strongSelf.backgroundMaskMode, backgroundNode: presentationContext.backgroundNode)
         strongSelf.shadowNode.setType(type: backgroundType, hasWallpaper: hasWallpaper, graphics: graphics)
 
-        // Liquid Glass bubbles (Extras > Appearance, iOS 26+): the bubble is clear glass tinted with the
-        // theme's bubble colour. With the switch off this costs one flag read and an early return.
-        var glassBubbleStyle: ChatMessageGlassBubbleStyle?
-        var glassBubbleTint: UIColor?
-        if ArenaSettings.shared.glassBubblesEnabled && ChatMessageGlassBubbleStyle.isAvailable {
-            let levels = ArenaSettings.shared.glassBubbleLevels
-            glassBubbleStyle = ChatMessageGlassBubbleStyle(tintPercent: levels.tint, rimTopPercent: levels.rimTop, rimSidesPercent: levels.rimSides, rimBottomPercent: levels.rimBottom)
-            switch backgroundType {
-            case .none:
-                glassBubbleTint = nil
-            case .incoming:
-                let bubble = item.presentationData.theme.theme.chat.message.incoming.bubble
-                glassBubbleTint = (hasWallpaper ? bubble.withWallpaper.fill : bubble.withoutWallpaper.fill).first
-            case .outgoing:
-                let bubble = item.presentationData.theme.theme.chat.message.outgoing.bubble
-                glassBubbleTint = (hasWallpaper ? bubble.withWallpaper.fill : bubble.withoutWallpaper.fill).first
-            }
-        }
-        if var style = glassBubbleStyle, let tint = glassBubbleTint {
-            // A faint tint over a light chat leaves white text on a pale bubble. Raise the tint until the
-            // bubble's text reads at the HIG/WCAG 4.5:1 contrast over the chat behind it.
-            let theme = item.presentationData.theme.theme
-            let textColor: UIColor
-            if case .outgoing = backgroundType {
-                textColor = theme.chat.message.outgoing.primaryTextColor
-            } else {
-                textColor = theme.chat.message.incoming.primaryTextColor
-            }
-            style.tintAlpha = chatGlassBubbleReadableTintAlpha(tint: tint, textColor: textColor, isDark: theme.overallDarkAppearance, minimum: style.tintAlpha)
-            glassBubbleStyle = style
-        }
-        let isGlassBubble = strongSelf.backgroundNode.setGlass(tint: glassBubbleTint, isDark: item.presentationData.theme.theme.overallDarkAppearance, style: glassBubbleStyle)
-        strongSelf.backgroundWallpaperNode.hidesContentForGlass = isGlassBubble
-        
         strongSelf.backgroundType = backgroundType
         
         let previousBackgroundFrame = strongSelf.backgroundNode.backgroundFrame
@@ -8236,39 +8202,4 @@ public final class NameNavigateButton: HighlightableButton {
             self.titleTopicIconComponent = nil
         }
     }
-}
-
-private func chatGlassRelativeLuminance(_ color: UIColor) -> CGFloat {
-    var r: CGFloat = 0.0, g: CGFloat = 0.0, b: CGFloat = 0.0, a: CGFloat = 0.0
-    if !color.getRed(&r, green: &g, blue: &b, alpha: &a) {
-        var white: CGFloat = 0.0
-        color.getWhite(&white, alpha: &a)
-        r = white; g = white; b = white
-    }
-    func channel(_ c: CGFloat) -> CGFloat {
-        return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-    }
-    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
-}
-
-/// The smallest tint alpha, not below `minimum`, at which `textColor` reads at 4.5:1 on the tint laid over the
-/// plain chat background (white, or black in a dark theme).
-func chatGlassBubbleReadableTintAlpha(tint: UIColor, textColor: UIColor, isDark: Bool, minimum: CGFloat) -> CGFloat {
-    var tr: CGFloat = 0.0, tg: CGFloat = 0.0, tb: CGFloat = 0.0, ta: CGFloat = 0.0
-    if !tint.getRed(&tr, green: &tg, blue: &tb, alpha: &ta) {
-        return minimum
-    }
-    let base: CGFloat = isDark ? 0.0 : 1.0
-    let textLuminance = chatGlassRelativeLuminance(textColor)
-    var alpha = max(0.0, min(1.0, minimum))
-    while alpha < 1.0 {
-        let blended = UIColor(red: tr * alpha + base * (1.0 - alpha), green: tg * alpha + base * (1.0 - alpha), blue: tb * alpha + base * (1.0 - alpha), alpha: 1.0)
-        let bubbleLuminance = chatGlassRelativeLuminance(blended)
-        let contrast = (max(textLuminance, bubbleLuminance) + 0.05) / (min(textLuminance, bubbleLuminance) + 0.05)
-        if contrast >= 4.5 {
-            return alpha
-        }
-        alpha = min(1.0, alpha + 0.05)
-    }
-    return 1.0
 }

@@ -730,7 +730,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             [1502, 1503, 1504, 1505, 1506],
             [1507]
         ]),
-        (.appearance, [[1618, 1531, 1532, 1553, 1619], [1900, 1901, 1902, 1903, 1904, 1905, 1906]]),
+        (.appearance, [[1618, 1531, 1532, 1553, 1619]]),
         // Scene 38: the input panel opens Messages. Scene 39: round videos and voice open Media, calls follow.
         (.messages, [
             [2200, 2201, 2043],
@@ -1354,27 +1354,6 @@ private func forkDoubleTapActionOptions(russian: Bool) -> [(String, Int32)] {
     ]
 }
 
-/// Liquid Glass bubble tint strength, as a percentage of the theme's bubble colour (25 is the default).
-private func forkGlassTintOptions(russian: Bool) -> [(String, Int32)] {
-    return [
-        (russian ? "Почти прозрачное (10%)" : "Barely (10%)", 10),
-        (russian ? "Лёгкое (18%)" : "Light (18%)", 18),
-        (russian ? "Обычное (25%)" : "Default (25%)", 25),
-        (russian ? "Сильное (35%)" : "Strong (35%)", 35),
-        (russian ? "Насыщенное (50%)" : "Rich (50%)", 50),
-    ]
-}
-
-/// Liquid Glass bubble rim brightness for one edge, as a percentage of white (0 hides that part of the rim).
-private func forkGlassRimOptions(russian: Bool) -> [(String, Int32)] {
-    return [Int32(0), 20, 35, 55, 75, 95].map { percent -> (String, Int32) in
-        if percent == 0 {
-            return (russian ? "Без блика" : "Off", percent)
-        }
-        return ("\(percent)%", percent)
-    }
-}
-
 /// Regram's default send formatting: the style added to the plain parts of an outgoing text message.
 private func forkSendFormattingOptions(russian: Bool) -> [(String, Int32)] {
     return [
@@ -1523,13 +1502,6 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .appearanceToggle(1532, russian ? "Подпись BananaGram" : "BananaGram Label", settings.bananaIslandShowsName, \.bananaIslandShowsName),
             .appearanceToggle(1553, russian ? "Остров как у иконки" : "Island Matches the App Icon", settings.bananaIslandFollowsIcon, \.bananaIslandFollowsIcon),
             .designFooter(1619, russian ? "Значок над экраном приложения на устройствах с Dynamic Island. Цвета соответствуют теме." : "An app badge on devices with Dynamic Island. Colors follow your theme."),
-            .designHeader(1900, russian ? "Пузыри сообщений" : "Message bubbles"),
-            .appearanceToggle(1901, russian ? "Стеклянные пузыри" : "Glass Bubbles", settings.glassBubbles, \.glassBubbles),
-            .intChoice(1902, russian ? "Оттенок стекла" : "Glass Tint", forkIntChoiceLabel(forkGlassTintOptions(russian: russian), settings.glassBubbleTint)),
-            .intChoice(1903, russian ? "Блик сверху" : "Rim: Top", forkIntChoiceLabel(forkGlassRimOptions(russian: russian), settings.glassBubbleRimTop)),
-            .intChoice(1904, russian ? "Блик по бокам" : "Rim: Sides", forkIntChoiceLabel(forkGlassRimOptions(russian: russian), settings.glassBubbleRimSides)),
-            .intChoice(1905, russian ? "Блик снизу" : "Rim: Bottom", forkIntChoiceLabel(forkGlassRimOptions(russian: russian), settings.glassBubbleRimBottom)),
-            .designFooter(1906, russian ? "Пузыри становятся прозрачным стеклом цвета темы, сквозь которое виден фон чата. Нужна iOS 26 или новее." : "Bubbles become see-through glass tinted with the theme color, with the chat wallpaper showing through. Requires iOS 26 or later."),
         ]
     case .messages:
         entries = [
@@ -2316,22 +2288,6 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
                 title = russian ? "Двойное касание" : "Double-tap action"
                 options = forkDoubleTapActionOptions(russian: russian)
                 keyPath = \.doubleTapAction
-            case 1902:
-                title = russian ? "Оттенок стекла" : "Glass tint"
-                options = forkGlassTintOptions(russian: russian)
-                keyPath = \.glassBubbleTint
-            case 1903:
-                title = russian ? "Блик сверху" : "Rim: top"
-                options = forkGlassRimOptions(russian: russian)
-                keyPath = \.glassBubbleRimTop
-            case 1904:
-                title = russian ? "Блик по бокам" : "Rim: sides"
-                options = forkGlassRimOptions(russian: russian)
-                keyPath = \.glassBubbleRimSides
-            case 1905:
-                title = russian ? "Блик снизу" : "Rim: bottom"
-                options = forkGlassRimOptions(russian: russian)
-                keyPath = \.glassBubbleRimBottom
             case 1851:
                 title = russian ? "Формат по умолчанию" : "Default formatting"
                 options = forkSendFormattingOptions(russian: russian)

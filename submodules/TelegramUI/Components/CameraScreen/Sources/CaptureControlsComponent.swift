@@ -112,7 +112,7 @@ private final class ShutterButtonContentComponent: Component {
         private let innerLayer = SimpleShapeLayer()
         private let progressLayer = SimpleShapeLayer()
         
-        private let chromeView = UIImageView()
+        private let liveButtonBackgroundView = UIView()
         private let label = ComponentView<Empty>()
         private var activityIndicator: ActivityIndicator?
         
@@ -160,7 +160,9 @@ private final class ShutterButtonContentComponent: Component {
             //self.layer.addSublayer(self.ringLayer)
             self.layer.addSublayer(self.progressLayer)
             
-            self.chromeView.alpha = 0.9
+            self.liveButtonBackgroundView.backgroundColor = UIColor(white: 0.0, alpha: 0.65)
+            self.liveButtonBackgroundView.isUserInteractionEnabled = false
+            self.insertSubview(self.liveButtonBackgroundView, aboveSubview: self.backgroundView)
         }
 
         required init?(coder aDecoder: NSCoder) {
@@ -176,7 +178,7 @@ private final class ShutterButtonContentComponent: Component {
                 let transition = ComponentTransition(animation: .curve(duration: isHighlighted ? 0.25 : 0.35, curve: .spring))
                 let scale: CGFloat = isHighlighted ? 1.05 : 1.0
                 transition.setScale(view: blobView, scale: scale)
-                transition.setScale(view: self.chromeView, scale: scale)
+                transition.setScale(view: self.liveButtonBackgroundView, scale: scale)
                 if let labelView = self.label.view {
                     transition.setScale(view: labelView, scale: scale)
                 }
@@ -184,7 +186,7 @@ private final class ShutterButtonContentComponent: Component {
                 let scale: CGFloat = isHighlighted ? 0.8 : 1.0
                 let transition = ComponentTransition(animation: .curve(duration: 0.3, curve: .easeInOut))
                 transition.setTransform(view: blobView, transform: CATransform3DMakeScale(scale, scale, 1.0))
-                transition.setTransform(view: self.chromeView, transform: CATransform3DMakeScale(scale, scale, 1.0))
+                transition.setTransform(view: self.liveButtonBackgroundView, transform: CATransform3DMakeScale(scale, scale, 1.0))
                 if let labelView = self.label.view {
                     transition.setTransform(view: labelView, transform: CATransform3DMakeScale(scale, scale, 1.0))
                 }
@@ -201,7 +203,6 @@ private final class ShutterButtonContentComponent: Component {
             if component.hasAppeared && self.blobView == nil {
                 self.blobView = ShutterBlobView(test: false)
                 self.insertSubview(self.blobView!, aboveSubview: self.backgroundView)
-                self.insertSubview(self.chromeView, aboveSubview: self.blobView!)
                 
                 self.layer.addSublayer(self.checkLayer)
                 
@@ -257,8 +258,8 @@ private final class ShutterButtonContentComponent: Component {
             var ringWidth: CGFloat = 3.0
             var recordingProgress: Float?
             var glassAlpha: CGFloat = 1.0
-            var chromeAlpha: CGFloat = 0.0
-            var chromeSize = CGSize(width: 60.0, height: 60.0)
+            var liveBackgroundAlpha: CGFloat = 0.0
+            var liveBackgroundSize = CGSize(width: 60.0, height: 60.0)
             var labelAlpha: CGFloat = 0.0
             var hasProgress = false
             switch component.shutterState {
@@ -289,9 +290,9 @@ private final class ShutterButtonContentComponent: Component {
                 innerSize = CGSize(width: 52.0, height: 52.0)
                 ringSize = CGSize(width: 60.0, height: 60.0)
                 glassAlpha = 0.0
-                chromeAlpha = 0.65
+                liveBackgroundAlpha = 1.0
                 labelAlpha = progress ? 0.0 : 1.0
-                chromeSize = CGSize(width: 297.0, height: 53.0 - UIScreenPixel)
+                liveBackgroundSize = CGSize(width: 297.0, height: 53.0 - UIScreenPixel)
                 hasProgress = progress
             }
             
@@ -304,10 +305,6 @@ private final class ShutterButtonContentComponent: Component {
                 ringWidth = 5.0
             }
             
-            // Live-stream chrome and text are invisible in photo/video mode.
-            if chromeAlpha > 0.0 && self.chromeView.image == nil {
-                self.chromeView.image = GlassBackgroundView.generateForegroundImage(size: CGSize(width: 52.0, height: 52.0), isDark: false, fillColor: .clear)
-            }
             if labelAlpha > 0.0 || self.label.view != nil {
                 let labelSize = self.label.update(
                     transition: .immediate,
@@ -329,7 +326,7 @@ private final class ShutterButtonContentComponent: Component {
             }
 
             transition.setAlpha(view: self.backgroundView, alpha: glassAlpha)
-            transition.setAlpha(view: self.chromeView, alpha: chromeAlpha)
+            transition.setAlpha(view: self.liveButtonBackgroundView, alpha: liveBackgroundAlpha)
             
             if let labelView = self.label.view {
                 if labelAlpha != labelView.alpha {
@@ -366,8 +363,9 @@ private final class ShutterButtonContentComponent: Component {
                 })
             }
             
-            let buttonFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((maximumShutterSize.width - chromeSize.width) / 2.0), y: floorToScreenPixels((maximumShutterSize.height - chromeSize.height) / 2.0)), size: chromeSize)
-            transition.setFrame(view: self.chromeView, frame: buttonFrame)
+            let buttonFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((maximumShutterSize.width - liveBackgroundSize.width) / 2.0), y: floorToScreenPixels((maximumShutterSize.height - liveBackgroundSize.height) / 2.0)), size: liveBackgroundSize)
+            transition.setFrame(view: self.liveButtonBackgroundView, frame: buttonFrame)
+            transition.setCornerRadius(layer: self.liveButtonBackgroundView.layer, cornerRadius: buttonFrame.height * 0.5)
             
             if component.collageProgress > 1.0 - .ulpOfOne {
                 self.blobView?.isHidden = true
@@ -898,7 +896,6 @@ final class CaptureControlsComponent: Component {
         private let zoomView = ComponentView<Empty>()
         private let lockView = ComponentView<Empty>()
         private let galleryButtonView = ComponentView<Empty>()
-        private var galleryButtonChromeView = UIImageView()
         
         private let shutterButtonView = ComponentView<Empty>()
         
@@ -951,9 +948,6 @@ final class CaptureControlsComponent: Component {
             
             self.addSubview(self.bottomContainerView)
             
-            self.galleryButtonChromeView.layer.compositingFilter = "overlayBlendMode"
-            self.galleryButtonChromeView.alpha = 0.8
-            self.galleryButtonChromeView.image = GlassBackgroundView.generateForegroundImage(size: CGSize(width: 48.0, height: 48.0), isDark: false, fillColor: .clear)
         }
 
         required init?(coder aDecoder: NSCoder) {
@@ -1325,13 +1319,11 @@ final class CaptureControlsComponent: Component {
                     galleryButtonView.contentView.clipsToBounds = true
                     galleryButtonView.contentView.layer.cornerRadius = galleryCornerRadius
                     if galleryButtonView.superview == nil {
-                        galleryButtonView.contentView.addSubview(self.galleryButtonChromeView)
                         self.addSubview(galleryButtonView)
                     }
                     transition.setBounds(view: galleryButtonView, bounds: CGRect(origin: .zero, size: galleryButtonFrame.size))
                     transition.setPosition(view: galleryButtonView, position: galleryButtonFrame.center)
                     
-                    self.galleryButtonChromeView.frame = CGRect(origin: .zero, size: galleryButtonSize)
                     
                     let normalAlpha = component.tintColor.rgb == 0xffffff ? 1.0 : 0.6
                     

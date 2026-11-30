@@ -393,9 +393,6 @@ final class NavigationExpansionRendererTests: XCTestCase {
     // Below iOS 26, or with the fake-glass setting, the drops are the custom glass (they overlap instead of merging):
     // the expansion runs the same way, its drops keyframed, and everything lent comes back.
     func test_fakeGlass_runsAndReturnsEverything() {
-        let previous = GlassBackgroundView.useCustomGlassImpl
-        GlassBackgroundView.useCustomGlassImpl = true
-        defer { GlassBackgroundView.useCustomGlassImpl = previous }
         let (renderer, _, top, source, destination) = self.make()
         let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
         let times = timing.sampleTimes.map { CGFloat($0 / 0.5) }

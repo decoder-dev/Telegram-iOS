@@ -4,7 +4,6 @@ import Display
 import ComponentFlow
 import ComponentDisplayAdapters
 import UIKitRuntimeUtils
-import CoreImage
 import AppBundle
 
 private final class ContentContainer: UIView {
@@ -269,20 +268,29 @@ public class GlassBackgroundView: UIView {
             self.innerInset = innerInset
         }
 
-        /// The native glass effect this tint gives: whether its style is `.clear` (else `.regular`), and its tint color.
-        func nativeEffect(isDark: Bool) -> (isClear: Bool, color: UIColor?) {
+        public func surfaceColor(isDark: Bool) -> UIColor {
             switch self.kind {
-            case .panel:
-                return (false, UIColor(white: 1.0, alpha: isDark ? 0.025 : 0.1))
-            case let .custom(style, color):
-                return (style == .clear, color)
-            case .clear:
-                return (true, isDark ? UIColor(white: 0.0, alpha: 0.28) : nil)
+            case .panel, .clear:
+                return UIColor(white: isDark ? 0.11 : 1.0, alpha: 1.0)
+            case let .custom(_, color):
+                return color
             }
         }
 
-        /// The native glass tint `fraction` of the way from `from` to `to`, as one effect: their tint colors mixed when
-        /// their styles match, else `to` from halfway. For native glass only: the custom glass draws a panel otherwise.
+        /// The surface tint and its style for color transitions.
+        func transitionTint(isDark: Bool) -> (isClear: Bool, color: UIColor?) {
+            switch self.kind {
+            case .panel:
+                return (false, self.surfaceColor(isDark: isDark))
+            case let .custom(style, color):
+                return (style == .clear, color)
+            case .clear:
+                return (true, self.surfaceColor(isDark: isDark))
+            }
+        }
+
+        /// The tint `fraction` of the way from `from` to `to`, as one effect: their tint colors mixed when
+        /// their styles match, else `to` from halfway.
         public static func blended(from: TintColor, to: TintColor, fraction: CGFloat, isDark: Bool) -> TintColor {
             if fraction <= 0.0 {
                 return from
@@ -290,8 +298,8 @@ public class GlassBackgroundView: UIView {
             if fraction >= 1.0 {
                 return to
             }
-            let start = from.nativeEffect(isDark: isDark)
-            let end = to.nativeEffect(isDark: isDark)
+            let start = from.transitionTint(isDark: isDark)
+            let end = to.transitionTint(isDark: isDark)
             guard start.isClear == end.isClear, let startColor = start.color ?? end.color?.withAlphaComponent(0.0), let endColor = end.color ?? start.color?.withAlphaComponent(0.0) else {
                 return fraction < 0.5 ? from : to
             }
@@ -436,52 +444,6 @@ public class GlassBackgroundView: UIView {
         return self.generateRoundedRectPath(rect: CGRect(origin: CGPoint(), size: size), cornerRadii: cornerRadii)
     }
     
-    private final class ClippingShapeContext {
-        let view: UIView
-        private var maskLayer: CAShapeLayer?
-        
-        private(set) var shape: Shape?
-        
-        init(view: UIView) {
-            self.view = view
-        }
-        
-        func update(shape: Shape, size: CGSize, transition: ComponentTransition) {
-            self.shape = shape
-            
-            switch shape {
-            case let .roundedRect(cornerRadius):
-                self.maskLayer = nil
-                self.view.layer.mask = nil
-                transition.setCornerRadius(layer: self.view.layer, cornerRadius: cornerRadius)
-            case let .customRoundedRect(cornerRadii):
-                transition.setCornerRadius(layer: self.view.layer, cornerRadius: 0.0)
-                if #available(iOS 26.0, *) {
-                    transition.animateView {
-                        self.view.cornerConfiguration = .corners(
-                            topLeftRadius: .fixed(cornerRadii.topLeft),
-                            topRightRadius: .fixed(cornerRadii.topRight),
-                            bottomLeftRadius: .fixed(cornerRadii.bottomLeft),
-                            bottomRightRadius: .fixed(cornerRadii.bottomRight)
-                        )
-                    }
-                } else {
-                    let maskLayer: CAShapeLayer
-                    if let current = self.maskLayer {
-                        maskLayer = current
-                    } else {
-                        maskLayer = CAShapeLayer()
-                        maskLayer.fillColor = UIColor.black.cgColor
-                        self.maskLayer = maskLayer
-                        self.view.layer.mask = maskLayer
-                    }
-                    transition.setFrame(layer: maskLayer, frame: CGRect(origin: CGPoint(), size: size))
-                    transition.setShapeLayerPath(layer: maskLayer, path: GlassBackgroundView.generateRoundedRectPath(size: size, cornerRadii: cornerRadii))
-                }
-            }
-        }
-    }
-    
     public struct Params: Equatable {
         public let shape: Shape
         public let isDark: Bool
@@ -498,176 +460,47 @@ public class GlassBackgroundView: UIView {
         }
     }
     
-    private let legacyView: LegacyGlassView?
-    private let legacyHighlightContainerView: UIView?
-    private let legacyHighlightClippingContext: ClippingShapeContext?
-    private var glassHighlightRecognizer: GlassHighlightGestureRecognizer?
-    
-    private var nativeView: UIVisualEffectView?
-    private var nativeViewClippingContext: ClippingShapeContext?
-    private let nativeParamsView: EffectSettingsContainerView?
-
-    public var nativeBlurRadius: CGFloat? {
-        didSet {
-            if self.nativeBlurRadius != oldValue {
-                self.applyNativeBlurRadius()
-            }
-        }
-    }
-    
-    private let foregroundView: UIImageView?
-    private let shadowView: UIImageView?
-    
-    private let maskContainerView: UIView
-    public let maskContentView: UIView
+    private let backgroundView = ClassicSurfaceView(frame: .zero)
+    public let maskContentView = UIView()
     private let contentContainer: ContentContainer
-    
     private var innerBackgroundView: UIView?
-    
-    /// UIKit's liquid morph must target the effect view itself so the backdrop
-    /// participates in the shape transition along with its content.
+
     public var transitionView: UIView {
-        return self.nativeView ?? self
+        return self
     }
 
     public var contentView: UIView {
-        if let nativeView = self.nativeView {
-            return nativeView.contentView
-        } else {
-            return self.contentContainer
-        }
+        return self.contentContainer
     }
 
-    /// Puts a new effect view in place of the native one, with the same effect, shape and content (`contentView` is then
-    /// the new one's). UIKit's press on interactive glass (`_UIFlexInteraction`) belongs to the effect view it started on,
-    /// and a glass it is pressing is not fused with its neighbours in a glass container: it keeps its own edge inside
-    /// their merged shape (probed on iOS 27; removing the interaction leaves the press's lift and tint behind, a new effect
-    /// view is clean). The press ends with the old view; a caller that wants it continues it. Does nothing for the custom
-    /// glass.
+    public var nativeBlurRadius: CGFloat?
     public func renewNativeView() {
-        guard let nativeParamsView = self.nativeParamsView, let previous = self.nativeView, let shape = self.nativeViewClippingContext?.shape else {
-            return
-        }
-        let nativeView = UIVisualEffectView(effect: previous.effect)
-        nativeView.overrideUserInterfaceStyle = previous.overrideUserInterfaceStyle
-        // The size the glass was laid out at: a press grows the old view around it.
-        let size = nativeParamsView.bounds.size
-        nativeView.frame = CGRect(origin: CGPoint(), size: size)
-        let clippingContext = ClippingShapeContext(view: nativeView)
-        clippingContext.update(shape: shape, size: size, transition: .immediate)
-        for subview in previous.contentView.subviews {
-            nativeView.contentView.addSubview(subview)
-        }
-        nativeParamsView.insertSubview(nativeView, aboveSubview: previous)
-        previous.removeFromSuperview()
-        self.nativeView = nativeView
-        self.nativeViewClippingContext = clippingContext
     }
-    
+
     public private(set) var params: Params?
-        
-    public static var useCustomGlassImpl: Bool = true
-    
+
+    public static let useCustomGlassImpl = true
+
     public override init(frame: CGRect) {
-        if #available(iOS 26.0, *), !GlassBackgroundView.useCustomGlassImpl {
-            self.legacyView = nil
-            self.legacyHighlightContainerView = nil
-            self.legacyHighlightClippingContext = nil
-            
-            let glassEffect = UIGlassEffect(style: .regular)
-            glassEffect.isInteractive = false
-            let nativeView = UIVisualEffectView(effect: glassEffect)
-            self.nativeViewClippingContext = ClippingShapeContext(view: nativeView)
-            self.nativeView = nativeView
-            
-            let nativeParamsView = EffectSettingsContainerView(frame: CGRect())
-            self.nativeParamsView = nativeParamsView
-            
-            nativeParamsView.addSubview(nativeView)
-            
-            self.foregroundView = nil
-            self.shadowView = nil
-        } else {
-            self.legacyView = LegacyGlassView(frame: CGRect())
-            let legacyHighlightContainerView = UIView()
-            legacyHighlightContainerView.isUserInteractionEnabled = false
-            legacyHighlightContainerView.clipsToBounds = true
-            self.legacyHighlightContainerView = legacyHighlightContainerView
-            self.legacyHighlightClippingContext = ClippingShapeContext(view: legacyHighlightContainerView)
-            self.nativeView = nil
-            self.nativeViewClippingContext = nil
-            self.nativeParamsView = nil
-            self.foregroundView = UIImageView()
-            
-            self.shadowView = UIImageView()
-        }
-        
-        self.maskContainerView = UIView()
-        self.maskContainerView.backgroundColor = .white
-        if let filter = CALayer.luminanceToAlpha() {
-            self.maskContainerView.layer.filters = [filter]
-        }
-        
-        self.maskContentView = UIView()
-        self.maskContainerView.addSubview(self.maskContentView)
-        
         self.contentContainer = ContentContainer(maskContentView: self.maskContentView)
-        
+
         super.init(frame: frame)
-        
-        if let shadowView = self.shadowView {
-            self.addSubview(shadowView)
-        }
-        if let nativeParamsView = self.nativeParamsView {
-            self.addSubview(nativeParamsView)
-        }
-        if let legacyView = self.legacyView {
-            self.addSubview(legacyView)
-            let glassHighlightRecognizer = GlassHighlightGestureRecognizer(target: self, action: #selector(self.onHighlightGesture(_:)))
-            glassHighlightRecognizer.highlightContainerView = self.legacyHighlightContainerView
-            self.glassHighlightRecognizer = glassHighlightRecognizer
-            self.addGestureRecognizer(glassHighlightRecognizer)
-            glassHighlightRecognizer.isEnabled = false
-        }
-        if let foregroundView = self.foregroundView {
-            self.addSubview(foregroundView)
-            foregroundView.mask = self.maskContainerView
-        }
+
+        self.addSubview(self.backgroundView)
         self.addSubview(self.contentContainer)
-        if let legacyHighlightContainerView = self.legacyHighlightContainerView {
-            self.addSubview(legacyHighlightContainerView)
-        }
     }
-    
+
     required public init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
     
-    @objc private func onHighlightGesture(_ recognizer: GlassHighlightGestureRecognizer) {
-    }
-    
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if !self.isUserInteractionEnabled {
+        guard self.isUserInteractionEnabled, !self.isHidden, self.alpha > 0.0 else {
             return nil
         }
-        if self.isHidden {
-            return nil
-        }
-        if self.alpha == 0.0 {
-            return nil
-        }
-        if let nativeView = self.nativeView {
-            if let result = nativeView.hitTest(self.convert(point, to: nativeView), with: event) {
-                return result
-            }
-        } else {
-            if let result = self.contentContainer.hitTest(self.convert(point, to: self.contentContainer), with: event) {
-                return result
-            }
-        }
-        return nil
+        return self.contentContainer.hitTest(self.convert(point, to: self.contentContainer), with: event)
     }
-    
+
     public func update(size: CGSize, cornerRadius: CGFloat, isDark: Bool, tintColor: TintColor, isInteractive: Bool = false, isVisible: Bool = true, transition: ComponentTransition) {
         let shape: Shape = .roundedRect(cornerRadius: cornerRadius)
         self.update(size: size, shape: shape, isDark: isDark, tintColor: tintColor, isInteractive: isInteractive, isVisible: isVisible, transition: transition)
@@ -679,59 +512,12 @@ public class GlassBackgroundView: UIView {
     }
 
     func update(size: CGSize, shape: Shape, isDark: Bool, tintColor: TintColor, isInteractive: Bool = false, isVisible: Bool = true, transition: ComponentTransition) {
-        
-        if let glassHighlightRecognizer = self.glassHighlightRecognizer {
-            glassHighlightRecognizer.isEnabled = isInteractive
-        }
-        
-        // UIKit can sample backdrop luminance synchronously while changing
-        // appearance or effect. Install the new limits before either update.
-        if let nativeParamsView = self.nativeParamsView {
-            nativeParamsView.lumaMin = isDark ? 0.0 : 0.8
-            nativeParamsView.lumaMax = isDark ? 0.15 : 0.801
-        }
+        let frame = CGRect(origin: CGPoint(), size: size)
+        self.backgroundView.update(size: size, shape: shape, transition: transition)
+        transition.setFrame(view: self.backgroundView, frame: frame)
+        transition.setBackgroundColor(view: self.backgroundView, color: tintColor.surfaceColor(isDark: isDark))
+        transition.setAlpha(view: self.backgroundView, alpha: isVisible ? 1.0 : 0.0)
 
-        if let nativeView = self.nativeView, let nativeViewClippingContext = self.nativeViewClippingContext, (nativeView.bounds.size != size || nativeViewClippingContext.shape != shape || (nativeView.overrideUserInterfaceStyle == .dark) != isDark) {
-            nativeViewClippingContext.update(shape: shape, size: size, transition: transition)
-            if transition.animation.isImmediate {
-                nativeView.frame = CGRect(origin: CGPoint(), size: size)
-            } else {
-                let nativeFrame = CGRect(origin: CGPoint(), size: size)
-                transition.animateView {
-                    nativeView.frame = nativeFrame
-                }
-            }
-            nativeView.overrideUserInterfaceStyle = isDark ? .dark : .light
-        }
-        if let legacyView = self.legacyView {
-            let style: LegacyGlassView.Style
-            switch tintColor.kind {
-            case .panel:
-                style = .normal
-            case .clear:
-                style = .clear
-            case let .custom(styleValue, _):
-                switch styleValue {
-                case .clear:
-                    style = .clear
-                case .default:
-                    style = .normal
-                }
-            }
-            legacyView.update(size: size, shape: shape, style: style, transition: transition)
-            transition.setFrame(view: legacyView, frame: CGRect(origin: CGPoint(), size: size))
-            transition.setAlpha(view: legacyView, alpha: isVisible ? 1.0 : 0.0)
-            
-            transition.setPosition(view: self.contentView, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
-            transition.setBounds(view: self.contentView, bounds: CGRect(origin: CGPoint(), size: size))
-        }
-        if let legacyHighlightContainerView = self.legacyHighlightContainerView {
-            transition.setFrame(view: legacyHighlightContainerView, frame: CGRect(origin: CGPoint(), size: size))
-            self.legacyHighlightClippingContext?.update(shape: shape, size: size, transition: transition)
-        }
-        
-        let shadowInset: CGFloat = 32.0
-        
         if let innerColor = tintColor.innerColor {
             let innerBackgroundFrame = CGRect(origin: CGPoint(), size: size).insetBy(dx: tintColor.innerInset, dy: tintColor.innerInset)
             let innerBackgroundRadius = min(innerBackgroundFrame.width, innerBackgroundFrame.height) * 0.5
@@ -771,131 +557,9 @@ public class GlassBackgroundView: UIView {
             innerBackgroundView.removeFromSuperview()
         }
         
-        let params = Params(shape: shape, isDark: isDark, tintColor: tintColor, isInteractive: isInteractive, isVisible: isVisible)
-        if self.params != params {
-            self.params = params
-            
-            if let shadowView = self.shadowView {
-                switch shape {
-                case let .roundedRect(cornerRadius):
-                    shadowView.image = Self.generateLegacyShadowImage(cornerRadius: cornerRadius, shadowInset: shadowInset)
-                case let .customRoundedRect(cornerRadii):
-                    shadowView.image = Self.generateLegacyShadowImage(cornerRadii: GlassBackgroundView.clampedCornerRadii(size: size, cornerRadii: cornerRadii), shadowInset: shadowInset)
-                }
-                transition.setAlpha(view: shadowView, alpha: isVisible ? 1.0 : 0.0)
-            }
-            
-            if let foregroundView = self.foregroundView {
-                let fillColor: UIColor
-                let borderWidthFactor: CGFloat
-                switch tintColor.kind {
-                case .panel:
-                    borderWidthFactor = 1.0
-                    if isDark {
-                        fillColor = UIColor(white: 1.0, alpha: 1.0).mixedWith(.black, alpha: 1.0 - 0.11).withAlphaComponent(0.85)
-                    } else {
-                        fillColor = UIColor(white: 1.0, alpha: 0.7)
-                    }
-                case .clear:
-                    borderWidthFactor = 2.0
-                    fillColor = UIColor(white: 1.0, alpha: 0.0)
-                case let .custom(style, color):
-                    fillColor = color
-                    switch style {
-                    case .clear:
-                        borderWidthFactor = 2.0
-                    case .default:
-                        borderWidthFactor = 1.0
-                    }
-                }
-                switch shape {
-                case let .roundedRect(cornerRadius):
-                    foregroundView.image = GlassBackgroundView.generateLegacyGlassImage(size: CGSize(width: cornerRadius * 2.0, height: cornerRadius * 2.0), inset: shadowInset, borderWidthFactor: borderWidthFactor, isDark: isDark, fillColor: fillColor)
-                case let .customRoundedRect(cornerRadii):
-                    foregroundView.image = GlassBackgroundView.generateLegacyGlassImage(cornerRadii: GlassBackgroundView.clampedCornerRadii(size: size, cornerRadii: cornerRadii), inset: shadowInset, borderWidthFactor: borderWidthFactor, isDark: isDark, fillColor: fillColor)
-                }
-                #if DEBUG
-                //foregroundView.image = nil
-                #endif
-                transition.setAlpha(view: foregroundView, alpha: isVisible ? 1.0 : 0.0)
-            } else {
-                if let nativeView = self.nativeView {
-                    if #available(iOS 26.0, *) {
-                        var glassEffect: UIGlassEffect?
-                        
-                        if isVisible {
-                            let nativeTint = tintColor.nativeEffect(isDark: isDark)
-                            let glassEffectValue = UIGlassEffect(style: nativeTint.isClear ? .clear : .regular)
-                            glassEffectValue.tintColor = nativeTint.color
-                            glassEffectValue.isInteractive = isInteractive
-                            glassEffect = glassEffectValue
-                        }
-                        
-                        if glassEffect == nil {
-                            if nativeView.effect is UIGlassEffect {
-                                if #available(iOS 26.1, *) {
-                                    if transition.animation.isImmediate {
-                                        nativeView.effect = nil
-                                    } else {
-                                        transition.animateView {
-                                            nativeView.effect = nil
-                                        }
-                                    }
-                                } else {
-                                    if transition.animation.isImmediate {
-                                        nativeView.effect = UIVisualEffect()
-                                    } else {
-                                        transition.animateView {
-                                            nativeView.effect = UIVisualEffect()
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            if transition.animation.isImmediate {
-                                nativeView.effect = glassEffect
-                            } else {
-                                if let glassEffect, let currentEffect = nativeView.effect as? UIGlassEffect, currentEffect.tintColor == glassEffect.tintColor, currentEffect.isInteractive == glassEffect.isInteractive {
-                                } else {
-                                    transition.animateView {
-                                        nativeView.effect = glassEffect
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        
-        if let nativeParamsView = self.nativeParamsView {
-            transition.setFrame(view: nativeParamsView, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: size))
-        }
-        transition.setFrame(view: self.maskContainerView, frame: CGRect(origin: CGPoint(), size: CGSize(width: size.width + shadowInset * 2.0, height: size.height + shadowInset * 2.0)))
-        transition.setFrame(view: self.maskContentView, frame: CGRect(origin: CGPoint(x: shadowInset, y: shadowInset), size: size))
-        if let foregroundView = self.foregroundView {
-            transition.setFrame(view: foregroundView, frame: CGRect(origin: CGPoint(), size: size).insetBy(dx: -shadowInset, dy: -shadowInset))
-        }
-        if let shadowView = self.shadowView {
-            transition.setFrame(view: shadowView, frame: CGRect(origin: CGPoint(), size: size).insetBy(dx: -shadowInset, dy: -shadowInset))
-        }
-        transition.setFrame(view: self.contentContainer, frame: CGRect(origin: CGPoint(), size: size))
-    }
-    
-    override public func willMove(toWindow newWindow: UIWindow?) {
-        super.willMove(toWindow: newWindow)
-    }
-
-    private func applyNativeBlurRadius() {
-        guard let nativeParamsView = self.nativeParamsView else {
-            return
-        }
-        let radius = Double(self.nativeBlurRadius ?? 0.0)
-        if radius == 0.0 && nativeParamsView.glassBlurRadius == 0.0 {
-            return
-        }
-        nativeParamsView.glassBlurRadius = radius
-        EffectSettingsContainerView.applyGlassBlurRadius(radius, toLayerTree: nativeParamsView.layer, depth: 0)
+        self.params = Params(shape: shape, isDark: isDark, tintColor: tintColor, isInteractive: isInteractive, isVisible: isVisible)
+        transition.setFrame(view: self.maskContentView, frame: frame)
+        transition.setFrame(view: self.contentContainer, frame: frame)
     }
 
     public static var morphBlurRadius: CGFloat? {
@@ -910,74 +574,30 @@ public class GlassBackgroundView: UIView {
 }
 
 public final class GlassBackgroundContainerView: UIView {
-    private final class ContentView: UIView {
-    }
-    
-    private let legacyView: ContentView?
-    private let nativeParamsView: EffectSettingsContainerView?
-    private let nativeView: UIVisualEffectView?
-    
-    public var contentView: UIView {
-        if let nativeView = self.nativeView {
-            return nativeView.contentView
-        } else {
-            return self.legacyView!
-        }
-    }
-    
-    /// How close two shapes come before they merge (`UIGlassContainerEffect.spacing`, which UIKit passes on unchanged as
-    /// the container's SDF smoothness: measured on iOS 27). Only native glass merges (`mergesShapes`).
+    public let contentView = UIView()
     public let spacing: CGFloat
-
-    /// Whether containers merge the glass shapes in them: native glass does, the custom implementation (before iOS 26, or
-    /// `GlassBackgroundView.useCustomGlassImpl`) only stacks them.
-    public static var mergesShapes: Bool {
-        if #available(iOS 26.0, *), !GlassBackgroundView.useCustomGlassImpl {
-            return true
-        }
-        return false
-    }
+    public static let mergesShapes = false
 
     public init(spacing: CGFloat = 7.0) {
         self.spacing = spacing
-        if #available(iOS 26.0, *), !GlassBackgroundView.useCustomGlassImpl {
-            let effect = UIGlassContainerEffect()
-            effect.spacing = spacing
-            let nativeView = UIVisualEffectView(effect: effect)
-            self.nativeView = nativeView
-            
-            let nativeParamsView = EffectSettingsContainerView(frame: CGRect())
-            self.nativeParamsView = nativeParamsView
-            nativeParamsView.addSubview(nativeView)
-            
-            self.legacyView = nil
-        } else {
-            self.nativeView = nil
-            self.nativeParamsView = nil
-            self.legacyView = ContentView()
-        }
-        
+
         super.init(frame: CGRect())
-        
-        if let nativeParamsView = self.nativeParamsView {
-            self.addSubview(nativeParamsView)
-        } else if let legacyView = self.legacyView {
-            self.addSubview(legacyView)
-        }
+
+        self.addSubview(self.contentView)
     }
-    
+
     required public init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
-    
+
     override public func didAddSubview(_ subview: UIView) {
         super.didAddSubview(subview)
-        
-        if subview !== self.nativeParamsView && subview !== self.legacyView {
+
+        if subview !== self.contentView {
             assertionFailure()
         }
     }
-    
+
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if self.alpha.isZero {
             return nil
@@ -1030,60 +650,15 @@ public final class GlassBackgroundContainerView: UIView {
         return result
     }
     
-    public var nativeBlurRadius: CGFloat? {
-        didSet {
-            if self.nativeBlurRadius != oldValue {
-                self.applyNativeBlurRadius()
-            }
-        }
-    }
-
-    private func applyNativeBlurRadius() {
-        guard let nativeParamsView = self.nativeParamsView else {
-            return
-        }
-        let radius = Double(self.nativeBlurRadius ?? 0.0)
-        if radius == 0.0 && nativeParamsView.glassBlurRadius == 0.0 {
-            return
-        }
-        nativeParamsView.glassBlurRadius = radius
-        EffectSettingsContainerView.applyGlassBlurRadius(radius, toLayerTree: nativeParamsView.layer, depth: 0)
-    }
+    public var nativeBlurRadius: CGFloat?
 
     public func update(size: CGSize, isDark: Bool, transition: ComponentTransition) {
-        if let nativeParamsView = self.nativeParamsView, let nativeView = self.nativeView {
-            nativeParamsView.lumaMin = isDark ? 0.0 : 0.8
-            nativeParamsView.lumaMax = isDark ? 0.15 : 0.801
-            nativeView.overrideUserInterfaceStyle = isDark ? .dark : .light
-            if let nativeParamsView = self.nativeParamsView {
-                transition.setFrame(view: nativeParamsView, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: size))
-            }
-            
-            transition.animateView {
-                nativeView.frame = CGRect(origin: CGPoint(), size: size)
-            }
-        } else if let legacyView = self.legacyView {
-            transition.setFrame(view: legacyView, frame: CGRect(origin: CGPoint(), size: size))
-        }
+        transition.setFrame(view: self.contentView, frame: CGRect(origin: CGPoint(), size: size))
     }
 
-    /// Makes every glass in the container adapt again to the backdrop it is over now. UIKit's glass keeps how it adapted
-    /// to its backdrop when it joined the container (measured on iOS 27: a capsule that came over a white backdrop stayed
-    /// light over a coloured one later, whatever its tint, effect or luminance limits were set to since); setting the
-    /// container's effect again is what makes it look again. A glass that already matches its backdrop does not change.
     public func readaptToBackdrop() {
-        guard let nativeView = self.nativeView, let effect = nativeView.effect else {
-            return
-        }
-        UIView.performWithoutAnimation {
-            nativeView.effect = nil
-            nativeView.effect = effect
-        }
     }
 
-    override public func willMove(toWindow newWindow: UIWindow?) {
-        super.willMove(toWindow: newWindow)
-    }
 }
 
 private extension CGContext {
@@ -1129,462 +704,6 @@ private extension CGContext {
         closePath()
         
         restoreGState()
-    }
-}
-
-private struct LegacyResizableImageMetrics {
-    let imageSize: CGSize
-    let innerRect: CGRect
-    let leftCapWidth: Int
-    let topCapHeight: Int
-}
-
-private func legacyResizableImageMetrics(cornerRadii: GlassBackgroundView.CornerRadii, inset: CGFloat) -> LegacyResizableImageMetrics {
-    let leftRadius = ceil(max(cornerRadii.topLeft, cornerRadii.bottomLeft))
-    let rightRadius = ceil(max(cornerRadii.topRight, cornerRadii.bottomRight))
-    let topRadius = ceil(max(cornerRadii.topLeft, cornerRadii.topRight))
-    let bottomRadius = ceil(max(cornerRadii.bottomLeft, cornerRadii.bottomRight))
-
-    let innerSize = CGSize(
-        width: max(1.0, leftRadius + rightRadius + 1.0),
-        height: max(1.0, topRadius + bottomRadius + 1.0)
-    )
-    let imageSize = CGSize(width: innerSize.width + inset * 2.0, height: innerSize.height + inset * 2.0)
-
-    return LegacyResizableImageMetrics(
-        imageSize: imageSize,
-        innerRect: CGRect(origin: CGPoint(x: inset, y: inset), size: innerSize),
-        leftCapWidth: Int(ceil(inset + leftRadius)),
-        topCapHeight: Int(ceil(inset + topRadius))
-    )
-}
-
-public extension GlassBackgroundView {
-    static func generateLegacyShadowImage(cornerRadius: CGFloat, shadowInset: CGFloat = 32.0, shadowIntensity: CGFloat = 0.04, shadowBlur: CGFloat = 40.0) -> UIImage? {
-        let shadowInnerInset: CGFloat = 0.5
-        let diameter = max(1.0, cornerRadius * 2.0)
-        let size = CGSize(width: shadowInset * 2.0 + diameter, height: shadowInset * 2.0 + diameter)
-        
-        return generateImage(size, rotatedContext: { size, context in
-            context.clear(CGRect(origin: CGPoint(), size: size))
-            
-            let shadowRect = CGRect(
-                origin: CGPoint(x: shadowInset + shadowInnerInset, y: shadowInset + shadowInnerInset),
-                size: CGSize(
-                    width: size.width - shadowInset * 2.0 - shadowInnerInset * 2.0,
-                    height: size.height - shadowInset * 2.0 - shadowInnerInset * 2.0
-                )
-            )
-            
-            context.setFillColor(UIColor.black.cgColor)
-            context.setShadow(offset: CGSize(width: 0.0, height: 1.0), blur: shadowBlur, color: UIColor(white: 0.0, alpha: shadowIntensity).cgColor)
-            context.fillEllipse(in: shadowRect)
-            
-            context.setFillColor(UIColor.clear.cgColor)
-            context.setBlendMode(.copy)
-            context.fillEllipse(in: shadowRect)
-        })?.stretchableImage(
-            withLeftCapWidth: Int(shadowInset + cornerRadius),
-            topCapHeight: Int(shadowInset + cornerRadius)
-        )
-    }
-
-    static func generateLegacyShadowImage(cornerRadii: CornerRadii, shadowInset: CGFloat = 32.0, shadowIntensity: CGFloat = 0.04, shadowBlur: CGFloat = 40.0) -> UIImage? {
-        let shadowInnerInset: CGFloat = 0.5
-        let metrics = legacyResizableImageMetrics(cornerRadii: cornerRadii, inset: shadowInset)
-
-        return generateImage(metrics.imageSize, rotatedContext: { _, context in
-            context.clear(CGRect(origin: CGPoint(), size: metrics.imageSize))
-
-            let shadowRect = metrics.innerRect.insetBy(dx: shadowInnerInset, dy: shadowInnerInset)
-            let shadowPath = GlassBackgroundView.generateRoundedRectPath(rect: shadowRect, cornerRadii: cornerRadii)
-
-            context.setFillColor(UIColor.black.cgColor)
-            context.setShadow(offset: CGSize(width: 0.0, height: 1.0), blur: shadowBlur, color: UIColor(white: 0.0, alpha: shadowIntensity).cgColor)
-            context.addPath(shadowPath)
-            context.fillPath()
-
-            context.setFillColor(UIColor.clear.cgColor)
-            context.setBlendMode(.copy)
-            context.addPath(shadowPath)
-            context.fillPath()
-        })?.stretchableImage(
-            withLeftCapWidth: metrics.leftCapWidth,
-            topCapHeight: metrics.topCapHeight
-        )
-    }
-    
-    static func generateLegacyGlassImage(size: CGSize, inset: CGFloat, borderWidthFactor: CGFloat = 1.0, isDark: Bool, fillColor: UIColor) -> UIImage {
-        var size = size
-        if size == .zero {
-            size = CGSize(width: 2.0, height: 2.0)
-        }
-        let innerSize = size
-        size.width += inset * 2.0
-        size.height += inset * 2.0
-        
-        return UIGraphicsImageRenderer(size: size).image { ctx in
-            let context = ctx.cgContext
-            
-            context.clear(CGRect(origin: CGPoint(), size: size))
-
-            let addShadow: (CGContext, Bool, CGPoint, CGFloat, CGFloat, UIColor, CGBlendMode) -> Void = { context, isOuter, position, blur, spread, shadowColor, blendMode in
-                var blur = blur
-                
-                if isOuter {
-                    blur += abs(spread)
-                    
-                    context.beginTransparencyLayer(auxiliaryInfo: nil)
-                    context.saveGState()
-                    defer {
-                        context.restoreGState()
-                        context.endTransparencyLayer()
-                    }
-
-                    let spreadRect = CGRect(origin: CGPoint(x: inset, y: inset), size: innerSize).insetBy(dx: 0.25, dy: 0.25)
-                    let spreadPath = UIBezierPath(
-                        roundedRect: spreadRect,
-                        cornerRadius: min(spreadRect.width, spreadRect.height) * 0.5
-                    ).cgPath
-
-                    context.setShadow(offset: CGSize(width: position.x, height: position.y), blur: blur, color: shadowColor.cgColor)
-                    context.setFillColor(UIColor.black.withAlphaComponent(1.0).cgColor)
-                    context.addPath(spreadPath)
-                    context.fillPath()
-                    
-                    let cleanRect = CGRect(origin: CGPoint(x: inset, y: inset), size: innerSize)
-                    let cleanPath = UIBezierPath(
-                        roundedRect: cleanRect,
-                        cornerRadius: min(cleanRect.width, cleanRect.height) * 0.5
-                    ).cgPath
-                    context.setBlendMode(.copy)
-                    context.setFillColor(UIColor.clear.cgColor)
-                    context.addPath(cleanPath)
-                    context.fillPath()
-                    context.setBlendMode(.normal)
-                } else {
-                    let image = UIGraphicsImageRenderer(size: size).image(actions: { ctx in
-                        let context = ctx.cgContext
-                        
-                        context.clear(CGRect(origin: CGPoint(), size: size))
-                        let spreadRect = CGRect(origin: CGPoint(x: inset, y: inset), size: innerSize).insetBy(dx: -spread - 0.33, dy: -spread - 0.33)
-
-                        context.setShadow(offset: CGSize(width: position.x, height: position.y), blur: blur, color: shadowColor.cgColor)
-                        context.setFillColor(shadowColor.cgColor)
-                        let enclosingRect = spreadRect.insetBy(dx: -10000.0, dy: -10000.0)
-                        context.addPath(UIBezierPath(rect: enclosingRect).cgPath)
-                        context.addBadgePath(in: spreadRect)
-                        context.fillPath(using: .evenOdd)
-                    })
-                    
-                    UIGraphicsPushContext(context)
-                    image.draw(in: CGRect(origin: .zero, size: size), blendMode: blendMode, alpha: 1.0)
-                    UIGraphicsPopContext()
-                }
-            }
-            
-            addShadow(context, true, CGPoint(), 30.0, 0.0, UIColor(white: 0.0, alpha: 0.045), .normal)
-            addShadow(context, true, CGPoint(), 20.0, 0.0, UIColor(white: 0.0, alpha: 0.01), .normal)
-            
-            var a: CGFloat = 0.0
-            var b: CGFloat = 0.0
-            var s: CGFloat = 0.0
-            fillColor.getHue(nil, saturation: &s, brightness: &b, alpha: &a)
-            
-            let innerImage: UIImage
-            /*if size == CGSize(width: 40.0 + inset * 2.0, height: 40.0 + inset * 2.0), b >= 0.2 {
-                innerImage = UIGraphicsImageRenderer(size: size).image { ctx in
-                    let context = ctx.cgContext
-                    
-                    context.setFillColor(fillColor.cgColor)
-                    context.fill(CGRect(origin: CGPoint(), size: size))
-                    
-                    if let image = UIImage(bundleImageName: "Item List/GlassEdge40x40") {
-                        let imageInset = (image.size.width - 40.0) * 0.5
-                        
-                        if s == 0.0 && abs(a - 0.7) < 0.1 && !isDark {
-                            image.draw(in: CGRect(origin: CGPoint(), size: size).insetBy(dx: inset - imageInset, dy: inset - imageInset), blendMode: .normal, alpha: 1.0)
-                        } else if s <= 0.3 && !isDark {
-                            image.draw(in: CGRect(origin: CGPoint(), size: size).insetBy(dx: inset - imageInset, dy: inset - imageInset), blendMode: .normal, alpha: 0.7)
-                        } else if b >= 0.2 {
-                            let maxAlpha: CGFloat = isDark ? 0.7 : 0.8
-                            image.draw(in: CGRect(origin: CGPoint(), size: size).insetBy(dx: inset - imageInset, dy: inset - imageInset), blendMode: .overlay, alpha: max(0.5, min(1.0, maxAlpha * s)))
-                        } else {
-                            image.draw(in: CGRect(origin: CGPoint(), size: size).insetBy(dx: inset - imageInset, dy: inset - imageInset), blendMode: .normal, alpha: 0.5)
-                        }
-                    }
-                }
-            } else {
-                innerImage = UIGraphicsImageRenderer(size: size).image { ctx in
-                    let context = ctx.cgContext
-                    
-                    context.setFillColor(fillColor.cgColor)
-                    context.fill(CGRect(origin: CGPoint(), size: size).insetBy(dx: inset, dy: inset).insetBy(dx: 0.1, dy: 0.1))
-                    
-                    addShadow(context, true, CGPoint(x: 0.0, y: 0.0), 20.0, 0.0, UIColor(white: 0.0, alpha: 0.04), .normal)
-                    addShadow(context, true, CGPoint(x: 0.0, y: 0.0), 5.0, 0.0, UIColor(white: 0.0, alpha: 0.04), .normal)
-                    
-                    if s <= 0.3 && !isDark {
-                        addShadow(context, false, CGPoint(x: 0.0, y: 0.0), 8.0, 0.0, UIColor(white: 0.0, alpha: 0.4), .overlay)
-                        
-                        let edgeAlpha: CGFloat = max(0.8, min(1.0, a))
-                        
-                        for _ in 0 ..< 2 {
-                            addShadow(context, false, CGPoint(x: -0.64, y: -0.64), 0.8, 0.0, UIColor(white: 1.0, alpha: edgeAlpha), .normal)
-                            addShadow(context, false, CGPoint(x: 0.64, y: 0.64), 0.8, 0.0, UIColor(white: 1.0, alpha: edgeAlpha), .normal)
-                        }
-                    } else if b >= 0.2 {
-                        let edgeAlpha: CGFloat = max(0.2, min(isDark ? 0.5 : 0.7, a * a * a))
-                        
-                        addShadow(context, false, CGPoint(x: -0.64, y: -0.64), 0.5, 0.0, UIColor(white: 1.0, alpha: edgeAlpha), .plusLighter)
-                        addShadow(context, false, CGPoint(x: 0.64, y: 0.64), 0.5, 0.0, UIColor(white: 1.0, alpha: edgeAlpha), .plusLighter)
-                    } else {
-                        let edgeAlpha: CGFloat = max(0.4, min(isDark ? 0.5 : 0.7, a * a * a))
-                        
-                        addShadow(context, false, CGPoint(x: -0.64, y: -0.64), 1.2, 0.0, UIColor(white: 1.0, alpha: edgeAlpha), .normal)
-                        addShadow(context, false, CGPoint(x: 0.64, y: 0.64), 1.2, 0.0, UIColor(white: 1.0, alpha: edgeAlpha), .normal)
-                    }
-                }
-            }*/
-            
-            innerImage = UIGraphicsImageRenderer(size: size).image { ctx in
-                let context = ctx.cgContext
-                
-                context.setFillColor(fillColor.cgColor)
-                var ellipseRect = CGRect(origin: CGPoint(), size: size).insetBy(dx: inset, dy: inset)
-                context.fillEllipse(in: ellipseRect)
-                
-                let lineWidth: CGFloat = (isDark ? 0.8 : 0.8) * borderWidthFactor
-                let strokeColor: UIColor
-                let blendMode: CGBlendMode
-                let baseAlpha: CGFloat = isDark ? 0.3 : 0.6
-                
-                if s == 0.0 && abs(a - 0.7) < 0.1 && !isDark {
-                    blendMode = .normal
-                    strokeColor = UIColor(white: 1.0, alpha: baseAlpha)
-                } else if s <= 0.3 && !isDark {
-                    blendMode = .normal
-                    strokeColor = UIColor(white: 1.0, alpha: 0.7 * baseAlpha)
-                } else if b >= 0.2 {
-                    let maxAlpha: CGFloat = isDark ? 0.7 : 0.8
-                    blendMode = .overlay
-                    strokeColor = UIColor(white: 1.0, alpha: max(0.5, min(1.0, maxAlpha * s)) * baseAlpha)
-                } else {
-                    blendMode = .normal
-                    strokeColor = UIColor(white: 1.0, alpha: 0.5 * baseAlpha)
-                }
-                
-                context.setStrokeColor(strokeColor.cgColor)
-                ellipseRect = CGRect(origin: CGPoint(), size: size).insetBy(dx: inset, dy: inset)
-                context.addEllipse(in: ellipseRect)
-                context.clip()
-                
-                ellipseRect = CGRect(origin: CGPoint(), size: size).insetBy(dx: inset, dy: inset).insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5)
-                
-                context.setBlendMode(blendMode)
-                
-                let radius = ellipseRect.height * 0.5
-                let smallerRadius = radius - lineWidth * 1.33
-                context.move(to: CGPoint(x: ellipseRect.minX, y: ellipseRect.minY + radius))
-                // Top-left corner (regular radius)
-                context.addArc(tangent1End: CGPoint(x: ellipseRect.minX, y: ellipseRect.minY), tangent2End: CGPoint(x: ellipseRect.minX + radius, y: ellipseRect.minY), radius: radius)
-                context.addLine(to: CGPoint(x: ellipseRect.maxX - smallerRadius, y: ellipseRect.minY))
-                // Top-right corner (smaller radius)
-                context.addArc(tangent1End: CGPoint(x: ellipseRect.maxX, y: ellipseRect.minY), tangent2End: CGPoint(x: ellipseRect.maxX, y: ellipseRect.minY + smallerRadius), radius: smallerRadius)
-                context.addLine(to: CGPoint(x: ellipseRect.maxX, y: ellipseRect.maxY - radius))
-                // Bottom-right corner (regular radius)
-                context.addArc(tangent1End: CGPoint(x: ellipseRect.maxX, y: ellipseRect.maxY), tangent2End: CGPoint(x: ellipseRect.maxX - radius, y: ellipseRect.maxY), radius: radius)
-                context.addLine(to: CGPoint(x: ellipseRect.minX + smallerRadius, y: ellipseRect.maxY))
-                // Bottom-left corner (smaller radius)
-                context.addArc(tangent1End: CGPoint(x: ellipseRect.minX, y: ellipseRect.maxY), tangent2End: CGPoint(x: ellipseRect.minX, y: ellipseRect.maxY - smallerRadius), radius: smallerRadius)
-                context.closePath()
-                context.strokePath()
-                
-                context.resetClip()
-                context.setBlendMode(.normal)
-            }
-            innerImage.draw(in: CGRect(origin: CGPoint(), size: size))
-        }.stretchableImage(withLeftCapWidth: Int(size.width * 0.5), topCapHeight: Int(size.height * 0.5))
-    }
-    
-    static func generateLegacyGlassImage(cornerRadii: CornerRadii, inset: CGFloat, borderWidthFactor: CGFloat = 1.0, isDark: Bool, fillColor: UIColor) -> UIImage {
-        let metrics = legacyResizableImageMetrics(cornerRadii: cornerRadii, inset: inset)
-        let size = metrics.imageSize
-        let innerRect = metrics.innerRect
-
-        return UIGraphicsImageRenderer(size: size).image { ctx in
-            let context = ctx.cgContext
-
-            context.clear(CGRect(origin: CGPoint(), size: size))
-
-            let addShadow: (CGContext, Bool, CGPoint, CGFloat, CGFloat, UIColor, CGBlendMode) -> Void = { context, isOuter, position, blur, spread, shadowColor, blendMode in
-                var blur = blur
-
-                if isOuter {
-                    blur += abs(spread)
-
-                    context.beginTransparencyLayer(auxiliaryInfo: nil)
-                    context.saveGState()
-                    defer {
-                        context.restoreGState()
-                        context.endTransparencyLayer()
-                    }
-
-                    let spreadRect = innerRect.insetBy(dx: 0.25, dy: 0.25)
-                    let spreadPath = GlassBackgroundView.generateRoundedRectPath(rect: spreadRect, cornerRadii: cornerRadii)
-
-                    context.setShadow(offset: CGSize(width: position.x, height: position.y), blur: blur, color: shadowColor.cgColor)
-                    context.setFillColor(UIColor.black.withAlphaComponent(1.0).cgColor)
-                    context.addPath(spreadPath)
-                    context.fillPath()
-
-                    let cleanPath = GlassBackgroundView.generateRoundedRectPath(rect: innerRect, cornerRadii: cornerRadii)
-                    context.setBlendMode(.copy)
-                    context.setFillColor(UIColor.clear.cgColor)
-                    context.addPath(cleanPath)
-                    context.fillPath()
-                    context.setBlendMode(.normal)
-                } else {
-                    let image = UIGraphicsImageRenderer(size: size).image(actions: { ctx in
-                        let context = ctx.cgContext
-                        let spreadRect = innerRect.insetBy(dx: -spread - 0.33, dy: -spread - 0.33)
-
-                        context.clear(CGRect(origin: CGPoint(), size: size))
-                        context.setShadow(offset: CGSize(width: position.x, height: position.y), blur: blur, color: shadowColor.cgColor)
-                        context.setFillColor(shadowColor.cgColor)
-                        context.addPath(UIBezierPath(rect: spreadRect.insetBy(dx: -10000.0, dy: -10000.0)).cgPath)
-                        context.addPath(GlassBackgroundView.generateRoundedRectPath(rect: spreadRect, cornerRadii: cornerRadii))
-                        context.fillPath(using: .evenOdd)
-                    })
-
-                    UIGraphicsPushContext(context)
-                    image.draw(in: CGRect(origin: .zero, size: size), blendMode: blendMode, alpha: 1.0)
-                    UIGraphicsPopContext()
-                }
-            }
-
-            addShadow(context, true, CGPoint(), 30.0, 0.0, UIColor(white: 0.0, alpha: 0.045), .normal)
-            addShadow(context, true, CGPoint(), 20.0, 0.0, UIColor(white: 0.0, alpha: 0.01), .normal)
-
-            var a: CGFloat = 0.0
-            var b: CGFloat = 0.0
-            var s: CGFloat = 0.0
-            fillColor.getHue(nil, saturation: &s, brightness: &b, alpha: &a)
-
-            context.setFillColor(fillColor.cgColor)
-            context.addPath(GlassBackgroundView.generateRoundedRectPath(rect: innerRect, cornerRadii: cornerRadii))
-            context.fillPath()
-
-            let lineWidth: CGFloat = (isDark ? 0.8 : 0.8) * borderWidthFactor
-            let strokeColor: UIColor
-            let blendMode: CGBlendMode
-            let baseAlpha: CGFloat = isDark ? 0.3 : 0.6
-
-            if s == 0.0 && abs(a - 0.7) < 0.1 && !isDark {
-                blendMode = .normal
-                strokeColor = UIColor(white: 1.0, alpha: baseAlpha)
-            } else if s <= 0.3 && !isDark {
-                blendMode = .normal
-                strokeColor = UIColor(white: 1.0, alpha: 0.7 * baseAlpha)
-            } else if b >= 0.2 {
-                let maxAlpha: CGFloat = isDark ? 0.7 : 0.8
-                blendMode = .overlay
-                strokeColor = UIColor(white: 1.0, alpha: max(0.5, min(1.0, maxAlpha * s)) * baseAlpha)
-            } else {
-                blendMode = .normal
-                strokeColor = UIColor(white: 1.0, alpha: 0.5 * baseAlpha)
-            }
-
-            context.addPath(GlassBackgroundView.generateRoundedRectPath(rect: innerRect, cornerRadii: cornerRadii))
-            context.clip()
-            context.setBlendMode(blendMode)
-            context.setLineWidth(lineWidth)
-            context.setStrokeColor(strokeColor.cgColor)
-            context.addPath(GlassBackgroundView.generateRoundedRectPath(rect: innerRect.insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5), cornerRadii: cornerRadii.insetBy(lineWidth * 0.5)))
-            context.strokePath()
-            context.resetClip()
-            context.setBlendMode(.normal)
-        }.stretchableImage(withLeftCapWidth: metrics.leftCapWidth, topCapHeight: metrics.topCapHeight)
-    }
-
-    static func generateForegroundImage(size: CGSize, isDark: Bool, fillColor: UIColor) -> UIImage {
-        var size = size
-        if size == .zero {
-            size = CGSize(width: 1.0, height: 1.0)
-        }
-        
-        return generateImage(size, rotatedContext: { size, context in
-            context.clear(CGRect(origin: CGPoint(), size: size))
-            
-            let maxColor = UIColor(white: 1.0, alpha: isDark ? 0.2 : 0.9)
-            let minColor = UIColor(white: 1.0, alpha: 0.0)
-            
-            context.setFillColor(fillColor.cgColor)
-            context.fillEllipse(in: CGRect(origin: CGPoint(), size: size))
-            
-            let lineWidth: CGFloat = isDark ? 0.33 : 0.66
-            
-            context.saveGState()
-            
-            let darkShadeColor = UIColor(white: isDark ? 1.0 : 0.0, alpha: isDark ? 0.0 : 0.035)
-            let lightShadeColor = UIColor(white: isDark ? 0.0 : 1.0, alpha: isDark ? 0.0 : 0.035)
-            let innerShadowBlur: CGFloat = 24.0
-            
-            context.resetClip()
-            context.addEllipse(in: CGRect(origin: CGPoint(), size: size).insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5))
-            context.clip()
-            context.addRect(CGRect(origin: CGPoint(), size: size).insetBy(dx: -100.0, dy: -100.0))
-            context.addEllipse(in: CGRect(origin: CGPoint(), size: size))
-            context.setFillColor(UIColor.black.cgColor)
-            context.setShadow(offset: CGSize(width: 10.0, height: -10.0), blur: innerShadowBlur, color: darkShadeColor.cgColor)
-            context.fillPath(using: .evenOdd)
-            
-            context.resetClip()
-            context.addEllipse(in: CGRect(origin: CGPoint(), size: size).insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5))
-            context.clip()
-            context.addRect(CGRect(origin: CGPoint(), size: size).insetBy(dx: -100.0, dy: -100.0))
-            context.addEllipse(in: CGRect(origin: CGPoint(), size: size))
-            context.setFillColor(UIColor.black.cgColor)
-            context.setShadow(offset: CGSize(width: -10.0, height: 10.0), blur: innerShadowBlur, color: lightShadeColor.cgColor)
-            context.fillPath(using: .evenOdd)
-            
-            context.restoreGState()
-            
-            context.setLineWidth(lineWidth)
-            
-            context.addRect(CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width * 0.5, height: size.height)))
-            context.clip()
-            context.addEllipse(in: CGRect(origin: CGPoint(), size: size).insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5))
-            context.replacePathWithStrokedPath()
-            context.clip()
-            
-            do {
-                var locations: [CGFloat] = [0.0, 0.5, 0.5 + 0.2, 1.0 - 0.1, 1.0]
-                let colors: [CGColor] = [maxColor.cgColor, maxColor.cgColor, minColor.cgColor, minColor.cgColor, maxColor.cgColor]
-                
-                let colorSpace = CGColorSpaceCreateDeviceRGB()
-                let gradient = CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: &locations)!
-                
-                context.drawLinearGradient(gradient, start: CGPoint(x: 0.0, y: 0.0), end: CGPoint(x: 0.0, y: size.height), options: CGGradientDrawingOptions())
-            }
-            
-            context.resetClip()
-            context.addRect(CGRect(origin: CGPoint(x: size.width - size.width * 0.5, y: 0.0), size: CGSize(width: size.width * 0.5, height: size.height)))
-            context.clip()
-            context.addEllipse(in: CGRect(origin: CGPoint(), size: size).insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5))
-            context.replacePathWithStrokedPath()
-            context.clip()
-            
-            do {
-                var locations: [CGFloat] = [0.0, 0.1, 0.5 - 0.2, 0.5, 1.0]
-                let colors: [CGColor] = [maxColor.cgColor, minColor.cgColor, minColor.cgColor, maxColor.cgColor, maxColor.cgColor]
-                
-                let colorSpace = CGColorSpaceCreateDeviceRGB()
-                let gradient = CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: &locations)!
-                
-                context.drawLinearGradient(gradient, start: CGPoint(x: 0.0, y: 0.0), end: CGPoint(x: 0.0, y: size.height), options: CGGradientDrawingOptions())
-            }
-        })!.stretchableImage(withLeftCapWidth: Int(size.width * 0.5), topCapHeight: Int(size.height * 0.5))
     }
 }
 
@@ -1991,65 +1110,46 @@ extension GlassBackgroundView {
     }
 
     /// The same with a corner radius per sample (an expansion's card: a capsule while short, the screen's corners once
-    /// tall). The legacy glass's rim image is made once for the last radius.
+    /// tall).
     public func animateShape(sizes: [CGSize], cornerRadii: [CGFloat], timing: NavigationKeyframeTiming, isDark: Bool, tintColor: TintColor) {
         guard let last = sizes.last, let lastRadius = cornerRadii.last, sizes.count == cornerRadii.count else {
             return
         }
         self.update(size: last, cornerRadius: lastRadius, isDark: isDark, tintColor: tintColor, transition: .immediate)
         self.addShapeKeyframes(sizes: sizes, timing: timing, tintColor: tintColor)
-        glassCornerRadiusKeyframes(self.nativeView, radii: cornerRadii, timing: timing)
         if tintColor.innerColor != nil, let innerBackgroundView = self.innerBackgroundView {
             let inset = tintColor.innerInset
             glassCornerRadiusKeyframes(innerBackgroundView, radii: cornerRadii.map { $0 - inset }, timing: timing)
         }
-        glassCornerRadiusKeyframes(self.legacyView, radii: cornerRadii, timing: timing)
+        glassCornerRadiusKeyframes(self.backgroundView, radii: cornerRadii, timing: timing)
     }
 
-    /// The same with four corner radii per sample (an expansion's card on a screen whose corners differ: iPhone Duo's
-    /// cover screen). The model takes the last radii as a custom shape. Native glass draws a custom shape with its
-    /// layer's own per-corner radii (`cornerConfiguration` writes them, measured on iOS 27), so those take the keyframes;
-    /// the legacy glass clips a custom shape with a mask, whose path does.
+    /// The same with four corner radii per sample for devices with asymmetric corners.
     public func animateShape(sizes: [CGSize], cornerRadii: [CornerRadii], timing: NavigationKeyframeTiming, isDark: Bool, tintColor: TintColor) {
         guard let last = sizes.last, let lastRadii = cornerRadii.last, sizes.count == cornerRadii.count else {
             return
         }
         self.update(size: last, cornerRadii: lastRadii, isDark: isDark, tintColor: tintColor, transition: .immediate)
-        // UIKit resolves a corner configuration against the view's bounds when it is set, which is before the update
-        // gives the view its new size, and again when it lays the view out (measured on iOS 27: 59 pt corners set on a
-        // 44 pt tall view read 22 until then). The model is written as that layout will resolve it, so it is the last
-        // keyframe at once; laying the view out here would lay out its dirty ancestors too, mid-transition.
-        if CALayer.cornerRadiiSupported {
-            self.nativeView?.layer.setCornerRadii(Display.CornerRadii(topLeft: lastRadii.topLeft, topRight: lastRadii.topRight, bottomLeft: lastRadii.bottomLeft, bottomRight: lastRadii.bottomRight))
-        }
         self.addShapeKeyframes(sizes: sizes, timing: timing, tintColor: tintColor)
-        glassCornerRadiiKeyframes(self.nativeView, radii: cornerRadii, timing: timing)
         if tintColor.innerColor != nil, let innerBackgroundView = self.innerBackgroundView {
             let inset = tintColor.innerInset
             glassCornerRadiiKeyframes(innerBackgroundView, radii: cornerRadii.map { $0.insetBy(inset) }, timing: timing)
         }
-        if let legacyMask = self.legacyView?.layer.mask as? CAShapeLayer {
+        if let legacyMask = self.backgroundView?.layer.mask as? CAShapeLayer {
             addNavigationKeyframes(to: legacyMask, key: "navigationGlass.path", keyPath: "path", values: zip(sizes, cornerRadii).map { GlassBackgroundView.generateRoundedRectPath(size: $0.0, cornerRadii: $0.1) }, timing: timing)
         }
     }
 
     /// Keyframes for every view the glass lays out by its size.
     private func addShapeKeyframes(sizes: [CGSize], timing: NavigationKeyframeTiming, tintColor: TintColor) {
-        let shadowInset: CGFloat = 32.0
         let filling: (CGSize) -> CGRect = { CGRect(origin: CGPoint(), size: $0) }
-        glassShapeKeyframes(self.nativeParamsView, sizes: sizes, timing: timing, frame: filling)
-        glassShapeKeyframes(self.nativeView, sizes: sizes, timing: timing, frame: filling)
-        glassShapeKeyframes(self.maskContainerView, sizes: sizes, timing: timing, frame: { CGRect(origin: CGPoint(), size: CGSize(width: $0.width + shadowInset * 2.0, height: $0.height + shadowInset * 2.0)) })
-        glassShapeKeyframes(self.maskContentView, sizes: sizes, timing: timing, frame: { CGRect(origin: CGPoint(x: shadowInset, y: shadowInset), size: $0) })
+        glassShapeKeyframes(self.maskContentView, sizes: sizes, timing: timing, frame: filling)
         glassShapeKeyframes(self.contentContainer, sizes: sizes, timing: timing, frame: filling)
         if tintColor.innerColor != nil, let innerBackgroundView = self.innerBackgroundView {
             let inset = tintColor.innerInset
             glassShapeKeyframes(innerBackgroundView, sizes: sizes, timing: timing, frame: { CGRect(origin: CGPoint(), size: $0).insetBy(dx: inset, dy: inset) })
         }
-        glassShapeKeyframes(self.legacyView, sizes: sizes, timing: timing, frame: filling)
-        glassShapeKeyframes(self.legacyHighlightContainerView, sizes: sizes, timing: timing, frame: filling)
-        glassShapeKeyframes(self.foregroundView, sizes: sizes, timing: timing, frame: { CGRect(origin: CGPoint(), size: $0).insetBy(dx: -shadowInset, dy: -shadowInset) })
-        glassShapeKeyframes(self.shadowView, sizes: sizes, timing: timing, frame: { CGRect(origin: CGPoint(), size: $0).insetBy(dx: -shadowInset, dy: -shadowInset) })
+        glassShapeKeyframes(self.backgroundView, sizes: sizes, timing: timing, frame: filling)
     }
 }
 
@@ -2062,8 +1162,6 @@ extension GlassBackgroundContainerView {
         }
         self.update(size: last, isDark: isDark, transition: .immediate)
         let filling: (CGSize) -> CGRect = { CGRect(origin: CGPoint(), size: $0) }
-        glassShapeKeyframes(self.nativeParamsView, sizes: sizes, timing: timing, frame: filling)
-        glassShapeKeyframes(self.nativeView, sizes: sizes, timing: timing, frame: filling)
-        glassShapeKeyframes(self.legacyView, sizes: sizes, timing: timing, frame: filling)
+        glassShapeKeyframes(self.contentView, sizes: sizes, timing: timing, frame: filling)
     }
 }
