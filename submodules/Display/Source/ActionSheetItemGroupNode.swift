@@ -53,7 +53,7 @@ final class ActionSheetItemGroupNode: ASDisplayNode, ASScrollViewDelegate {
         if UIAccessibility.isReduceTransparencyEnabled {
             backgroundEffect = nil
         } else if #available(iOS 26.0, *) {
-            backgroundEffect = UIGlassEffect(style: .regular)
+            backgroundEffect = UIBlurEffect(style: .systemMaterial)
         } else {
             backgroundEffect = UIBlurEffect(style: self.theme.backgroundType == .light ? .light : .dark)
         }

@@ -155,7 +155,7 @@ final class ContextMenuMorphDebugController: ViewController {
             reference.addSubnode(foreground)
             let background: UIVisualEffectView
             if #available(iOS 26.0, *) {
-                background = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+                background = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
             } else {
                 background = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
             }
@@ -278,7 +278,7 @@ final class ContextMenuMorphDebugController: ViewController {
         label.textAlignment = .center
         foreground.view.addSubview(label)
         source.addSubnode(foreground)
-        let background = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        let background = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
         background.frame = source.frame
         let mask = UIView(frame: background.bounds)
         mask.backgroundColor = .white

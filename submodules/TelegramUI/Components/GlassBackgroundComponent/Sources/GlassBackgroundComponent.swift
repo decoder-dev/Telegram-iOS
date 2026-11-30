@@ -566,7 +566,7 @@ public class GlassBackgroundView: UIView {
     
     public private(set) var params: Params?
         
-    public static var useCustomGlassImpl: Bool = false
+    public static var useCustomGlassImpl: Bool = true
     
     public override init(frame: CGRect) {
         if #available(iOS 26.0, *), !GlassBackgroundView.useCustomGlassImpl {
