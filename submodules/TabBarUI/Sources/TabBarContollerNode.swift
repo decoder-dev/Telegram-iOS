@@ -11,6 +11,7 @@ import TabBarLayout
 final class TabBarControllerNode: ASDisplayNode {
     private struct Params: Equatable {
         let tabBarLayout: BananaTabBarLayout
+        let showsSearch: Bool
         let layout: ContainerViewLayout
         let toolbar: Toolbar?
         let isTabBarHidden: Bool
@@ -25,7 +26,9 @@ final class TabBarControllerNode: ASDisplayNode {
             currentControllerSearchState: ViewController.TabBarSearchState?,
             itemCount: Int
         ) {
-            self.tabBarLayout = BananaTabBarLayout.current
+            let tabBarLayout = BananaTabBarLayout.current
+            self.tabBarLayout = tabBarLayout
+            self.showsSearch = tabBarLayout.showsSearch(hideChatListSearch: BananaChatListHeader.current.hidesSearch)
             self.layout = layout
             self.toolbar = toolbar
             self.isTabBarHidden = isTabBarHidden
@@ -77,14 +80,14 @@ final class TabBarControllerNode: ASDisplayNode {
     private weak var currentController: ViewController?
     
     private var layoutResult: LayoutResult?
-    private var tabSettingsObserver: NSObjectProtocol?
+    private var tabSettingsObservers: [NSObjectProtocol] = []
     /// What the last layout pass applied to the bar; its placement is nil while the bar is horizontal.
     private var appliedPlacement: TabBarAppliedPlacement?
     private var isUpdateRequested: Bool = false
     private var isChangingSelectedIndex: Bool = false
     
     deinit {
-        if let tabSettingsObserver = self.tabSettingsObserver {
+        for tabSettingsObserver in self.tabSettingsObservers {
             NotificationCenter.default.removeObserver(tabSettingsObserver)
         }
     }
@@ -138,9 +141,11 @@ final class TabBarControllerNode: ASDisplayNode {
         self.deactivateSearch = deactivateSearch
 
         super.init()
-        self.tabSettingsObserver = NotificationCenter.default.addObserver(forName: BananaTabBarLayout.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, let result = self.layoutResult, result.params.tabBarLayout != BananaTabBarLayout.current else { return }
-            let _ = self.containerLayoutUpdated(result.params.layout, toolbar: result.params.toolbar, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.35, curve: .spring))
+        for name in [BananaTabBarLayout.didChangeNotification, BananaChatListHeader.didChangeNotification] {
+            self.tabSettingsObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, let result = self.layoutResult else { return }
+                let _ = self.containerLayoutUpdated(result.params.layout, toolbar: result.params.toolbar, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.35, curve: .spring))
+            })
         }
         
         self.setViewBlock({
@@ -244,7 +249,7 @@ final class TabBarControllerNode: ASDisplayNode {
 
         var tabBarBottomInset: CGFloat = panelsBottomInset
         if let currentController = self.currentController {
-            if let tabBarSearchState = currentController.tabBarSearchState, tabBarSearchState.isActive, let inputHeight = params.layout.inputHeight, inputHeight != 0.0 {
+            if params.showsSearch, let tabBarSearchState = currentController.tabBarSearchState, tabBarSearchState.isActive, let inputHeight = params.layout.inputHeight, inputHeight != 0.0 {
                 tabBarBottomInset = max(tabBarBottomInset, inputHeight + 8.0)
             }
         }
@@ -327,7 +332,7 @@ final class TabBarControllerNode: ASDisplayNode {
                         }
                     )
                 },
-                search: sidePlacement != nil ? nil : self.currentController?.tabBarSearchState.flatMap { tabBarSearchState in
+                search: sidePlacement != nil || !params.showsSearch ? nil : self.currentController?.tabBarSearchState.flatMap { tabBarSearchState in
                     return TabBarComponent.Search(
                         isActive: tabBarSearchState.isActive,
                         activate: { [weak self] in

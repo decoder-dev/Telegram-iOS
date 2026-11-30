@@ -18,6 +18,10 @@ public struct BananaTabBarLayout: Equatable {
     public let integratedSearch: Bool
     public let searchOnLeft: Bool
 
+    public func showsSearch(hideChatListSearch: Bool) -> Bool {
+        return hideChatListSearch || self.integratedSearch || self.searchOnLeft
+    }
+
     public init(hidden: Bool, contacts: Bool, calls: Bool, wide: Bool, integratedSearch: Bool, searchOnLeft: Bool) {
         self.hidden = hidden
         self.contacts = contacts
