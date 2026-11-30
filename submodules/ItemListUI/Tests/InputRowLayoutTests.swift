@@ -16,7 +16,7 @@ final class InputRowLayoutTests: XCTestCase {
 
     private func item(fontSize: PresentationFontSize = .regular, title: String = "Server", text: String = "value", suffix: String? = nil, type: ItemListSingleLineInputItemType = .regular(capitalization: false, autocorrection: false), enabled: Bool = true, textUpdated: @escaping (String) -> Void = { _ in }, processPaste: ((String) -> String)? = nil, action: @escaping () -> Void = {}) -> ItemListSingleLineInputItem {
         let data = ItemListPresentationData(theme: makeDefaultPresentationTheme(reference: .day, serviceBackgroundColor: nil), fontSize: fontSize, strings: self.strings, nameDisplayOrder: .firstLast, dateTimeFormat: PresentationDateTimeFormat())
-        return ItemListSingleLineInputItem(presentationData: data, systemStyle: .glass, title: NSAttributedString(string: title, font: Font.regular(17.0), textColor: data.theme.list.itemPrimaryTextColor), text: text, placeholder: "Value", label: suffix, type: type, clearType: .always, enabled: enabled, sectionId: 0, textUpdated: textUpdated, processPaste: processPaste, action: action)
+        return ItemListSingleLineInputItem(presentationData: data, systemStyle: .legacy, title: NSAttributedString(string: title, font: Font.regular(17.0), textColor: data.theme.list.itemPrimaryTextColor), text: text, placeholder: "Value", label: suffix, type: type, clearType: .always, enabled: enabled, sectionId: 0, textUpdated: textUpdated, processPaste: processPaste, action: action)
     }
 
     @discardableResult

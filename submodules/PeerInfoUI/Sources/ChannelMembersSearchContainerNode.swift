@@ -218,7 +218,7 @@ private final class ChannelMembersSearchEntry: Comparable, Identifiable {
             
             return ContactsPeerItem(
                 presentationData: ItemListPresentationData(presentationData),
-                systemStyle: .glass,
+                systemStyle: .legacy,
                 sortOrder: nameSortOrder,
                 displayOrder: nameDisplayOrder,
                 context: context,
