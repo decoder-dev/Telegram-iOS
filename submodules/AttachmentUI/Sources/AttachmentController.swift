@@ -623,7 +623,7 @@ public class AttachmentController: ViewController, MinimizableController {
             let panelStyle: AttachmentPanel.Style
             switch controller.style {
             case .glass:
-                panelStyle = .glass
+                panelStyle = .legacy
             case .legacy:
                 panelStyle = .legacy
             }
@@ -1612,7 +1612,7 @@ public class AttachmentController: ViewController, MinimizableController {
     {
         self.context = context
         self.updatedPresentationData = updatedPresentationData
-        self.style = style
+        self.style = style == .glass ? .legacy : style
         self.chatLocation = chatLocation
         self.isScheduledMessages = isScheduledMessages
         self.isEditingMessage = isEditingMessage
@@ -1626,7 +1626,7 @@ public class AttachmentController: ViewController, MinimizableController {
 
         super.init(navigationBarPresentationData: nil)
 
-        self._hasGlassStyle = true //style == .glass
+        self._hasGlassStyle = false
 
         self.statusBar.statusBarStyle = .Ignore
         self.blocksBackgroundWhenInOverlay = true

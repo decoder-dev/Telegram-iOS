@@ -353,8 +353,8 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
     
     public init(title: String? = nil, icon: UIImage? = nil, theme: SolidRoundedButtonTheme, glass: Bool = false, glassInset: Bool = false, font: SolidRoundedButtonFont = .bold, fontSize: CGFloat = 17.0, height: CGFloat = 48.0, cornerRadius: CGFloat = 24.0, isShimmering: Bool = false) {
         self.theme = theme
-        self.glass = glass
-        self.glassInset = glassInset
+        self.glass = false
+        self.glassInset = false
         self.font = font
         self.fontSize = fontSize
         self.buttonHeight = height
