@@ -123,6 +123,7 @@ public final class ToolbarNode: ASDisplayNode {
     }
     
     public func updateTheme(_ theme: ToolbarTheme) {
+        self.theme = theme
         self.separatorNode.backgroundColor = theme.barSeparatorColor
         self.backgroundNode.updateColor(color: theme.barBackgroundColor, transition: .immediate)
     }

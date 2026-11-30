@@ -311,7 +311,12 @@ jobs:
               test -s "$recording_path"
             fi
             xcrun simctl io "$UDID" screenshot "qa-artifacts/screens/$appearance-$name.png" > /dev/null 2>&1 || echo "screenshot failed: $appearance-$name"
-            xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+            if ! xcrun simctl terminate "$UDID" "$BUNDLE_ID"; then
+              if [ "${QA_SCOPE:-full}" = classic-navigation ]; then
+                echo "::error::Telegram exited before the $appearance-$name capture finished"
+                return 1
+              fi
+            fi
           }
           declare -f capture > "$RUNNER_TEMP/qa-capture.sh"
           printf '%s\n' "${SCREENS[@]}" > "$RUNNER_TEMP/qa-screens.txt"
@@ -320,12 +325,11 @@ jobs:
               theme=day
               if [ "$appearance" = dark ]; then theme=night; fi
               xcrun simctl ui "$UDID" appearance "$appearance"
-              for target in chats settings search contacts chat:user:1001; do
-                if [ "$target" = settings ] || [ "$target" = search ]; then
-                  capture "$appearance" "$theme" "$target" "" video
-                else
-                  capture "$appearance" "$theme" "$target"
-                fi
+              for target in chats settings search contacts chat:user:1001 chat-list-edit; do
+                case "$target" in
+                  settings|search|chat-list-edit) capture "$appearance" "$theme" "$target" "" video ;;
+                  *) capture "$appearance" "$theme" "$target" ;;
+                esac
                 name="${target//:/-}"
                 test -s "qa-artifacts/screens/$appearance-$name.png"
               done

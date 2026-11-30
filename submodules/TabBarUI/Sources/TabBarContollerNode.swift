@@ -7,7 +7,6 @@ import ComponentFlow
 import ComponentDisplayAdapters
 import TabBarComponent
 import TabBarLayout
-import GlassControls
 
 final class TabBarControllerNode: ASDisplayNode {
     private struct Params: Equatable {
@@ -66,7 +65,7 @@ final class TabBarControllerNode: ASDisplayNode {
     private let tabBarView = ComponentView<Empty>()
     
     private let disabledOverlayNode: ASDisplayNode
-    private var toolbar: ComponentView<Empty>?
+    private var toolbarNode: ToolbarNode?
     private let toolbarActionSelected: (ToolbarActionOption) -> Void
     private let disabledPressed: () -> Void
     private let activateSearch: () -> Void
@@ -385,102 +384,51 @@ final class TabBarControllerNode: ASDisplayNode {
         
         tabBarFrameTransition.updateFrame(node: self.disabledOverlayNode, frame: tabBarFrame)
         
-        let toolbarHeight = 44.0
-        let toolbarFrame: CGRect
-        if sidePlacement != nil {
-            toolbarFrame = tabBarSideToolbarFrame(layout: params.layout, sideMargin: sideInset, bottomInset: panelsBottomInset, height: toolbarHeight)
-        } else {
-            toolbarFrame = CGRect(origin: CGPoint(x: sideInset, y: params.layout.size.height - panelsBottomInset - toolbarHeight), size: CGSize(width: params.layout.size.width - sideInset * 2.0, height: toolbarHeight))
-        }
-        
+        let toolbarHeight: CGFloat = 44.0
+        let toolbarInset = panelsBottomInset + toolbarHeight
         if let toolbarData = params.toolbar {
-            let toolbar: ComponentView<Empty>
-            var toolbarTransition = ComponentTransition(transition)
-            if let current = self.toolbar {
-                toolbar = current
+            let toolbarNode: ToolbarNode
+            let theme = ToolbarTheme(rootControllerTheme: self.theme)
+            if let current = self.toolbarNode {
+                toolbarNode = current
+                toolbarNode.updateTheme(theme)
             } else {
-                toolbar = ComponentView()
-                self.toolbar = toolbar
-                toolbarTransition = .immediate
+                toolbarNode = ToolbarNode(
+                    theme: theme,
+                    displaySeparator: true,
+                    left: { [weak self] in self?.toolbarActionSelected(.left) },
+                    right: { [weak self] in self?.toolbarActionSelected(.right) },
+                    middle: { [weak self] in self?.toolbarActionSelected(.middle) }
+                )
+                toolbarNode.alpha = 0.0
+                self.toolbarNode = toolbarNode
+                self.addSubnode(toolbarNode)
             }
-            
-            let _ = toolbar.update(
-                transition: toolbarTransition,
-                component: AnyComponent(GlassControlPanelComponent(
-                    theme: self.theme,
-                    leftItem: toolbarData.leftAction.flatMap { value in
-                        return GlassControlPanelComponent.Item(
-                            items: [GlassControlGroupComponent.Item(
-                                id: "left_" + value.title,
-                                content: .text(value.title),
-                                action: value.isEnabled ? { [weak self] in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.toolbarActionSelected(.left)
-                                } : nil
-                            )],
-                            background: .panel
-                        )
-                    },
-                    centralItem: toolbarData.middleAction.flatMap { value in
-                        return GlassControlPanelComponent.Item(
-                            items: [GlassControlGroupComponent.Item(
-                                id: "right_" + value.title,
-                                content: .text(value.title),
-                                action: value.isEnabled ? { [weak self] in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.toolbarActionSelected(.middle)
-                                } : nil
-                            )],
-                            background: .panel
-                        )
-                    },
-                    rightItem: toolbarData.rightAction.flatMap { value in
-                        return GlassControlPanelComponent.Item(
-                            items: [GlassControlGroupComponent.Item(
-                                id: "right_" + value.title,
-                                content: .text(value.title),
-                                action: value.isEnabled ? { [weak self] in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.toolbarActionSelected(.right)
-                                } : nil
-                            )],
-                            background: .panel
-                        )
-                    },
-                    centerAlignmentIfPossible: true,
-                    fontSize: self.contentFontSize
-                )),
-                environment: {},
-                containerSize: toolbarFrame.size
-            )
-            
-            if let toolbarView = toolbar.view {
-                if toolbarView.superview == nil {
-                    self.view.addSubview(toolbarView)
-                    toolbarView.alpha = 0.0
-                }
-                toolbarTransition.setFrame(view: toolbarView, frame: toolbarFrame)
-                ComponentTransition(transition).setAlpha(view: toolbarView, alpha: 1.0)
+
+            let toolbarFrame: CGRect
+            let safeInsets: UIEdgeInsets
+            if sidePlacement != nil {
+                toolbarFrame = tabBarSideToolbarFrame(layout: params.layout, sideMargin: sideInset, bottomInset: panelsBottomInset, height: toolbarHeight)
+                safeInsets = .zero
+            } else {
+                toolbarFrame = CGRect(x: 0.0, y: params.layout.size.height - toolbarInset, width: params.layout.size.width, height: toolbarInset)
+                safeInsets = params.layout.safeInsets
             }
-        } else if let toolbar = self.toolbar {
-            self.toolbar = nil
-            if let toolbarView = toolbar.view {
-                ComponentTransition(transition).setAlpha(view: toolbarView, alpha: 0.0, completion: { [weak toolbarView] _ in
-                    toolbarView?.removeFromSuperview()
-                })
-            }
+            transition.updateFrame(node: toolbarNode, frame: toolbarFrame)
+            toolbarNode.updateLayout(size: toolbarFrame.size, leftInset: safeInsets.left, rightInset: safeInsets.right, additionalSideInsets: .zero, bottomInset: toolbarFrame.height - toolbarHeight, toolbar: toolbarData, transition: transition, fontSize: self.contentFontSize)
+            transition.updateAlpha(node: toolbarNode, alpha: 1.0)
+            return toolbarInset
+        } else if let toolbarNode = self.toolbarNode {
+            self.toolbarNode = nil
+            toolbarNode.isUserInteractionEnabled = false
+            transition.updateAlpha(node: toolbarNode, alpha: 0.0, completion: { [weak toolbarNode] _ in
+                toolbarNode?.removeFromSupernode()
+            })
         }
-        
+
         if sidePlacement != nil {
-            // The content already keeps clear of the strip through the side safe inset; only the edit
-            // toolbar at the bottom needs an inset.
-            return params.toolbar != nil ? panelsBottomInset + toolbarHeight : nil
+            // The content already keeps clear of the strip through the side safe inset.
+            return nil
         }
         return params.layout.size.height - tabBarFrame.minY
     }

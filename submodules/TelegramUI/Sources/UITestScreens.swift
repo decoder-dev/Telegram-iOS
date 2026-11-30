@@ -70,6 +70,9 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             rootController.pushViewController(ChatListControllerImpl(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, enableDebugActions: false))
         case "search":
             rootController.openChatsController(activateSearch: true)
+        case "chat-list-edit":
+            rootController.openChatsController(activateSearch: false)
+            rootController.chatListController?.activateEdit()
         case "compose":
             rootController.pushViewController(context.sharedContext.makeComposeController(context: context))
         case "archive-settings":
