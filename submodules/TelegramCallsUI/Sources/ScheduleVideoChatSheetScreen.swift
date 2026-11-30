@@ -274,7 +274,7 @@ private final class ScheduleVideoChatSheetContentComponent: Component {
                 transition: buttonTransition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: UIColor(rgb: 0x3252EF),
                         foreground: .white,
                         pressedColor: UIColor(rgb: 0x3252EF).withMultipliedAlpha(0.8)
@@ -411,7 +411,7 @@ private final class ScheduleVideoChatSheetScreenComponent: Component {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(UIColor(rgb: 0x1c1c1e)),
                     animateOut: self.sheetAnimateOut
                 )),

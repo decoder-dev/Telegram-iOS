@@ -3768,7 +3768,7 @@ public func storyMediaPickerController(
     let controller = AttachmentController(
         context: context,
         updatedPresentationData: updatedPresentationData,
-        style: .glass,
+        style: .legacy,
         chatLocation: nil,
         buttons: [.standalone],
         initialButton: .standalone,
@@ -3804,7 +3804,7 @@ public func storyMediaPickerController(
         let mediaPickerController = MediaPickerScreenImpl(
             context: context,
             updatedPresentationData: updatedPresentationData,
-            style: .glass,
+            style: .legacy,
             peer: nil,
             threadTitle: nil,
             chatLocation: nil,
@@ -3893,7 +3893,7 @@ public func stickerMediaPickerController(
     let controller = AttachmentController(
         context: context,
         updatedPresentationData: updatedPresentationData,
-        style: .glass,
+        style: .legacy,
         chatLocation: nil,
         buttons: [.standalone],
         initialButton: .standalone,
@@ -3908,7 +3908,7 @@ public func stickerMediaPickerController(
         let mediaPickerController = MediaPickerScreenImpl(
             context: context,
             updatedPresentationData: updatedPresentationData,
-            style: .glass,
+            style: .legacy,
             peer: nil,
             threadTitle: nil,
             chatLocation: nil,
@@ -4123,7 +4123,7 @@ public func avatarMediaPickerController(
         let controller = AttachmentController(
             context: context,
             updatedPresentationData: updatedPresentationData,
-            style: .glass,
+            style: .legacy,
             chatLocation: nil,
             buttons: [.standalone],
             initialButton: .standalone,
@@ -4144,7 +4144,7 @@ public func avatarMediaPickerController(
             let mediaPickerController = MediaPickerScreenImpl(
                 context: context,
                 updatedPresentationData: updatedPresentationData,
-                style: .glass,
+                style: .legacy,
                 peer: nil,
                 threadTitle: nil,
                 chatLocation: nil,

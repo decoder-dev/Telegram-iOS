@@ -98,7 +98,7 @@ final class ChannelParticipantFooterItemNode: ItemListControllerFooterItemNode {
             component: AnyComponent(
                 ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: self.item.theme.list.itemCheckColors.fillColor,
                         foreground: self.item.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: self.item.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

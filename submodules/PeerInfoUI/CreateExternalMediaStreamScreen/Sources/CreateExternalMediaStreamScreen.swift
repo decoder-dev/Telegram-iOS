@@ -331,7 +331,7 @@ private final class CreateExternalMediaStreamScreenComponent: CombinedComponent 
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: mode.isCreate ? UIColor(rgb: 0xfa325a) : theme.list.itemCheckColors.fillColor,
                         foreground: mode.isCreate ? .white : theme.list.itemCheckColors.foregroundColor,
                         pressedColor: mode.isCreate ? UIColor(rgb: 0xfa325a) : theme.list.itemCheckColors.fillColor,
@@ -387,7 +387,7 @@ private final class CreateExternalMediaStreamScreenComponent: CombinedComponent 
                     AnyComponentWithIdentity(id: "url", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(VStack([
                                 AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
@@ -433,7 +433,7 @@ private final class CreateExternalMediaStreamScreenComponent: CombinedComponent 
                     AnyComponentWithIdentity(id: "key", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(VStack([
                                 AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
@@ -479,7 +479,7 @@ private final class CreateExternalMediaStreamScreenComponent: CombinedComponent 
                     AnyComponentWithIdentity(id: "revoke", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(string: environment.strings.CreateExternalStream_RevokeStreamKey, font: Font.regular(fontSize), textColor: theme.list.itemDestructiveColor)),
                                 horizontalAlignment: .center,
@@ -505,7 +505,7 @@ private final class CreateExternalMediaStreamScreenComponent: CombinedComponent 
                 let credentialsSection = credentialsSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: credentialsSectionItems

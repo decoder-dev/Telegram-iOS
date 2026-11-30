@@ -291,7 +291,7 @@ private final class RecentActionsSettingsContentComponent: Component {
 
                 return AnyComponentWithIdentity(id: actionTypeSection, component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: itemTitle,
                     leftIcon: .check(ListActionItemComponent.LeftIcon.Check(
                         isSelected: selectedCount == totalCount,
@@ -333,7 +333,7 @@ private final class RecentActionsSettingsContentComponent: Component {
 
                     subItems.append(AnyComponentWithIdentity(id: actionType, component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -379,7 +379,7 @@ private final class RecentActionsSettingsContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Channel_AdminLogFilter_FilterActionsTypeTitle,
@@ -424,7 +424,7 @@ private final class RecentActionsSettingsContentComponent: Component {
             var adminsSectionItems: [AnyComponentWithIdentity<Empty>] = []
             adminsSectionItems.append(AnyComponentWithIdentity(id: adminsSectionItems.count, component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -459,7 +459,7 @@ private final class RecentActionsSettingsContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Channel_AdminLogFilter_FilterActionsAdminsTitle,
@@ -752,7 +752,7 @@ private final class RecentActionsSettingsResizableSheetComponent: Component {
                     ),
                     bottomItem: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: theme.list.itemCheckColors.fillColor,
                             foreground: theme.list.itemCheckColors.foregroundColor,
                             pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

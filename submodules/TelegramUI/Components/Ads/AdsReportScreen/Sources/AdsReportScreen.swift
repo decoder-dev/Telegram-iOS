@@ -135,7 +135,7 @@ private final class SheetPageContent: CombinedComponent {
             for item in component.items  {
                 items.append(AnyComponentWithIdentity(id: item.title, component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -156,7 +156,7 @@ private final class SheetPageContent: CombinedComponent {
             let section = section.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: component.subtitle.uppercased(),
@@ -480,7 +480,7 @@ private final class SheetContainerComponent: CombinedComponent {
                             state?.updated(transition: transition)
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

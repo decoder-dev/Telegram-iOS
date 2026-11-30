@@ -658,7 +658,7 @@ private final class AdsInfoSheetComponent: CombinedComponent {
                     bottomItem: AnyComponent(
                         ButtonComponent(
                             background: ButtonComponent.Background(
-                                style: .glass,
+                                style: .legacy,
                                 color: theme.list.itemCheckColors.fillColor,
                                 foreground: theme.list.itemCheckColors.foregroundColor,
                                 pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

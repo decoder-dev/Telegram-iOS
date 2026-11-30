@@ -273,7 +273,7 @@ private final class LocationDistancePickerScreenComponent: Component {
                                 }
                             )
                         ),
-                        style: .glass,
+                        style: .legacy,
                         backgroundColor: backgroundColor,
                         hasDimView: false,
                         animateOut: self.sheetAnimateOut,
@@ -642,7 +642,7 @@ private final class LocationDistancePickerContentComponent: Component {
                 transition: buttonTransition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: buttonFillColor,
                         foreground: buttonForegroundColor,
                         pressedColor: buttonFillColor.withMultipliedAlpha(0.8)

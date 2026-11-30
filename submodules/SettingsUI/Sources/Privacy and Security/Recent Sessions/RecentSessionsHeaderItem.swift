@@ -175,7 +175,7 @@ class RecentSessionsHeaderItemNode: ListViewItemNode {
                         transition: .immediate,
                         component: AnyComponent(ButtonComponent(
                             background: ButtonComponent.Background(
-                                style: .glass,
+                                style: .legacy,
                                 color: item.theme.list.itemCheckColors.fillColor,
                                 foreground: item.theme.list.itemCheckColors.foregroundColor,
                                 pressedColor: item.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

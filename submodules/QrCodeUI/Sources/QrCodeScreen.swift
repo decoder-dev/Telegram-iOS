@@ -318,7 +318,7 @@ private final class SheetContent: CombinedComponent {
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -350,7 +350,7 @@ private final class SheetContent: CombinedComponent {
                 let secondaryButton = secondaryButton.update(
                     component: ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: theme.list.itemAccentColor.withMultipliedAlpha(0.1),
                             foreground: theme.list.itemAccentColor,
                             pressedColor: theme.list.itemAccentColor.withMultipliedAlpha(0.8)
@@ -426,7 +426,7 @@ private final class QrCodeSheetComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

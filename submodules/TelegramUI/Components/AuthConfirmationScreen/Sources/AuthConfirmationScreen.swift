@@ -618,7 +618,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                     AnyComponentWithIdentity(id: "device", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.AuthConfirmation_Device,
@@ -666,7 +666,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                     AnyComponentWithIdentity(id: "region", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.AuthConfirmation_IpAddress,
@@ -713,7 +713,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                 let clientSection = clientSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -741,7 +741,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                     var optionsSectionItems: [AnyComponentWithIdentity<Empty>] = []
                     optionsSectionItems.append(AnyComponentWithIdentity(id: "allowWrite", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -764,7 +764,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                     let optionsSection = optionsSection.update(
                         component: ListSectionComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             header: nil,
                             footer: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -799,7 +799,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
             let cancelButton = cancelButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.1),
                         foreground: theme.list.itemPrimaryTextColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -830,7 +830,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
             let doneButton = doneButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -925,7 +925,7 @@ private final class AuthConfirmationSheetComponent: CombinedComponent {
                             }
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

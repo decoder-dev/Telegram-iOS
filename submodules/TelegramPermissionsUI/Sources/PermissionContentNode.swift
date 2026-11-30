@@ -200,7 +200,7 @@ public final class PermissionContentNode: ASDisplayNode {
         let buttonSize = self.actionButton.update(
             transition: ComponentTransition(transition),
             component: AnyComponent(ButtonComponent(
-                background: ButtonComponent.Background(style: .glass, color: self.theme.list.itemCheckColors.fillColor, foreground: self.theme.list.itemCheckColors.foregroundColor, pressedColor: self.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9), cornerRadius: 26.0),
+                background: ButtonComponent.Background(style: .legacy, color: self.theme.list.itemCheckColors.fillColor, foreground: self.theme.list.itemCheckColors.foregroundColor, pressedColor: self.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9), cornerRadius: 26.0),
                 content: AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: self.buttonTitle, font: Font.semibold(self.fontSize), textColor: self.theme.list.itemCheckColors.foregroundColor)), horizontalAlignment: .center, maximumNumberOfLines: 0))),
                 fitToContentHeight: true,
                 accessibilityLabel: self.buttonTitle,

@@ -505,7 +505,7 @@ private final class AdminUserActionsContentComponent: Component {
                 
                 return AnyComponentWithIdentity(id: sectionId, component: AnyComponent(ListActionItemComponent(
                     theme: component.theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(HStack(titleItems, spacing: 7.0)),
                     leftIcon: .check(ListActionItemComponent.LeftIcon.Check(
                         isSelected: !selectedPeers.isEmpty || !additionalSelectedPeers.isEmpty,
@@ -564,7 +564,7 @@ private final class AdminUserActionsContentComponent: Component {
                     subItems.append(
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                             theme: component.theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: component.strings.Chat_AdminActionSheet_DeleteAllMessages,
@@ -590,7 +590,7 @@ private final class AdminUserActionsContentComponent: Component {
                     subItems.append(
                         AnyComponentWithIdentity(id: 1, component: AnyComponent(ListActionItemComponent(
                             theme: component.theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: component.strings.Chat_AdminActionSheet_DeleteAllReactions,
@@ -645,7 +645,7 @@ private final class AdminUserActionsContentComponent: Component {
                 transition: optionsSectionTransition,
                 component: AnyComponent(ListSectionComponent(
                     theme: component.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: component.strings.Chat_AdminActionSheet_RestrictSectionHeader,
@@ -805,7 +805,7 @@ private final class AdminUserActionsContentComponent: Component {
                     
                     configSectionItems.append(AnyComponentWithIdentity(id: configItem, component: AnyComponent(ListActionItemComponent(
                         theme: component.theme,
-                        style: .glass,
+                        style: .legacy,
                         title: itemTitle,
                         accessory: .toggle(ListActionItemComponent.Toggle(
                             style: isEnabled ? .icons : .lock,
@@ -868,7 +868,7 @@ private final class AdminUserActionsContentComponent: Component {
                             
                             mediaItems.append(AnyComponentWithIdentity(id: possibleMediaItem, component: AnyComponent(ListActionItemComponent(
                                 theme: component.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -906,7 +906,7 @@ private final class AdminUserActionsContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: component.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: component.peers.count == 1 ? component.strings.Chat_AdminActionSheet_PermissionsSectionHeader : component.strings.Chat_AdminActionSheet_PermissionsSectionHeaderMultiple,
@@ -1003,7 +1003,7 @@ private final class AdminUserActionsContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: component.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(footerText),
@@ -1027,7 +1027,7 @@ private final class AdminUserActionsContentComponent: Component {
                         items: [
                             AnyComponentWithIdentity(id: "ban", component: AnyComponent(ListActionItemComponent(
                                 theme: component.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
                                         string: component.strings.Community_AdminActions_BanFromCommunity,
@@ -1772,7 +1772,7 @@ private final class AdminUserActionsSheetComponent: Component {
                     ),
                     bottomItem: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: theme.list.itemCheckColors.fillColor,
                             foreground: theme.list.itemCheckColors.foregroundColor,
                             pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
