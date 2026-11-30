@@ -846,7 +846,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     context: reactionItems.context,
                     animationCache: reactionItems.animationCache,
                     presentationData: presentationData,
-                    style: .legacy(isTinted: false),
+                    style: .legacy,
                     usesTapbacksLayout: true,
                     items: reactionItems.reactionItems,
                     selectedItems: reactionItems.selectedReactionItems,
