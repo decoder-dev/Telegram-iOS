@@ -16,10 +16,12 @@ final class NavigationBarBackButtonView: ContextControllerSourceView {
     private let onPressed: () -> Void
     private let button: HighlightableButton
     let arrowView: UIImageView
+    private let titleLabel = UILabel()
     private var badgeNode: NavigationBarBadgeNode?
 
     private var currentColor: UIColor?
     private var currentKind: Kind?
+    private var usesClassicAppearance = false
     private var contextAction: ((UIView, ContextGesture) -> Void)?
 
     init(onPressed: @escaping () -> Void) {
@@ -37,6 +39,10 @@ final class NavigationBarBackButtonView: ContextControllerSourceView {
 
         self.addSubview(self.button)
         self.button.addSubview(self.arrowView)
+        self.titleLabel.isAccessibilityElement = false
+        self.titleLabel.isUserInteractionEnabled = false
+        self.titleLabel.lineBreakMode = .byTruncatingTail
+        self.button.addSubview(self.titleLabel)
 
         self.button.highligthedChanged = { [weak self] highlighted in
             guard let self else {
@@ -78,10 +84,14 @@ final class NavigationBarBackButtonView: ContextControllerSourceView {
         self.isGestureEnabled = contextAction != nil
         self.accessibilityLabel = kind == .close ? strings.close : strings.back
 
-        if self.currentColor != theme.buttonColor || self.currentKind != kind {
+        if self.currentColor != theme.buttonColor || self.currentKind != kind || self.usesClassicAppearance != theme.usesClassicAppearance {
             self.currentColor = theme.buttonColor
             self.currentKind = kind
+            self.usesClassicAppearance = theme.usesClassicAppearance
             switch kind {
+            case .back where theme.usesClassicAppearance:
+                self.arrowView.image = NavigationBarTheme.generateBackArrowImage(color: theme.buttonColor)
+                self.arrowView.tintColor = nil
             case .back:
                 let imageSize = CGSize(width: 44.0, height: 44.0)
                 let topRightPoint = CGPoint(x: 24.6, y: 14.0)
@@ -125,6 +135,18 @@ final class NavigationBarBackButtonView: ContextControllerSourceView {
         } else if let badgeNode = self.badgeNode {
             self.badgeNode = nil
             badgeNode.removeFromSupernode()
+        }
+
+        let showsTitle = theme.usesClassicAppearance && kind == .back && (badge ?? "").isEmpty && availableSize.width >= 80.0
+        self.titleLabel.isHidden = !showsTitle
+        if showsTitle {
+            self.titleLabel.text = strings.back
+            self.titleLabel.font = Font.regular(titleFontSize)
+            self.titleLabel.textColor = theme.buttonColor
+            let titleOrigin: CGFloat = 30.0
+            let titleWidth = min(availableSize.width - titleOrigin, ceil(self.titleLabel.intrinsicContentSize.width))
+            width = max(width, titleOrigin + titleWidth)
+            transition.setFrame(view: self.titleLabel, frame: CGRect(x: titleOrigin, y: 0.0, width: titleWidth, height: availableSize.height))
         }
 
         let size = CGSize(width: width, height: availableSize.height)

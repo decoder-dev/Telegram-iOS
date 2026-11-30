@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: telegram-ios-simulator-qa-${{ github.ref }}
+  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain }}
   cancel-in-progress: false
 
 jobs:
