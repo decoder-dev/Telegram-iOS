@@ -36,7 +36,7 @@ private enum ForkDraftTranslationLanguageEntry: ItemListNodeEntry {
         let arguments = arguments as! ForkDraftTranslationLanguageArguments
         switch self {
         case let .language(_, code, title, subtitle, checked):
-            return LocalizationListItem(presentationData: presentationData, systemStyle: .glass, id: code, title: title, subtitle: subtitle, checked: checked, activity: false, loading: false, editing: LocalizationListItemEditing(editable: false, editing: false, revealed: false, reorderable: false), sectionId: self.section, alwaysPlain: false, action: {
+            return LocalizationListItem(presentationData: presentationData, systemStyle: .legacy, id: code, title: title, subtitle: subtitle, checked: checked, activity: false, loading: false, editing: LocalizationListItemEditing(editable: false, editing: false, revealed: false, reorderable: false), sectionId: self.section, alwaysPlain: false, action: {
                 arguments.select(code)
             }, setItemWithRevealedOptions: nil, removeItem: nil)
         }

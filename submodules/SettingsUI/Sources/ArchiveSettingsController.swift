@@ -199,41 +199,41 @@ private enum ArchiveSettingsControllerEntry: ItemListNodeEntry {
         case .settingsHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: ArchiveLockLocalizedString.settingsHeader, sectionId: self.section)
         case let .scopeRow(label):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.scopeRow, label: label, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.scopeRow, label: label, sectionId: self.section, style: .blocks, action: {
                 arguments.openPage(.scope)
             })
         case let .hiddenAccountsRow(label):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.hiddenAccountsRow, label: label, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.hiddenAccountsRow, label: label, sectionId: self.section, style: .blocks, action: {
                 arguments.openPage(.hiddenAccounts)
             })
         case let .biometricsValue(isOn, isFaceId):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: isFaceId ? ArchiveLockLocalizedString.useFaceId : ArchiveLockLocalizedString.useTouchId, value: isOn, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: isFaceId ? ArchiveLockLocalizedString.useFaceId : ArchiveLockLocalizedString.useTouchId, value: isOn, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.toggleBiometrics(value)
             })
         case .changePassword:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.changePassword, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.changePassword, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.changePassword()
             })
         case .openArchive:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.openArchive, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.openArchive, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openArchive()
             })
         case .quickHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: ArchiveLockLocalizedString.quickHeader, sectionId: self.section)
         case .lockNow:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.lockNow, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.lockNow, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.lockNow()
             })
         case .quickFooter:
             return ItemListTextItem(presentationData: presentationData, text: .plain(ArchiveLockLocalizedString.quickFooter), sectionId: self.section)
         case .setPassword:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.setPassword, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.setPassword, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.togglePassword(true)
             })
         case .passwordOffFooter:
             return ItemListTextItem(presentationData: presentationData, text: .plain(ArchiveLockLocalizedString.footer), sectionId: self.section)
         case .removePassword:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.removePassword, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.removePassword, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.togglePassword(false)
             })
         case .scopeIntro:
@@ -242,11 +242,11 @@ private enum ArchiveSettingsControllerEntry: ItemListNodeEntry {
             return ItemListSectionHeaderItem(presentationData: presentationData, text: ArchiveLockLocalizedString.scopeHeader, sectionId: self.section)
         case let .lockTargetArchive(isOn, savedMessagesOn):
             // The last thing still locked cannot be switched off: turn the other one on first.
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.scopeArchive, value: isOn, enabled: !isOn || savedMessagesOn, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.scopeArchive, value: isOn, enabled: !isOn || savedMessagesOn, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateLockTargets(value, savedMessagesOn)
             })
         case let .lockTargetSavedMessages(isOn, archiveOn):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.lockTargetSavedMessages, value: isOn, enabled: !isOn || archiveOn, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.lockTargetSavedMessages, value: isOn, enabled: !isOn || archiveOn, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateLockTargets(archiveOn, value)
             })
         case .scopeConfirm:
@@ -260,7 +260,7 @@ private enum ArchiveSettingsControllerEntry: ItemListNodeEntry {
                 return ItemListTextItem(presentationData: presentationData, text: .plain(""), sectionId: self.section)
             }
             let accountId = row.accountId
-            return ItemListPeerItem(presentationData: presentationData, systemStyle: .glass, dateTimeFormat: PresentationDateTimeFormat(), nameDisplayOrder: .firstLast, context: accountContext, peer: row.peer, height: .generic, aliasHandling: .standard, nameStyle: .plain, presence: nil, text: .none, label: .none, editing: ItemListPeerItemEditing(editable: false, editing: false, revealed: false), revealOptions: nil, switchValue: ItemListPeerItemSwitch(value: row.isHidden, style: .standard), enabled: true, selectable: false, sectionId: self.section, action: nil, setPeerIdWithRevealedOptions: { _, _ in }, removePeer: { _ in }, toggleUpdated: { value in
+            return ItemListPeerItem(presentationData: presentationData, systemStyle: .legacy, dateTimeFormat: PresentationDateTimeFormat(), nameDisplayOrder: .firstLast, context: accountContext, peer: row.peer, height: .generic, aliasHandling: .standard, nameStyle: .plain, presence: nil, text: .none, label: .none, editing: ItemListPeerItemEditing(editable: false, editing: false, revealed: false), revealOptions: nil, switchValue: ItemListPeerItemSwitch(value: row.isHidden, style: .standard), enabled: true, selectable: false, sectionId: self.section, action: nil, setPeerIdWithRevealedOptions: { _, _ in }, removePeer: { _ in }, toggleUpdated: { value in
                 arguments.toggleHiddenAccount(accountId, value)
             })
         case .hiddenAccountsFooter:
@@ -268,11 +268,11 @@ private enum ArchiveSettingsControllerEntry: ItemListNodeEntry {
         case .protectionHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: ArchiveLockLocalizedString.protectionHeader, sectionId: self.section)
         case .changeArchivePassword:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.changeArchivePassword, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.changeArchivePassword, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.changePassword()
             })
         case .protectionLockNow:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.lockNow, label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.lockNow, label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.lockNow()
             })
         case .unmutedHeader:
@@ -282,13 +282,13 @@ private enum ArchiveSettingsControllerEntry: ItemListNodeEntry {
             // switched (Apple HIG: don't show a control people can't use).
             let russian = ForkPresentationLanguage.prefersRussianStrings
             let state = value ? (russian ? "Всегда" : "Always") : (russian ? "Выкл." : "Off")
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: ArchiveLockLocalizedString.keepInArchive, label: state, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ArchiveLockLocalizedString.keepInArchive, label: state, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
         case .unmutedFooter:
             return ItemListTextItem(presentationData: presentationData, text: .plain(ArchiveLockLocalizedString.keepArchivedPolicy), sectionId: self.section)
         case .unknownHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: presentationData.strings.ArchiveSettings_UnknownChatsHeader, sectionId: self.section)
         case let .unknownValue(isOn, isLocked):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: presentationData.strings.ArchiveSettings_AutomaticallyArchive, value: isOn, enableInteractiveChanges: !isLocked, enabled: true, displayLocked: isLocked, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: presentationData.strings.ArchiveSettings_AutomaticallyArchive, value: isOn, enableInteractiveChanges: !isLocked, enabled: true, displayLocked: isLocked, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateUnknown(value)
             }, activatedWhileDisabled: {
                 arguments.updateUnknown(nil)

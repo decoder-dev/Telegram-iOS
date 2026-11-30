@@ -203,7 +203,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 return ContactsPeerItem(
                     presentationData: ItemListPresentationData(presentationData),
                     style: .plain,
-                    systemStyle: .glass,
+                    systemStyle: .legacy,
                     sectionId: 0,
                     sortOrder: presentationData.nameSortOrder,
                     displayOrder: presentationData.nameDisplayOrder,

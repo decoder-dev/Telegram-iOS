@@ -96,7 +96,7 @@ final class QuickReplySetupScreenComponent: Component {
             case .add:
                 return ItemListPeerActionItem(
                     presentationData: ItemListPresentationData(listNode.presentationData),
-                    systemStyle: .glass,
+                    systemStyle: .legacy,
                     icon: PresentationResourcesItemList.plusIconImage(listNode.presentationData.theme),
                     iconSignal: nil,
                     title: listNode.presentationData.strings.QuickReply_InlineCreateAction,

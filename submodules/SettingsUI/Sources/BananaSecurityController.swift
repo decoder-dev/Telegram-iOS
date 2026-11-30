@@ -269,11 +269,11 @@ private enum BananaSecurityEntry: ItemListNodeEntry {
             } else {
                 labelStyle = .text
             }
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: BananaSecurityStrings.twoStep, label: label, labelStyle: labelStyle, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: BananaSecurityStrings.twoStep, label: label, labelStyle: labelStyle, sectionId: self.section, style: .blocks, action: {
                 arguments.openTwoStep()
             })
         case let .sessions(count):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: BananaSecurityStrings.sessions, label: count.flatMap { "\($0)" } ?? "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: BananaSecurityStrings.sessions, label: count.flatMap { "\($0)" } ?? "", sectionId: self.section, style: .blocks, action: {
                 arguments.openSessions()
             })
         case .statusFooter:
@@ -282,7 +282,7 @@ private enum BananaSecurityEntry: ItemListNodeEntry {
             return ItemListSectionHeaderItem(presentationData: presentationData, text: BananaSecurityStrings.protectionsHeader, sectionId: self.section)
         case let .toggle(_, title, text, value, keyPath):
             // Switches inside a page carry no icons (iOS Settings): the title and its one-line explanation say it all.
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, text: text, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: title, text: text, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.update(keyPath, value)
             })
         case .protectionsFooter:
@@ -290,11 +290,11 @@ private enum BananaSecurityEntry: ItemListNodeEntry {
         case .lockHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: BananaSecurityStrings.lockHeader, sectionId: self.section)
         case let .duressPasscode(isSet):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: DuressPasscodeStrings.title, label: isSet ? DuressPasscodeStrings.on : DuressPasscodeStrings.off, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: DuressPasscodeStrings.title, label: isSet ? DuressPasscodeStrings.on : DuressPasscodeStrings.off, sectionId: self.section, style: .blocks, action: {
                 arguments.openDuressPasscode()
             })
         case let .panicShake(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: BananaSecurityStrings.panicShake, text: BananaSecurityStrings.panicShakeText, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: BananaSecurityStrings.panicShake, text: BananaSecurityStrings.panicShakeText, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.update(\.panicShakeLock, value)
             })
         case .lockFooter:

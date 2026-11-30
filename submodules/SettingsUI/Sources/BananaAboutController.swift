@@ -189,21 +189,21 @@ private enum BananaAboutEntry: ItemListNodeEntry {
         let arguments = arguments as! BananaAboutArguments
         switch self {
         case let .version(version):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "BananaGram", label: version, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: "BananaGram", label: version, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
         case .updatesHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: BananaAboutStrings.updatesHeader, sectionId: self.section)
         case let .checkForUpdates(isChecking):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: isChecking ? BananaAboutStrings.checking : BananaAboutStrings.checkForUpdates, kind: isChecking ? .disabled : .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: isChecking ? BananaAboutStrings.checking : BananaAboutStrings.checkForUpdates, kind: isChecking ? .disabled : .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.checkForUpdates()
             })
         case let .updateStatus(text):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: "", sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
         case let .includePrereleases(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: BananaAboutStrings.includePrereleases, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: BananaAboutStrings.includePrereleases, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateSetting(\.updateCheckIncludesPrereleases, value)
             })
         case let .checkAutomatically(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: BananaAboutStrings.checkAutomatically, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: BananaAboutStrings.checkAutomatically, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateSetting(\.updateCheckAutomatically, value)
             })
         case .updatesFooter:
@@ -221,7 +221,7 @@ private enum BananaAboutEntry: ItemListNodeEntry {
                 return ItemListMultilineTextItem(presentationData: presentationData, text: BananaAboutStrings.noChecksum, enabledEntityTypes: [], sectionId: self.section, style: .blocks)
             }
         case let .openRelease(url):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: BananaAboutStrings.openRelease, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: BananaAboutStrings.openRelease, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.openRelease(url)
             })
         case .releaseFooter:
@@ -229,11 +229,11 @@ private enum BananaAboutEntry: ItemListNodeEntry {
         case .backupHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: BananaAboutStrings.backupHeader, sectionId: self.section)
         case .exportSettings:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: BananaAboutStrings.exportSettings, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: BananaAboutStrings.exportSettings, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.exportSettings()
             })
         case .importSettings:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: BananaAboutStrings.importSettings, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: BananaAboutStrings.importSettings, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.importSettings()
             })
         case .backupFooter:
@@ -241,11 +241,11 @@ private enum BananaAboutEntry: ItemListNodeEntry {
         case .resetHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: BananaAboutStrings.resetHeader, sectionId: self.section)
         case let .resetCache(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: BananaAboutStrings.resetCache, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: BananaAboutStrings.resetCache, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateResetCache(value)
             })
         case let .resetDatabase(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: BananaAboutStrings.resetDatabase, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: BananaAboutStrings.resetDatabase, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateResetDatabase(value)
             })
         case .resetFooter:

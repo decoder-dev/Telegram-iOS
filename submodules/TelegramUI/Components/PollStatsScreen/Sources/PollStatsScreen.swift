@@ -183,7 +183,7 @@ private final class PollStatsSheetContent: CombinedComponent {
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListItemComponentAdaptor(
                             itemGenerator: StatsGraphItem(
                                 presentationData: ItemListPresentationData(presentationData),
-                                systemStyle: .glass,
+                                systemStyle: .legacy,
                                 graph: graph,
                                 type: .lines5Min,
                                 getDetailsData: { date, completion in

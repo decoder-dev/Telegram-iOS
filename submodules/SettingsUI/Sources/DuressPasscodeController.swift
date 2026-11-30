@@ -159,11 +159,11 @@ private enum DuressPasscodeEntry: ItemListNodeEntry {
         let arguments = arguments as! DuressPasscodeArguments
         switch self {
         case let .setPasscode(title, enabled):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: enabled ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: title, kind: enabled ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.setPasscode()
             })
         case .removePasscode:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: DuressPasscodeStrings.removePasscode, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DuressPasscodeStrings.removePasscode, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.removePasscode()
             })
         case let .passcodeFooter(text), let .actionFooter(text):
@@ -171,13 +171,13 @@ private enum DuressPasscodeEntry: ItemListNodeEntry {
         case .actionHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: DuressPasscodeStrings.actionHeader, sectionId: self.section)
         case let .action(action, title, selected):
-            return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: title, style: .right, checked: selected, zeroSeparatorInsets: false, sectionId: self.section, action: {
+            return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .legacy, title: title, style: .right, checked: selected, zeroSeparatorInsets: false, sectionId: self.section, action: {
                 arguments.selectAction(action)
             })
         case .accountsHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: DuressPasscodeStrings.accountsHeader, sectionId: self.section)
         case let .account(_, id, title, checked):
-            return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: title, style: .left, checked: checked, zeroSeparatorInsets: false, sectionId: self.section, action: {
+            return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .legacy, title: title, style: .left, checked: checked, zeroSeparatorInsets: false, sectionId: self.section, action: {
                 arguments.toggleAccount(id)
             })
         case .accountsFooter:
