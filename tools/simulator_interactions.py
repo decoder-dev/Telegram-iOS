@@ -63,18 +63,32 @@ class Simulator:
         self.stop()
         self.simctl("launch", self.bundle_id, "--ui-test", *args)
 
+    def marker(self, name):
+        data = Path(self.simctl("get_app_container", self.bundle_id, "data"))
+        marker = data / "Documents" / name
+        marker.unlink(missing_ok=True)
+        return marker
+
+    @staticmethod
+    def wait_for_marker(marker, expected, timeout):
+        deadline = time.monotonic() + timeout
+        while not marker.is_file() or marker.read_text(encoding="utf-8") != expected:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{marker.name} did not confirm {expected}")
+            time.sleep(1)
+
     def seed(self):
         self.stop()
-        data = Path(self.simctl("get_app_container", self.bundle_id, "data"))
-        marker = data / "Documents" / "ui-test-login.done"
-        marker.unlink(missing_ok=True)
+        marker = self.marker("ui-test-login.done")
         self.launch("--ui-test-fixture")
-        deadline = time.monotonic() + 180
-        while not marker.is_file():
-            if time.monotonic() >= deadline:
-                raise RuntimeError(f"Fixture account did not finish writing {marker.name}")
-            time.sleep(1)
+        self.wait_for_marker(marker, "ok", 180)
         self.stop()
+
+    def launch_screen(self, screen, appearance):
+        marker = self.marker("ui-test-screen.started")
+        theme = "day" if appearance == "light" else "night"
+        self.launch("--ui-test-keep-data", "--ui-test-theme", theme, "--ui-test-language", "en", "--ui-test-screen", screen)
+        self.wait_for_marker(marker, screen, 70)
 
     def screen(self):
         return json.loads(self.input("describe-ui", "--minimal-keys"))
@@ -155,26 +169,35 @@ SEARCH_FIELD = has_id("search.field")
 INPUT = has_id("chat.input")
 TITLE = has_id("chat.title")
 ATTACHMENT = has_label("Send media")
+FILE_TAB = has_label("File")
+ALLOW_PHOTOS = has_label("Allow Full Access")
 MARIA = has_label("Мария Козлова", prefix=True)
-FIXTURE_MESSAGE = has_text("Жду фотографий с поездки")
+PHONE = has_id("Auth.PhoneEntry.PhoneNumberField")
+
+
+def fixture_message(node):
+    return (node.get("AXUniqueId") or "").startswith("message.") and has_text("Жду фотографий с поездки")(node)
 
 
 def open_chat(sim):
     sim.tap("chat with Мария Козлова", MARIA)
     sim.wait("chat title", TITLE)
     sim.wait("chat attachment control", ATTACHMENT)
-    return sim.wait("seeded incoming message", FIXTURE_MESSAGE)
+    return sim.wait("seeded incoming message", fixture_message)
 
 
 def go_back(sim):
     sim.tap("Back navigation control", has_label("Back", prefix=True))
 
 
-def welcome(sim):
+def phone_entry(sim):
     sim.launch()
-    sim.tap("Start Messaging", has_id("Auth.Welcome.StartButton"))
-    sim.wait("phone number input", has_id("Auth.PhoneEntry.PhoneNumberField"))
-    sim.wait("country code input", has_id("Auth.PhoneEntry.CountryCodeField"))
+    sim.wait("country code input", has_id("Auth.PhoneEntry.CountryCodeField"), timeout=45)
+    sim.tap("phone number input", PHONE)
+    sim.input("type", "415")
+    sim.wait("phone number typed", lambda node: PHONE(node) and has_text("415")(node))
+    sim.input("key", "42")  # USB keyboard Backspace
+    sim.wait("phone number corrected", lambda node: PHONE(node) and has_text("41")(node) and not has_text("415")(node))
 
 
 def tabs_and_archive(sim):
@@ -220,11 +243,7 @@ def chat_profile_and_back(sim):
 
 def composer(sim):
     open_chat(sim)
-    x, y, width, height = frame(sim.wait("attachment control beside the composer", ATTACHMENT))
-    # The editable field is created on focus. Tap inside its placeholder using
-    # the attachment control's position in the same row.
-    sim.touch_at(x + width + 48, y + height / 2)
-    sim.wait("focused chat text input", INPUT)
+    sim.tap("chat text input", INPUT)
     sim.input("type", "Simulator QAZ")
     sim.wait("first typed draft", lambda node: INPUT(node) and has_text("Simulator QAZ")(node))
     sim.input("key", "42")  # USB keyboard Backspace
@@ -247,8 +266,9 @@ def chat_list_edit(sim):
 
 def message_actions(sim):
     open_chat(sim)
-    sim.tap("long press on fixture message", FIXTURE_MESSAGE, duration=0.72)
-    sim.wait("Copy in the message actions menu", has_label("Copy"))
+    sim.tap("long press on fixture message", fixture_message, duration=0.72)
+    sim.wait("Copy in the text selection menu", has_label("Copy"))
+    sim.tap("open actions for the entire message", has_label("Message Actions"))
     sim.wait("Select in the message actions menu", has_label("Select"))
     sim.tap("Select the message", has_label("Select"))
     sim.wait("message action menu closed", has_label("Copy"), absent=True)
@@ -258,7 +278,11 @@ def message_actions(sim):
 def attachment_picker(sim):
     open_chat(sim)
     sim.tap("attachment button", ATTACHMENT)
-    sim.wait("File tab in attachment picker", has_label("File"))
+    choice = sim.wait("attachment picker or system photo access prompt", lambda node: FILE_TAB(node) or ALLOW_PHOTOS(node))
+    if ALLOW_PHOTOS(choice):
+        sim.tap("allow the simulator to access its test photos", ALLOW_PHOTOS)
+    sim.tap("File tab in attachment picker", FILE_TAB)
+    sim.wait("file picker source", lambda node: (node.get("AXLabel") or "").casefold() == "select from files")
 
 
 def file_sheet(sim):
@@ -276,9 +300,9 @@ SIGNED_IN_TESTS = (
     (chat_profile_and_back, "chats"),
     (chat_list_edit, "chats"),
     (message_actions, "chats"),
-    (attachment_picker, "chats"),
     (file_sheet, "chat:user:1001:file-actions"),
     (composer, "chats"),
+    (attachment_picker, "chats"),
 )
 
 
@@ -289,10 +313,9 @@ def run_test(sim, test, appearance, screen=None):
     failure = None
     try:
         with sim.recording(name):
-            if screen:
-                theme = "day" if appearance == "light" else "night"
-                sim.launch("--ui-test-keep-data", "--ui-test-theme", theme, "--ui-test-language", "en", "--ui-test-screen", screen)
             try:
+                if screen:
+                    sim.launch_screen(screen, appearance)
                 test(sim)
             finally:
                 sim.snapshot(name)
@@ -320,7 +343,7 @@ def main():
         (args.output / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     sim.simctl("ui", "appearance", "light")
-    record_result(run_test(sim, welcome, "light"))
+    record_result(run_test(sim, phone_entry, "light"))
     try:
         for appearance in ("light", "dark"):
             sim.simctl("ui", "appearance", appearance)

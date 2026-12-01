@@ -74,6 +74,18 @@ final class NavigationButtonComponentTests: XCTestCase {
         XCTAssertEqual(size.height, 44.0)
     }
 
+    func test_textButton_exposesItsActionToVoiceOver() {
+        let (edit, _) = self.render(.text(title: "Edit", isBold: false))
+        XCTAssertTrue(edit.isAccessibilityElement)
+        XCTAssertEqual(edit.accessibilityLabel, "Edit")
+        XCTAssertTrue(edit.accessibilityTraits.contains(.button))
+
+        let (done, _) = self.render(.text(title: "Done", isBold: true), isEnabled: false)
+        XCTAssertTrue(done.isAccessibilityElement)
+        XCTAssertEqual(done.accessibilityLabel, "Done")
+        XCTAssertTrue(done.accessibilityTraits.contains(.notEnabled))
+    }
+
     private func render(_ content: NavigationBarComponent.Button.Content, isEnabled: Bool = true, color: UIColor = .black) -> (NavigationButtonComponent.View, CGSize) {
         let button = ComponentView<NavigationButtonEnvironment>()
         let size = button.update(

@@ -910,6 +910,8 @@ public final class TabBarComponent: Component {
                         itemComponentView.isUserInteractionEnabled = false
                         host.addSubview(itemComponentView)
                     }
+                    itemComponentView.isAccessibilityElement = !itemAlpha.isZero
+                    itemComponentView.accessibilityTraits = isItemSelected ? [.button, .selected] : [.button]
                     itemTransition.setAlpha(view: itemComponentView, alpha: itemAlpha)
                     itemAlphaTransition.setBlur(layer: itemComponentView.layer, radius: itemBlur)
                     itemTransition.setFrame(view: itemComponentView, frame: itemFrame)
@@ -1179,6 +1181,14 @@ private final class ItemComponent: Component {
             }
         }
 
+        override func accessibilityActivate() -> Bool {
+            guard self.isAccessibilityElement, let component = self.component else {
+                return false
+            }
+            component.item.action(false)
+            return true
+        }
+
         func playSelectionAnimation() {
             if let animationIconView = self.animationIcon?.view as? LottieComponent.View {
                 animationIconView.playOnce()
@@ -1435,6 +1445,9 @@ private final class ItemComponent: Component {
                     }
                 }
             }
+
+            self.accessibilityLabel = currentTabBarItem?.accessibilityLabel ?? title
+            self.accessibilityValue = badgeValue
 
             let titleSize = self.title.update(
                 transition: .immediate,

@@ -243,6 +243,10 @@ final class NavigationButtonComponent: Component {
             var size = CGSize(width: 0.0, height: availableSize.height)
 
             if let textString {
+                self.isAccessibilityElement = true
+                self.accessibilityLabel = textString.string
+                self.accessibilityTraits = component.isEnabled ? [.button] : [.button, .notEnabled]
+
                 let textView: ImmediateTextView
                 if let current = self.textView {
                     textView = current
@@ -262,6 +266,7 @@ final class NavigationButtonComponent: Component {
             } else if let textView = self.textView {
                 self.textView = nil
                 textView.removeFromSuperview()
+                self.accessibilityLabel = nil
             }
 
             if let iconSource {
