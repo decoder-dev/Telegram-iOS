@@ -37,10 +37,11 @@ on:
         type: boolean
         default: false
       toolchain:
-        description: Build toolchain. xcode27 uses the Xcode 27 / iOS 27 SDK preview runner (separate cache); xcode27 is the default since the 13.1.1 merge (Swift 6.4); xcode26 is kept as a fallback.
+        description: Build toolchain. xcode27 uses the Xcode 27 / iOS 27 SDK preview runner (separate cache); xcode27 is the default since the 13.1.1 merge (Swift 6.4); xcode26 and xcode26-intel use the iOS 26 SDK on separate macOS runner pools.
         type: choice
         options:
           - xcode26
+          - xcode26-intel
           - xcode27
         default: xcode27
       skip_regression:
@@ -165,10 +166,9 @@ jobs:
     needs: regression
     # `skip_regression` leaves the regression job skipped; a skipped need would skip this job too.
     if: ${{ !cancelled() && (needs.regression.result == 'success' || needs.regression.result == 'skipped') }}
-    # Default stays on macos-26 / the Xcode version in versions.json: the first Xcode 27 preview IPA crashed on device.
-    # Dispatch with toolchain=xcode27 to build against the Xcode 27 / iOS 27 SDK runner instead.
-    name: Build IPA (${{ inputs.toolchain == 'xcode27' && 'xcode-27' || 'macos-26' }})
-    runs-on: ${{ inputs.toolchain == 'xcode27' && 'xcode-27' || 'macos-26' }}
+    # The runner architecture is independent of the ARM64 iPhone archive target.
+    name: Build IPA (${{ inputs.toolchain }})
+    runs-on: ${{ inputs.toolchain == 'xcode27' && 'xcode-27' || inputs.toolchain == 'xcode26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 240
     permissions:
       contents: read
@@ -269,10 +269,10 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || inputs.toolchain == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
           restore-keys: |
-            bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
-            bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || '' }}release_arm64-
+            bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || inputs.toolchain == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || inputs.toolchain == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-
 
       - name: Write sideload configuration
         env:
@@ -391,7 +391,7 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || inputs.toolchain == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
 
       - name: Report compiler errors
         if: failure()
@@ -501,7 +501,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           STABLE_RELEASE: ${{ inputs.stable_release == true }}
-          TOOLCHAIN_LABEL: ${{ inputs.toolchain == 'xcode27' && 'Xcode 27 / iOS 27 SDK (xcode-27 runner)' || 'Xcode from versions.json (macos-26)' }}
+          TOOLCHAIN_LABEL: ${{ inputs.toolchain == 'xcode27' && 'Xcode 27 / iOS 27 SDK (xcode-27 runner)' || inputs.toolchain == 'xcode26-intel' && 'Xcode from versions.json (macos-26-intel)' || 'Xcode from versions.json (macos-26)' }}
         run: |
           set -euo pipefail
           IPA="$PWD/artifacts/${IPA_NAME}"

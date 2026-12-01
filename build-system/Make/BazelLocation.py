@@ -9,6 +9,12 @@ import re
 
 from BuildEnvironment import is_apple_silicon, resolve_executable, call_executable, run_executable_with_status, BuildEnvironmentVersions
 
+# Bazel release checksums for Intel macOS builds. The ARM64 checksum is in versions.json.
+DARWIN_X86_64_SHA256 = {
+    '9.2.0': '14c9bcb01303b38192e0e2895051c1bcf19bf89d7e416f5aeeeb48b6b624cfbf',
+}
+
+
 def transform_cache_host_into_http(grpc_url):
     parsed_url = urlparse(grpc_url)
     
@@ -118,14 +124,15 @@ def locate_bazel(base_path, cache_host_or_path, cache_dir):
         os.mkdir(build_input_dir)
 
     versions = BuildEnvironmentVersions(base_path=base_path)
-    digest = versions.bazel_version_sha256
-    if not isinstance(digest, str) or re.fullmatch(r'[0-9a-fA-F]{64}', digest) is None:
-        raise ValueError('A valid Bazel SHA256 is required before installing an executable')
-    digest = digest.lower()
     if is_apple_silicon():
         arch = 'darwin-arm64'
+        digest = versions.bazel_version_sha256
     else:
         arch = 'darwin-x86_64'
+        digest = DARWIN_X86_64_SHA256.get(versions.bazel_version)
+    if not isinstance(digest, str) or re.fullmatch(r'[0-9a-fA-F]{64}', digest) is None:
+        raise ValueError(f'A valid Bazel SHA256 is required for {versions.bazel_version} on {arch}')
+    digest = digest.lower()
     bazel_name = 'bazel-{version}-{arch}'.format(version=versions.bazel_version, arch=arch)
     bazel_path = '{}/build-input/{}'.format(base_path, bazel_name)
 
@@ -134,7 +141,7 @@ def locate_bazel(base_path, cache_host_or_path, cache_dir):
 
     if os.path.isfile(bazel_path):
         if calculate_sha256(bazel_path) != digest:
-            print(f"Bazel at {bazel_path} does not match SHA256 {versions.bazel_version_sha256}, removing")
+            print(f"Bazel at {bazel_path} does not match SHA256 {digest}, removing")
             os.remove(bazel_path)
 
     if not os.path.isfile(bazel_path):
@@ -172,7 +179,7 @@ def locate_bazel(base_path, cache_host_or_path, cache_dir):
         # Only verified, successfully installed downloads may populate the cache.
         if downloaded and resolved_cache_host is not None:
             http_cache_host = transform_cache_host_into_http(resolved_cache_host)
-            print(f"Uploading bazel@{versions.bazel_version_sha256} to bazel-remote")
+            print(f"Uploading bazel@{digest} to bazel-remote")
             call_executable([
                 'curl',
                 '-X',
@@ -181,7 +188,7 @@ def locate_bazel(base_path, cache_host_or_path, cache_dir):
                 bazel_path,
                 '{cache_host}/cache/cas/{hash}'.format(
                     cache_host=http_cache_host,
-                    hash=versions.bazel_version_sha256
+                    hash=digest
                 )
             ], check_result=False)
         elif downloaded and resolved_cache_path is not None:

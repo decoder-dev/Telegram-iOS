@@ -54,6 +54,25 @@ class BazelDownloadTests(unittest.TestCase):
         self.assertIn('--fail', arguments)
         self.assertIn('--proto-redir', arguments)
 
+    def test_intel_uses_its_own_digest_for_download(self):
+        self.target = self.root / 'build-input/bazel-test-darwin-x86_64'
+        self.versions.bazel_version_sha256 = '0' * 64
+        with (
+            mock.patch.object(BAZEL, 'is_apple_silicon', return_value=False),
+            mock.patch.dict(BAZEL.DARWIN_X86_64_SHA256, {'test': self.digest}),
+            mock.patch.object(BAZEL, 'call_executable', side_effect=self.download(self.payload)) as call,
+        ):
+            result = BAZEL.locate_bazel(str(self.root), None, None)
+        self.assertEqual(pathlib.Path(result), self.target)
+        self.assertEqual(self.target.read_bytes(), self.payload)
+        self.assertTrue(any(argument.endswith(self.target.name) for argument in call.call_args.args[0]))
+
+    def test_unpinned_intel_version_fails_before_network(self):
+        with mock.patch.object(BAZEL, 'is_apple_silicon', return_value=False), mock.patch.object(BAZEL, 'call_executable') as call:
+            with self.assertRaisesRegex(ValueError, 'darwin-x86_64'):
+                BAZEL.locate_bazel(str(self.root), None, None)
+        call.assert_not_called()
+
     def test_bad_download_is_rejected_without_cache_upload_or_installation(self):
         with mock.patch.object(BAZEL, 'call_executable', side_effect=self.download(b'corrupted')) as call:
             with self.assertRaisesRegex(RuntimeError, 'SHA256'):
