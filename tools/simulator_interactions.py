@@ -54,7 +54,15 @@ class Simulator:
         return self.run(["xcrun", "simctl", name, self.udid, *args], check=check)
 
     def input(self, *args):
-        return self.run([self.axe, *args, "--udid", self.udid])
+        try:
+            return self.run([self.axe, *args, "--udid", self.udid])
+        except RuntimeError as error:
+            if "Input stopped. Some input may have been sent" not in str(error):
+                raise
+            # AXe may report an interruption after the event reached Telegram.
+            # The next accessibility assertion checks the result before further input.
+            print(str(error), flush=True)
+            return ""
 
     def stop(self):
         self.simctl("terminate", self.bundle_id, check=False)
@@ -209,7 +217,12 @@ def tabs_and_archive(sim):
     sim.wait("Settings Devices row", has_label("Devices"))
     sim.tap("Chats tab", has_label("Chats"), bottom=True)
     sim.tap("Archived Chats", has_label("Archived Chats", prefix=True))
-    sim.wait("archived fixture conversation", has_label("Заметки о поездке", prefix=True))
+    archived_conversation = has_label("Заметки о поездке", prefix=True)
+    dismiss_intro = has_label("Got it")
+    archive = sim.wait("archive or first-visit tutorial", lambda node: archived_conversation(node) or dismiss_intro(node))
+    if dismiss_intro(archive):
+        sim.tap("dismiss the archive tutorial", dismiss_intro)
+    sim.wait("archived fixture conversation", archived_conversation)
     go_back(sim)
     sim.wait("main chat list after archive", MARIA)
 
