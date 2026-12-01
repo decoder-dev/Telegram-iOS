@@ -240,6 +240,10 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
         media: []
     )
     let _ = transaction.addMessages([forwardedLink], location: .Random)
+    let savedIndexBoundary = StoredPeerThreadCombinedState.Index(timestamp: 0, threadId: 0, messageId: 1)
+    if let completeIndex = StoredPeerThreadCombinedState(PeerThreadCombinedState(validIndexBoundary: savedIndexBoundary)) {
+        transaction.setPeerThreadCombinedState(peerId: me.id, state: completeIndex)
+    }
     transaction.removeHole(peerId: me.id, threadId: maria.id.toInt64(), namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
     transaction.removeHole(peerId: me.id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.webPage), range: 1 ... Int32.max)
     transaction.removeHole(peerId: victor.id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.pinned), range: 1 ... Int32.max)

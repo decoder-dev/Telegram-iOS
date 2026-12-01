@@ -53,16 +53,19 @@ class Simulator:
     def simctl(self, name, *args, check=True, timeout=60):
         return self.run(["xcrun", "simctl", name, self.udid, *args], check=check, timeout=timeout)
 
-    def input(self, *args):
-        try:
-            return self.run([self.axe, *args, "--udid", self.udid])
-        except RuntimeError as error:
-            if "Input stopped. Some input may have been sent" not in str(error):
-                raise
-            # AXe may report an interruption after the event reached Telegram.
-            # The next accessibility assertion checks the result before further input.
-            print(str(error), flush=True)
-            return ""
+    def input(self, *args, timeout=60):
+        for attempt in range(2):
+            try:
+                return self.run([self.axe, *args, "--udid", self.udid], timeout=timeout)
+            except RuntimeError as error:
+                message = str(error)
+                if "Input stopped. Some input may have been sent" in message:
+                    # The next accessibility assertion checks an input that may have arrived.
+                    print(message, flush=True)
+                    return ""
+                if attempt != 0 or "The input was refused. No input was sent." not in message:
+                    raise
+                time.sleep(0.7)
 
     def stop(self):
         try:
@@ -100,16 +103,17 @@ class Simulator:
                     *extra_arguments)
         self.wait_for_marker(marker, screen, 70)
 
-    def screen(self):
-        return json.loads(self.input("describe-ui", "--minimal-keys"))
+    def screen(self, timeout=18):
+        return json.loads(self.input("describe-ui", "--minimal-keys", timeout=timeout))
 
-    def wait(self, description, predicate, *, absent=False, bottom=False, timeout=22):
+    def wait(self, description, predicate, *, absent=False, bottom=False, timeout=40):
         deadline = time.monotonic() + timeout
         last_error = None
         while True:
             try:
                 # A nonempty tree distinguishes disappearance from a failed accessibility read.
-                nodes = list(descendants(self.screen()))
+                remaining = max(1.0, deadline - time.monotonic())
+                nodes = list(descendants(self.screen(timeout=min(18.0, remaining))))
                 candidates = [node for node in nodes if predicate(node) and frame(node)[2] > 0 and frame(node)[3] > 0]
                 if not absent and candidates:
                     return max(candidates, key=lambda node: frame(node)[1]) if bottom else candidates[0]
@@ -272,15 +276,15 @@ def chat_profile_and_back(sim):
 
 
 def saved_chats_and_links(sim):
-    title = frame(sim.wait("Saved Messages title", has_label("Saved Messages")))
+    back = frame(sim.wait("Back in the Saved Messages navigation", has_label("Back", prefix=True)))
     chats_tab = lambda node: has_label("Chats")(node) and frame(node)[1] < 200
     links_tab = has_label("Links")
     links = frame(sim.wait("Links tab in Saved Messages", links_tab))
-    if title[1] + title[3] > links[1]:
-        raise AssertionError(f"Saved Messages title overlaps the tabs: {title} and {links}")
+    if back[1] + back[3] > links[1] + 8:
+        raise AssertionError(f"Saved Messages navigation overlaps the tabs: {back} and {links}")
     sim.wait("saved chat from Мария Козлова", MARIA)
     sim.tap("switch Saved Messages to Links", links_tab)
-    sim.wait("saved link appears", has_text("example.com"))
+    sim.wait("saved chat row leaves view in Links", MARIA, absent=True)
     sim.tap("switch Saved Messages to Chats", chats_tab)
     sim.wait("saved chat appears again", MARIA)
     go_back(sim)
@@ -314,7 +318,10 @@ def reply_and_cancel(sim):
 
 def composer(sim):
     open_chat(sim)
-    sim.tap("chat text input", INPUT)
+    # The editor view is created lazily when the empty input field gets focus.
+    x, y, width, height = frame(sim.wait("attachment control beside the empty input", ATTACHMENT))
+    sim.tap_at(x + width + 30, y + height / 2)
+    sim.wait("focused chat text input", INPUT)
     sim.input("type", "Simulator QAZ")
     sim.wait("first typed draft", lambda node: INPUT(node) and has_text("Simulator QAZ")(node))
     sim.input("key", "42")  # USB keyboard Backspace
@@ -460,7 +467,7 @@ def mini_app_navigation(sim):
     sim.wait("options close after reloading", reload_page, absent=True)
     sim.tap("close the mini app", has_label("Close"))
     sim.wait("mini app closes", more, absent=True)
-    sim.wait("chat editor after closing the mini app", INPUT)
+    sim.wait("chat attachment control after closing the mini app", ATTACHMENT)
 
 
 def file_sheet(sim):

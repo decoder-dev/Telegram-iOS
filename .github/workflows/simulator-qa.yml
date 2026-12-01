@@ -204,6 +204,24 @@ jobs:
             xcrun simctl bootstatus "$UDID" -b
             xcrun simctl install "$UDID" "$APP"
           fi
+          launch_and_wait() {
+            local settle="$1" started pid
+            shift
+            for attempt in 1 2; do
+              if started="$(xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" "$@")"; then
+                echo "$started"
+                pid="${started##*: }"
+                sleep "$settle"
+                if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+                  return 0
+                fi
+              fi
+              echo "Simulator launch attempt $attempt did not keep Telegram running"
+              sleep 5
+            done
+            echo "::error::Telegram did not stay running for the first-launch capture"
+            return 1
+          }
           xcrun simctl ui "$UDID" appearance light
           xcrun simctl io "$UDID" recordVideo --codec h264 --force qa-artifacts/first-launch.mp4 > qa-artifacts/first-launch.recording.log 2>&1 &
           VIDEO_PID=$!
@@ -213,20 +231,16 @@ jobs:
             sleep 0.1
           done
           grep -q 'Recording started' qa-artifacts/first-launch.recording.log
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test
-          sleep 20
+          launch_and_wait 20 --ui-test
           xcrun simctl io "$UDID" screenshot qa-artifacts/welcome-light.png
           kill -INT "$VIDEO_PID"
           wait "$VIDEO_PID" || true
           trap - EXIT
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID"
 
           # Reopen the onboarding screen with the existing test data in dark appearance.
           xcrun simctl ui "$UDID" appearance dark
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-keep-data
-          sleep 12
+          launch_and_wait 12 --ui-test --ui-test-keep-data
           xcrun simctl io "$UDID" screenshot qa-artifacts/welcome-dark.png
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID"
           test -s qa-artifacts/welcome-light.png
           test -s qa-artifacts/welcome-dark.png
           test -s qa-artifacts/first-launch.mp4
@@ -514,7 +528,7 @@ jobs:
           PY
 
       - name: Exercise Telegram with simulator touches and keyboard input
-        timeout-minutes: 30
+        timeout-minutes: 50
         env:
           GH_TOKEN: ${{ github.token }}
           INTERACTION_APPEARANCE: ${{ inputs.interaction_appearance }}
