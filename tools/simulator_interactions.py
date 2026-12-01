@@ -349,14 +349,21 @@ def run_test(sim, test, appearance, screen=None):
     failure = None
     try:
         with sim.recording(name):
-            try:
-                if screen:
-                    sim.launch_screen(screen, appearance)
-                test(sim)
-            finally:
-                sim.snapshot(name)
+            if screen:
+                sim.launch_screen(screen, appearance)
+            test(sim)
+            time.sleep(0.35)
     except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
         failure = str(error)
+
+    # Finalize the video before asking CoreSimulator for a still from the same display.
+    try:
+        sim.snapshot(name)
+    except (RuntimeError, subprocess.TimeoutExpired) as error:
+        print(f"Snapshot failed for {name}: {error}", flush=True)
+        if failure is None:
+            failure = str(error)
+
     print(f"{'FAIL ' + failure if failure else 'PASS'} {name}", flush=True)
     return {"scenario": name, "passed": failure is None, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
 
