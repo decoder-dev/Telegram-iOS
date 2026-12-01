@@ -20,12 +20,12 @@ FIELDS = {
     'autoPauseMediaInBackground': ('Bool', 'false'),
     'doubleTapSeekSeconds': ('Int32', '15'),
     'staticRoundVideoZoom': ('Bool', 'false'),
-    'stickerShape': ('Int32', '0'),
+    'stickerShape': ('Int32', '1'),
 }
 
 
 class DonutMediaFeatures(unittest.TestCase):
-    def test_settings_fields_default_to_stock_and_round_trip(self):
+    def test_settings_fields_keep_their_defaults_and_round_trip(self):
         source = read(SETTINGS)
         for name, (kind, default) in FIELDS.items():
             self.assertIn(f'    public var {name}: {kind}\n', source)
@@ -33,12 +33,14 @@ class DonutMediaFeatures(unittest.TestCase):
             self.assertIn(f'forKey: "{name}")', source)
             self.assertIn(f'try container.encode(self.{name}, forKey: "{name}")', source)
         self.assertIn('[0, 5, 10, 15, 30].contains(decodedSeekSeconds) ? decodedSeekSeconds : 15', source)
-        self.assertIn('self.stickerShape = min(2, max(0,', source)
+        self.assertIn('self.stickerShape = min(2, max(0, try container.decodeIfPresent(Int32.self, forKey: "stickerShape") ?? 1))', source)
 
-    def test_runtime_holder_is_projected_and_stock_by_default(self):
+    def test_runtime_holder_uses_the_same_defaults_and_projects_settings(self):
         tweaks = read(TWEAKS)
         self.assertNotIn('import UIKit', tweaks)
-        self.assertIn('public var doubleTapSeekSeconds: Int32 = 15', tweaks)
+        for name, (kind, default) in FIELDS.items():
+            self.assertIn(f'public var {name}: {kind} = {default}', tweaks)
+            self.assertIn(f'{name}: {kind} = {default}', tweaks.split('public init(', 1)[1].split(') {', 1)[0])
         self.assertIn('return state.with { $0.infiniteRecentStickers } ? nil : 20', tweaks)
         self.assertIn('case 1: return 12.0', tweaks)
         self.assertIn('case 2: return 22.0', tweaks)
