@@ -302,6 +302,11 @@ public class InteractiveCheckNode: CheckNode {
         self.setSelected(!self.selected, animated: true)
         self.valueChanged?(self.selected)
     }
+
+    override public func accessibilityActivate() -> Bool {
+        self.buttonPressed()
+        return true
+    }
     
     public override func layout() {
         super.layout()

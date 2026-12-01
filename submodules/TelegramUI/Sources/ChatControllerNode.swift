@@ -1861,7 +1861,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 transition: headerPanelsTransition,
                 component: AnyComponent(HeaderPanelContainerComponent(
                     theme: self.chatPresentationInterfaceState.theme,
-                    classicChat: true,
+                    style: .chat,
                     tabs: nil,
                     panels: headerPanels
                 )),

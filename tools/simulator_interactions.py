@@ -95,7 +95,9 @@ class Simulator:
     def launch_screen(self, screen, appearance):
         marker = self.marker("ui-test-screen.started")
         theme = "day" if appearance == "light" else "night"
-        self.launch("--ui-test-keep-data", "--ui-test-theme", theme, "--ui-test-language", "en", "--ui-test-screen", screen)
+        extra_arguments = ["--ui-test-reactions"] if screen == "chat:user:1001:keyboard" else []
+        self.launch("--ui-test-keep-data", "--ui-test-theme", theme, "--ui-test-language", "en", "--ui-test-screen", screen,
+                    *extra_arguments)
         self.wait_for_marker(marker, screen, 70)
 
     def screen(self):
@@ -371,6 +373,47 @@ def attachment_picker(sim):
     sim.wait("file picker source", file_source)
 
 
+def gallery_selection(sim):
+    open_chat(sim)
+    sim.tap("show the attachment gallery", ATTACHMENT)
+    photo = has_id("attachments.select-item")
+    candidate = sim.wait("photo selection control or photo access prompt", lambda node: photo(node) or ALLOW_PHOTOS(node))
+    if ALLOW_PHOTOS(candidate):
+        grant_photo_access(sim)
+    sim.tap("select the fixture photo", photo)
+    counter = has_id("attachments.selected")
+    count_button = frame(sim.wait("gallery counter reads one selected photo",
+                                  lambda node: counter(node) and has_label("1 Selected")(node)))
+    close_button = frame(sim.wait("close attachment gallery", has_label("Close")))
+    if close_button[0] + close_button[2] > count_button[0]:
+        raise AssertionError(f"Gallery counter overlaps Close: {close_button} and {count_button}")
+    sim.wait("gallery send button", has_label("Send"))
+
+
+def long_message_menu_with_keyboard(sim):
+    sim.wait("active editor beneath the selected message", INPUT)
+    edited = sim.wait("outgoing edited fixture message",
+                      lambda node: (node.get("AXUniqueId") or "").startswith("message.") and
+                      has_text("Как идёт работа над новым дизайном")(node))
+    x, y, width, height = frame(edited)
+    sim.hold_at(x + width - 28, y + height * 0.62)
+    reply = frame(sim.wait("message actions above the keyboard", has_label("Reply")))
+    sim.wait("message actions contain editing", has_label("Edit"))
+    x = reply[0] + reply[2] / 2
+    y = reply[1] + reply[3] / 2
+    sim.input("swipe", "--start-x", str(round(x)), "--start-y", str(round(y)),
+              "--end-x", str(round(x)), "--end-y", str(round(max(95, y - 180))), "--duration", "0.5")
+    sim.wait("Select remains reachable in the tall message menu", has_label("Select"))
+
+
+def chat_folders(sim):
+    sim.wait("channel in the All folder", has_label("Команда BananaGram", prefix=True))
+    sim.tap("select the Contacts folder", has_label("QA Contacts"))
+    sim.wait("contact in its folder", MARIA)
+    sim.wait("channel excluded from the Contacts folder", has_label("Команда BananaGram", prefix=True), absent=True)
+    sim.tap("return to all chats", has_label("All", prefix=True))
+    sim.wait("channel back in All chats", has_label("Команда BananaGram", prefix=True))
+
 def grant_photo_access(sim):
     # iOS presents this prompt in SpringBoard, outside Telegram's own window.
     x, y, width, height = frame(sim.wait("system photo access prompt", ALLOW_PHOTOS))
@@ -400,7 +443,10 @@ SIGNED_IN_TESTS = (
     (reply_and_cancel, "chats"),
     (file_sheet, "chat:user:1001:file-actions"),
     (composer, "chats"),
+    (long_message_menu_with_keyboard, "chat:user:1001:keyboard"),
+    (gallery_selection, "chats"),
     (attachment_picker, "chats"),
+    (chat_folders, "chats-folders"),
 )
 
 

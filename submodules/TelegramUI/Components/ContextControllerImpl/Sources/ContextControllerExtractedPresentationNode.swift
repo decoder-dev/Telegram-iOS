@@ -405,6 +405,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
     private var reactionContextNode: ReactionContextNode?
     private var reactionPreviewView: ReactionPreviewView?
     private var reactionContextNodeIsAnimatingOut: Bool = false
+    private var reactionScrollBaseline: CGFloat?
     
     private var itemContentNode: ItemContentNode?
     private var controllerContentNode: ControllerContentNode?
@@ -620,6 +621,14 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
         self.scrollNode.bounds = adjustedBounds
         
         if let reactionContextNode = self.reactionContextNode {
+            if self.animatingOutState == nil {
+                let offset = self.reactionScrollOffset(scrollY: adjustedBounds.minY, isExpanded: reactionContextNode.isExpanded)
+                if reactionContextNode.frame.minY != offset {
+                    var frame = reactionContextNode.frame
+                    frame.origin.y = offset
+                    reactionContextNode.frame = frame
+                }
+            }
             let isIntersectingContent = adjustedBounds.minY >= 10.0
             reactionContextNode.updateIsIntersectingContent(isIntersectingContent: isIntersectingContent, transition: .animated(duration: 0.25, curve: .easeInOut))
             
@@ -632,6 +641,13 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 }
             }
         }
+    }
+
+    private func reactionScrollOffset(scrollY: CGFloat, isExpanded: Bool) -> CGFloat {
+        guard let baseline = self.reactionScrollBaseline, !isExpanded else {
+            return 0.0
+        }
+        return min(0.0, baseline - scrollY)
     }
     
     func highlightGestureMoved(location: CGPoint, hover: Bool) {
@@ -1230,12 +1246,8 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 }
             }
             
-            // The message and the actions scroll together inside `scrollNode`; the reaction bar and
-            // the reaction preview are siblings of that container, so they stay where `contentRect`
-            // put them. When the pair overflows the screen the scroller comes to rest at its bottom
-            // (`defaultScrollY` below), lifting the message by that much - straight into the band
-            // `contentTopInset` reserved above it for the bar. Bound the lift by the slack the layout
-            // actually left there, and anchor the bar to where the message ends up.
+            // The reaction bar stays above the message at rest, then follows the tall menu when
+            // it scrolls. Leave room for it before choosing the initial scroll offset.
             var limitsContentLift = false
             var restingContentLift: CGFloat = 0.0
             if case .extracted = self.source, !keepInPlace, self.actionsStackNode.topPositionLock == nil, self.currentReactionsPositionLock == nil, self.reactionContextNode != nil || self.reactionPreviewView != nil {
@@ -1252,12 +1264,14 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 restingContentLift = max(0.0, min(scrollContentHeight - layout.size.height, contentRect.minY - contentTopInset))
             }
             
+            self.reactionScrollBaseline = limitsContentLift ? restingContentLift : nil
             if let reactionContextNode = self.reactionContextNode {
                 var reactionContextNodeTransition = transition
                 if reactionContextNode.frame.isEmpty {
                     reactionContextNodeTransition = .immediate
                 }
-                reactionContextNodeTransition.updateFrame(node: reactionContextNode, frame: CGRect(origin: CGPoint(), size: layout.size), beginWithCurrentState: true)
+                let reactionScrollOffset = self.reactionScrollOffset(scrollY: self.scrollNode.bounds.minY, isExpanded: reactionContextNode.isExpanded)
+                reactionContextNodeTransition.updateFrame(node: reactionContextNode, frame: CGRect(origin: CGPoint(x: 0.0, y: reactionScrollOffset), size: layout.size), beginWithCurrentState: true)
                 
                 var reactionAnchorRect = contentRect.offsetBy(dx: contentParentGlobalFrame.minX, dy: -restingContentLift)
                 

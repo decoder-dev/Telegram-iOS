@@ -74,6 +74,19 @@ public func test_createOfflineFixtureAccount(
 
 private let fixtureSelfPeerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(777001))
 
+public func test_showOfflineFixtureBirthday(account: Account) {
+    guard CommandLine.arguments.contains("--ui-test"), account.peerId == fixtureSelfPeerId else {
+        return
+    }
+    let calendar = Calendar.current
+    let now = Date()
+    let birthday = TelegramBirthday(day: Int32(calendar.component(.day, from: now)), month: Int32(calendar.component(.month, from: now)), year: nil)
+    let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1001))
+    account.stateManager.modifyContactBirthdays { _ in
+        return [peerId: birthday]
+    }
+}
+
 private func fixtureUser(_ id: Int64, _ firstName: String, _ lastName: String?, phone: String? = nil) -> TelegramUser {
     return TelegramUser(id: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(id)), accessHash: nil, firstName: firstName, lastName: lastName, username: nil, phone: phone, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
 }
@@ -185,7 +198,8 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
                 flags.insert(.Incoming)
             }
             let tags: MessageTags = peerId == victor.id && index == 0 ? .pinned : []
-            storeMessages.append(StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: now - message.ago, flags: flags, tags: tags, globalTags: [], localTags: [], forwardInfo: nil, authorId: authorId, text: message.text, attributes: [], media: []))
+            let attributes: [MessageAttribute] = peerId == maria.id && index == 0 ? [EditedMessageAttribute(date: now - 60, isHidden: false)] : []
+            storeMessages.append(StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: now - message.ago, flags: flags, tags: tags, globalTags: [], localTags: [], forwardInfo: nil, authorId: authorId, text: message.text, attributes: attributes, media: []))
             if tags.contains(.pinned) {
                 transaction.updatePeerCachedData(peerIds: [peerId], update: { _, current in
                     return (current as? CachedUserData ?? CachedUserData()).withUpdatedPinnedMessageId(id)

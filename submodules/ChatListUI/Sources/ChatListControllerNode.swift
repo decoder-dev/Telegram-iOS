@@ -1778,6 +1778,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             if !foldersAtBottom || !panels.isEmpty {
                 navigationHeaderPanels = AnyComponent(HeaderPanelContainerComponent(
                     theme: self.presentationData.theme,
+                    style: .list,
                     tabs: tabs,
                     panels: panels
                 ))
@@ -1917,7 +1918,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
 
         let panelSize = panel.update(
             transition: panelTransition,
-            component: AnyComponent(HeaderPanelContainerComponent(theme: self.presentationData.theme, tabs: tabs, panels: [])),
+            component: AnyComponent(HeaderPanelContainerComponent(theme: self.presentationData.theme, style: .list, tabs: tabs, panels: [])),
             environment: {},
             containerSize: CGSize(width: max(0.0, layout.size.width - layout.safeInsets.left - layout.safeInsets.right), height: 40.0)
         )

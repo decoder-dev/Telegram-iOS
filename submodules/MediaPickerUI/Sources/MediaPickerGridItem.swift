@@ -99,14 +99,17 @@ final class MediaPickerGridItem: GridItem {
         switch self.content {
         case let .asset(fetchResult, index):
             let node = MediaPickerGridItemNode()
+            node.selectionAccessibilityLabel = self.strings.Common_Select
             node.setup(interaction: self.interaction, fetchResult: fetchResult, index: index, theme: self.theme, selectable: self.selectable, enableAnimations: self.enableAnimations, stories: self.stories)
             return node
         case let .media(media, index):
             let node = MediaPickerGridItemNode()
+            node.selectionAccessibilityLabel = self.strings.Common_Select
             node.setup(interaction: self.interaction, media: media, index: index, theme: self.theme, selectable: self.selectable, enableAnimations: self.enableAnimations, stories: self.stories)
             return node
         case let .draft(draft, index):
             let node = MediaPickerGridItemNode()
+            node.selectionAccessibilityLabel = self.strings.Common_Select
             node.setup(interaction: self.interaction, draft: draft, index: index, theme: self.theme, strings: self.strings, selectable: self.selectable, enableAnimations: self.enableAnimations, stories: self.stories)
             return node
         }
@@ -117,6 +120,7 @@ final class MediaPickerGridItem: GridItem {
             assertionFailure()
             return
         }
+        node.selectionAccessibilityLabel = self.strings.Common_Select
         switch self.content {
         case let .asset(fetchResult, index):
             node.setup(interaction: self.interaction, fetchResult: fetchResult, index: index, theme: self.theme, selectable: self.selectable, enableAnimations: self.enableAnimations, stories: self.stories)
@@ -129,6 +133,7 @@ final class MediaPickerGridItem: GridItem {
 }
 
 final class MediaPickerGridItemNode: GridItemNode {
+    var selectionAccessibilityLabel: String?
     var currentMediaState: (TGMediaSelectableItem, Int)?
     var currentAssetState: (PHFetchResult<PHAsset>, Int)?
     var currentAsset: PHAsset?
@@ -267,6 +272,8 @@ final class MediaPickerGridItemNode: GridItemNode {
     func updateSelectionState(isFirstTime: Bool = false, animated: Bool = false) {
         if self.checkNode == nil, let _ = self.interaction?.selectionState, self.selectable, let theme = self.theme {
             let checkNode = InteractiveCheckNode(theme: CheckNodeTheme(theme: theme, style: .overlay))
+            checkNode.isAccessibilityElement = true
+            checkNode.accessibilityIdentifier = "attachments.select-item"
             checkNode.valueChanged = { [weak self] value in
                 if let strongSelf = self, let interaction = strongSelf.interaction, let selectableItem = strongSelf.selectableItem {
                     if !interaction.toggleSelection(selectableItem, value, false) {
@@ -295,6 +302,8 @@ final class MediaPickerGridItemNode: GridItemNode {
                 }
             }
             self.checkNode?.setSelected(selected, animated: animated)
+            self.checkNode?.accessibilityLabel = self.selectionAccessibilityLabel
+            self.checkNode?.accessibilityTraits = selected ? [.button, .selected] : [.button]
             self.selectionPromise.set(SelectionState(selected: selected, index: selectionIndex, count: selectionState.selectedItems().count))
         }
     }

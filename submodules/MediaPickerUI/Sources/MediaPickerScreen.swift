@@ -180,9 +180,9 @@ private var savedStoriesContentOffset: CGFloat?
 /// The x of the "N selected" pill, right of the bar's close/back button. Beside a side strip (iPhone Duo, folded
 /// landscape-right: the strip and its status block are on the left) that button stands past the left inset, so the
 /// pill does too rather than sitting in the status block over it; equal insets keep it where it was.
-private func selectedButtonMinX(layout: ContainerViewLayout) -> CGFloat {
+private func selectedButtonMinX(layout: ContainerViewLayout, leadingButtonWidth: CGFloat) -> CGFloat {
     let stripLeftInset: CGFloat = layout.safeInsets.left != layout.safeInsets.right ? layout.safeInsets.left : 0.0
-    return stripLeftInset + 16.0 + 44.0 + 12.0
+    return stripLeftInset + 16.0 + leadingButtonWidth + 12.0
 }
 
 public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, AttachmentContainable {
@@ -2187,7 +2187,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
         self.moreButtonNode = MoreButtonNode(theme: self.presentationData.theme)
         self.moreButtonNode.iconNode.enqueueState(.more, animated: false)
         
-        self.selectedButtonNode = SelectedButtonNode(theme: self.presentationData.theme, glass: self.style == .glass)
+        self.selectedButtonNode = SelectedButtonNode(theme: self.presentationData.theme, strings: self.presentationData.strings, glass: self.style == .glass)
         self.selectedButtonNode.alpha = 0.0
         self.selectedButtonNode.transform = CATransform3DMakeScale(0.01, 0.01, 1.0)
         
@@ -2286,6 +2286,9 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 
         self.selectedButtonNode.action = { [weak self] in
             self?.selectedPressed()
+        }
+        self.cancelButtonNode.accessibilityAction = { [weak self] in
+            self?.cancelPressed()
         }
         
         self.scrollToTop = { [weak self] in
@@ -2763,12 +2766,13 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
             
             let selectedSize = self.selectedButtonNode.update(count: count)
             
-            let navigationHeight = navigationLayout(layout: layout).navigationFrame.height
-            self.selectedButtonNode.frame = CGRect(origin: CGPoint(x: selectedButtonMinX(layout: layout), y: self._hasGlassStyle ? 16.0 : floorToScreenPixels((navigationHeight - selectedSize.height) / 2.0) + 1.0), size: selectedSize)
+            self.updateSelectedButtonFrame(layout: layout, size: selectedSize)
             
             let isSelectionButtonVisible = count > 0 && self.controllerNode.currentDisplayMode == .all
             transition.updateAlpha(node: self.selectedButtonNode, alpha: isSelectionButtonVisible ? 1.0 : 0.0)
             transition.updateTransformScale(node: self.selectedButtonNode, scale: isSelectionButtonVisible ? 1.0 : 0.01)
+            self.selectedButtonNode.isUserInteractionEnabled = isSelectionButtonVisible
+            self.selectedButtonNode.view.accessibilityElementsHidden = !isSelectionButtonVisible
             
             if self.selectedButtonNode.supernode == nil {
                 self.navigationBar?.additionalContentNode.addSubnode(self.selectedButtonNode)
@@ -3387,8 +3391,15 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
         self.validLayout = layout
         self.controllerNode.containerLayoutUpdated(layout, navigationBarHeight: navigationLayout(layout: layout).navigationFrame.maxY, transition: transition)
 
+        self.updateSelectedButtonFrame(layout: layout, size: self.selectedButtonNode.frame.size)
+    }
+
+    private func updateSelectedButtonFrame(layout: ContainerViewLayout, size: CGSize) {
         let navigationHeight = navigationLayout(layout: layout).navigationFrame.height
-        self.selectedButtonNode.frame = CGRect(origin: CGPoint(x: selectedButtonMinX(layout: layout), y: self._hasGlassStyle ? 16.0 : floorToScreenPixels((navigationHeight - self.selectedButtonNode.frame.height) / 2.0) + 1.0), size: self.selectedButtonNode.frame.size)
+        let leadingButtonWidth = self._hasGlassStyle ? 44.0 : self.cancelButtonNode.contentWidth
+        let x = selectedButtonMinX(layout: layout, leadingButtonWidth: leadingButtonWidth)
+        let y = self._hasGlassStyle ? 16.0 : floorToScreenPixels((navigationHeight - size.height) / 2.0) + 1.0
+        self.selectedButtonNode.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
     }
     
     public func dismissAnimated() {
@@ -4311,6 +4322,7 @@ private class SelectedButtonNode: ASDisplayNode {
     private let icon = ASImageNode()
     private let label = ImmediateAnimatedCountLabelNode()
     private let button = HighlightTrackingButton()
+    private let strings: PresentationStrings
     
     private let glass: Bool
     
@@ -4328,8 +4340,9 @@ private class SelectedButtonNode: ASDisplayNode {
     
     var action: () -> Void = {}
     
-    init(theme: PresentationTheme, glass: Bool) {
+    init(theme: PresentationTheme, strings: PresentationStrings, glass: Bool) {
         self.theme = theme
+        self.strings = strings
         self.glass = glass
         
         self.containerView = UIView()
@@ -4361,10 +4374,12 @@ private class SelectedButtonNode: ASDisplayNode {
         if let background = self.background {
             background.image = generateStretchableFilledCircleImage(radius: 21.0 / 2.0, color: self.theme.list.itemCheckColors.fillColor)
             self.containerView.addSubnode(background)
+            self.containerView.addSubnode(self.icon)
+            self.containerView.addSubnode(self.label)
+            self.containerView.addSubview(self.button)
         }
         
-   
-        
+        self.button.accessibilityIdentifier = "attachments.selected"
         self.button.addTarget(self, action: #selector(self.tapped), for: .touchUpInside)
     }
     
@@ -4374,6 +4389,7 @@ private class SelectedButtonNode: ASDisplayNode {
     
     func update(count: Int32) -> CGSize {
         self.count = count
+        self.button.accessibilityLabel = self.strings.Attachment_SelectedMedia(count)
         
         let diameter: CGFloat = self.glass ? 44.0 : 21.0
         let font = self.glass ? Font.with(size: 17.0, weight: .medium, traits: [.monospacedNumbers]) : Font.with(size: 15.0, design: .round, weight: .semibold, traits: [.monospacedNumbers])

@@ -160,7 +160,7 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
             self.iconNode.isHidden = true
         } else {
             segments.append(.text(0, NSAttributedString(string: text, font: Font.semibold(actionFontSize), textColor: interfaceState.theme.chat.inputPanel.actionControlForegroundColor)))
-            self.iconNode.isHidden = false
+            self.iconNode.isHidden = !minimized
         }
         self.textNode.segments = segments
         
@@ -182,7 +182,7 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
         
         let backgroundSize = CGSize(width: width - 11.0, height: height)
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: floorToScreenPixels((width - backgroundSize.width) / 2.0), y: floorToScreenPixels((size.height - backgroundSize.height) / 2.0)), size: backgroundSize))
-        self.backgroundNode.cornerRadius = backgroundSize.height / 2.0
+        self.backgroundNode.cornerRadius = min(12.0, backgroundSize.height / 2.0)
         
         if let iconSize = self.iconNode.image?.size {
             transition.updateFrame(node: self.iconNode, frame: CGRect(origin: CGPoint(x: floorToScreenPixels((backgroundSize.width - iconSize.width) / 2.0), y: floorToScreenPixels((backgroundSize.height - iconSize.height) / 2.0)), size: iconSize))

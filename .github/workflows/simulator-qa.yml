@@ -378,6 +378,7 @@ jobs:
             capture graphite graphite chat:user:1002:reply ru
             capture graphite graphite settings ru
             capture cream cream settings ru
+            capture dark-ru night chats-folders ru video
             exit 0
           fi
           # Capture shared surfaces in motion before the exhaustive stills. The fixtures
@@ -392,7 +393,7 @@ jobs:
           done
           # First the screens under work right now, in English and Russian, uploaded on their own a few minutes in
           # (the next step) so they can be looked at long before the full set is done.
-          PRIORITY=(chats saved chat:user:1001 chat:user:1002 chat:channel:2001 settings extras extras:messages extras:sending
+          PRIORITY=(chats saved saved-chats chat:user:1001 chat:user:1002 chat:channel:2001 settings extras extras:messages extras:sending
             extras:actions extras:messagesMore extras:media extras:voice extras:profile extras:profileMore extras:privacy extras:ninja extras:ghost extras:network
             banana-security archive-settings accounts)
           xcrun simctl ui "$UDID" appearance light
@@ -403,6 +404,7 @@ jobs:
           done
           xcrun simctl ui "$UDID" appearance dark
           for target in chats saved chat:user:1001 extras banana-security; do capture dark night "$target"; done
+          capture dark-ru night chats-folders ru video
           # Extras › Compact Chat List ("compact-") and Compact Message Preview ("compact-preview-"): one line of text per
           # row, centred, the badge on that line; also in dark, cream and at the largest text size.
           QA_ARGS="--ui-test-compact list"
@@ -534,6 +536,7 @@ jobs:
           )
           BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"
           xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
+          xcrun simctl addmedia "$UDID" qa-artifacts/welcome-light.png
           python3 tools/simulator_interactions.py \
             --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
             --output qa-artifacts/interactions --appearance "$INTERACTION_APPEARANCE"

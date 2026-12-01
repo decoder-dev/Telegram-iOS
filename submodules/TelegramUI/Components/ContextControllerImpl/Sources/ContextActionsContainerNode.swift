@@ -606,7 +606,7 @@ final class InnerTextSelectionTipContainerNode: ASDisplayNode {
             background.container.update(size: size, isDark: self.presentationData.theme.overallDarkAppearance, transition: transition)
             transition.setFrame(view: background.container, frame: CGRect(origin: CGPoint(), size: size))
             
-            background.background.update(size: size, cornerRadius: min(30.0, size.height * 0.5), isDark: self.presentationData.theme.overallDarkAppearance, tintColor: .init(kind: .panel), transition: transition)
+            background.background.update(size: size, cornerRadius: min(14.0, size.height * 0.5), isDark: self.presentationData.theme.overallDarkAppearance, tintColor: .init(kind: .panel), transition: transition)
             transition.setFrame(view: background.background, frame: CGRect(origin: CGPoint(), size: size))
         }
     }

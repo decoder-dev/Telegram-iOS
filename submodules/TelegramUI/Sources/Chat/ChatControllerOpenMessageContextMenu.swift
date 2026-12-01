@@ -151,6 +151,11 @@ extension ChatControllerImpl {
                 
                 actions.context = self.context
                 actions.animationCache = self.controllerInteraction?.presentationContext.animationCache
+                #if DEBUG
+                if CommandLine.arguments.contains("--ui-test"), CommandLine.arguments.contains("--ui-test-reactions") {
+                    actions.reactionItems = ["❤️", "👍", "🔥", "🎉", "😢", "👎"].map(ReactionContextItem.staticEmoji)
+                }
+                #endif
                                                          
                 if canAddMessageReactions(message: EngineMessage(topMessage)), let allowedReactions = allowedReactions, !topReactions.isEmpty {
                     actions.reactionItems = topReactions.map { ReactionContextItem.reaction(item: $0, icon: .none) }
