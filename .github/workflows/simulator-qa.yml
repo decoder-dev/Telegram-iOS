@@ -284,7 +284,7 @@ jobs:
             return 1
           }
           xcrun simctl ui "$UDID" appearance light
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-fixture
+          xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" --ui-test --ui-test-fixture
           wait_for_marker ui-test-login.done 180
           sleep 2
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
