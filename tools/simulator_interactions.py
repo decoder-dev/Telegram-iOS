@@ -282,11 +282,13 @@ def saved_chats_and_links(sim):
     links = frame(sim.wait("Links tab in Saved Messages", links_tab))
     if back[1] + back[3] > links[1] + 8:
         raise AssertionError(f"Saved Messages navigation overlaps the tabs: {back} and {links}")
-    sim.wait("saved chat from Мария Козлова", MARIA)
+    # The neighboring pane can stay loaded one screen-width to the left.
+    visible_chat = lambda node: MARIA(node) and frame(node)[0] + frame(node)[2] > 0
+    sim.wait("saved chat from Мария Козлова", visible_chat)
     sim.tap("switch Saved Messages to Links", links_tab)
-    sim.wait("saved chat row leaves view in Links", MARIA, absent=True)
+    sim.wait("saved chat row leaves view in Links", visible_chat, absent=True)
     sim.tap("switch Saved Messages to Chats", chats_tab)
-    sim.wait("saved chat appears again", MARIA)
+    sim.wait("saved chat appears again", visible_chat)
     go_back(sim)
     sim.wait("regular chat list after leaving Saved Messages", has_label("Edit"))
 
@@ -450,17 +452,8 @@ def grant_photo_access(sim):
 
 
 def mini_app_navigation(sim):
-    more = has_id("mini-app.more")
-    # The first visit may display the warning before the accessibility tree shows the header.
-    warning = has_label("OK")
-    first = sim.wait("mini app controls or first-visit warning", lambda node: more(node) or warning(node))
-    if more(first):
-        try:
-            first = sim.wait("first-visit mini app warning", warning, timeout=2.5)
-        except AssertionError:
-            pass
-    if warning(first):
-        sim.tap("acknowledge the mini app warning", warning)
+    more = lambda node: has_label("More")(node) and frame(node)[1] > 150
+    sim.wait("local mini app title", has_label("QA Mini App"))
     sim.tap("open mini app More", more)
     reload_page = has_label("Reload Page")
     sim.tap("reload local mini app page", reload_page)
@@ -532,7 +525,22 @@ def main():
     parser.add_argument("--axe", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--appearance", choices=("both", "light", "dark"), default="both")
+    parser.add_argument("--scenarios", default="", help="Comma-separated scenario names for a focused rerun")
     args = parser.parse_args()
+    appearances = ("light", "dark") if args.appearance == "both" else (args.appearance,)
+    signed_in_tests = SIGNED_IN_TESTS
+    run_phone_entry = "light" in appearances
+    if args.scenarios:
+        valid_names = {test.__name__ for test, _ in signed_in_tests}
+        if run_phone_entry:
+            valid_names.add(phone_entry.__name__)
+        names = {name.strip() for name in args.scenarios.split(",")}
+        invalid_names = names - valid_names
+        if invalid_names:
+            parser.error(f"unknown scenarios for {args.appearance}: {', '.join(sorted(invalid_names))}")
+        run_phone_entry = phone_entry.__name__ in names
+        signed_in_tests = tuple((test, screen) for test, screen in signed_in_tests if test.__name__ in names)
+
     args.output.mkdir(parents=True, exist_ok=True)
     sim = Simulator(args.udid, args.bundle_id, args.axe, args.output)
     results = []
@@ -541,21 +549,21 @@ def main():
         results.append(result)
         (args.output / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    appearances = ("light", "dark") if args.appearance == "both" else (args.appearance,)
     try:
-        if "light" in appearances:
+        if run_phone_entry:
             sim.simctl("ui", "appearance", "light")
             record_result(run_test(sim, phone_entry, "light"))
-        for appearance in appearances:
-            sim.simctl("ui", "appearance", appearance)
-            sim.seed()
-            for test, screen in SIGNED_IN_TESTS:
-                record_result(run_test(sim, test, appearance, screen))
+        if signed_in_tests:
+            for appearance in appearances:
+                sim.simctl("ui", "appearance", appearance)
+                sim.seed()
+                for test, screen in signed_in_tests:
+                    record_result(run_test(sim, test, appearance, screen))
     finally:
         sim.stop()
     passed = sum(result["passed"] for result in results)
     print(f"{passed}/{len(results)} simulator interaction scenarios passed")
-    expected = len(appearances) * len(SIGNED_IN_TESTS) + int("light" in appearances)
+    expected = len(appearances) * len(signed_in_tests) + int(run_phone_entry)
     return 0 if len(results) == expected and passed == expected else 1
 
 

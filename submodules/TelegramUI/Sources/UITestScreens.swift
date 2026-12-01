@@ -82,7 +82,14 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             let _ = context.engine.peers.updateChatListFiltersInteractively { filters in
                 let title = ChatFolderTitle(text: "QA Contacts", entities: [], enableAnimations: false)
                 let data = ChatListFilterData(isShared: false, hasSharedLinks: false, categories: .contacts, excludeMuted: false, excludeRead: false, excludeArchived: true, includePeers: ChatListFilterIncludePeers(), excludePeers: [], color: nil)
-                return filters.contains(where: { $0.id == 2 }) ? filters : filters + [.filter(id: 2, title: title, emoticon: nil, data: data)]
+                var filters = filters
+                if !filters.contains(.allChats) {
+                    filters.insert(.allChats, at: 0)
+                }
+                if !filters.contains(where: { $0.id == 2 }) {
+                    filters.append(.filter(id: 2, title: title, emoticon: nil, data: data))
+                }
+                return filters
             }.startStandalone()
             rootController.openChatsController(activateSearch: false)
         case "chat-list-edit":
@@ -141,6 +148,12 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                                     queryId: nil, payload: nil, buttonText: nil, keepAliveSignal: nil,
                                     forceHasSettings: false, fullSize: false, appSettings: colors
                                 )
+                                // The offline fixture represents a mini app the account has already opened.
+                                let warningKey = "BananaSecurity.miniAppWarned"
+                                let knownMiniApp = "\(context.account.id.int64):\(peerId.toInt64())"
+                                var knownMiniApps = Set(UserDefaults.standard.stringArray(forKey: warningKey) ?? [])
+                                knownMiniApps.insert(knownMiniApp)
+                                UserDefaults.standard.set(Array(knownMiniApps), forKey: warningKey)
                                 let miniApp = standaloneWebAppController(context: context, params: params, threadId: nil, openUrl: { _, _, _, completion in completion() })
                                 chat.present(miniApp, in: .window(.root))
                             }
@@ -164,19 +177,16 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                                 guard let chat, let messageId else {
                                     return
                                 }
-                                chat.activateInput(type: .text)
-                                chat.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
-                                    return state.updatedInterfaceState {
-                                        $0.withUpdatedReplyMessageSubject(ChatInterfaceState.ReplyMessageSubject(messageId: messageId, quote: nil, innerSubject: nil))
+                                chat.interfaceInteraction?.setupReplyMessage(messageId, nil, { [weak chat] _, completed in
+                                    completed()
+                                    if variant == "reply-roundtrip" {
+                                        Queue.mainQueue().after(3.0) { [weak chat] in
+                                            chat?.interfaceInteraction?.setupReplyMessage(nil, nil, { _, clearCompleted in
+                                                clearCompleted()
+                                            })
+                                        }
                                     }
                                 })
-                                if variant == "reply-roundtrip" {
-                                    Queue.mainQueue().after(3.0) { [weak chat] in
-                                        chat?.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
-                                            return state.updatedInterfaceState { $0.withUpdatedReplyMessageSubject(nil) }
-                                        })
-                                    }
-                                }
                             })
                             return
                         case "keyboard", "roundtrip":

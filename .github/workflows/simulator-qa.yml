@@ -18,6 +18,10 @@ on:
         type: choice
         options: [both, light, dark]
         default: both
+      interaction_scenarios:
+        description: Comma-separated scenarios for a focused rerun (empty runs the whole suite)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -533,6 +537,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INTERACTION_APPEARANCE: ${{ inputs.interaction_appearance }}
+          INTERACTION_SCENARIOS: ${{ inputs.interaction_scenarios }}
         run: |
           set -euo pipefail
           AXE_VERSION=v2.2.0
@@ -554,7 +559,8 @@ jobs:
           xcrun simctl addmedia "$UDID" qa-artifacts/welcome-light.png
           python3 tools/simulator_interactions.py \
             --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
-            --output qa-artifacts/interactions --appearance "$INTERACTION_APPEARANCE"
+            --output qa-artifacts/interactions --appearance "$INTERACTION_APPEARANCE" \
+            --scenarios "$INTERACTION_SCENARIOS"
 
       - name: Save Bazel simulator cache
         if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' }}

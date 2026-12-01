@@ -2453,6 +2453,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                     self.navigationItem.leftBarButtonItem = UIBarButtonItem(customDisplayNode: self.cancelButtonNode)
                     self.navigationItem.leftBarButtonItem?.action = #selector(self.cancelPressed)
                     self.navigationItem.leftBarButtonItem?.target = self
+                    self.navigationItem.leftBarButtonItem?.accessibilityLabel = self.presentationData.strings.Common_Close
                 }
             }
             
@@ -2762,6 +2763,9 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
             
             self.titleView.updateTitle(title: title, subtitle: self.titleView.subtitle, isEnabled: titleIsEnabled, animated: true)
             self.cancelButtonNode.setState(isEnabled ? .cancel : .back, animated: true)
+            if let item = self.navigationItem.leftBarButtonItem, item.customDisplayNode === self.cancelButtonNode {
+                item.accessibilityLabel = isEnabled ? self.presentationData.strings.Common_Close : self.presentationData.strings.Common_Back
+            }
             isBack = !isEnabled
             
             let selectedSize = self.selectedButtonNode.update(count: count)

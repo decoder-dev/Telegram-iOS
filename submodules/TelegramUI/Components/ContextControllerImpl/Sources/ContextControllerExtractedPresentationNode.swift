@@ -1254,9 +1254,18 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             
             // The reaction bar stays above the message at rest, then follows the tall menu when
             // it scrolls. Leave room for it before choosing the initial scroll offset.
+            let canScrollReactionStripWithMenu: Bool
+            switch self.source {
+            case .location:
+                canScrollReactionStripWithMenu = true
+            case .extracted:
+                canScrollReactionStripWithMenu = !keepInPlace
+            case .controller, .reference:
+                canScrollReactionStripWithMenu = false
+            }
             var limitsContentLift = false
             var restingContentLift: CGFloat = 0.0
-            if case .extracted = self.source, !keepInPlace, self.actionsStackNode.topPositionLock == nil, self.currentReactionsPositionLock == nil, self.reactionContextNode != nil || self.reactionPreviewView != nil {
+            if canScrollReactionStripWithMenu, self.actionsStackNode.topPositionLock == nil, self.currentReactionsPositionLock == nil, self.reactionContextNode != nil || self.reactionPreviewView != nil {
                 limitsContentLift = true
                 
                 // Mirrors the scroller's content height computed further down, which cannot be reused
