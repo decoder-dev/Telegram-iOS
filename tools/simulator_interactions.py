@@ -112,13 +112,15 @@ class Simulator:
                 raise AssertionError(f"{description} did not {expected}" + (f": {last_error}" if last_error else ""))
             time.sleep(0.7)
 
-    def tap(self, description, predicate, *, duration=0.08, bottom=False):
+    def tap(self, description, predicate, *, bottom=False):
         x, y, width, height = frame(self.wait(description, predicate, bottom=bottom))
-        self.touch_at(x + width / 2, y + height / 2, duration=duration)
+        self.tap_at(x + width / 2, y + height / 2)
 
-    def touch_at(self, x, y, *, duration=0.08):
-        self.input("touch", "-x", str(round(x)), "-y", str(round(y)),
-                   "--down", "--up", "--delay", str(duration))
+    def tap_at(self, x, y):
+        self.input("tap", "-x", str(round(x)), "-y", str(round(y)), "--tap-style", "simulator")
+
+    def hold_at(self, x, y):
+        self.input("touch", "-x", str(round(x)), "-y", str(round(y)), "--down", "--up", "--delay", "0.72")
 
     def swipe_back(self, y):
         self.input("swipe", "--start-x", "4", "--start-y", str(round(y)), "--end-x", "275",
@@ -247,7 +249,7 @@ def composer(sim):
     sim.input("type", "Simulator QAZ")
     sim.wait("first typed draft", lambda node: INPUT(node) and has_text("Simulator QAZ")(node))
     sim.input("key", "42")  # USB keyboard Backspace
-    sim.input("key", "40")  # USB keyboard Return
+    sim.input("key-combo", "--modifiers", "225", "--key", "40")  # Shift+Return inserts a new line
     sim.input("type", "Second line")
     draft = lambda node: INPUT(node) and has_text("Simulator QA\nSecond line")(node)
     sim.wait("edited multiline draft", draft)
@@ -265,10 +267,15 @@ def chat_list_edit(sim):
 
 
 def message_actions(sim):
-    open_chat(sim)
-    sim.tap("long press on fixture message", fixture_message, duration=0.72)
+    message = open_chat(sim)
+    x, y, width, height = frame(message)
+    sim.hold_at(x + width / 2, y + height / 2)
     sim.wait("Copy in the text selection menu", has_label("Copy"))
-    sim.tap("open actions for the entire message", has_label("Message Actions"))
+    sim.tap_at(x + width / 2, y - 100)
+    sim.wait("text selection menu dismissed", has_label("Copy"), absent=True)
+
+    # Press the timestamp inside the bubble to open actions for the whole message.
+    sim.hold_at(x + width - 28, y + height * 0.62)
     sim.wait("Select in the message actions menu", has_label("Select"))
     sim.tap("Select the message", has_label("Select"))
     sim.wait("message action menu closed", has_label("Copy"), absent=True)

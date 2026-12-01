@@ -1183,7 +1183,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
 
         self.addSubnode(self.containerNode)
 
-        switch style {
+        switch self.panelStyle {
         case .glass:
             self.scrollNode.cornerRadius = glassButtonSize.height * 0.5
         case .legacy:
@@ -1695,6 +1695,9 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
         self.scrollNode.view.delegate = self.wrappedScrollViewDelegate
         self.scrollNode.view.showsHorizontalScrollIndicator = false
         self.scrollNode.view.showsVerticalScrollIndicator = false
+        if self.panelStyle == .legacy {
+            self.scrollNode.view.addSubview(self.itemsContainer)
+        }
 
         self.view.accessibilityTraits = .tabBar
     }
@@ -2195,7 +2198,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
                     style: self.panelStyle == .glass ? .glass : .legacy,
                     type: type,
                     isFirstOrLast: i == 0 || i == buttons.count - 1,
-                    isSelected: false,
+                    isSelected: self.panelStyle == .legacy && i == self.selectedIndex,
                     isAnimating: i == self.selectedIndex,
                     strings: self.presentationData.strings,
                     theme: self.presentationData.theme,
@@ -2285,7 +2288,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
             }
             buttonView.isAccessibilityElement = true
             buttonView.accessibilityLabel = accessibilityTitle
-            buttonView.accessibilityTraits = [.button]
+            buttonView.accessibilityTraits = i == self.selectedIndex ? [.button, .selected] : [.button]
         }
         var removeIds: [AnyHashable] = []
         for (id, itemView) in self.itemViews {
@@ -2307,6 +2310,9 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
         }
 
         let contentSize = CGSize(width: mostRightX, height: self.buttonSize.height)
+        if self.panelStyle == .legacy {
+            self.itemsContainer.frame = CGRect(x: 0.0, y: 0.0, width: max(contentSize.width, self.scrollNode.bounds.width), height: contentSize.height)
+        }
         if self.scrollNode.view.bounds.width > 0.0 {
             if contentSize != self.scrollNode.view.contentSize {
                 self.scrollNode.view.contentSize = contentSize
@@ -2655,6 +2661,8 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
             let scrollFrame = CGRect(origin: CGPoint(x: tabBarFrame.minX + 3.0, y: topAccessoryHeight + (isSelecting ? -11.0 : 0.0)), size: CGSize(width: tabBarFrame.width - 3.0 * 2.0, height: self.buttonSize.height))
             transition.updatePosition(node: self.scrollNode, position: scrollFrame.center)
             transition.updateBounds(node: self.scrollNode, bounds: CGRect(origin: CGPoint(x: self.scrollNode.view.contentOffset.x, y: 0.0), size: scrollFrame.size))
+        } else {
+            transition.updateFrame(node: self.scrollNode, frame: CGRect(x: 0.0, y: topAccessoryHeight, width: layout.size.width, height: self.buttonSize.height))
         }
         self.updateViews(transition: .immediate)
 
@@ -3009,6 +3017,9 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
     }
 
     func updateItemContainers(contentOffset: CGFloat, transition: ComponentTransition) {
+        guard self.panelStyle == .glass else {
+            return
+        }
         let transform = CATransform3DMakeTranslation(-contentOffset, 0.0, 0.0)
         transition.setSublayerTransform(view: self.itemsContainer, transform: transform)
         transition.setSublayerTransform(view: self.selectedItemsContainer, transform: transform)
