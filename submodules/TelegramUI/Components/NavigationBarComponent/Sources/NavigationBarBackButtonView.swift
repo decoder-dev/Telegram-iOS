@@ -5,7 +5,7 @@ import Display
 import ComponentFlow
 import AppBundle
 
-/// The glass bar's back arrow (or a modal stack's close X): a 44pt-wide tap target that dims to 0.6 while
+/// The back arrow (or a modal stack's close X): a 44pt-wide tap target that dims to 0.6 while
 /// highlighted, widened for an unread badge, with an optional long-press menu.
 final class NavigationBarBackButtonView: ContextControllerSourceView {
     enum Kind: Equatable {
@@ -114,6 +114,9 @@ final class NavigationBarBackButtonView: ContextControllerSourceView {
             }
         }
 
+        let isClassicBack = theme.usesClassicAppearance && kind == .back
+        let arrowSize = self.arrowView.image?.size ?? CGSize(width: 13.0, height: 22.0)
+        let classicContentOrigin = arrowSize.width + 6.0
         var width: CGFloat = 44.0
         if let badge, !badge.isEmpty {
             let badgeNode: NavigationBarBadgeNode
@@ -128,32 +131,33 @@ final class NavigationBarBackButtonView: ContextControllerSourceView {
             badgeNode.updateFontSize(titleFontSize)
             badgeNode.updateTheme(fillColor: theme.buttonColor, strokeColor: theme.buttonColor, textColor: theme.badgeTextColor)
             badgeNode.text = badge
-            // As the old glass bar placed it: overlapping the arrow's cell, widening the capsule.
             let badgeSize = badgeNode.measure(CGSize(width: 200.0, height: 100.0))
-            badgeNode.frame = CGRect(origin: CGPoint(x: 44.0 - 14.0, y: floor((availableSize.height - badgeSize.height) * 0.5)), size: badgeSize)
-            width += badgeSize.width - 3.0
+            let badgeOrigin = isClassicBack ? classicContentOrigin : 30.0
+            badgeNode.frame = CGRect(origin: CGPoint(x: badgeOrigin, y: floor((availableSize.height - badgeSize.height) * 0.5)), size: badgeSize)
+            width = max(width, badgeOrigin + badgeSize.width + (isClassicBack ? 4.0 : 11.0))
         } else if let badgeNode = self.badgeNode {
             self.badgeNode = nil
             badgeNode.removeFromSupernode()
         }
 
-        let showsTitle = theme.usesClassicAppearance && kind == .back && (badge ?? "").isEmpty && availableSize.width >= 80.0
+        let showsTitle = isClassicBack && (badge ?? "").isEmpty && availableSize.width >= 80.0
         self.titleLabel.isHidden = !showsTitle
         if showsTitle {
             self.titleLabel.text = strings.back
             self.titleLabel.font = Font.regular(titleFontSize)
             self.titleLabel.textColor = theme.buttonColor
-            let titleOrigin: CGFloat = 30.0
-            let titleWidth = min(availableSize.width - titleOrigin, ceil(self.titleLabel.intrinsicContentSize.width))
-            width = max(width, titleOrigin + titleWidth)
-            transition.setFrame(view: self.titleLabel, frame: CGRect(x: titleOrigin, y: 0.0, width: titleWidth, height: availableSize.height))
+            let titleWidth = min(availableSize.width - classicContentOrigin, ceil(self.titleLabel.intrinsicContentSize.width))
+            width = max(width, classicContentOrigin + titleWidth + 4.0)
+            transition.setFrame(view: self.titleLabel, frame: CGRect(x: classicContentOrigin, y: 0.0, width: titleWidth, height: availableSize.height))
         }
 
         let size = CGSize(width: width, height: availableSize.height)
         transition.setFrame(view: self.button, frame: CGRect(origin: CGPoint(), size: size))
 
-        let arrowSize = self.arrowView.image?.size ?? CGSize(width: 13.0, height: 22.0)
-        let arrowFrame = arrowSize.centered(in: CGRect(origin: CGPoint(), size: CGSize(width: 44.0, height: availableSize.height)))
+        var arrowFrame = arrowSize.centered(in: CGRect(origin: CGPoint(), size: CGSize(width: 44.0, height: availableSize.height)))
+        if isClassicBack {
+            arrowFrame.origin.x = 0.0
+        }
         transition.setPosition(view: self.arrowView, position: arrowFrame.center)
         transition.setBounds(view: self.arrowView, bounds: CGRect(origin: CGPoint(), size: arrowFrame.size))
 

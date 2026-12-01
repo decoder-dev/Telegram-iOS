@@ -37,17 +37,20 @@ public final class HeaderPanelContainerComponent: Component {
     
     public let theme: PresentationTheme
     public let preferClearGlass: Bool
+    public let classicChat: Bool
     public let tabs: AnyComponent<Empty>?
     public let panels: [Panel]
     
     public init(
         theme: PresentationTheme,
         preferClearGlass: Bool = false,
+        classicChat: Bool = false,
         tabs: AnyComponent<Empty>?,
         panels: [Panel]
     ) {
         self.theme = theme
         self.preferClearGlass = preferClearGlass
+        self.classicChat = classicChat
         self.tabs = tabs
         self.panels = panels
     }
@@ -57,6 +60,9 @@ public final class HeaderPanelContainerComponent: Component {
             return false
         }
         if lhs.preferClearGlass != rhs.preferClearGlass {
+            return false
+        }
+        if lhs.classicChat != rhs.classicChat {
             return false
         }
         if lhs.tabs != rhs.tabs {
@@ -127,7 +133,7 @@ public final class HeaderPanelContainerComponent: Component {
             self.component = component
             self.state = state
             
-            let sideInset: CGFloat = 16.0
+            let sideInset: CGFloat = component.classicChat ? 12.0 : 16.0
             
             var size = CGSize(width: availableSize.width, height: 0.0)
             
@@ -258,14 +264,22 @@ public final class HeaderPanelContainerComponent: Component {
             }
             panelCount += component.panels.count
             var cornerRadius: CGFloat = 0.0
-            if panelCount == 1 && backgroundFrame.height <= 50.0 {
+            if component.classicChat {
+                cornerRadius = 12.0
+            } else if panelCount == 1 && backgroundFrame.height <= 50.0 {
                 cornerRadius = backgroundFrame.height * 0.5
             } else {
                 cornerRadius = 20.0
             }
             
             transition.setFrame(view: self.backgroundView, frame: backgroundFrame)
-            self.backgroundView.update(size: backgroundFrame.size, cornerRadius: cornerRadius, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: component.preferClearGlass ? .clear : .panel), isInteractive: true, transition: transition)
+            let tint: GlassBackgroundView.TintColor.Kind
+            if component.classicChat {
+                tint = .custom(style: .default, color: component.theme.rootController.navigationBar.opaqueBackgroundColor)
+            } else {
+                tint = component.preferClearGlass ? .clear : .panel
+            }
+            self.backgroundView.update(size: backgroundFrame.size, cornerRadius: cornerRadius, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: tint), isInteractive: !component.classicChat, transition: transition)
             
             transition.setAlpha(view: self.backgroundContainer, alpha: (component.tabs != nil || !component.panels.isEmpty) ? 1.0 : 0.0)
             

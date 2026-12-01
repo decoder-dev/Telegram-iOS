@@ -3282,14 +3282,15 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.updateCounterTextNode(backgroundSize: textInputContainerBackgroundFrame.size, transition: transition)
         
         let textInputContainerBackgroundTransition = ComponentTransition(transition)
-        let fieldCornerRadius = floor(minimalInputHeight * 0.5)
+        let fieldBackgroundFrame = textInputContainerBackgroundFrame.insetBy(dx: 0.0, dy: 2.0)
+        let fieldCornerRadius = min(16.0, floor(fieldBackgroundFrame.height * 0.5))
         self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: fieldCornerRadius, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: textInputContainerBackgroundTransition)
 
         self.textInputBackgroundNode.backgroundColor = composerFillColor
         self.textInputBackgroundNode.layer.borderWidth = UIScreenPixel
         self.textInputBackgroundNode.layer.borderColor = interfaceState.theme.chat.inputPanel.inputStrokeColor.cgColor
         transition.updateCornerRadius(layer: self.textInputBackgroundNode.layer, cornerRadius: fieldCornerRadius)
-        transition.updateFrame(layer: self.textInputBackgroundNode.layer, frame: textInputContainerBackgroundFrame)
+        transition.updateFrame(layer: self.textInputBackgroundNode.layer, frame: fieldBackgroundFrame)
         transition.updateAlpha(node: self.textInputBackgroundNode, alpha: audioRecordingItemsAlpha)
         
         if let removedAccessoryPanelView {

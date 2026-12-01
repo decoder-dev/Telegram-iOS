@@ -88,13 +88,22 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             rootController.pushViewController(accountOrderController(context: context))
         case "extras":
             rootController.pushViewController(forkExtrasController(context: context))
-        case "saved":
+        case "saved", "saved-chats", "saved-chats:roundtrip":
             let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
             |> deliverOnMainQueue).startStandalone(next: { peer in
                 guard let peer else {
                     return
                 }
-                context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: rootController, context: context, chatLocation: .peer(peer)))
+                if screen == "saved" {
+                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: rootController, context: context, chatLocation: .peer(peer)))
+                } else if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: true, fromChat: false, requestsContext: nil) {
+                    rootController.pushViewController(controller)
+                    if screen == "saved-chats:roundtrip" {
+                        Queue.mainQueue().after(4.0) {
+                            let _ = rootController.popViewController(animated: true)
+                        }
+                    }
+                }
             })
         default:
             // `chat:user:<id>` / `chat:channel:<id>` opens a fixture chat; `extras:<page>` an Extras page.

@@ -184,7 +184,13 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
             if !message.outgoing {
                 flags.insert(.Incoming)
             }
-            storeMessages.append(StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: now - message.ago, flags: flags, tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: authorId, text: message.text, attributes: [], media: []))
+            let tags: MessageTags = peerId == victor.id && index == 0 ? .pinned : []
+            storeMessages.append(StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: now - message.ago, flags: flags, tags: tags, globalTags: [], localTags: [], forwardInfo: nil, authorId: authorId, text: message.text, attributes: [], media: []))
+            if tags.contains(.pinned) {
+                transaction.updatePeerCachedData(peerIds: [peerId], update: { _, current in
+                    return (current as? CachedUserData ?? CachedUserData()).withUpdatedPinnedMessageId(id)
+                })
+            }
         }
         let _ = transaction.addMessages(storeMessages, location: .Random)
         // No history hole: the chat opens on these messages instead of waiting for a server.
@@ -198,6 +204,31 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
         readStates[peerId] = [Namespaces.Message.Cloud: .idBased(maxIncomingReadId: maxIncomingReadId, maxOutgoingReadId: lastId, maxKnownId: lastId, count: Int32(chat.unread), markedUnread: false)]
         transaction.updatePeerChatListInclusion(peerId, inclusion: .ifHasMessagesOrOneOf(groupId: chat.archived ? Namespaces.PeerGroup.archive : .root, pinningIndex: nil, minTimestamp: nil))
     }
+
+    // A real forwarded link gives Saved Messages a second chat and a separate Links tab.
+    let savedLink = "https://example.com/design"
+    let savedLinkId = MessageId(peerId: me.id, namespace: Namespaces.Message.Cloud, id: nextGlobalId)
+    let forwardedLink = StoreMessage(
+        id: savedLinkId,
+        customStableId: nil,
+        globallyUniqueId: nil,
+        groupingKey: nil,
+        threadId: maria.id.toInt64(),
+        timestamp: now - 60,
+        flags: [],
+        tags: .webPage,
+        globalTags: [],
+        localTags: [],
+        forwardInfo: StoreMessageForwardInfo(authorId: maria.id, sourceId: nil, sourceMessageId: nil, date: now - 120, authorSignature: nil, psaType: nil, flags: []),
+        authorId: me.id,
+        text: savedLink,
+        attributes: [TextEntitiesMessageAttribute(entities: [MessageTextEntity(range: 0 ..< savedLink.utf16.count, type: .Url)])],
+        media: []
+    )
+    let _ = transaction.addMessages([forwardedLink], location: .Random)
+    transaction.removeHole(peerId: me.id, threadId: maria.id.toInt64(), namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
+    transaction.removeHole(peerId: me.id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.webPage), range: 1 ... Int32.max)
+    transaction.removeHole(peerId: victor.id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.pinned), range: 1 ... Int32.max)
     transaction.resetIncomingReadStates(readStates)
 
     transaction.setState(AuthorizedAccountState(isTestingEnvironment: false, masterDatacenterId: 2, peerId: fixtureSelfPeerId, state: nil, invalidatedChannels: []))

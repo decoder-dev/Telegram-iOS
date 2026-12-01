@@ -283,7 +283,7 @@ jobs:
           # app's own tg:// links opened in place (url:tg://settings/<path> is a Settings search item id). One launch
           # per screen; simctl openurl is not used, it stops at a system confirmation that then covers later screens.
           SCREENS=(
-            "app chats" "app search" "app archive" "app saved" "app compose" "app contacts" "app settings"
+            "app chats" "app search" "app archive" "app saved" "app saved-chats" "app compose" "app contacts" "app settings"
             "app chat:user:1001" "app chat:user:1002" "app chat:channel:2001" "app chat:channel:2004"
             "app url:tg://user?id=1001" "app url:tg://settings/edit" "app url:tg://settings/my-profile"
             "app extras" "app extras:appearance" "app extras:ninja" "app extras:ghost" "app extras:privacy"
@@ -360,15 +360,20 @@ jobs:
               theme=day
               if [ "$appearance" = dark ]; then theme=night; fi
               xcrun simctl ui "$UDID" appearance "$appearance"
-              for target in chats settings search contacts chat:user:1001 chat:user:1002:keyboard chat:user:1001:roundtrip chat:user:1001:profile chat:user:1001:file-actions extras:appearance chat-list-edit; do
+              for target in chats settings search contacts saved-chats saved-chats:roundtrip chat:user:1001 chat:user:1002 chat:user:1002:keyboard chat:user:1001:roundtrip chat:user:1001:profile chat:user:1001:file-actions extras:appearance chat-list-edit; do
                 case "$target" in
-                  settings|search|chat-list-edit|*:keyboard|*:roundtrip|*:profile|*:file-actions|extras:appearance) capture "$appearance" "$theme" "$target" "" video ;;
+                  settings|search|chat-list-edit|saved-chats|*:keyboard|*:roundtrip|*:profile|*:file-actions|extras:appearance) capture "$appearance" "$theme" "$target" "" video ;;
                   *) capture "$appearance" "$theme" "$target" ;;
                 esac
                 name="${target//:/-}"
                 test -s "qa-artifacts/screens/$appearance-$name.png"
               done
             done
+            xcrun simctl ui "$UDID" appearance dark
+            capture dark-ru night saved-chats ru video
+            capture dark-ru night chat:user:1002:keyboard ru video
+            capture graphite graphite saved-chats ru
+            capture graphite graphite chat:user:1002:keyboard ru
             exit 0
           fi
           # Capture shared surfaces in motion before the exhaustive stills. The fixtures
@@ -377,7 +382,7 @@ jobs:
             theme=day
             if [ "$appearance" = dark ]; then theme=night; fi
             xcrun simctl ui "$UDID" appearance "$appearance"
-            for target in chat:user:1001:roundtrip chat:user:1002:keyboard search chat:user:1001:profile chat:user:1001:file-actions extras:appearance; do
+            for target in chat:user:1001:roundtrip chat:user:1002:keyboard saved-chats:roundtrip search chat:user:1001:profile chat:user:1001:file-actions extras:appearance; do
               capture "$appearance" "$theme" "$target" "" video
             done
           done

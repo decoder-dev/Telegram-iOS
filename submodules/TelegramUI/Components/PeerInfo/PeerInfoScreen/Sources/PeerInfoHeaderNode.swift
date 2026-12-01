@@ -282,6 +282,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     private var appliedCustomNavigationContentNode: PeerInfoPanelNodeNavigationContentNode?
     
     private var validLayout: (width: CGFloat, statusBarHeight: CGFloat, deviceMetrics: DeviceMetrics)?
+    private let isMediaOnly: Bool
     
     private var currentStarRating: TelegramStarRating?
     private var currentPendingStarRating: TelegramStarPendingRating?
@@ -289,7 +290,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     init(context: AccountContext, controller: PeerInfoScreenImpl, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, isMediaOnly: Bool, isSettings: Bool, isMyProfile: Bool, forumTopicThreadId: Int64?, chatLocation: ChatLocation) {
         self.context = context
         self.controller = controller
-        self.isAvatarExpanded = avatarInitiallyExpanded
+        self.isMediaOnly = isMediaOnly
+        self.isAvatarExpanded = !isMediaOnly && avatarInitiallyExpanded
         self.isOpenedFromChat = isOpenedFromChat
         self.isSettings = isSettings
         self.isMyProfile = isMyProfile
@@ -1895,8 +1897,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 titleCollapseOffset -= 7.0
             }
             titleOffset = -min(titleCollapseOffset, contentOffset)
-            titleCollapseFraction = max(0.0, min(1.0, contentOffset / titleCollapseOffset))
-                        
+            titleCollapseFraction = isMediaOnly ? 1.0 : max(0.0, min(1.0, contentOffset / titleCollapseOffset))
+
             let subtitleLeadingInset = subtitleRatingInset
             var effectiveSubtitleWidth = subtitleLeadingInset + subtitleSize.width
             if let subtitleBadgeSize {
@@ -1917,7 +1919,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         let subtitleMinScale: CGFloat = 0.8
         let avatarMinScale: CGFloat = 0.55
         
-        let apparentTitleLockOffset = (1.0 - titleCollapseFraction) * 0.0 + titleCollapseFraction * titleMaxLockOffset
+        let apparentTitleLockOffset = isMediaOnly ? 0.0 : titleCollapseFraction * titleMaxLockOffset
 
         let paneAreaExpansionDistance: CGFloat = 32.0
         let effectiveAreaExpansionFraction: CGFloat
@@ -2220,7 +2222,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             } else {
                 titleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * titleMinScale
                 subtitleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * subtitleMinScale
-                subtitleOffset = titleCollapseFraction * -1.0
+                subtitleOffset = isMediaOnly ? 0.0 : titleCollapseFraction * -1.0
                 subtitleBadgeFraction = (1.0 - titleCollapseFraction)
             }
             
@@ -2235,6 +2237,19 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 transition.updateFrameAdditive(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
                 transition.updateFrameAdditive(node: self.subtitleNodeContainer, frame: CGRect(origin: rawSubtitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
                 transition.updateFrameAdditive(node: self.usernameNodeContainer, frame: CGRect(origin: rawUsernameFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
+            } else if isMediaOnly {
+                let titleHeight = titleSize.height * titleScale
+                let subtitleHeight = subtitleSize.height * subtitleScale
+                let spacing: CGFloat = subtitleHeight > 0.0 ? 1.0 : 0.0
+                let centerY = (statusBarHeight + navigationHeight) / 2.0
+                let top = centerY - (titleHeight + spacing + subtitleHeight) / 2.0
+                let titleCenter = CGPoint(x: rawTitleFrame.midX, y: top + titleHeight / 2.0)
+                let subtitleCenter = CGPoint(x: rawSubtitleFrame.midX, y: top + titleHeight + spacing + subtitleHeight / 2.0)
+                transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: titleCenter, size: .zero))
+                transition.updateFrameAdditiveToCenter(node: self.subtitleNodeContainer, frame: CGRect(origin: subtitleCenter, size: .zero))
+                transition.updateFrameAdditiveToCenter(node: self.usernameNodeContainer, frame: CGRect(origin: CGPoint(x: rawUsernameFrame.midX, y: subtitleCenter.y), size: .zero))
+                let subtitleWidth = subtitleSize.width * subtitleScale
+                self.subtitleNodeRawContainer.frame = CGRect(x: subtitleCenter.x - subtitleWidth / 2.0, y: subtitleCenter.y - subtitleHeight / 2.0, width: subtitleWidth, height: subtitleHeight)
             } else {
                 transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
                 
@@ -2646,7 +2661,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             self.updateUnderHeaderContentsAlpha?(1.0 - realAreaExpansionFraction, transition)
         }
         
-        self.headerEdgeEffectView.update(content: presentationData.theme.list.plainBackgroundColor, blur: true, rect: edgeEffectFrame, edge: .top, edgeSize: edgeEffectHeight, transition: ComponentTransition(transition))
+        self.headerEdgeEffectView.update(content: presentationData.theme.list.plainBackgroundColor, blur: !isMediaOnly, rect: edgeEffectFrame, edge: .top, edgeSize: edgeEffectHeight, transition: ComponentTransition(transition))
         
         navigationTransition.updateAlpha(layer: self.headerEdgeEffectView.layer, alpha: state.isEditing ? 0.0 : 1.0)
         
@@ -3076,6 +3091,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     }
     
     func updateIsAvatarExpanded(_ isAvatarExpanded: Bool, transition: ContainedViewLayoutTransition) {
+        guard !self.isMediaOnly else {
+            return
+        }
         if self.isAvatarExpanded != isAvatarExpanded {
             self.isAvatarExpanded = isAvatarExpanded
             if isAvatarExpanded {

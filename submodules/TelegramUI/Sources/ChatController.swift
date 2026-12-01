@@ -772,7 +772,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         case .inline, .standard(.embedded):
             navigationBarPresentationData = nil
         default:
-            navigationBarPresentationData = NavigationBarPresentationData(presentationData: self.presentationData)
+            navigationBarPresentationData = NavigationBarPresentationData(presentationData: self.presentationData, hideBackground: false, hideBadge: false, edgeEffectColor: self.presentationData.theme.rootController.navigationBar.opaqueBackgroundColor)
         }
         
         self.moreBarButton = MoreHeaderButton(color: self.presentationData.theme.rootController.navigationBar.buttonColor)
@@ -7768,16 +7768,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     func updateNavigationBarPresentation() {
-        let navigationBarTheme: NavigationBarTheme
-        
-        let presentationTheme: PresentationTheme
-        if let forcedNavigationBarTheme = self.forcedNavigationBarTheme {
-            presentationTheme = forcedNavigationBarTheme
-            navigationBarTheme = NavigationBarTheme(rootControllerTheme: forcedNavigationBarTheme, hideBadge: true, glassStyle: self.presentationInterfaceState.preferredGlassType == .clear ? .clear : .default)
-        } else {
-            presentationTheme = self.presentationData.theme
-            navigationBarTheme = NavigationBarTheme(rootControllerTheme: self.presentationData.theme, hideBadge: false, glassStyle: self.presentationInterfaceState.preferredGlassType == .clear ? .clear : .default)
-        }
+        let presentationTheme = self.forcedNavigationBarTheme ?? self.presentationData.theme
+        let navigationBarTheme = NavigationBarTheme(
+            rootControllerTheme: presentationTheme,
+            hideBadge: self.forcedNavigationBarTheme != nil,
+            edgeEffectColor: presentationTheme.rootController.navigationBar.opaqueBackgroundColor
+        )
         
         self.navigationBar?.updatePresentationData(NavigationBarPresentationData(theme: navigationBarTheme, strings: NavigationBarStrings(presentationStrings: self.presentationData.strings)), transition: .immediate)
         
