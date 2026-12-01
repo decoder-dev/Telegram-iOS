@@ -515,7 +515,8 @@ public final class ChatListNavigationBar: Component {
             self.scrollSearch = component.search
             self.scrollHasOwnGlassContainer = component.hasOwnGlassContainer
             
-            let geometry = ChatListHeaderScrollGeometry(offset: offset, largeTitleHeight: self.largeTitleHeight, searchHeight: component.search == nil ? 0.0 : ChatListNavigationBar.searchScrollHeight)
+            let allowsStoriesExpansion = allowAvatarsExpansion && component.storySubscriptions != nil && component.activeSearch == nil
+            let geometry = ChatListHeaderScrollGeometry(offset: offset, largeTitleHeight: self.largeTitleHeight, searchHeight: component.search == nil ? 0.0 : ChatListNavigationBar.searchScrollHeight, allowsStoriesExpansion: allowsStoriesExpansion)
             let clippedScrollOffset = geometry.clippedOffset
             if self.clippedScrollOffset == clippedScrollOffset
                 && !self.hasDeferredScrollOffset
@@ -621,7 +622,7 @@ public final class ChatListNavigationBar: Component {
                 }
             }
             
-            var edgeEffectHeight = currentLayout.size.height - geometry.titleOffset
+            var edgeEffectHeight = currentLayout.size.height - geometry.titleOffset - min(0.0, clippedScrollOffset)
             if component.search != nil && component.activeSearch == nil {
                 edgeEffectHeight -= embeddedSearchBarExpansionHeight
             }
@@ -636,7 +637,7 @@ public final class ChatListNavigationBar: Component {
             
             let storiesOffsetFraction: CGFloat
             let storiesUnlocked: Bool
-            if allowAvatarsExpansion {
+            if allowsStoriesExpansion {
                 storiesOffsetFraction = max(0.0, min(4.0, -offset / ChatListNavigationBar.storiesScrollHeight))
                 if offset <= -65.0 {
                     storiesUnlocked = true

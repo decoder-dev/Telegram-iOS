@@ -16,7 +16,9 @@ for titleHeight: CGFloat in [0.0, 52.0, 84.0, 110.0] {
             precondition(state.titleOffset >= 0 && state.titleOffset <= titleHeight)
             precondition(state.searchOffset >= 0 && state.searchOffset <= searchHeight)
             precondition(abs(state.titleOffset + state.searchOffset - max(0, min(end, offset))) < 0.0001)
-            precondition(state.clippedOffset == min(end, offset))
+            precondition(state.clippedOffset == max(0, min(end, offset)))
+            let populatedHeader = ChatListHeaderScrollGeometry(offset: offset, largeTitleHeight: titleHeight, searchHeight: searchHeight, allowsStoriesExpansion: true)
+            precondition(populatedHeader.clippedOffset == min(end, offset))
             precondition((0.0 ... 1.0).contains(state.titleFraction))
             precondition((0.0 ... 1.0).contains(state.searchFraction))
             if offset <= 0 || offset >= end || offset == titleHeight {

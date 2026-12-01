@@ -4,13 +4,14 @@ struct ChatListHeaderScrollGeometry {
     let offset: CGFloat
     let largeTitleHeight: CGFloat
     let searchHeight: CGFloat
+    var allowsStoriesExpansion: Bool = false
 
     var scrollHeight: CGFloat {
         return self.largeTitleHeight + self.searchHeight
     }
 
     var clippedOffset: CGFloat {
-        return min(self.scrollHeight, self.offset)
+        return min(self.scrollHeight, self.allowsStoriesExpansion ? self.offset : max(0.0, self.offset))
     }
 
     var titleOffset: CGFloat {

@@ -1414,6 +1414,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 self.lastHideSearch = hidesSearch
                 let _ = self.mainContainerNode.currentItemNode.scrollToOffsetFromTop(0.0, animated: false)
             }
+            if BananaChatListHeader.current.hidesStories {
+                self.scrollToTopIfStoriesAreExpanded()
+            }
             self.controller?.requestLayout(transition: .immediate)
         }
     }
@@ -1781,15 +1784,16 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
         }
         
-        var effectiveStorySubscriptions: EngineStorySubscriptions?
-        if let controller = self.controller, case .forum = controller.location {
-            effectiveStorySubscriptions = nil
-        } else {
-            if let controller = self.controller, let storySubscriptions = controller.orderedStorySubscriptions, shouldDisplayStoriesInChatListHeader(storySubscriptions: storySubscriptions, isHidden: controller.location == .chatList(groupId: .archive)) {
-                effectiveStorySubscriptions = controller.orderedStorySubscriptions
+        let effectiveStorySubscriptions: EngineStorySubscriptions?
+        if let controller = self.controller, let stories = controller.orderedStorySubscriptions,
+           shouldDisplayStoriesInChatListHeader(storySubscriptions: stories, isHidden: controller.location == .chatList(groupId: .archive)) {
+            if case .forum = controller.location {
+                effectiveStorySubscriptions = nil
             } else {
-                effectiveStorySubscriptions = EngineStorySubscriptions(accountItem: nil, items: [], hasMoreToken: nil)
+                effectiveStorySubscriptions = stories
             }
+        } else {
+            effectiveStorySubscriptions = nil
         }
         
         // iPhone Duo: the header's back and icon buttons go into the side strip, above the vertical tab
@@ -1869,7 +1873,8 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.updateBottomFolders(layout: layout, tabs: bottomFolderTabs, transition: transition)
 
         if let navigationBarComponentView = self.navigationBarView.view as? ChatListNavigationBar.View {
-            self.mainContainerNode.headerScrollHeight = navigationBarComponentView.primaryScrollHeight + ChatListNavigationBar.storiesScrollHeight
+            let storiesScrollHeight = effectiveStorySubscriptions == nil ? 0.0 : ChatListNavigationBar.storiesScrollHeight
+            self.mainContainerNode.headerScrollHeight = navigationBarComponentView.primaryScrollHeight + storiesScrollHeight
             if deferScrollApplication {
                 navigationBarComponentView.deferScrollApplication = true
             }
@@ -2665,9 +2670,11 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
     
     func scrollToTopIfStoriesAreExpanded() {
+        if self.mainContainerNode.tempTopInset != 0.0 {
+            self.mainContainerNode.tempTopInset = 0.0
+        }
         if let contentOffset = self.mainContainerNode.contentOffset, case let .known(offset) = contentOffset, offset < 0.0 {
             self.mainContainerNode.scrollToTop(animated: true, adjustForTempInset: false)
-            self.mainContainerNode.tempTopInset = 0.0
         }
     }
 }

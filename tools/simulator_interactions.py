@@ -245,6 +245,17 @@ def search(sim):
     sim.wait("top search placeholder restored", SEARCH_OPEN)
 
 
+def chat_list_overscroll(sim):
+    chat = frame(sim.wait("first-page fixture chat", MARIA))
+    x, y = chat[0] + chat[2] / 2, chat[1] + chat[3] / 2
+    sim.input("swipe", "--start-x", str(round(x)), "--start-y", str(round(y)),
+              "--end-x", str(round(x)), "--end-y", str(round(y + 150)), "--duration", "0.5")
+    edit = frame(sim.wait("chat list Edit button after pulling down", has_label("Edit")))
+    bottom = edit[1] + edit[3]
+    sim.wait("search close to the chat list title after the pull",
+             lambda node: SEARCH_OPEN(node) and bottom - 8 <= frame(node)[1] <= bottom + 32)
+
+
 def chat_profile_and_back(sim):
     message = open_chat(sim)
     _, y, _, height = frame(message)
@@ -337,6 +348,7 @@ def file_sheet(sim):
 
 SIGNED_IN_TESTS = (
     (tabs_and_archive, "chats"),
+    (chat_list_overscroll, "chats"),
     (search, "chats"),
     (chat_profile_and_back, "chats"),
     (chat_list_edit, "chats"),
