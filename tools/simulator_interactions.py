@@ -44,14 +44,14 @@ class Simulator:
         self.output = output
 
     @staticmethod
-    def run(command, *, check=True):
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60, encoding="utf-8")
+    def run(command, *, check=True, timeout=60):
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, encoding="utf-8")
         if check and result.returncode:
             raise RuntimeError(f"{' '.join(command)}: {result.stderr.strip() or result.stdout.strip()}")
         return result.stdout.strip()
 
-    def simctl(self, name, *args, check=True):
-        return self.run(["xcrun", "simctl", name, self.udid, *args], check=check)
+    def simctl(self, name, *args, check=True, timeout=60):
+        return self.run(["xcrun", "simctl", name, self.udid, *args], check=check, timeout=timeout)
 
     def input(self, *args):
         try:
@@ -65,11 +65,13 @@ class Simulator:
             return ""
 
     def stop(self):
-        self.simctl("terminate", self.bundle_id, check=False)
+        try:
+            self.simctl("terminate", self.bundle_id, check=False, timeout=15)
+        except subprocess.TimeoutExpired as error:
+            print(f"Simulator cleanup timed out: {error}", flush=True)
 
     def launch(self, *args):
-        self.stop()
-        self.simctl("launch", self.bundle_id, "--ui-test", *args)
+        self.run(["xcrun", "simctl", "launch", "--terminate-running-process", self.udid, self.bundle_id, "--ui-test", *args])
 
     def marker(self, name):
         data = Path(self.simctl("get_app_container", self.bundle_id, "data"))
@@ -86,11 +88,9 @@ class Simulator:
             time.sleep(1)
 
     def seed(self):
-        self.stop()
         marker = self.marker("ui-test-login.done")
         self.launch("--ui-test-fixture")
         self.wait_for_marker(marker, "ok", 180)
-        self.stop()
 
     def launch_screen(self, screen, appearance):
         marker = self.marker("ui-test-screen.started")
@@ -342,8 +342,6 @@ def run_test(sim, test, appearance, screen=None):
                 sim.snapshot(name)
     except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
         failure = str(error)
-    finally:
-        sim.stop()
     print(f"{'FAIL ' + failure if failure else 'PASS'} {name}", flush=True)
     return {"scenario": name, "passed": failure is None, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
 
@@ -363,9 +361,9 @@ def main():
         results.append(result)
         (args.output / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    sim.simctl("ui", "appearance", "light")
-    record_result(run_test(sim, phone_entry, "light"))
     try:
+        sim.simctl("ui", "appearance", "light")
+        record_result(run_test(sim, phone_entry, "light"))
         for appearance in ("light", "dark"):
             sim.simctl("ui", "appearance", appearance)
             sim.seed()
