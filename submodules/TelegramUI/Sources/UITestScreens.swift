@@ -4,6 +4,7 @@ import Display
 import TelegramCore
 import AccountContext
 import ChatListUI
+import ChatInterfaceState
 import SettingsUI
 import TelegramUIPreferences
 
@@ -131,6 +132,30 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                             Queue.mainQueue().after(1.0) {
                                 chat.openPeer(peer: peer, navigation: .info(nil), fromMessage: nil)
                             }
+                            return
+                        case "reply", "reply-roundtrip":
+                            let _ = (chat.chatDisplayNode.historyNode.topVisibleMessageRange.get()
+                            |> map { $0?.upperBound.id }
+                            |> filter { $0 != nil }
+                            |> take(1)
+                            |> deliverOnMainQueue).startStandalone(next: { [weak chat] messageId in
+                                guard let chat, let messageId else {
+                                    return
+                                }
+                                chat.activateInput(type: .text)
+                                chat.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
+                                    return state.updatedInterfaceState {
+                                        $0.withUpdatedReplyMessageSubject(ChatInterfaceState.ReplyMessageSubject(messageId: messageId, quote: nil, innerSubject: nil))
+                                    }
+                                })
+                                if variant == "reply-roundtrip" {
+                                    Queue.mainQueue().after(3.0) { [weak chat] in
+                                        chat?.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
+                                            return state.updatedInterfaceState { $0.withUpdatedReplyMessageSubject(nil) }
+                                        })
+                                    }
+                                }
+                            })
                             return
                         case "keyboard", "roundtrip":
                             break

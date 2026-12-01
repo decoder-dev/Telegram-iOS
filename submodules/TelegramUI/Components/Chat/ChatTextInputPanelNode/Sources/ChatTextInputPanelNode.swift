@@ -1058,7 +1058,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         self.glassBackgroundContainer.contentView.addSubview(self.textInputContainerBackgroundView)
         
-        self.textInputContainerBackgroundView.contentView.addSubview(self.accessoryPanelContainer)
+        self.glassBackgroundContainer.contentView.addSubview(self.accessoryPanelContainer)
         self.textInputContainerBackgroundView.contentView.addSubview(self.textPlaceholderNode.view)
         self.textInputContainerBackgroundView.contentView.addSubview(self.textInputNodeClippingContainer)
         
@@ -3172,6 +3172,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let textInputWidth = baseWidth - textFieldInsets.left - textFieldInsets.right
         let textInputHeight = panelHeight - textFieldInsets.top - textFieldInsets.bottom
+        let accessoryPanelWidth = max(0.0, baseWidth - 16.0)
         
         if let accessoryPanel {
             var accessoryPanelTransition = ComponentTransition(transition)
@@ -3195,7 +3196,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                         dateTimeFormat: interfaceState.dateTimeFormat
                     )
                 },
-                containerSize: CGSize(width: textInputWidth, height: 10000.0)
+                containerSize: CGSize(width: accessoryPanelWidth, height: 10000.0)
             )
             
             let accessoryPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: contentHeight), size: accessoryPanelSize)
@@ -3204,24 +3205,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     self.accessoryPanelContainer.addSubview(accessoryPanelComponentView)
                     accessoryPanelComponentView.frame = accessoryPanelFrame.offsetBy(dx: 0.0, dy: self.textInputNodeClippingContainer.frame.minY - accessoryPanelFrame.height)
                     accessoryPanelComponentView.alpha = 0.0
-                    
-                    if let accessoryPanelComponentView = accessoryPanelComponentView as? ChatInputAccessoryPanelView {
-                        self.textInputContainerBackgroundView.maskContentView.addSubview(accessoryPanelComponentView.contentTintView)
-                        accessoryPanelComponentView.contentTintView.frame = accessoryPanelFrame.offsetBy(dx: 0.0, dy: self.textInputNodeClippingContainer.frame.minY - accessoryPanelFrame.height)
-                        accessoryPanelComponentView.contentTintView.alpha = 0.0
-                    }
                 }
                 transition.updateFrame(view: accessoryPanelComponentView, frame: accessoryPanelFrame)
                 alphaTransitionIn.updateAlpha(layer: accessoryPanelComponentView.layer, alpha: 1.0)
-                
-                if let accessoryPanelComponentView = accessoryPanelComponentView as? ChatInputAccessoryPanelView {
-                    transition.updateFrame(view: accessoryPanelComponentView.contentTintView, frame: accessoryPanelFrame)
-                    alphaTransitionIn.updateAlpha(layer: accessoryPanelComponentView.contentTintView.layer, alpha: 1.0)
-                }
             }
             
             contentHeight += accessoryPanelSize.height
         }
+        let accessoryPanelHeight = contentHeight
         
         if let _ = interfaceState.interfaceState.mediaDraftState {
             // Full capsule width less a trailing pad. This used to also subtract the action
@@ -3276,13 +3267,19 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let textInputContainerBackgroundFrame = CGRect(x: hideOffset.x + leftInset + textFieldInsets.left, y: hideOffset.y + textFieldInsets.top, width: textInputWidth, height: contentHeight)
         let textInputFrame = textInputContainerBackgroundFrame
         
-        transition.updateFrame(view: self.accessoryPanelContainer, frame: CGRect(origin: CGPoint(), size: textInputContainerBackgroundFrame.size))
+        let accessoryPanelFrame = CGRect(x: hideOffset.x + leftInset + 8.0, y: textInputContainerBackgroundFrame.minY, width: accessoryPanelWidth, height: accessoryPanelHeight)
+        transition.updateFrame(view: self.accessoryPanelContainer, frame: accessoryPanelFrame)
         transition.updateFrame(view: self.textInputContainerBackgroundView, frame: textInputContainerBackgroundFrame)
         
         self.updateCounterTextNode(backgroundSize: textInputContainerBackgroundFrame.size, transition: transition)
         
         let textInputContainerBackgroundTransition = ComponentTransition(transition)
-        let fieldBackgroundFrame = textInputContainerBackgroundFrame.insetBy(dx: 0.0, dy: 2.0)
+        let fieldBackgroundFrame = CGRect(
+            x: textInputContainerBackgroundFrame.minX,
+            y: textInputContainerBackgroundFrame.minY + accessoryPanelHeight + 2.0,
+            width: textInputContainerBackgroundFrame.width,
+            height: max(0.0, textInputContainerBackgroundFrame.height - accessoryPanelHeight - 4.0)
+        )
         let fieldCornerRadius = min(16.0, floor(fieldBackgroundFrame.height * 0.5))
         self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: fieldCornerRadius, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: textInputContainerBackgroundTransition)
 
@@ -3294,14 +3291,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateAlpha(node: self.textInputBackgroundNode, alpha: audioRecordingItemsAlpha)
         
         if let removedAccessoryPanelView {
-            if let removedAccessoryPanelView = removedAccessoryPanelView as? ChatInputAccessoryPanelView {
-                let contentTintView = removedAccessoryPanelView.contentTintView
-                transition.updateFrame(view: contentTintView, frame: CGRect(origin: CGPoint(x: contentTintView.frame.minX, y: textFieldTopContentOffset - contentTintView.bounds.height), size: contentTintView.bounds.size))
-                alphaTransitionOut.updateAlpha(layer: contentTintView.layer, alpha: 0.0, completion: { [weak contentTintView] _ in
-                    contentTintView?.removeFromSuperview()
-                })
-            }
-            transition.updateFrame(view: removedAccessoryPanelView, frame: CGRect(origin: CGPoint(x: removedAccessoryPanelView.frame.minX, y: textFieldTopContentOffset - removedAccessoryPanelView.bounds.height), size: removedAccessoryPanelView.bounds.size))
+            transition.updateFrame(view: removedAccessoryPanelView, frame: CGRect(origin: CGPoint(x: removedAccessoryPanelView.frame.minX, y: -removedAccessoryPanelView.bounds.height), size: removedAccessoryPanelView.bounds.size))
             alphaTransitionOut.updateAlpha(layer: removedAccessoryPanelView.layer, alpha: 0.0, completion: { [weak removedAccessoryPanelView] _ in
                 removedAccessoryPanelView?.removeFromSuperview()
             })
