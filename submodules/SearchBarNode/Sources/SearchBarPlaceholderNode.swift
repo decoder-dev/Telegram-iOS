@@ -533,8 +533,19 @@ public class SearchBarPlaceholderNode: ASDisplayNode {
         
         self.view.addSubview(self.containerView)
         self.containerView.addSubview(self.contentView)
+        self.isAccessibilityElement = true
+        self.accessibilityIdentifier = "search.open"
+        self.accessibilityTraits = .button
     }
-    
+
+    override public func accessibilityActivate() -> Bool {
+        guard let activate = self.activate else {
+            return false
+        }
+        activate()
+        return true
+    }
+
     override public func didLoad() {
         super.didLoad()
         
@@ -638,6 +649,7 @@ public class SearchBarPlaceholderNode: ASDisplayNode {
     }
     
     private func update(params: Params, transition: ContainedViewLayoutTransition) -> CGFloat {
+        self.accessibilityLabel = params.placeholderString?.string
         let height = self.contentView.updateLayout(placeholderString: params.placeholderString, compactPlaceholderString: params.compactPlaceholderString, constrainedSize: params.constrainedSize, expansionProgress: params.expansionProgress, iconColor: params.iconColor, foregroundColor: params.foregroundColor, backgroundColor: params.backgroundColor, controlColor: params.controlColor, preferClearGlass: params.preferClearGlass, displayGlassBackgroundWhenInactive: params.displayGlassBackgroundWhenInactive, alignPlaceholderToLeftWhenInactive: params.alignPlaceholderToLeftWhenInactive, transition: transition)
         let size = CGSize(width: params.constrainedSize.width, height: height)
         transition.updateFrame(view: self.containerView, frame: CGRect(origin: CGPoint(), size: size))

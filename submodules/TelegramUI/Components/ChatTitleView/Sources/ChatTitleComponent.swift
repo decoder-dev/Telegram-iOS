@@ -535,8 +535,19 @@ public final class ChatTitleComponent: Component {
                 return .waitForSingleTap
             }
             self.contentContainer.addGestureRecognizer(recognizer)
+            self.isAccessibilityElement = true
+            self.accessibilityIdentifier = "chat.title"
+            self.accessibilityTraits = .button
         }
-        
+
+        override func accessibilityActivate() -> Bool {
+            guard let component = self.component else {
+                return false
+            }
+            component.tapped()
+            return true
+        }
+
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
         }

@@ -9,16 +9,16 @@ on:
         options: [xcode27, xcode26]
         default: xcode27
       scope:
-        description: Screens and transitions to capture
+        description: Simulator screenshots and interactive checks to run
         type: choice
-        options: [full, classic-navigation]
+        options: [full, classic-navigation, interactive]
         default: full
 
 permissions:
   contents: read
 
 concurrency:
-  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain }}
+  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain }}-${{ inputs.scope == 'interactive' && 'interactive' || 'screens' }}
   cancel-in-progress: false
 
 jobs:
@@ -258,6 +258,10 @@ jobs:
           sleep 2
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
 
+          if [ "$QA_SCOPE" = interactive ]; then
+            exit 0
+          fi
+
           # Every screen the offline account can open, through --ui-test-screen: app screens by name, the rest as the
           # app's own tg:// links opened in place (url:tg://settings/<path> is a Settings search item id). One launch
           # per screen; simctl openurl is not used, it stops at a system confirmation that then covers later screens.
@@ -390,7 +394,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Capture every other screen
-        if: inputs.scope != 'classic-navigation'
+        if: inputs.scope == 'full'
         run: |
           set -euo pipefail
           BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"
@@ -466,6 +470,32 @@ jobs:
                   sheet.paste(tile, ((index % columns) * 300, (index // columns) * height))
               sheet.save(f"qa-artifacts/contact-sheet-{appearance}.jpg", quality=80)
           PY
+
+      - name: Exercise Telegram with simulator touches and keyboard input
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          AXE_VERSION=v2.2.0
+          AXE_ARCHIVE="AXe-macOS-${AXE_VERSION}-universal.tar.gz"
+          AXE_DIR="$(mktemp -d "$RUNNER_TEMP/axe.XXXXXX")"
+          if ! curl -fsSL --retry 2 --retry-all-errors \
+            "https://github.com/cameroncooke/AXe/releases/download/$AXE_VERSION/$AXE_ARCHIVE" \
+            -o "$AXE_DIR/$AXE_ARCHIVE"; then
+            gh release download "$AXE_VERSION" --repo cameroncooke/AXe \
+              --pattern "$AXE_ARCHIVE" --dir "$AXE_DIR" --clobber
+          fi
+          (
+            cd "$AXE_DIR"
+            printf '%s  %s\n' 456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922 "$AXE_ARCHIVE" | shasum -a 256 -c
+            tar -xzf "$AXE_ARCHIVE"
+          )
+          BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"
+          xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
+          python3 tools/simulator_interactions.py \
+            --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
+            --output qa-artifacts/interactions
 
       - name: Save Bazel simulator cache
         if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' }}

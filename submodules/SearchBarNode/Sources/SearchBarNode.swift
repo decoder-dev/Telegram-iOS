@@ -1053,16 +1053,19 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         
         self.textField = SearchBarTextField(theme: theme, style: fieldStyle)
         self.textField.accessibilityTraits = .searchField
+        self.textField.accessibilityIdentifier = "search.field"
         self.textField.autocorrectionType = .no
         self.textField.returnKeyType = .search
         self.textField.font = Font.regular(self.contentFontSize)
         
         self.clearButton = HighlightableButtonNode(pointerStyle: .lift)
+        self.clearButton.accessibilityIdentifier = "search.clear"
         self.clearButton.imageNode.displaysAsynchronously = false
         self.clearButton.imageNode.displayWithoutProcessing = true
         self.clearButton.displaysAsynchronously = false
         
         self.cancelButton = HighlightableButtonNode(pointerStyle: .default)
+        self.cancelButton.accessibilityIdentifier = "search.cancel"
         self.cancelButton.displaysAsynchronously = false
         
         super.init()
