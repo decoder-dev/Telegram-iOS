@@ -875,7 +875,11 @@ public final class HorizontalTabsComponent: Component {
                 let itemFrame = itemView.frame
                 
                 if let itemRegularView = itemView.regularView.view, let itemSelectedView = itemView.selectedView.view {
+                    if itemRegularView.isAccessibilityElement {
+                        itemRegularView.accessibilityTraits = tabId == component.selectedTab ? [.button, .selected] : [.button]
+                    }
                     if itemRegularView.superview == nil {
+                        itemSelectedView.accessibilityElementsHidden = true
                         self.scrollView.addSubview(itemRegularView)
                         self.selectedScrollView.addSubview(itemSelectedView)
                         
@@ -1196,12 +1200,23 @@ private final class ItemComponent: Component {
         @objc private func deleteButtonPressed() {
             self.component?.tab.deleteAction?()
         }
+
+        override func accessibilityActivate() -> Bool {
+            guard let component = self.component, component.editing == nil, !component.isSelected else {
+                return false
+            }
+            component.tab.action()
+            return true
+        }
         
         func update(component: ItemComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
             self.component = component
             
             self.containerView.isGestureEnabled = component.editing == nil
             self.tapRecognizer?.isEnabled = component.editing == nil
+            self.isAccessibilityElement = false
+            self.accessibilityLabel = nil
+            self.accessibilityValue = nil
             
             let sideInset: CGFloat = component.tab.isCompact ? 8.0 : 16.0
             let badgeSpacing: CGFloat = 5.0
@@ -1210,6 +1225,9 @@ private final class ItemComponent: Component {
             
             var titleContentSize: CGSize?
             if case let .title(title) = component.tab.content {
+                self.isAccessibilityElement = !component.isSelected && component.editing == nil
+                self.accessibilityLabel = title.text
+                self.accessibilityValue = component.tab.badge?.title
                 let titleContent: ComponentView<Empty>
                 if let current = self.titleContent {
                     titleContent = current

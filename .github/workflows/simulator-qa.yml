@@ -370,11 +370,14 @@ jobs:
               done
             done
             xcrun simctl ui "$UDID" appearance dark
+            capture dark-ru night settings ru video
             capture dark-ru night saved-chats ru video
             capture dark-ru night chat:user:1002:reply ru video
             capture dark-ru night chat:user:1002:reply-roundtrip ru video
             capture graphite graphite saved-chats ru
             capture graphite graphite chat:user:1002:reply ru
+            capture graphite graphite settings ru
+            capture cream cream settings ru
             exit 0
           fi
           # Capture shared surfaces in motion before the exhaustive stills. The fixtures

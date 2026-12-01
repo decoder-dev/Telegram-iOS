@@ -1513,6 +1513,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         } else {
             self.titleNode.accessibilityLabel = titleStringText
         }
+        if isMediaOnly {
+            self.titleNode.isAccessibilityElement = true
+            self.titleNode.accessibilityTraits = [.header]
+        }
         
         var subtitleRatingSize: CGSize?
 
@@ -2248,8 +2252,13 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: titleCenter, size: .zero))
                 transition.updateFrameAdditiveToCenter(node: self.subtitleNodeContainer, frame: CGRect(origin: subtitleCenter, size: .zero))
                 transition.updateFrameAdditiveToCenter(node: self.usernameNodeContainer, frame: CGRect(origin: CGPoint(x: rawUsernameFrame.midX, y: subtitleCenter.y), size: .zero))
+                let titleWidth = titleSize.width * titleScale
                 let subtitleWidth = subtitleSize.width * subtitleScale
-                self.subtitleNodeRawContainer.frame = CGRect(x: subtitleCenter.x - subtitleWidth / 2.0, y: subtitleCenter.y - subtitleHeight / 2.0, width: subtitleWidth, height: subtitleHeight)
+                let titleAccessibilityFrame = CGRect(x: titleCenter.x - titleWidth / 2.0, y: top, width: titleWidth, height: titleHeight)
+                let subtitleAccessibilityFrame = CGRect(x: subtitleCenter.x - subtitleWidth / 2.0, y: subtitleCenter.y - subtitleHeight / 2.0, width: subtitleWidth, height: subtitleHeight)
+                self.titleNode.view.accessibilityFrame = UIAccessibility.convertToScreenCoordinates(titleAccessibilityFrame, in: self.view)
+                self.subtitleNode.view.accessibilityFrame = UIAccessibility.convertToScreenCoordinates(subtitleAccessibilityFrame, in: self.view)
+                self.subtitleNodeRawContainer.frame = subtitleAccessibilityFrame
             } else {
                 transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
                 

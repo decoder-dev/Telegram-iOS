@@ -371,8 +371,11 @@ public struct PresentationResourcesItemList {
         } else {
             key = glass ? PresentationResourceKey.itemListCornersBottomGlass : PresentationResourceKey.itemListCornersBottom
         }
+        let cornerRadius: CGFloat = glass ? 12.0 : 10.0
+        let cap = Int(cornerRadius) + 1
+        let imageSide = CGFloat(cap * 2 + 1)
         return theme.image(key.rawValue, { theme in
-            return generateImage(CGSize(width: 56.0, height: 56.0), rotatedContext: { (size, context) in
+            return generateImage(CGSize(width: imageSide, height: imageSide), rotatedContext: { (size, context) in
                 let bounds = CGRect(origin: CGPoint(), size: size)
                 context.setFillColor(theme.list.blocksBackgroundColor.cgColor)
                 context.fill(bounds)
@@ -388,11 +391,10 @@ public struct PresentationResourcesItemList {
                     corners.insert(.bottomLeft)
                     corners.insert(.bottomRight)
                 }
-                let cornerRadius: CGFloat = glass ? 26.0 : 20.0
                 let path = UIBezierPath(roundedRect: bounds, byRoundingCorners: corners, cornerRadii: CGSize(width: cornerRadius, height: cornerRadius))
                 context.addPath(path.cgPath)
                 context.fillPath()
-            })?.stretchableImage(withLeftCapWidth: 28, topCapHeight: 28)
+            })?.stretchableImage(withLeftCapWidth: cap, topCapHeight: cap)
         })
     }
     

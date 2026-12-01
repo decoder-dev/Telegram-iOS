@@ -329,6 +329,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
             self.addSubview(self.closeButton)
             
             self.closeButton.addTarget(self, action: #selector(self.closeButtonPressed), for: .touchUpInside)
+            self.closeButton.isAccessibilityElement = true
+            self.closeButton.accessibilityIdentifier = "chat.input.accessory.close"
             
             self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
 
@@ -507,6 +509,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
             
             let closeButtonSize = CGSize(width: 44.0, height: 44.0)
             let closeButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - closeButtonSize.width, y: floor((size.height - closeButtonSize.height) * 0.5)), size: closeButtonSize)
+            self.closeButton.accessibilityLabel = environment.strings.Common_Close
             transition.setFrame(view: self.closeButton, frame: closeButtonFrame)
             
             if let image = self.closeButtonIcon.image {

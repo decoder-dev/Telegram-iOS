@@ -5692,7 +5692,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             self.edgeEffectView.update(content: self.presentationData.theme.list.blocksBackgroundColor, rect: edgeEffectFrame, edge: .bottom, edgeSize: edgeEffectFrame.height, transition: ComponentTransition(transition))
         }
         
-        let sectionSpacing: CGFloat = 24.0
+        let sectionSpacing: CGFloat = self.isSettings ? 20.0 : 24.0
         
         var contentHeight: CGFloat = 0.0
         

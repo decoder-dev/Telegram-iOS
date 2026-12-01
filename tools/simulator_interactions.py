@@ -178,6 +178,7 @@ SEARCH_OPEN = has_id("search.open")
 SEARCH_FIELD = has_id("search.field")
 INPUT = has_id("chat.input")
 TITLE = has_id("chat.title")
+ACCESSORY_CLOSE = has_id("chat.input.accessory.close")
 ATTACHMENT = has_label("Send media")
 FILE_TAB = has_label("File")
 ALLOW_PHOTOS = has_label("Allow Full Access")
@@ -268,6 +269,47 @@ def chat_profile_and_back(sim):
     sim.wait("chat title after swipe back", TITLE, absent=True)
 
 
+def saved_chats_and_links(sim):
+    title = frame(sim.wait("Saved Messages title", has_label("Saved Messages")))
+    chats_tab = lambda node: has_label("Chats")(node) and frame(node)[1] < 200
+    links_tab = has_label("Links")
+    links = frame(sim.wait("Links tab in Saved Messages", links_tab))
+    if title[1] + title[3] > links[1]:
+        raise AssertionError(f"Saved Messages title overlaps the tabs: {title} and {links}")
+    sim.wait("saved chat from Мария Козлова", MARIA)
+    sim.tap("switch Saved Messages to Links", links_tab)
+    sim.wait("saved link appears", has_text("example.com"))
+    sim.tap("switch Saved Messages to Chats", chats_tab)
+    sim.wait("saved chat appears again", MARIA)
+    go_back(sim)
+    sim.wait("regular chat list after leaving Saved Messages", has_label("Edit"))
+
+
+def settings_and_saved_messages(sim):
+    sim.wait("Devices in the Settings group", has_label("Devices"))
+    sim.tap("Saved Messages in Settings", has_label("Saved Messages"))
+    sim.wait("Saved Messages opens from Settings", lambda node: INPUT(node) or has_label("Links")(node))
+    go_back(sim)
+    sim.wait("Settings group after returning", has_label("Devices"))
+
+
+def reply_and_cancel(sim):
+    x, y, width, height = frame(open_chat(sim))
+    sim.hold_at(x + width - 28, y + height * 0.62)
+    sim.tap("Reply in the message actions menu", has_label("Reply"))
+    close = frame(sim.wait("close button on the reply row", ACCESSORY_CLOSE))
+    editor = frame(sim.wait("editor beneath the reply row", INPUT))
+    if close[1] + close[3] > editor[1] + 8:
+        raise AssertionError(f"Reply row overlaps the editor: {close} and {editor}")
+    sim.tap("reply editor", INPUT)
+    sim.input("type", "Reply draft")
+    draft = lambda node: INPUT(node) and has_text("Reply draft")(node)
+    sim.wait("reply draft typed", draft)
+    sim.tap("clear the reply", ACCESSORY_CLOSE)
+    sim.wait("reply row disappeared", ACCESSORY_CLOSE, absent=True)
+    sim.wait("draft survives clearing the reply", draft)
+
+
 def composer(sim):
     open_chat(sim)
     sim.tap("chat text input", INPUT)
@@ -350,9 +392,12 @@ SIGNED_IN_TESTS = (
     (tabs_and_archive, "chats"),
     (chat_list_overscroll, "chats"),
     (search, "chats"),
+    (saved_chats_and_links, "saved-chats"),
+    (settings_and_saved_messages, "settings"),
     (chat_profile_and_back, "chats"),
     (chat_list_edit, "chats"),
     (message_actions, "chats"),
+    (reply_and_cancel, "chats"),
     (file_sheet, "chat:user:1001:file-actions"),
     (composer, "chats"),
     (attachment_picker, "chats"),
