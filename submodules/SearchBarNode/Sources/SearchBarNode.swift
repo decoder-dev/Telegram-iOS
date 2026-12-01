@@ -1127,6 +1127,8 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         if self.theme != theme || self.strings !== strings {
             self.clearButton.accessibilityLabel = strings.WebSearch_RecentSectionClear
             self.cancelButton.accessibilityLabel = self.cancelText ?? strings.Common_Cancel
+            self.inlineSearchPlaceholderContentsView?.cancelAccessibilityLabel = self.cancelButton.accessibilityLabel
+            self.takenSearchPlaceholderContentView?.cancelAccessibilityLabel = self.cancelButton.accessibilityLabel
             self.cancelButton.setAttributedTitle(NSAttributedString(string: self.cancelText ?? strings.Common_Cancel, font: self.cancelText != nil ? Font.semibold(self.contentFontSize) : Font.regular(self.contentFontSize), textColor: theme.accent), for: [])
         } else if contentFontSize != nil {
             self.cancelButton.setAttributedTitle(NSAttributedString(string: self.cancelText ?? strings.Common_Cancel, font: self.cancelText != nil ? Font.semibold(self.contentFontSize) : Font.regular(self.contentFontSize), textColor: theme.accent), for: [])
@@ -1241,7 +1243,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                     constrainedSize: searchPlaceholderFrame.size,
                     expansionProgress: 1.0,
                     iconColor: theme.inputIcon,
-                    foregroundColor: self.presentationTheme.chat.inputPanel.panelControlColor,
+                    foregroundColor: theme.inputFill,
                     backgroundColor: self.presentationTheme.rootController.navigationBar.opaqueBackgroundColor,
                     controlColor: self.presentationTheme.chat.inputPanel.panelControlColor,
                     preferClearGlass: self.preferClearGlass,
@@ -1250,6 +1252,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                 if self.inlineSearchPlaceholderContentsView == nil {
                     isFirstTime = true
                     let inlineSearchPlaceholderContentsView = self.inlineSearchPlaceholder.takeContents()
+                    inlineSearchPlaceholderContentsView.cancelAccessibilityLabel = self.cancelText ?? self.strings?.Common_Cancel
                     inlineSearchPlaceholderContentsView.onCancel = { [weak self] in
                         guard let self else {
                             return
@@ -1299,6 +1302,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         self.inlineSearchPlaceholder.isHidden = true
         
         let takenSearchPlaceholderContentView = node.takeContents()
+        takenSearchPlaceholderContentView.cancelAccessibilityLabel = self.cancelText ?? self.strings?.Common_Cancel
         takenSearchPlaceholderContentView.onCancel = { [weak self] in
             guard let self else {
                 return

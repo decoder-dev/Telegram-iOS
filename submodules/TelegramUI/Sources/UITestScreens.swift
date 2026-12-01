@@ -56,6 +56,11 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         return settings
     }).startStandalone()
     Queue.mainQueue().after(3.0) {
+        defer {
+            if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-screen.started"), options: .atomic)
+            }
+        }
         // `url:<tg link>` opens one of the app's own links in place (`simctl openurl` stops at a system confirmation).
         if screen.hasPrefix("url:"), let url = URL(string: String(screen.dropFirst(4))) {
             applicationContext.openUrl(url, external: true)

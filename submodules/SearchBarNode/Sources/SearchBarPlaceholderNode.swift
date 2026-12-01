@@ -68,7 +68,7 @@ public final class SearchBarPlaceholderContentView: UIView {
     let plainIconNode: ASImageNode
     let plainLabelNode: TextNode
     
-    private var close: (background: GlassBackgroundView, icon: UIImageView)?
+    private var close: (background: GlassBackgroundView, button: HighlightTrackingButton, icon: UIImageView)?
     
     private(set) var placeholderString: NSAttributedString?
     var maximumPlaceholderWidth: CGFloat?
@@ -76,6 +76,12 @@ public final class SearchBarPlaceholderContentView: UIView {
     private var params: Params?
     
     public var onCancel: (() -> Void)?
+
+    var cancelAccessibilityLabel: String? {
+        didSet {
+            self.close?.button.accessibilityLabel = self.cancelAccessibilityLabel
+        }
+    }
     
     init(fieldStyle: SearchBarStyle, hasOwnGlassContainer: Bool) {
         self.fieldStyle = fieldStyle
@@ -136,10 +142,8 @@ public final class SearchBarPlaceholderContentView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
     
-    @objc private func onCloseTapGesture(_ recognizer: UITapGestureRecognizer) {
-        if case .ended = recognizer.state {
-            self.onCancel?()
-        }
+    @objc private func closePressed() {
+        self.onCancel?()
     }
     
     func updateLayout(
@@ -347,7 +351,9 @@ public final class SearchBarPlaceholderContentView: UIView {
             let isDark = params.backgroundColor.hsb.b < 0.5
             if params.isActive || params.displayGlassBackgroundWhenInactive {
                 self.glassBackgroundContainerView?.update(size: backgroundFrame.size, isDark: isDark, transition: ComponentTransition(transition))
-                glassBackgroundView.update(size: backgroundFrame.size, cornerRadius: backgroundFrame.height * 0.5, isDark: isDark, tintColor: .init(kind: params.preferClearGlass ? .clear : .panel), isInteractive: true, transition: ComponentTransition(transition))
+                let tint: GlassBackgroundView.TintColor.Kind = params.isActive ? .custom(style: .default, color: params.foregroundColor) : (params.preferClearGlass ? .clear : .panel)
+                let cornerRadius = params.isActive ? min(10.0, backgroundFrame.height * 0.5) : backgroundFrame.height * 0.5
+                glassBackgroundView.update(size: backgroundFrame.size, cornerRadius: cornerRadius, isDark: isDark, tintColor: .init(kind: tint), transition: ComponentTransition(transition))
             }
             
             if params.isActive {
@@ -355,13 +361,13 @@ public final class SearchBarPlaceholderContentView: UIView {
                 
                 let closeFrame = CGRect(origin: CGPoint(x: params.constrainedSize.width - 44.0, y: 0.0), size: CGSize(width: 44.0, height: 44.0))
                 
-                let close: (background: GlassBackgroundView, icon: UIImageView)
+                let close: (background: GlassBackgroundView, button: HighlightTrackingButton, icon: UIImageView)
                 var closeTransition = transition
                 if let current = self.close {
                     close = current
                 } else {
                     closeTransition = closeTransition.withAnimation(.none)
-                    close = (GlassBackgroundView(), UIImageView())
+                    close = (GlassBackgroundView(), HighlightTrackingButton(), UIImageView())
                     self.close = close
                     
                     close.icon.image = generateImage(CGSize(width: 40.0, height: 40.0), contextGenerator: { size, context in
@@ -379,9 +385,13 @@ public final class SearchBarPlaceholderContentView: UIView {
                         context.strokePath()
                     })?.withRenderingMode(.alwaysTemplate)
                     
-                    close.background.contentView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.onCloseTapGesture(_:))))
-                    
-                    close.background.contentView.addSubview(close.icon)
+                    close.button.isAccessibilityElement = true
+                    close.button.accessibilityIdentifier = "search.cancel"
+                    close.button.accessibilityLabel = self.cancelAccessibilityLabel
+                    close.button.addTarget(self, action: #selector(self.closePressed), for: .touchUpInside)
+                    close.icon.isUserInteractionEnabled = false
+                    close.button.addSubview(close.icon)
+                    close.background.contentView.addSubview(close.button)
                     self.insertSubview(close.background, at: 0)
                     
                     if let image = close.icon.image {
@@ -399,6 +409,7 @@ public final class SearchBarPlaceholderContentView: UIView {
                 transition.setPosition(view: close.background, position: closeFrame.center)
                 transition.setBounds(view: close.background, bounds: CGRect(origin: CGPoint(), size: closeFrame.size))
                 transition.setScale(view: close.background, scale: 1.0)
+                transition.setFrame(view: close.button, frame: CGRect(origin: .zero, size: closeFrame.size))
                 
                 if let image = close.icon.image {
                     transition.setFrame(view: close.icon, frame: image.size.centered(in: CGRect(origin: CGPoint(), size: closeFrame.size)))

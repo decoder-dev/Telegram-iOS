@@ -540,7 +540,7 @@ public final class ChatTitleComponent: Component {
             self.accessibilityTraits = .button
         }
 
-        override func accessibilityActivate() -> Bool {
+        override public func accessibilityActivate() -> Bool {
             guard let component = self.component else {
                 return false
             }
