@@ -863,7 +863,6 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     animationCache: reactionItems.animationCache,
                     presentationData: presentationData,
                     style: .legacy,
-                    usesTapbacksLayout: true,
                     items: reactionItems.reactionItems,
                     selectedItems: reactionItems.selectedReactionItems,
                     title: reactionItems.reactionsTitle,
@@ -910,6 +909,13 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     }
                     controller.reactionSelected?(reaction, isLarge)
                 }
+                #if DEBUG
+                if CommandLine.arguments.contains("--ui-test"), CommandLine.arguments.contains("--ui-test-reactions") {
+                    reactionContextNode.emojiSelected = { [weak self] _ in
+                        self?.getController()?.dismiss(completion: nil)
+                    }
+                }
+                #endif
                 let context = reactionItems.context
                 reactionContextNode.premiumReactionsSelected = { [weak self] file in
                     guard let strongSelf = self, let validLayout = strongSelf.validLayout, let controller = strongSelf.getController() as? ContextControllerImpl else {
@@ -1538,8 +1544,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 defaultScrollY = 0.0
             }
             if limitsContentLift {
-                // Resting any lower would slide the message under the reaction bar, which does not
-                // scroll with it. The tail of the actions list stays reachable by scrolling.
+                // Start with the message and reaction bar in view. Scroll to reach the final actions.
                 defaultScrollY = min(defaultScrollY, restingContentLift)
             }
             

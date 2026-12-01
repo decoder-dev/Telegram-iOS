@@ -784,26 +784,14 @@ public final class ChatMessageDateHeaderNodeImpl: ListViewItemHeaderNode, ChatMe
         
         let alpha: CGFloat = flashing ? 1.0 : 0.0
         
-        if let dateContentNode = self.dateContentNode {
-            let previousAlpha = dateContentNode.alpha
-            
-            if !previousAlpha.isEqual(to: alpha) {
-                dateContentNode.alpha = alpha
+        for node in [self.dateContentNode as ASDisplayNode?, self.peerContentNode as ASDisplayNode?].compactMap({ $0 }) {
+            if node.alpha != alpha {
+                let previousAlpha = CGFloat(node.layer.presentation()?.opacity ?? node.layer.opacity)
+                node.alpha = alpha
                 if animated {
-                    let duration: Double = flashing ? 0.3 : 0.4
-                    dateContentNode.layer.animateAlpha(from: previousAlpha, to: alpha, duration: duration)
-                }
-            }
-        }
-        
-        if let peerContentNode = self.peerContentNode {
-            let previousAlpha = peerContentNode.alpha
-            
-            if !previousAlpha.isEqual(to: alpha) {
-                peerContentNode.alpha = alpha
-                if animated {
-                    let duration: Double = flashing ? 0.3 : 0.4
-                    peerContentNode.layer.animateAlpha(from: previousAlpha, to: alpha, duration: duration)
+                    node.layer.animateAlpha(from: previousAlpha, to: alpha, duration: flashing ? 0.18 : 0.2)
+                } else {
+                    node.layer.removeAnimation(forKey: "opacity")
                 }
             }
         }

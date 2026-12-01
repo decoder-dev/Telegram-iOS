@@ -392,13 +392,32 @@ def gallery_selection(sim):
 
 def long_message_menu_with_keyboard(sim):
     sim.wait("active editor beneath the selected message", INPUT)
-    edited = sim.wait("outgoing edited fixture message",
-                      lambda node: (node.get("AXUniqueId") or "").startswith("message.") and
-                      has_text("Как идёт работа над новым дизайном")(node))
-    x, y, width, height = frame(edited)
-    sim.hold_at(x + width - 28, y + height * 0.62)
-    reply = frame(sim.wait("message actions above the keyboard", has_label("Reply")))
+    def edited_message():
+        return frame(sim.wait("outgoing edited fixture message",
+                              lambda node: (node.get("AXUniqueId") or "").startswith("message.") and
+                              has_text("Как идёт работа над новым дизайном")(node)))
+
+    def open_edited_menu():
+        x, y, width, height = edited_message()
+        sim.hold_at(x + width - 28, y + height * 0.62)
+        return frame(sim.wait("message actions above the keyboard", has_label("Reply")))
+
+    x, y, width, height = edited_message()
+    sim.hold_at(x + width * 0.35, y + height * 0.34)
+    sim.wait("Copy in text selection with the keyboard open", has_label("Copy"))
+    sim.tap_at(x + width / 2, max(118, y - 100))
+    sim.wait("dismissed the text selection menu", has_label("Copy"), absent=True)
+
+    reply = open_edited_menu()
     sim.wait("message actions contain editing", has_label("Edit"))
+    heart = has_id("message-reaction.❤️")
+    reaction = frame(sim.wait("heart in the classic reaction strip", heart))
+    if reaction[1] + reaction[3] > reply[1]:
+        raise AssertionError(f"Reaction strip overlaps Reply: {reaction} and {reply}")
+    sim.tap("select Heart from the offline reaction fixture", heart)
+    sim.wait("reaction tap dismissed the message actions", has_label("Reply"), absent=True)
+
+    reply = open_edited_menu()
     x = reply[0] + reply[2] / 2
     y = reply[1] + reply[3] / 2
     sim.input("swipe", "--start-x", str(round(x)), "--start-y", str(round(y)),

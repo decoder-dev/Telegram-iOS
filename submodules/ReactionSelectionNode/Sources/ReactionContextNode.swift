@@ -1603,6 +1603,34 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                     }
                     self.visibleItemNodes[i] = itemNode
                     
+                    let item = self.items[i]
+                    let accessibilityLabel: String?
+                    switch item {
+                    case let .reaction(reaction, _):
+                        if case let .builtin(emoji) = reaction.reaction.rawValue {
+                            accessibilityLabel = emoji
+                        } else {
+                            accessibilityLabel = nil
+                        }
+                    case let .staticEmoji(emoji):
+                        accessibilityLabel = emoji
+                    case .premium:
+                        accessibilityLabel = nil
+                    }
+                    if let accessibilityLabel {
+                        let area = AccessibilityAreaNode()
+                        area.accessibilityLabel = accessibilityLabel
+                        area.accessibilityTraits = .button
+                        area.accessibilityIdentifier = "message-reaction.\(accessibilityLabel)"
+                        area.activate = { [weak self] in
+                            guard let self, !self.isExpanded, !self.isCollapsing else {
+                                return false
+                            }
+                            self.performReactionTap(item)
+                            return true
+                        }
+                        itemNode.addSubnode(area)
+                    }
                     self.scrollNode.addSubnode(itemNode)
                                         
                     if let maskNode = maskNode {
@@ -1688,6 +1716,11 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                         }
                     })
                     itemNode.updateLayout(size: itemFrame.size, isExpanded: false, largeExpanded: false, isPreviewing: isPreviewing, transition: itemTransition)
+                    if let area = itemNode.subnodes?.first(where: { $0 is AccessibilityAreaNode }) {
+                        area.isAccessibilityElement = itemNode.isUserInteractionEnabled && !self.isExpanded
+                        area.frame = CGRect(origin: .zero, size: itemFrame.size)
+                        area.accessibilityTraits = isSelected ? [.button, .selected] : .button
+                    }
                     
                     if let selectionView = itemNode.selectionView, let selectionTintView = itemNode.selectionTintView {
                         let cornerRadius = min(selectionItemFrame.width, selectionItemFrame.height) / 2.0
@@ -3734,7 +3767,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                     recognizer.state = .cancelled
                     return
                 }
-                if !itemNode.isAnimationLoaded {
+                if !itemNode.canSelectReaction {
                     recognizer.state = .cancelled
                     return
                 }
@@ -3810,28 +3843,32 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                 }
             }
             if let reaction = self.reaction(at: point) {
-                switch reaction {
-                case let .reaction(reactionItem, icon):
-                    if case .custom = reactionItem.updateMessageReaction, let hasPremium = self.hasPremium, !hasPremium, !self.allPresetReactionsAreAvailable {
-                        self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
-                    } else if self.reactionsLocked {
-                        self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
-                    } else if case .locked = icon {
-                        self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
-                    } else {
-                        self.reactionSelected?(reactionItem.updateMessageReaction, false)
-                    }
-                case let .staticEmoji(emoji):
-                    self.emojiSelected?(emoji)
-                case .premium:
-                    self.premiumReactionsSelected?(nil)
-                }
+                self.performReactionTap(reaction)
             }
         default:
             break
         }
     }
     
+    private func performReactionTap(_ reaction: ReactionContextItem) {
+        switch reaction {
+        case let .reaction(reactionItem, icon):
+            if case .custom = reactionItem.updateMessageReaction, let hasPremium = self.hasPremium, !hasPremium, !self.allPresetReactionsAreAvailable {
+                self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
+            } else if self.reactionsLocked {
+                self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
+            } else if case .locked = icon {
+                self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
+            } else {
+                self.reactionSelected?(reactionItem.updateMessageReaction, false)
+            }
+        case let .staticEmoji(emoji):
+            self.emojiSelected?(emoji)
+        case .premium:
+            self.premiumReactionsSelected?(nil)
+        }
+    }
+
     public func hasSpaceInTheBottom(insets: UIEdgeInsets, height: CGFloat) -> Bool {
         if self.backgroundNode.frame.maxY < self.bounds.height - insets.bottom - height {
             return true
@@ -4042,7 +4079,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     public func reaction(at point: CGPoint) -> ReactionContextItem? {
         let itemNode = self.reactionItemNode(at: point)
         if let itemNode = itemNode as? ReactionNode {
-            if !itemNode.isAnimationLoaded {
+            if !itemNode.canSelectReaction {
                 return nil
             }
             return .reaction(item: itemNode.item, icon: itemNode.icon)

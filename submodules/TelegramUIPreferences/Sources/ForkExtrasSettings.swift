@@ -772,7 +772,7 @@ public struct ForkExtrasSettings: Codable, Equatable {
         self.doubleTapAction = doubleTapToEdit ? 6 : 0
         self.repeatMessageMenu = false
         self.staticRoundVideoZoom = false
-        self.stickerShape = 0
+        self.stickerShape = 1
         self.commaAfterMention = false
         self.disableColoredReplies = false
         self.hideStickerChecks = false
@@ -1020,7 +1020,7 @@ public struct ForkExtrasSettings: Codable, Equatable {
         self.doubleTapAction = [0, 1, 2, 3, 4, 6].contains(decodedDoubleTapAction) ? decodedDoubleTapAction : 0
         self.repeatMessageMenu = try container.decodeIfPresent(Bool.self, forKey: "repeatMessageMenu") ?? false
         self.staticRoundVideoZoom = try container.decodeIfPresent(Bool.self, forKey: "staticRoundVideoZoom") ?? false
-        self.stickerShape = min(2, max(0, try container.decodeIfPresent(Int32.self, forKey: "stickerShape") ?? 0))
+        self.stickerShape = min(2, max(0, try container.decodeIfPresent(Int32.self, forKey: "stickerShape") ?? 1))
         self.commaAfterMention = try container.decodeIfPresent(Bool.self, forKey: "commaAfterMention") ?? false
         self.disableColoredReplies = try container.decodeIfPresent(Bool.self, forKey: "disableColoredReplies") ?? false
         self.hideStickerChecks = try container.decodeIfPresent(Bool.self, forKey: "hideStickerChecks") ?? false

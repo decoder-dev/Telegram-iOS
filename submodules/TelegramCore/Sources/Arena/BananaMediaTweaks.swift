@@ -19,9 +19,9 @@ public enum BananaMediaTweaks {
         /// A pinch zoom in the round video camera stays where the fingers left it.
         public var staticRoundVideoZoom: Bool = false
         /// 0: stock, 1: rounded, 2: more rounded.
-        public var stickerShape: Int32 = 0
+        public var stickerShape: Int32 = 1
 
-        public init(accelerateUpload: Bool = false, infiniteRecentStickers: Bool = false, onlyAddedStickers: Bool = false, autoPauseMediaInBackground: Bool = false, doubleTapSeekSeconds: Int32 = 15, staticRoundVideoZoom: Bool = false, stickerShape: Int32 = 0) {
+        public init(accelerateUpload: Bool = false, infiniteRecentStickers: Bool = false, onlyAddedStickers: Bool = false, autoPauseMediaInBackground: Bool = false, doubleTapSeekSeconds: Int32 = 15, staticRoundVideoZoom: Bool = false, stickerShape: Int32 = 1) {
             self.accelerateUpload = accelerateUpload
             self.infiniteRecentStickers = infiniteRecentStickers
             self.onlyAddedStickers = onlyAddedStickers
