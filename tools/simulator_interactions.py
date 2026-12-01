@@ -391,7 +391,8 @@ def gallery_selection(sim):
 
 
 def long_message_menu_with_keyboard(sim):
-    sim.wait("active editor beneath the selected message", INPUT)
+    sim.wait("focused editor with the seeded draft", lambda node: INPUT(node) and has_text("A short draft")(node))
+
     def edited_message():
         return frame(sim.wait("outgoing edited fixture message",
                               lambda node: (node.get("AXUniqueId") or "").startswith("message.") and
@@ -441,6 +442,27 @@ def grant_photo_access(sim):
     sim.wait("system photo access prompt dismissed", ALLOW_PHOTOS, absent=True)
 
 
+def mini_app_navigation(sim):
+    more = has_id("mini-app.more")
+    # The first visit may display the warning before the accessibility tree shows the header.
+    warning = has_label("OK")
+    first = sim.wait("mini app controls or first-visit warning", lambda node: more(node) or warning(node))
+    if more(first):
+        try:
+            first = sim.wait("first-visit mini app warning", warning, timeout=2.5)
+        except AssertionError:
+            pass
+    if warning(first):
+        sim.tap("acknowledge the mini app warning", warning)
+    sim.tap("open mini app More", more)
+    reload_page = has_label("Reload Page")
+    sim.tap("reload local mini app page", reload_page)
+    sim.wait("options close after reloading", reload_page, absent=True)
+    sim.tap("close the mini app", has_label("Close"))
+    sim.wait("mini app closes", more, absent=True)
+    sim.wait("chat editor after closing the mini app", INPUT)
+
+
 def file_sheet(sim):
     first = has_label("Photo or Video")
     sim.wait("file options sheet", first)
@@ -466,6 +488,7 @@ SIGNED_IN_TESTS = (
     (gallery_selection, "chats"),
     (attachment_picker, "chats"),
     (chat_folders, "chats-folders"),
+    (mini_app_navigation, "chat:user:1001:mini-app"),
 )
 
 

@@ -3745,9 +3745,13 @@ public final class WebAppController: ViewController, AttachmentContainable {
         presentationData = presentationData.withUpdated(theme: updatedTheme)
         self.presentationData = presentationData
         
-        let navigationBarPresentationData = NavigationBarPresentationData(theme: NavigationBarTheme(rootControllerTheme: self.presentationData.theme), strings: NavigationBarStrings(back: "", close: "", more: ""))
+        let navigationBarPresentationData = NavigationBarPresentationData(theme: NavigationBarTheme(rootControllerTheme: self.presentationData.theme), strings: NavigationBarStrings(presentationStrings: self.presentationData.strings))
         self.moreBarButton = MoreHeaderButton(color: navigationBarPresentationData.theme.buttonColor)
         self.moreBarButton.isUserInteractionEnabled = true
+        self.moreBarButton.isAccessibilityElement = true
+        self.moreBarButton.accessibilityTraits = .button
+        self.moreBarButton.accessibilityLabel = self.presentationData.strings.Common_More
+        self.moreBarButton.accessibilityIdentifier = "mini-app.more"
         
         super.init(navigationBarPresentationData: navigationBarPresentationData)
         
@@ -3767,7 +3771,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
         self.moreBarButton.addTarget(self, action: #selector(self.moreButtonPressed), forControlEvents: .touchUpInside)
         if !self.isVerifyAgeBot {
-            self.navigationItem.rightBarButtonItem = UIBarButtonItem(customDisplayNode: self.moreBarButton)
+            let moreItem = UIBarButtonItem(customDisplayNode: self.moreBarButton)
+            moreItem.accessibilityLabel = self.presentationData.strings.Common_More
+            self.navigationItem.rightBarButtonItem = moreItem
         }
         
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
@@ -3882,31 +3888,29 @@ public final class WebAppController: ViewController, AttachmentContainable {
     }
     
     fileprivate func updateNavigationBarTheme(transition: ContainedViewLayoutTransition) {
-        let navigationBarPresentationData: NavigationBarPresentationData
+        let theme: NavigationBarTheme
         if let backgroundColor = self.controllerNode.headerColor, let textColor = self.controllerNode.headerPrimaryTextColor {
-            navigationBarPresentationData = NavigationBarPresentationData(
-                theme: NavigationBarTheme(
-                    overallDarkAppearance: false,
-                    buttonColor: textColor,
-                    disabledButtonColor: textColor,
-                    primaryTextColor: textColor,
-                    badgeBackgroundColor: .clear,
-                    badgeTextColor: .clear,
-                    edgeEffectColor: backgroundColor,
-                    accentButtonColor: self.presentationData.theme.list.itemCheckColors.fillColor,
-                    accentDisabledButtonColor: self.presentationData.theme.chat.inputPanel.panelControlDisabledColor,
-                    accentForegroundColor: self.presentationData.theme.list.itemCheckColors.foregroundColor
-                ),
-                strings: NavigationBarStrings(back: "", close: "", more: "")
+            theme = NavigationBarTheme(
+                overallDarkAppearance: backgroundColor.lightness <= 0.5,
+                buttonColor: textColor,
+                disabledButtonColor: textColor,
+                primaryTextColor: textColor,
+                badgeBackgroundColor: .clear,
+                badgeTextColor: .clear,
+                edgeEffectColor: backgroundColor,
+                accentButtonColor: self.presentationData.theme.list.itemCheckColors.fillColor,
+                accentDisabledButtonColor: self.presentationData.theme.chat.inputPanel.panelControlDisabledColor,
+                accentForegroundColor: self.presentationData.theme.list.itemCheckColors.foregroundColor,
+                classicBackgroundColor: backgroundColor
             )
         } else {
-            navigationBarPresentationData = NavigationBarPresentationData(
-                theme: NavigationBarTheme(rootControllerTheme: self.presentationData.theme),
-                strings: NavigationBarStrings(back: "", close: "", more: "")
-            )
+            theme = NavigationBarTheme(rootControllerTheme: self.presentationData.theme)
         }
-        self.navigationBar?.updatePresentationData(navigationBarPresentationData, transition: .immediate)
-        self.moreBarButton.updateColor(color: navigationBarPresentationData.theme.buttonColor)
+        let strings = self.presentationData.strings
+        self.navigationBar?.updatePresentationData(NavigationBarPresentationData(theme: theme, strings: NavigationBarStrings(presentationStrings: strings)), transition: transition)
+        self.moreBarButton.updateColor(color: theme.buttonColor)
+        self.moreBarButton.accessibilityLabel = strings.Common_More
+        self.navigationItem.rightBarButtonItem?.accessibilityLabel = strings.Common_More
     }
     
     @objc fileprivate func cancelPressed() {

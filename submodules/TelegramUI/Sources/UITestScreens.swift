@@ -7,6 +7,7 @@ import ChatListUI
 import ChatInterfaceState
 import SettingsUI
 import TelegramUIPreferences
+import WebUI
 
 private var uiTestScreenStarted = false
 
@@ -131,6 +132,19 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                             return
                         }
                         switch variant {
+                        case "mini-app":
+                            Queue.mainQueue().after(1.0) {
+                                let colors = BotAppSettings(placeholderData: nil, backgroundColor: 0xf0f0f3, backgroundDarkColor: 0x242426, headerColor: 0xeff4fa, headerDarkColor: 0x242426)
+                                let params = WebAppParameters(
+                                    source: .attachMenu, peerId: peerId, botId: peerId, botName: "QA Mini App",
+                                    botVerified: true, botAddress: "", appName: nil, url: "about:blank",
+                                    queryId: nil, payload: nil, buttonText: nil, keepAliveSignal: nil,
+                                    forceHasSettings: false, fullSize: false, appSettings: colors
+                                )
+                                let miniApp = standaloneWebAppController(context: context, params: params, threadId: nil, openUrl: { _, _, _, completion in completion() })
+                                chat.present(miniApp, in: .window(.root))
+                            }
+                            return
                         case "file-actions":
                             Queue.mainQueue().after(1.0) {
                                 chat.presentFileMediaPickerOptions(editingMessage: false)

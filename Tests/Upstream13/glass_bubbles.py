@@ -48,6 +48,13 @@ class ClassicSurfaces(unittest.TestCase):
         self.assertIn('self.isFlat ? .flat : .plain', waves)
         self.assertNotIn('LiquidGlassBackdropLayers(', waves)
 
+    def test_mini_app_custom_header_keeps_classic_controls(self):
+        controller = read('submodules/WebUI/Sources/WebAppController.swift')
+        theme_update = controller.split('fileprivate func updateNavigationBarTheme', 1)[1].split('@objc fileprivate func cancelPressed', 1)[0]
+        self.assertIn('classicBackgroundColor: backgroundColor', theme_update)
+        self.assertIn('buttonColor: textColor', theme_update)
+        self.assertIn('NavigationBarStrings(presentationStrings: strings)', theme_update)
+
     def test_action_sheets_and_context_menus_use_classic_appearance(self):
         sheet = read('submodules/Display/Source/ActionSheetItemGroupNode.swift')
         self.assertIn('groupCornerRadius: CGFloat = 16.0', sheet)
