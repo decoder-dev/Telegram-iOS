@@ -107,6 +107,28 @@ private func callConnectionDescriptionsWebrtc(_ connection: CallSessionConnectio
     }
 }
 
+private struct CallSignalingRelay {
+    let hosts: [String]
+    let port: UInt16
+    let peerTag: Data
+
+    init?(_ reflector: CallSessionConnection.Reflector) {
+        guard reflector.isTcp, let port = UInt16(exactly: reflector.port), port != 0, reflector.peerTag.count == 16 else {
+            return nil
+        }
+        var hosts: [String] = []
+        for host in [reflector.ip, reflector.ipv6] where !host.isEmpty && !hosts.contains(host) {
+            hosts.append(host)
+        }
+        guard !hosts.isEmpty else {
+            return nil
+        }
+        self.hosts = hosts
+        self.port = port
+        self.peerTag = reflector.peerTag
+    }
+}
+
 public func callLogNameForId(id: Int64, account: Account) -> String? {
     let path = callLogsPath(account: account)
     let namePrefix = "\(id)_"
@@ -1038,7 +1060,7 @@ public final class OngoingCallContext {
                     reflectorIdMapping[reflectorIdList[i]] = UInt8(i + 1)
                 }
                 
-                var signalingReflector: OngoingCallConnectionDescriptionWebrtc?
+                var signalingRelay: CallSignalingRelay?
                 
                 var processedConnections: [CallSessionConnection] = []
                 var filteredConnections: [OngoingCallConnectionDescriptionWebrtc] = []
@@ -1051,8 +1073,8 @@ public final class OngoingCallContext {
                     switch connection {
                     case let .reflector(reflector):
                         if reflector.isTcp {
-                            if signalingReflector == nil {
-                                signalingReflector = OngoingCallConnectionDescriptionWebrtc(reflectorId: 0, hasStun: false, hasTurn: true, hasTcp: true, ip: reflector.ip, port: reflector.port, username: "reflector", password: hexString(reflector.peerTag))
+                            if signalingRelay == nil {
+                                signalingRelay = CallSignalingRelay(reflector)
                             }
 
                             continue connectionsLoop
@@ -1069,23 +1091,21 @@ public final class OngoingCallContext {
                     filteredConnections.append(contentsOf: webrtcConnections)
                 }
                 
-                if let signalingReflector = signalingReflector {
-                    if #available(iOS 12.0, *) {
-                        let peerTag = dataWithHexString(signalingReflector.password)
-                        
-                        strongSelf.signalingConnectionManager = QueueLocalObject(queue: queue, generate: {
-                            return CallSignalingConnectionManager(queue: queue, peerTag: peerTag, servers: [signalingReflector], dataReceived: { data in
-                                guard let strongSelf = self else {
-                                    return
+                // With a call proxy, signaling already travels through the account's MTProto transport.
+                // The optional TCP relay uses the system route and must stay off in that case.
+                if #available(iOS 12.0, *), let signalingRelay, voipProxyServer == nil {
+                    strongSelf.signalingConnectionManager = QueueLocalObject(queue: queue, generate: {
+                        return CallSignalingConnectionManager(queue: queue, relay: signalingRelay, dataReceived: { data in
+                            guard let strongSelf = self else {
+                                return
+                            }
+                            strongSelf.withContext { context in
+                                if let context = context as? OngoingCallThreadLocalContextWebrtc {
+                                    context.addSignaling(data)
                                 }
-                                strongSelf.withContext { context in
-                                    if let context = context as? OngoingCallThreadLocalContextWebrtc {
-                                        context.addSignaling(data)
-                                    }
-                                }
-                            })
+                            }
                         })
-                    }
+                    })
                 }
                 
                 var directConnection: OngoingCallDirectConnection?
@@ -1886,15 +1906,13 @@ private final class CallSignalingConnectionManager {
     private var nextConnectionId: Int = 0
     private var connections: [Int: ConnectionContext] = [:]
     
-    init(queue: Queue, peerTag: Data, servers: [OngoingCallConnectionDescriptionWebrtc], dataReceived: @escaping (Data) -> Void) {
+    init(queue: Queue, relay: CallSignalingRelay, dataReceived: @escaping (Data) -> Void) {
         self.queue = queue
-        self.peerTag = peerTag
+        self.peerTag = relay.peerTag
         self.dataReceived = dataReceived
         
-        for server in servers {
-            if server.hasTcp {
-                self.spawnConnection(host: server.ip, port: UInt16(server.port))
-            }
+        for host in relay.hosts {
+            self.spawnConnection(host: host, port: relay.port)
         }
     }
     
