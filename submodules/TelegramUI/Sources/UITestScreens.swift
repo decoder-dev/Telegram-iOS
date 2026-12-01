@@ -80,7 +80,7 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         case "chats-folders":
             test_showOfflineFixtureBirthday(account: context.account)
             let _ = context.engine.peers.updateChatListFiltersInteractively { filters in
-                let title = ChatListFilterTitle(text: "QA Contacts", entities: [], enableAnimations: false)
+                let title = ChatFolderTitle(text: "QA Contacts", entities: [], enableAnimations: false)
                 let data = ChatListFilterData(isShared: false, hasSharedLinks: false, categories: .contacts, excludeMuted: false, excludeRead: false, excludeArchived: true, includePeers: ChatListFilterIncludePeers(), excludePeers: [], color: nil)
                 return filters.contains(where: { $0.id == 2 }) ? filters : filters + [.filter(id: 2, title: title, emoticon: nil, data: data)]
             }.startStandalone()

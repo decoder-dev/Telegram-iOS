@@ -3770,8 +3770,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             self.morePressed(view: self.navigationBar?.navigationButtonContextContainer(sourceView: sourceNode.view) ?? sourceNode.view, gesture: gesture)
         }
         self.moreBarButton.addTarget(self, action: #selector(self.moreButtonPressed), forControlEvents: .touchUpInside)
-        if !self.isVerifyAgeBot {
-            let moreItem = UIBarButtonItem(customDisplayNode: self.moreBarButton)
+        if !self.isVerifyAgeBot, let moreItem = UIBarButtonItem(customDisplayNode: self.moreBarButton) {
             moreItem.accessibilityLabel = self.presentationData.strings.Common_More
             self.navigationItem.rightBarButtonItem = moreItem
         }
