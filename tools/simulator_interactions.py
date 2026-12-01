@@ -299,11 +299,26 @@ def message_actions(sim):
 def attachment_picker(sim):
     open_chat(sim)
     sim.tap("attachment button", ATTACHMENT)
+    def file_source(node):
+        return (node.get("AXLabel") or "").casefold() == "select from files"
+
     choice = sim.wait("attachment picker or system photo access prompt", lambda node: FILE_TAB(node) or ALLOW_PHOTOS(node))
     if ALLOW_PHOTOS(choice):
-        sim.tap("allow the simulator to access its test photos", ALLOW_PHOTOS)
+        grant_photo_access(sim)
     sim.tap("File tab in attachment picker", FILE_TAB)
-    sim.wait("file picker source", lambda node: (node.get("AXLabel") or "").casefold() == "select from files")
+    result = sim.wait("file picker source or system photo access prompt", lambda node: file_source(node) or ALLOW_PHOTOS(node))
+    if ALLOW_PHOTOS(result):
+        grant_photo_access(sim)
+        sim.tap("File tab after granting photo access", FILE_TAB)
+    sim.wait("file picker source", file_source)
+
+
+def grant_photo_access(sim):
+    # iOS presents this prompt in SpringBoard, outside Telegram's own window.
+    x, y, width, height = frame(sim.wait("system photo access prompt", ALLOW_PHOTOS))
+    sim.input("touch", "-x", str(round(x + width / 2)), "-y", str(round(y + height / 2)),
+              "--down", "--up", "--delay", "0.05")
+    sim.wait("system photo access prompt dismissed", ALLOW_PHOTOS, absent=True)
 
 
 def file_sheet(sim):
@@ -352,6 +367,7 @@ def main():
     parser.add_argument("--bundle-id", required=True)
     parser.add_argument("--axe", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--appearance", choices=("both", "light", "dark"), default="both")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     sim = Simulator(args.udid, args.bundle_id, args.axe, args.output)
@@ -361,10 +377,12 @@ def main():
         results.append(result)
         (args.output / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    appearances = ("light", "dark") if args.appearance == "both" else (args.appearance,)
     try:
-        sim.simctl("ui", "appearance", "light")
-        record_result(run_test(sim, phone_entry, "light"))
-        for appearance in ("light", "dark"):
+        if "light" in appearances:
+            sim.simctl("ui", "appearance", "light")
+            record_result(run_test(sim, phone_entry, "light"))
+        for appearance in appearances:
             sim.simctl("ui", "appearance", appearance)
             sim.seed()
             for test, screen in SIGNED_IN_TESTS:
@@ -373,7 +391,8 @@ def main():
         sim.stop()
     passed = sum(result["passed"] for result in results)
     print(f"{passed}/{len(results)} simulator interaction scenarios passed")
-    return 0 if len(results) == 1 + 2 * len(SIGNED_IN_TESTS) and passed == len(results) else 1
+    expected = len(appearances) * len(SIGNED_IN_TESTS) + int("light" in appearances)
+    return 0 if len(results) == expected and passed == expected else 1
 
 
 if __name__ == "__main__":

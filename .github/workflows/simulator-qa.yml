@@ -13,12 +13,17 @@ on:
         type: choice
         options: [full, classic-navigation, interactive]
         default: full
+      interaction_appearance:
+        description: Run UI interactions in both themes or isolate one theme on a separate simulator
+        type: choice
+        options: [both, light, dark]
+        default: both
 
 permissions:
   contents: read
 
 concurrency:
-  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain }}-${{ inputs.scope == 'interactive' && 'interactive' || 'screens' }}
+  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain }}-${{ inputs.scope == 'interactive' && inputs.interaction_appearance || 'screens' }}
   cancel-in-progress: false
 
 jobs:
@@ -139,6 +144,7 @@ jobs:
             2>&1 | tee qa-artifacts/simulator-build.log
 
       - name: Select and boot an iPhone simulator
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           # Only a device type the runtime supports boots ("Incompatible device" otherwise), and a runtime may support
@@ -160,13 +166,18 @@ jobs:
           echo "Runtime: $RUNTIME"
           echo "Device type: $DEVICE_TYPE"
           test -n "$DEVICE_TYPE" && test "$DEVICE_TYPE" != "null"
-          UDID="$(xcrun simctl list devices -j | jq -r --arg runtime "$RUNTIME" --arg type "$DEVICE_TYPE" '(.devices[$runtime] // []) | map(select(.isAvailable and .deviceTypeIdentifier == $type)) | last | .udid // empty')"
-          if [ -z "$UDID" ]; then
-            UDID="$(xcrun simctl create Telegram-QA "$DEVICE_TYPE" "$RUNTIME")"
-          fi
+          for attempt in 1 2; do
+            UDID="$(xcrun simctl create "Telegram-QA-$attempt" "$DEVICE_TYPE" "$RUNTIME")"
+            if xcrun simctl bootstatus "$UDID" -b; then
+              break
+            fi
+            xcrun simctl shutdown "$UDID" || true
+            if [ "$attempt" = 2 ]; then
+              echo "::error::Failed to boot $DEVICE_TYPE on $RUNTIME twice"
+              exit 1
+            fi
+          done
           echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
           # The keyboard's one-time "slide to type" sheet otherwise covers the search screen's lower half.
           xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
           xcrun simctl spawn "$UDID" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true || true
@@ -189,7 +200,10 @@ jobs:
           echo "Simulator app: $APP"
           echo "Bundle id: $BUNDLE_ID"
           echo "Runtime: $(xcrun simctl list devices -j | jq -r --arg udid "$UDID" '[.devices[][] | select(.udid == $udid) | .name] | first')"
-          xcrun simctl install "$UDID" "$APP"
+          if ! xcrun simctl install "$UDID" "$APP"; then
+            xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl install "$UDID" "$APP"
+          fi
           xcrun simctl ui "$UDID" appearance light
           xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test
           sleep 8
@@ -489,6 +503,7 @@ jobs:
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
+          INTERACTION_APPEARANCE: ${{ inputs.interaction_appearance }}
         run: |
           set -euo pipefail
           AXE_VERSION=v2.2.0
@@ -509,7 +524,7 @@ jobs:
           xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
           python3 tools/simulator_interactions.py \
             --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
-            --output qa-artifacts/interactions
+            --output qa-artifacts/interactions --appearance "$INTERACTION_APPEARANCE"
 
       - name: Save Bazel simulator cache
         if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' }}
