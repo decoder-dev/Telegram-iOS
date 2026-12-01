@@ -212,6 +212,7 @@ def phone_entry(sim):
 
 def tabs_and_archive(sim):
     sim.tap("Contacts tab", has_label("Contacts"), bottom=True)
+    sim.wait("Invite Friends in the Contacts tab", has_label("Invite Friends"))
     sim.wait("contact Мария Козлова", MARIA)
     sim.tap("Settings tab", has_label("Settings"), bottom=True)
     sim.wait("Settings Devices row", has_label("Devices"))
