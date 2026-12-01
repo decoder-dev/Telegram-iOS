@@ -302,14 +302,19 @@ def attachment_picker(sim):
     def file_source(node):
         return (node.get("AXLabel") or "").casefold() == "select from files"
 
-    choice = sim.wait("attachment picker or system photo access prompt", lambda node: FILE_TAB(node) or ALLOW_PHOTOS(node))
-    if ALLOW_PHOTOS(choice):
-        grant_photo_access(sim)
-    sim.tap("File tab in attachment picker", FILE_TAB)
+    def select_file_tab():
+        choice = sim.wait("File tab or system photo access prompt", lambda node: FILE_TAB(node) or ALLOW_PHOTOS(node))
+        if ALLOW_PHOTOS(choice):
+            grant_photo_access(sim)
+            choice = sim.wait("File tab after granting photo access", FILE_TAB)
+        x, y, width, height = frame(choice)
+        sim.tap_at(x + width / 2, y + height / 2)
+
+    select_file_tab()
     result = sim.wait("file picker source or system photo access prompt", lambda node: file_source(node) or ALLOW_PHOTOS(node))
     if ALLOW_PHOTOS(result):
         grant_photo_access(sim)
-        sim.tap("File tab after granting photo access", FILE_TAB)
+        select_file_tab()
     sim.wait("file picker source", file_source)
 
 
