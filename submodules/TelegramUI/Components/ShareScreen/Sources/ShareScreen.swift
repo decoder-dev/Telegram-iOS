@@ -322,15 +322,24 @@ public final class ShareScreen: ViewControllerComponentContainer {
     fileprivate var caption = NSAttributedString(string: "")
 
     public init(context: AccountContext, subject: Subject, externalShare: Bool = true, presetText: String? = nil, shareStory: (() -> Void)? = nil, preferredAction: ShareControllerPreferredAction = .default, externalShareSubject: ShareControllerSubject? = nil, shareAsLink: Bool = false, forceTheme: PresentationTheme? = nil, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, externalConfiguration: ShareScreenExternalConfiguration? = nil, mediaParameters: ShareControllerSubject.MediaParameters? = nil, segmentedValues: [ShareScreenSegmentedValue]? = nil, collectibleItemInfo: TelegramCollectibleItemInfo? = nil, forcedActionTitle: String? = nil, showInChat: ((EngineRawMessage) -> Void)? = nil, immediatePeerId: EnginePeer.Id? = nil) {
+        let theme: ViewControllerComponentContainer.Theme
+        if let forceTheme {
+            theme = .custom(forceTheme)
+        } else {
+            theme = .default
+        }
+
         self.externalConfiguration = externalConfiguration
         self.context = context
         var subject = subject
         if let segmentedValues, let first = segmentedValues.first {
             subject = first.subject
+            self.segmentedValues = segmentedValues
+        } else {
+            self.segmentedValues = nil
         }
         self.subject = subject
         self.mediaParameters = mediaParameters
-        self.segmentedValues = segmentedValues.flatMap { $0.isEmpty ? nil : $0 }
         self.collectibleItemInfo = collectibleItemInfo
         self.forcedActionTitle = forcedActionTitle
         self.shareStory = shareStory
@@ -352,7 +361,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
             contentReady.set(.single(true))
         }
         self.caption = NSAttributedString(string: presetText ?? "")
-        super.init(context: context, component: ShareScreenComponent(model: self.model, sender: self.sender, externalShare: externalShare, initialCaption: self.caption, hasStory: shareStory != nil, animateOut: self.animateOut), navigationBarAppearance: .none, statusBarStyle: .ignore, theme: forceTheme.map { .custom($0) } ?? .default, updatedPresentationData: updatedPresentationData)
+        super.init(context: context, component: ShareScreenComponent(model: self.model, sender: self.sender, externalShare: externalShare, initialCaption: self.caption, hasStory: shareStory != nil, animateOut: self.animateOut), navigationBarAppearance: .none, statusBarStyle: .ignore, theme: theme, updatedPresentationData: updatedPresentationData)
         self.navigationPresentation = .flatModal
         self.configureSender()
         if let externalConfiguration {

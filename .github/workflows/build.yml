@@ -53,7 +53,8 @@ on:
         default: false
 
 concurrency:
-  group: telegram-ios-ipa-${{ github.ref }}
+  # Unpublished candidates for different toolchains can be built in parallel.
+  group: telegram-ios-ipa-${{ github.ref }}-${{ inputs.create_release && 'publish' || inputs.toolchain }}
   cancel-in-progress: false
 
 # Read-only by default. Only `publish`, which runs no code from submodules or third-party archives, may write
