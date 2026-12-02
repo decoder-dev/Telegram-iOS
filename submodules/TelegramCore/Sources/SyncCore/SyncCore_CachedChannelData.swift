@@ -204,6 +204,15 @@ public final class CachedChannelData: CachedPeerData {
             self.subscribedToScheduled = subscribedToScheduled
             self.isStream = isStream
         }
+
+        /// A full peer identifies its call without supplying the title, schedule, reminder or stream type.
+        init(fullPeerCallId id: Int64, accessHash: Int64, previous: ActiveCall?) {
+            guard let previous, previous.id == id else {
+                self.init(id: id, accessHash: accessHash, title: nil, scheduleTimestamp: nil, subscribedToScheduled: false, isStream: nil)
+                return
+            }
+            self.init(id: id, accessHash: accessHash, title: previous.title, scheduleTimestamp: previous.scheduleTimestamp, subscribedToScheduled: previous.subscribedToScheduled, isStream: previous.isStream)
+        }
         
         public init(decoder: PostboxDecoder) {
             self.id = decoder.decodeInt64ForKey("id", orElse: 0)
@@ -211,7 +220,7 @@ public final class CachedChannelData: CachedPeerData {
             self.title = decoder.decodeOptionalStringForKey("title")
             self.scheduleTimestamp = decoder.decodeOptionalInt32ForKey("scheduleTimestamp")
             self.subscribedToScheduled = decoder.decodeBoolForKey("subscribed", orElse: false)
-            self.isStream = decoder.decodeOptionalBoolForKey("isStream_v2")
+            self.isStream = decoder.decodeOptionalBoolForKey("isStream") ?? decoder.decodeOptionalBoolForKey("isStream_v2")
         }
         
         public func encode(_ encoder: PostboxEncoder) {
