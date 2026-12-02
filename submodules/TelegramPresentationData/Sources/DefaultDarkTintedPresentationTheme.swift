@@ -364,12 +364,20 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
                     withWallpaper: chat.message.outgoing.bubble.withWallpaper.withUpdated(
                         fill: outgoingBubbleFillColors,
                         highlightedFill: highlightedOutgoingBubbleColor,
-                        stroke: .clear
+                        stroke: .clear,
+                        reactionInactiveBackground: outgoingPrimaryTextColor?.withAlphaComponent(0.1),
+                        reactionInactiveForeground: outgoingPrimaryTextColor,
+                        reactionActiveBackground: outgoingPrimaryTextColor,
+                        reactionActiveForeground: outgoingPrimaryTextColor.map { _ in UIColor.clear }
                     ),
                     withoutWallpaper: chat.message.outgoing.bubble.withoutWallpaper.withUpdated(
                         fill: outgoingBubbleFillColors,
                         highlightedFill: highlightedOutgoingBubbleColor,
-                        stroke: .clear
+                        stroke: .clear,
+                        reactionInactiveBackground: outgoingPrimaryTextColor?.withAlphaComponent(0.1),
+                        reactionInactiveForeground: outgoingPrimaryTextColor,
+                        reactionActiveBackground: outgoingPrimaryTextColor,
+                        reactionActiveForeground: outgoingPrimaryTextColor.map { _ in UIColor.clear }
                     )
                 ),
                 primaryTextColor: outgoingPrimaryTextColor,

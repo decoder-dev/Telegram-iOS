@@ -46,6 +46,23 @@ final class LiquidThemeTests: XCTestCase {
         XCTAssertEqual(theme.chat.message.outgoing.bubble.withoutWallpaper.fill.first?.rgb, 0xFCE9AF)
     }
 
+    func testCustomizedDarkOutgoingReactionCountersFollowMessageText() throws {
+        for reference: PresentationBuiltinThemeReference in [.night, .nightAccent] {
+            for (fill, expected): (UInt32, UInt32) in [(0xFFFFFF, 0x000000), (0x313131, 0xFFFFFF)] {
+                let theme = try self.theme(reference, accent: UIColor(rgb: 0x3E88F7), bubbles: [fill])
+                let outgoing = theme.chat.message.outgoing
+                XCTAssertEqual(outgoing.primaryTextColor.rgb, expected)
+                for colors in [outgoing.bubble.withWallpaper, outgoing.bubble.withoutWallpaper] {
+                    XCTAssertEqual(colors.reactionInactiveForeground.rgb, expected)
+                    XCTAssertEqual(colors.reactionInactiveForeground.alpha, 1)
+                    XCTAssertEqual(colors.reactionInactiveBackground.rgb, expected)
+                    XCTAssertEqual(colors.reactionActiveBackground.rgb, expected)
+                    XCTAssertEqual(colors.reactionActiveForeground.alpha, 0)
+                }
+            }
+        }
+    }
+
     func testExplicitWallpaperIsPreservedWithDefaultColors() throws {
         let wallpaper = TelegramWallpaper.color(0x17384B)
         let theme = try self.theme(.dayClassic, wallpaper: wallpaper)
