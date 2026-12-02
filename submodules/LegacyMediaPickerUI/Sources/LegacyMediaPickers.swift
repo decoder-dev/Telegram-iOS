@@ -993,6 +993,11 @@ public func legacyAssetPickerEnqueueMessages(
                                 case let .asset(asset):
                                     if let assetFileName = asset.fileName, !assetFileName.isEmpty {
                                         fileName = (assetFileName as NSString).lastPathComponent
+                                        // Compressed videos are encoded as MP4. The server checks the extension for expiring videos.
+                                        if !asFile {
+                                            let stem = (fileName as NSString).deletingPathExtension
+                                            fileName = stem.isEmpty ? "video.mp4" : stem + ".mp4"
+                                        }
                                     }
                                     resource = VideoLibraryMediaResource(localIdentifier: asset.backingAsset.localIdentifier, conversion: asFile ? .passthrough : .compress(resourceAdjustments))
                                 case let .tempFile(path, _, _):
