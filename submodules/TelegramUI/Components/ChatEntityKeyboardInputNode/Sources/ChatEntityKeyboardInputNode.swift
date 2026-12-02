@@ -1949,8 +1949,6 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                     guard let strongSelf = self else {
                         return
                     }
-                    // Pack browsing keeps the chat composer in place. Search can still take over the keyboard.
-                    let hideInput = hideInput && (adjustLayout || !strongSelf.keepsComposerVisibleOnPackExpansion)
                     if strongSelf.hideInput != hideInput || strongSelf.adjustLayoutForHiddenInput != adjustLayout {
                         strongSelf.hideInput = hideInput
                         strongSelf.adjustLayoutForHiddenInput = adjustLayout
@@ -2021,7 +2019,8 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                 displayBottomPanel: true,
                 isExpanded: isExpanded && !self.isEmojiSearchActive,
                 clipContentToTopPanel: self.clipContentToTopPanel,
-                useExternalSearchContainer: self.useExternalSearchContainer
+                useExternalSearchContainer: self.useExternalSearchContainer,
+                keepsComposerVisibleOnPackExpansion: self.keepsComposerVisibleOnPackExpansion
             )),
             environment: {},
             containerSize: CGSize(width: width, height: expandedHeight)

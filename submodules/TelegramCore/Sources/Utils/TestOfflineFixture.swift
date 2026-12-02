@@ -62,6 +62,7 @@ public func test_createOfflineFixtureAccount(
         }
         return account.postbox.transaction { transaction -> Void in
             test_seedOfflineFixture(transaction: transaction, seedConfiguration: account.postbox.seedConfiguration, appVersion: networkArguments.appVersion)
+            test_seedOfflineStickerPacks(transaction: transaction, mediaBox: account.postbox.mediaBox)
         }
         |> mapToSignal { _ -> Signal<Never, NoError> in
             return accountManager.transaction { transaction -> Void in
@@ -73,6 +74,46 @@ public func test_createOfflineFixtureAccount(
 }
 
 private let fixtureSelfPeerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(777001))
+
+private func test_seedOfflineStickerPacks(transaction: Transaction, mediaBox: MediaBox) {
+    // The contrasting outlines make a cropped edge visible in simulator captures.
+    let thumbnails: [(Int32, Int32, String)] = [
+        (24, 24, "UklGRlAAAABXRUJQVlA4TEMAAAAvF8AFABcgEEhkcpt5M7FgAjf/I44kxIKJP8So+mOZ/9g7AkoiSXIGHz9f6d/f4xP6WUBE/yegpgVgbLHe9ScACzUNAA=="),
+        (16, 32, "UklGRkwAAABXRUJQVlA4TD8AAAAvD8AHABcgEEhkcpt5M7FgAjf/I44kxIKJP8So+mOZ/9g7AmoaSYGuxt/5gxafPwiI6P8EeCiANpH2AKA1DwEA"),
+        (32, 16, "UklGRkwAAABXRUJQVlA4TD8AAAAvH8ADABcgEEhkcpt5M7FgAjf/I44kxIKJP8So+mOZ/9g7AmoiSWGgxd/7o0ZnDgIi+j8BVhZyNQMA/IKrVgYA")
+    ]
+    let namespace = Namespaces.ItemCollection.CloudStickerPacks
+    var collections: [(ItemCollectionId, ItemCollectionInfo, [ItemCollectionItem])] = []
+    for index in 0 ..< 20 {
+        let (width, height, encodedThumbnail) = thumbnails[index % thumbnails.count]
+        guard let thumbnail = Data(base64Encoded: encodedThumbnail) else {
+            continue
+        }
+        let packId = ItemCollectionId(namespace: namespace, id: 777100 + Int64(index))
+        let fileId = 777200 + Int64(index)
+        let resource = LocalFileMediaResource(fileId: fileId)
+        mediaBox.storeResourceData(resource.id, data: thumbnail, synchronous: true)
+        let file = TelegramMediaFile(
+            fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: fileId),
+            partialReference: nil,
+            resource: resource,
+            previewRepresentations: [],
+            videoThumbnails: [],
+            immediateThumbnailData: nil,
+            mimeType: "image/webp",
+            size: Int64(thumbnail.count),
+            attributes: [
+                .Sticker(displayText: "⭐", packReference: .id(id: packId.id, accessHash: 0), maskData: nil),
+                .ImageSize(size: PixelDimensions(width: width, height: height))
+            ],
+            alternativeRepresentations: []
+        )
+        let info = StickerPackCollectionInfo(id: packId, flags: [], accessHash: 0, title: "QA Pack \(index + 1)", shortName: "qa_pack_\(index + 1)", thumbnail: nil, thumbnailFileId: nil, immediateThumbnailData: nil, hash: 0, count: 1)
+        let item = StickerPackItem(index: ItemCollectionItemIndex(index: 0, id: fileId), file: file, indexKeys: [])
+        collections.append((packId, info, [item]))
+    }
+    transaction.replaceItemCollections(namespace: namespace, itemCollections: collections)
+}
 
 public func test_showOfflineFixtureBirthday(account: Account) {
     guard CommandLine.arguments.contains("--ui-test"), account.peerId == fixtureSelfPeerId else {

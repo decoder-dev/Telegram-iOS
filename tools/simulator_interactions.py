@@ -340,6 +340,11 @@ def composer(sim):
 def sticker_panel_reply(sim):
     stickers = has_label("Stickers")
     keyboard = has_label("Keyboard")
+    pack = has_label("QA Pack ", prefix=True)
+
+    def visible_pack(node):
+        x, y, width, height = frame(node)
+        return pack(node) and 24 <= x <= 300 and y > 0 and width > 0 and height > 0
 
     def wait_for_message_above(description, control):
         boundary = frame(sim.wait(description, control, bottom=True))[1]
@@ -349,6 +354,7 @@ def sticker_panel_reply(sim):
     open_chat(sim)
     sim.tap("open stickers from the composer", stickers, bottom=True)
     sim.wait("keyboard toggle while stickers are showing", keyboard, bottom=True)
+    sim.wait("compact sticker pack thumbnails", lambda node: visible_pack(node) and frame(node)[3] <= 30)
     wait_for_message_above("visible attachment control", ATTACHMENT)
     sim.tap("return to the text keyboard", keyboard, bottom=True)
 
@@ -360,15 +366,22 @@ def sticker_panel_reply(sim):
     _, toggle_y, _, toggle_height = frame(sim.wait("keyboard toggle while replying", keyboard, bottom=True))
     wait_for_message_above("reply strip above the sticker panel", ACCESSORY_CLOSE)
 
-    pack_y = str(round(toggle_y + toggle_height + 24))
+    _, compact_y, _, compact_height = frame(sim.wait("compact pack row while replying", visible_pack))
+    pack_y = str(round(compact_y + compact_height / 2))
     sim.input("swipe", "--start-x", "270", "--start-y", pack_y,
               "--end-x", "82", "--end-y", pack_y, "--duration", "0.45")
+    composer_bottom = toggle_y + toggle_height
+    sim.wait("expanded pack thumbnails below the composer", lambda node: visible_pack(node)
+             and frame(node)[3] >= 55 and frame(node)[1] >= composer_bottom - 2, timeout=8)
     sim.wait("keyboard toggle after browsing packs", keyboard, bottom=True)
     wait_for_message_above("reply strip after browsing packs", ACCESSORY_CLOSE)
+    sim.wait("pack row returns to its compact height", lambda node: visible_pack(node) and frame(node)[3] <= 30)
     sim.tap("return to text input with the reply active", keyboard, bottom=True)
     sim.wait("reply stays active after the keyboard switch", ACCESSORY_CLOSE)
     sim.tap("close the reply", ACCESSORY_CLOSE)
     sim.wait("reply closed", ACCESSORY_CLOSE, absent=True)
+    sim.tap("reopen stickers after closing the reply", stickers, bottom=True)
+    sim.wait("compact sticker packs after closing the reply", visible_pack)
 
 
 def composer_paste(sim):

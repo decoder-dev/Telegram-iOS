@@ -89,10 +89,12 @@ final class EntityKeyboardAnimationTopPanelComponent: Component {
         var placeholderView: EmojiPagerContentComponent.View.ItemPlaceholderView?
         var component: EntityKeyboardAnimationTopPanelComponent?
         var titleView: ComponentView<Empty>?
+        private var thumbnailFrame: CGRect = .zero
         
         override init(frame: CGRect) {
             super.init(frame: frame)
             
+            self.accessibilityTraits = .button
             self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
         }
         
@@ -105,14 +107,83 @@ final class EntityKeyboardAnimationTopPanelComponent: Component {
                 self.component?.pressed()
             }
         }
+
+        override func accessibilityActivate() -> Bool {
+            guard let component = self.component else {
+                return false
+            }
+            component.pressed()
+            return true
+        }
         
         func update(component: EntityKeyboardAnimationTopPanelComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
             self.component = component
+            self.accessibilityLabel = component.title
+            self.isAccessibilityElement = !component.title.isEmpty
             
             let itemEnvironment = environment[EntityKeyboardTopPanelItemEnvironment.self].value
             
             let dimensions: CGSize = component.item.dimensions
             let displaySize = dimensions.aspectFitted(CGSize(width: 44.0, height: 44.0))
+
+            var reservedTitleHeight: CGFloat = 0.0
+            if itemEnvironment.isExpanded {
+                let titleView: ComponentView<Empty>
+                if let current = self.titleView {
+                    titleView = current
+                } else {
+                    titleView = ComponentView<Empty>()
+                    self.titleView = titleView
+                }
+                let titleSize = titleView.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(string: component.title, font: Font.regular(floor(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 10.0 / 17.0)), textColor: component.theme.chat.inputPanel.primaryTextColor)),
+                        insets: UIEdgeInsets(top: 1.0, left: 1.0, bottom: 1.0, right: 1.0)
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: availableSize.width, height: availableSize.height)
+                )
+                reservedTitleHeight = titleSize.height + 3.0
+                if let view = titleView.view {
+                    if view.superview == nil {
+                        view.alpha = 0.0
+                        self.addSubview(view)
+                    }
+                    view.frame = CGRect(origin: CGPoint(x: floor((availableSize.width - titleSize.width) / 2.0), y: availableSize.height - titleSize.height - 1.0), size: titleSize)
+                    transition.setAlpha(view: view, alpha: 1.0)
+                }
+            } else if let titleView = self.titleView {
+                self.titleView = nil
+                if let view = titleView.view {
+                    if !transition.animation.isImmediate {
+                        view.alpha = 0.0
+                        view.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.08, completion: { [weak view] _ in
+                            view?.removeFromSuperview()
+                        })
+                    } else {
+                        view.removeFromSuperview()
+                    }
+                }
+            }
+
+            let thumbnailSide: CGFloat = itemEnvironment.isExpanded ? 44.0 : 24.0
+            let thumbnailAreaHeight = max(0.0, availableSize.height - reservedTitleHeight)
+            let thumbnailFitSize = CGSize(width: min(availableSize.width, thumbnailSide), height: min(thumbnailAreaHeight, thumbnailSide))
+            let thumbnailSize = dimensions.aspectFitted(thumbnailFitSize)
+            let thumbnailFrame = CGRect(
+                x: floor((availableSize.width - thumbnailSize.width) / 2.0),
+                y: floor((thumbnailAreaHeight - thumbnailSize.height) / 2.0),
+                width: thumbnailSize.width,
+                height: thumbnailSize.height
+            )
+            if self.thumbnailFrame != thumbnailFrame {
+                self.thumbnailFrame = thumbnailFrame
+                if let placeholderView = self.placeholderView {
+                    transition.setFrame(view: placeholderView, frame: thumbnailFrame)
+                    placeholderView.update(size: thumbnailSize)
+                }
+            }
             
             if self.itemLayer == nil {
                 let tintColor: EmojiPagerContentComponent.Item.TintMode = component.customTintColor.flatMap { .custom($0) } ?? .primary
@@ -149,13 +220,9 @@ final class EntityKeyboardAnimationTopPanelComponent: Component {
                 }
             }
             
-            let iconFitSize: CGSize = itemEnvironment.isExpanded ? CGSize(width: 44.0, height: 44.0) : CGSize(width: 24.0, height: 24.0)
-            let iconSize = dimensions.aspectFitted(iconFitSize)
-            let iconFrame = CGRect(origin: CGPoint(x: floor((availableSize.width - iconSize.width) / 2.0), y: floor((iconFitSize.height - iconSize.height) / 2.0)), size: iconSize).insetBy(dx: -1.0, dy: -1.0)
-            
             if let itemLayer = self.itemLayer {
-                transition.setPosition(layer: itemLayer, position: CGPoint(x: iconFrame.midX, y: iconFrame.midY))
-                transition.setBounds(layer: itemLayer, bounds: CGRect(origin: CGPoint(), size: iconFrame.size))
+                transition.setPosition(layer: itemLayer, position: CGPoint(x: thumbnailFrame.midX, y: thumbnailFrame.midY))
+                transition.setBounds(layer: itemLayer, bounds: CGRect(origin: CGPoint(), size: thumbnailSize))
                 
                 var badge: EmojiKeyboardItemLayer.Badge?
                 if component.isPremiumLocked {
@@ -163,7 +230,7 @@ final class EntityKeyboardAnimationTopPanelComponent: Component {
                 } else if component.isFeatured {
                     badge = .featured
                 }
-                itemLayer.update(transition: transition, size: iconFrame.size, badge: badge, blurredBadgeColor: UIColor(white: 0.0, alpha: 0.1), blurredBadgeBackgroundColor: component.theme.list.plainBackgroundColor)
+                itemLayer.update(transition: transition, size: thumbnailSize, badge: badge, blurredBadgeColor: UIColor(white: 0.0, alpha: 0.1), blurredBadgeBackgroundColor: component.theme.list.plainBackgroundColor)
                 
                 switch itemLayer.item.tintMode {
                 case .none:
@@ -177,45 +244,6 @@ final class EntityKeyboardAnimationTopPanelComponent: Component {
                 }
                 
                 itemLayer.isVisibleForAnimations = itemEnvironment.isContentInFocus && component.context.sharedContext.energyUsageSettings.loopEmoji
-            }
-            
-            if itemEnvironment.isExpanded {
-                let titleView: ComponentView<Empty>
-                if let current = self.titleView {
-                    titleView = current
-                } else {
-                    titleView = ComponentView<Empty>()
-                    self.titleView = titleView
-                }
-                let titleSize = titleView.update(
-                    transition: .immediate,
-                    component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: component.title, font: Font.regular(floor(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 10.0 / 17.0)), textColor: component.theme.chat.inputPanel.primaryTextColor)),
-                        insets: UIEdgeInsets(top: 1.0, left: 1.0, bottom: 1.0, right: 1.0)
-                    )),
-                    environment: {},
-                    containerSize: CGSize(width: 62.0, height: 100.0)
-                )
-                if let view = titleView.view {
-                    if view.superview == nil {
-                        view.alpha = 0.0
-                        self.addSubview(view)
-                    }
-                    view.frame = CGRect(origin: CGPoint(x: floor((availableSize.width - titleSize.width) / 2.0), y: availableSize.height - titleSize.height - 1.0), size: titleSize)
-                    transition.setAlpha(view: view, alpha: 1.0)
-                }
-            } else if let titleView = self.titleView {
-                self.titleView = nil
-                if let view = titleView.view {
-                    if !transition.animation.isImmediate {
-                        view.alpha = 0.0
-                        view.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.08, completion: { [weak view] _ in
-                            view?.removeFromSuperview()
-                        })
-                    } else {
-                        view.removeFromSuperview()
-                    }
-                }
             }
             
             return availableSize
@@ -234,12 +262,12 @@ final class EntityKeyboardAnimationTopPanelComponent: Component {
                         content: placeholderContent,
                         shimmerView: nil,
                         color: component.theme.chat.inputPanel.primaryTextColor.withMultipliedAlpha(0.08),
-                        size: CGSize(width: 28.0, height: 28.0)
+                        size: self.thumbnailFrame.size
                     )
                     self.placeholderView = placeholderView
                     self.insertSubview(placeholderView, at: 0)
-                    placeholderView.frame = CGRect(origin: CGPoint(), size: CGSize(width: 28.0, height: 28.0))
-                    placeholderView.update(size: CGSize(width: 28.0, height: 28.0))
+                    placeholderView.frame = self.thumbnailFrame
+                    placeholderView.update(size: self.thumbnailFrame.size)
                 }
             } else {
                 if let placeholderView = self.placeholderView {
@@ -1195,6 +1223,8 @@ private final class ReorderGestureRecognizer: UIGestureRecognizer {
 
 public final class EntityKeyboardTopPanelComponent: Component {
     public typealias EnvironmentType = EntityKeyboardTopContainerPanelEnvironment
+
+    static let expandedItemHeight: CGFloat = 68.0
     
     public final class Item: Equatable {
         public let id: AnyHashable
@@ -1426,7 +1456,7 @@ public final class EntityKeyboardTopPanelComponent: Component {
                 self.sideInset = containerSideInset + 7.0
                 
                 self.isExpanded = isExpanded
-                self.itemSize = self.isExpanded ? CGSize(width: 54.0, height: 68.0) : CGSize(width: 28.0, height: 28.0)
+                self.itemSize = self.isExpanded ? CGSize(width: 54.0, height: EntityKeyboardTopPanelComponent.expandedItemHeight) : CGSize(width: 28.0, height: 28.0)
                 self.staticItemSize = self.itemSize
                 self.staticExpandedItemSize = self.isExpanded ? self.staticItemSize : CGSize(width: 134.0, height: 28.0)
                 self.innerItemSize = self.isExpanded ? CGSize(width: 50.0, height: 62.0) : CGSize(width: 24.0, height: 24.0)
