@@ -1857,6 +1857,8 @@ plist_fragment(
     <string>LaunchScreen</string>
     <key>UIRequiresPersistentWiFi</key>
     <true/>
+    <key>UIDesignRequiresCompatibility</key>
+    <true/>
     <key>UIStatusBarStyle</key>
     <string>UIStatusBarStyleDefault</string>
     <key>UISupportedInterfaceOrientations</key>

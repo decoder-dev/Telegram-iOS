@@ -2169,19 +2169,20 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.inputNode = nil
         }
         
-        var effectiveInputNodeHeight: CGFloat?
-        if let inputNodeHeightAndOverflow = inputNodeHeightAndOverflow {
+        var occupiedInputNodeHeight: CGFloat?
+        if let (inputNodeHeight, overflow) = inputNodeHeightAndOverflow {
+            let effectiveHeight: CGFloat
             if let upperInputPositionBound = self.upperInputPositionBound {
-                effectiveInputNodeHeight = max(0.0, min(layout.size.height - max(0.0, upperInputPositionBound), inputNodeHeightAndOverflow.0))
+                effectiveHeight = max(0.0, min(layout.size.height - max(0.0, upperInputPositionBound), inputNodeHeight))
             } else {
-                effectiveInputNodeHeight = inputNodeHeightAndOverflow.0
+                effectiveHeight = inputNodeHeight
             }
+            occupiedInputNodeHeight = effectiveHeight + overflow
         }
         
-        var bottomOverflowOffset: CGFloat = 0.0
-        if let effectiveInputNodeHeight = effectiveInputNodeHeight, let inputNodeHeightAndOverflow = inputNodeHeightAndOverflow {
-            insets.bottom = max(effectiveInputNodeHeight, insets.bottom)
-            bottomOverflowOffset = inputNodeHeightAndOverflow.1
+        if let occupiedInputNodeHeight {
+            // The history and composer both end above the full visible keyboard, including its expansion.
+            insets.bottom = max(occupiedInputNodeHeight, insets.bottom)
         }
         
         var wrappingInsets = UIEdgeInsets()
@@ -2455,7 +2456,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         
         if self.inputPanelNode != nil {
-            inputPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - bottomOverflowOffset - inputPanelsHeight - inputPanelsInset - inputPanelSize!.height), size: CGSize(width: layout.size.width, height: inputPanelSize!.height))
+            inputPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - inputPanelsHeight - inputPanelsInset - inputPanelSize!.height), size: CGSize(width: layout.size.width, height: inputPanelSize!.height))
             inputPanelFrame = inputPanelFrame!.offsetBy(dx: 0.0, dy: inputPanelHideOffset)
             if self.dismissedAsOverlay {
                 inputPanelFrame!.origin.y = layout.size.height
@@ -2464,7 +2465,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         
         if self.secondaryInputPanelNode != nil {
-            secondaryInputPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - bottomOverflowOffset - inputPanelsHeight - 8.0 - secondaryInputPanelSize!.height - 8.0), size: CGSize(width: layout.size.width, height: secondaryInputPanelSize!.height))
+            secondaryInputPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - inputPanelsHeight - 8.0 - secondaryInputPanelSize!.height - 8.0), size: CGSize(width: layout.size.width, height: secondaryInputPanelSize!.height))
             if self.dismissedAsOverlay {
                 secondaryInputPanelFrame!.origin.y = layout.size.height
             }
@@ -2474,7 +2475,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         var accessoryPanelFrame: CGRect?
         if self.accessoryPanelNode != nil {
             assert(accessoryPanelSize != nil)
-            accessoryPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - bottomOverflowOffset - insets.bottom - inputPanelsInset - inputPanelsHeight - accessoryPanelsInset - accessoryPanelSize!.height), size: CGSize(width: layout.size.width, height: accessoryPanelSize!.height))
+            accessoryPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - inputPanelsInset - inputPanelsHeight - accessoryPanelsInset - accessoryPanelSize!.height), size: CGSize(width: layout.size.width, height: accessoryPanelSize!.height))
             accessoryPanelFrame = accessoryPanelFrame!.offsetBy(dx: 0.0, dy: inputPanelHideOffset)
             if self.dismissedAsOverlay {
                 accessoryPanelFrame!.origin.y = layout.size.height
@@ -2487,9 +2488,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         var containerInsets = insets
         if let dismissAsOverlayLayout = self.dismissAsOverlayLayout {
-            if let inputNodeHeightAndOverflow = inputNodeHeightAndOverflow {
+            if let (inputNodeHeight, overflow) = inputNodeHeightAndOverflow {
                 containerInsets = dismissAsOverlayLayout.insets(options: [])
-                containerInsets.bottom = max(inputNodeHeightAndOverflow.0 + inputNodeHeightAndOverflow.1, insets.bottom)
+                containerInsets.bottom = max(inputNodeHeight + overflow, insets.bottom)
             } else {
                 containerInsets = dismissAsOverlayLayout.insets(options: [.input])
             }
@@ -2548,7 +2549,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
         }
         
-        var inputBackgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - bottomOverflowOffset - inputPanelsHeight - inputPanelsInset), size: CGSize(width: layout.size.width, height: inputPanelsHeight))
+        var inputBackgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - inputPanelsHeight - inputPanelsInset), size: CGSize(width: layout.size.width, height: inputPanelsHeight))
         if self.dismissedAsOverlay {
             inputBackgroundFrame.origin.y = layout.size.height
         }
@@ -2670,7 +2671,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         
         if displayTopDimNode {
-            let inputPanelOrigin = layout.size.height - insets.bottom - bottomOverflowOffset - inputPanelsHeight
+            let inputPanelOrigin = layout.size.height - insets.bottom - inputPanelsHeight
             
             if expandTopDimNode {
                 let exandedFrame = CGRect(origin: CGPoint(x: 0.0, y: inputPanelOrigin - layout.size.height), size: CGSize(width: layout.size.width, height: layout.size.height))
@@ -2700,7 +2701,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         } else {
             if let expandedInputDimNode = self.expandedInputDimNode {
                 self.expandedInputDimNode = nil
-                let inputPanelOrigin = layout.size.height - insets.bottom - bottomOverflowOffset - inputPanelsHeight
+                let inputPanelOrigin = layout.size.height - insets.bottom - inputPanelsHeight
                 let exandedFrame = CGRect(origin: CGPoint(x: 0.0, y: inputPanelOrigin - layout.size.height), size: CGSize(width: layout.size.width, height: layout.size.height))
                 transition.updateFrame(node: expandedInputDimNode, frame: exandedFrame)
                 transition.updateAlpha(node: expandedInputDimNode, alpha: 0.0, completion: { [weak expandedInputDimNode] _ in
@@ -2793,7 +2794,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         transition.updateFrame(node: self.inputPanelBackgroundNode, frame: apparentInputBackgroundFrame, beginWithCurrentState: true)
         let hasInputPanel = apparentInputBackgroundFrame.height > 0.0 && !self.dismissedAsOverlay
         let inputVisible = (layout.inputHeight ?? 0.0) > 0.0 || self.inputNode != nil
-        let bottom = layout.size.height - bottomOverflowOffset - (inputVisible ? insets.bottom : 0.0)
+        let bottom = layout.size.height - (inputVisible ? insets.bottom : 0.0)
         let backdropSize = CGSize(width: apparentInputBackgroundFrame.width, height: max(apparentInputBackgroundFrame.height, bottom - apparentInputBackgroundFrame.minY))
         self.inputPanelBackgroundNode.update(size: hasInputPanel ? backdropSize : .zero, transition: transition)
         self.inputPanelBackgroundNode.isHidden = !hasInputPanel
@@ -2931,8 +2932,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
         }
         
-        if let inputNode = self.inputNode, let effectiveInputNodeHeight = effectiveInputNodeHeight, let inputNodeHeightAndOverflow = inputNodeHeightAndOverflow {
-            let inputNodeHeight = effectiveInputNodeHeight + inputNodeHeightAndOverflow.1
+        if let inputNode = self.inputNode, let inputNodeHeight = occupiedInputNodeHeight {
             let inputNodeFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - inputNodeHeight), size: CGSize(width: layout.size.width, height: inputNodeHeight))
             if immediatelyLayoutInputNodeAndAnimateAppearance {
                 var adjustedForPreviousInputHeightFrame = inputNodeFrame
@@ -4147,7 +4147,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             interaction: ChatEntityKeyboardInputNode.Interaction(chatControllerInteraction: self.controllerInteraction, panelInteraction: interfaceInteraction),
             chatPeerId: peerId,
             stateContext: self.inputMediaNodeStateContext,
-            displayBottomPanel: self.chatPresentationInterfaceState.focusedPollAddOptionMessageId == nil
+            displayBottomPanel: self.chatPresentationInterfaceState.focusedPollAddOptionMessageId == nil,
+            keepsComposerVisibleOnPackExpansion: true
         )
         self.openStickersBeginWithEmoji = false
         

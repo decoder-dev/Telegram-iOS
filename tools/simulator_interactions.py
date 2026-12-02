@@ -337,6 +337,53 @@ def composer(sim):
     sim.wait("draft restored on reopening the chat", draft)
 
 
+def sticker_panel_reply(sim):
+    stickers = has_label("Stickers")
+    keyboard = has_label("Keyboard")
+
+    def wait_for_message_above(description, control):
+        boundary = frame(sim.wait(description, control, bottom=True))[1]
+        sim.wait("last message above the composer", lambda node: fixture_message(node)
+                 and frame(node)[1] >= 0 and frame(node)[1] + frame(node)[3] <= boundary + 6)
+
+    open_chat(sim)
+    sim.tap("open stickers from the composer", stickers, bottom=True)
+    sim.wait("keyboard toggle while stickers are showing", keyboard, bottom=True)
+    wait_for_message_above("visible attachment control", ATTACHMENT)
+    sim.tap("return to the text keyboard", keyboard, bottom=True)
+
+    x, y, width, height = frame(sim.wait("incoming message after switching back", fixture_message))
+    sim.hold_at(x + width - 28, y + height * 0.62)
+    sim.tap("Reply in the message actions menu", has_label("Reply"))
+    sim.wait("reply is in the composer", ACCESSORY_CLOSE)
+    sim.tap("open stickers while replying", stickers, bottom=True)
+    _, toggle_y, _, toggle_height = frame(sim.wait("keyboard toggle while replying", keyboard, bottom=True))
+    wait_for_message_above("reply strip above the sticker panel", ACCESSORY_CLOSE)
+
+    pack_y = str(round(toggle_y + toggle_height + 24))
+    sim.input("swipe", "--start-x", "270", "--start-y", pack_y,
+              "--end-x", "82", "--end-y", pack_y, "--duration", "0.45")
+    sim.wait("keyboard toggle after browsing packs", keyboard, bottom=True)
+    wait_for_message_above("reply strip after browsing packs", ACCESSORY_CLOSE)
+    sim.tap("return to text input with the reply active", keyboard, bottom=True)
+    sim.wait("reply stays active after the keyboard switch", ACCESSORY_CLOSE)
+    sim.tap("close the reply", ACCESSORY_CLOSE)
+    sim.wait("reply closed", ACCESSORY_CLOSE, absent=True)
+
+
+def composer_paste(sim):
+    open_chat(sim)
+    value = "Simulator paste check"
+    subprocess.run(["xcrun", "simctl", "pbcopy", sim.udid], input=value, text=True, check=True, timeout=15)
+    x, y, width, height = frame(sim.wait("attachment control beside the empty composer", ATTACHMENT))
+    sim.tap_at(x + width + 30, y + height / 2)
+    input_x, input_y, input_width, input_height = frame(sim.wait("focused composer", INPUT))
+    sim.hold_at(input_x + min(35, input_width / 2), input_y + input_height / 2)
+    sim.wait("Paste action above the empty composer", has_label("Paste"))
+    sim.tap("paste into the composer", has_label("Paste"))
+    sim.wait("pasted text in the composer", lambda node: INPUT(node) and has_text(value)(node))
+
+
 def chat_list_edit(sim):
     sim.tap("start editing the chat list", has_label("Edit"))
     sim.wait("Done in selection mode", has_label("Done"))
@@ -484,6 +531,8 @@ SIGNED_IN_TESTS = (
     (reply_and_cancel, "chats"),
     (file_sheet, "chat:user:1001:file-actions"),
     (composer, "chats"),
+    (sticker_panel_reply, "chats"),
+    (composer_paste, "chats"),
     (long_message_menu_with_keyboard, "chat:user:1001:keyboard"),
     (gallery_selection, "chats"),
     (attachment_picker, "chats"),

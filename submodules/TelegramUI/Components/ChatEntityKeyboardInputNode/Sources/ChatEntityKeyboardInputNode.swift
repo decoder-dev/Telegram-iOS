@@ -487,7 +487,9 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
         |> distinctUntilChanged
     }
 
-    public init(context: AccountContext, currentInputData: InputData, updatedInputData: Signal<InputData, NoError>, defaultToEmojiTab: Bool, opaqueTopPanelBackground: Bool = false, useOpaqueTheme: Bool = false, interaction: ChatEntityKeyboardInputNode.Interaction?, chatPeerId: PeerId?, stateContext: StateContext?, forceHasPremium: Bool = false, displayBottomPanel: Bool = true) {
+    private let keepsComposerVisibleOnPackExpansion: Bool
+
+    public init(context: AccountContext, currentInputData: InputData, updatedInputData: Signal<InputData, NoError>, defaultToEmojiTab: Bool, opaqueTopPanelBackground: Bool = false, useOpaqueTheme: Bool = false, interaction: ChatEntityKeyboardInputNode.Interaction?, chatPeerId: PeerId?, stateContext: StateContext?, forceHasPremium: Bool = false, displayBottomPanel: Bool = true, keepsComposerVisibleOnPackExpansion: Bool = false) {
         self.context = context
         self.currentInputData = currentInputData
         self.defaultToEmojiTab = defaultToEmojiTab
@@ -495,6 +497,7 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
         self.useOpaqueTheme = useOpaqueTheme
         self.stateContext = stateContext
         self.displayBottomPanel = displayBottomPanel
+        self.keepsComposerVisibleOnPackExpansion = keepsComposerVisibleOnPackExpansion
 
         self.interaction = interaction
 
@@ -1946,6 +1949,8 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                     guard let strongSelf = self else {
                         return
                     }
+                    // Pack browsing keeps the chat composer in place. Search can still take over the keyboard.
+                    let hideInput = hideInput && (adjustLayout || !strongSelf.keepsComposerVisibleOnPackExpansion)
                     if strongSelf.hideInput != hideInput || strongSelf.adjustLayoutForHiddenInput != adjustLayout {
                         strongSelf.hideInput = hideInput
                         strongSelf.adjustLayoutForHiddenInput = adjustLayout
