@@ -84,7 +84,9 @@ public struct EngineMessageReplyQuote: Codable, Equatable {
         }
         
         if let richTextData = try container.decodeIfPresent(Data.self, forKey: .richText) {
-            self.richText = PostboxDecoder(buffer: MemoryBuffer(data: richTextData)).decodeObjectArrayWithDecoderForKey("f") as [RichText]
+            let richText = PostboxDecoder(buffer: MemoryBuffer(data: richTextData)).decodeObjectArrayWithDecoderForKey("f") as [RichText]
+            // Older beta builds stored fragments under "r". Keep the plain quote text when no fragments can be read.
+            self.richText = richText.isEmpty ? nil : richText
         } else {
             self.richText = nil
         }
