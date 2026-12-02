@@ -3280,7 +3280,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             width: textInputContainerBackgroundFrame.width,
             height: max(0.0, textInputContainerBackgroundFrame.height - accessoryPanelHeight - 4.0)
         )
-        let fieldCornerRadius = min(16.0, floor(fieldBackgroundFrame.height * 0.5))
+        let fieldCornerRadius = min(18.0, floor(fieldBackgroundFrame.height * 0.5))
         self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: fieldCornerRadius, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: textInputContainerBackgroundTransition)
 
         self.textInputBackgroundNode.backgroundColor = composerFillColor
