@@ -4396,10 +4396,18 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 if location.x > self.view.frame.width - 44.0 && location.y > self.view.frame.height - 180.0 {
                     return false
                 }
-                if let reactionNode = self.view.subviews.last?.asyncdisplaykit_node as? ReactionContextNode {
-                    if let hitTestResult = self.view.hitTest(location, with: nil), hitTestResult.isDescendant(of: reactionNode.view) {
+                let hitView = self.view.hitTest(location, with: nil)
+                // A drag on a scrubber handle, playhead or track belongs to the scrubber.
+                var ancestor = hitView
+                while let view = ancestor {
+                    if view is MediaScrubberComponent.View {
                         return false
                     }
+                    ancestor = view.superview
+                }
+                if let reactionNode = self.view.subviews.last?.asyncdisplaykit_node as? ReactionContextNode,
+                   let hitView, hitView.isDescendant(of: reactionNode.view) {
+                    return false
                 }
                 if self.stickerScreen != nil {
                     return false
