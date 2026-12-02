@@ -9,5 +9,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "MosaicLayout", path: "Sources"),
+        .testTarget(name: "MosaicLayoutTests", dependencies: ["MosaicLayout"], path: "Tests"),
     ]
 )
