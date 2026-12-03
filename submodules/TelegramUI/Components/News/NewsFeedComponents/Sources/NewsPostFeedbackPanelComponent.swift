@@ -360,7 +360,7 @@ public final class NewsPostFeedbackPanelComponent: Component {
             self.cardView.bounds = CGRect(origin: CGPoint(), size: cardFrame.size)
             self.cardView.center = CGPoint(x: cardFrame.midX, y: cardFrame.midY)
             self.backgroundView.frame = CGRect(origin: CGPoint(), size: cardFrame.size)
-            self.backgroundView.update(size: cardFrame.size, cornerRadius: 24.0, isDark: theme.overallDarkAppearance, tintColor: .init(kind: .panel), transition: .immediate)
+            self.backgroundView.update(size: cardFrame.size, cornerRadius: 24.0, isDark: theme.overallDarkAppearance, tintColor: .init(kind: .custom(style: .default, color: theme.list.itemBlocksBackgroundColor.withAlphaComponent(1.0))), transition: .immediate)
             self.askingView.bounds = CGRect(origin: CGPoint(), size: cardFrame.size)
             self.askingView.center = CGPoint(x: cardFrame.width * 0.5, y: cardFrame.height * 0.5)
             self.doneView.bounds = CGRect(origin: CGPoint(), size: cardFrame.size)

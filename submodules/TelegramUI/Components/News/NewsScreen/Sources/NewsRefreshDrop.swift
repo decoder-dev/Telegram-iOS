@@ -37,7 +37,7 @@ final class NewsRefreshDrop {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         self.glassView.frame = CGRect(origin: CGPoint(x: islandSize.width * 0.5 - diameter * 0.5, y: islandSize.height + pose.top), size: size)
-        self.glassView.update(size: size, cornerRadius: diameter * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: false, isVisible: pose.isVisible, transition: .immediate)
+        self.glassView.update(size: size, cornerRadius: diameter * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: .custom(style: .default, color: theme.list.itemBlocksBackgroundColor.withAlphaComponent(1.0))), isInteractive: false, isVisible: pose.isVisible, transition: .immediate)
 
         let icon = NewsRefreshMetrics.iconSize * pose.iconScale
         self.stickerLayer.bounds = CGRect(origin: CGPoint(), size: CGSize(width: icon, height: icon))

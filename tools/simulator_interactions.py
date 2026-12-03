@@ -101,7 +101,7 @@ class Simulator:
 
     def launch_screen(self, screen, appearance):
         marker = self.marker("ui-test-screen.started")
-        theme = "day" if appearance == "light" else "night"
+        theme = {"light": "day", "dark": "night"}.get(appearance, appearance)
         extra_arguments = ["--ui-test-reactions"] if screen == "chat:user:1001:keyboard" else []
         self.launch("--ui-test-keep-data", "--ui-test-theme", theme, "--ui-test-language", "en", "--ui-test-screen", screen,
                     *extra_arguments)
@@ -605,10 +605,13 @@ def main():
     parser.add_argument("--bundle-id", required=True)
     parser.add_argument("--axe", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--appearance", choices=("both", "light", "dark"), default="both")
+    parser.add_argument("--appearance", choices=("both", "light", "dark", "brand"), default="both")
     parser.add_argument("--scenarios", default="", help="Comma-separated scenario names for a focused rerun")
     args = parser.parse_args()
-    appearances = ("light", "dark") if args.appearance == "both" else (args.appearance,)
+    appearances = {
+        "both": ("light", "dark"),
+        "brand": ("cream", "graphite", "halloween"),
+    }.get(args.appearance, (args.appearance,))
     signed_in_tests = SIGNED_IN_TESTS
     run_phone_entry = "light" in appearances
     if args.scenarios:
@@ -636,7 +639,7 @@ def main():
             record_result(run_test(sim, phone_entry, "light"))
         if signed_in_tests:
             for appearance in appearances:
-                sim.simctl("ui", "appearance", appearance)
+                sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
                 sim.seed()
                 for test, screen in signed_in_tests:
                     if test is news_feed:

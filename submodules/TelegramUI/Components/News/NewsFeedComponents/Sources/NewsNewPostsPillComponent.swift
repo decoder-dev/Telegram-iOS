@@ -55,7 +55,7 @@ public final class NewsNewPostsPillComponent: Component {
             )
             let size = CGSize(width: labelSize.width + horizontalInset * 2.0, height: height)
             transition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: size))
-            self.backgroundView.update(size: size, cornerRadius: height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, transition: transition)
+            self.backgroundView.update(size: size, cornerRadius: height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: .custom(style: .default, color: component.theme.list.itemBlocksBackgroundColor.withAlphaComponent(1.0))), isInteractive: true, transition: transition)
             if let view = self.label.view {
                 if view.superview == nil {
                     self.backgroundView.contentView.addSubview(view)

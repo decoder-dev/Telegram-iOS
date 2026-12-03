@@ -291,7 +291,8 @@ public final class NewsChannelIslandView: UIView {
         let scale = self.currentScale(now: now)
         self.capsuleView.transform = scale == 1.0 ? .identity : CGAffineTransform(scaleX: scale, y: scale)
         self.glassView.frame = CGRect(origin: CGPoint(), size: size)
-        self.glassView.update(size: size, cornerRadius: size.height * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: self.preferClearGlass ? .clear : .panel), isInteractive: true, transition: .immediate)
+        let panelColor = self.preferClearGlass ? theme.chat.inputPanel.inputBackgroundColor : theme.chat.inputPanel.panelBackgroundColor
+        self.glassView.update(size: size, cornerRadius: size.height * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: .custom(style: .default, color: panelColor.withAlphaComponent(1.0))), isInteractive: true, transition: .immediate)
 
         self.button.frame = CGRect(origin: CGPoint(), size: size)
 

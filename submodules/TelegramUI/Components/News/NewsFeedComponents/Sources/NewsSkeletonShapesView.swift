@@ -73,8 +73,7 @@ public final class NewsSkeletonShapesView: UIView {
             }
         }
 
-        // White at 0.85 on the light theme (the mockup's band); the shimmer colour the skeleton used on dark.
-        let bandColor = theme.overallDarkAppearance ? theme.list.itemBlocksBackgroundColor.withAlphaComponent(0.4) : UIColor(white: 1.0, alpha: 0.85)
+        let bandColor = theme.list.plainBackgroundColor.withAlphaComponent(theme.overallDarkAppearance ? 0.4 : 0.85)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)

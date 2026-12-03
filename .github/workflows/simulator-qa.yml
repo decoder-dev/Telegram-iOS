@@ -14,9 +14,9 @@ on:
         options: [full, classic-navigation, interactive]
         default: full
       interaction_appearance:
-        description: Run UI interactions in both themes or isolate one theme on a separate simulator
+        description: Run UI interactions in standard themes, BananaGram themes, or one standard theme
         type: choice
-        options: [both, light, dark]
+        options: [both, light, dark, brand]
         default: both
       interaction_scenarios:
         description: Comma-separated scenarios for a focused rerun (empty runs the whole suite)

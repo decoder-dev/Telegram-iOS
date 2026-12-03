@@ -294,6 +294,7 @@ public final class HorizontalTabsComponent: Component {
     public let layout: Layout
     public let liftWhileSwitching: Bool
     public let listsFontSizeBase: CGFloat
+    public let selectionColor: UIColor?
     
     public init(
         context: AccountContext?,
@@ -303,7 +304,8 @@ public final class HorizontalTabsComponent: Component {
         isEditing: Bool,
         layout: Layout = .fill,
         liftWhileSwitching: Bool = true,
-        listsFontSizeBase: CGFloat
+        listsFontSizeBase: CGFloat,
+        selectionColor: UIColor? = nil
     ) {
         self.context = context
         self.theme = theme
@@ -313,6 +315,7 @@ public final class HorizontalTabsComponent: Component {
         self.layout = layout
         self.liftWhileSwitching = liftWhileSwitching
         self.listsFontSizeBase = listsFontSizeBase
+        self.selectionColor = selectionColor
     }
     
     public static func ==(lhs: HorizontalTabsComponent, rhs: HorizontalTabsComponent) -> Bool {
@@ -335,6 +338,9 @@ public final class HorizontalTabsComponent: Component {
             return false
         }
         if lhs.liftWhileSwitching != rhs.liftWhileSwitching {
+            return false
+        }
+        if lhs.selectionColor != rhs.selectionColor {
             return false
         }
         return true
@@ -704,7 +710,7 @@ public final class HorizontalTabsComponent: Component {
                 isLifted = false
             }
             let lensSize = layoutData.lensSize
-            self.lensView.update(size: lensSize, selectionOrigin: CGPoint(x:  -self.scrollView.contentOffset.x + layoutData.selectedItemFrame.minX, y: 0.0), selectionSize: CGSize(width: layoutData.selectedItemFrame.width, height: lensSize.height), inset: 0.0, liftedInset: 6.0, isDark: component.theme.overallDarkAppearance, isLifted: isLifted, transition: transition)
+            self.lensView.update(size: lensSize, selectionOrigin: CGPoint(x:  -self.scrollView.contentOffset.x + layoutData.selectedItemFrame.minX, y: 0.0), selectionSize: CGSize(width: layoutData.selectedItemFrame.width, height: lensSize.height), inset: 0.0, liftedInset: 6.0, isDark: component.theme.overallDarkAppearance, isLifted: isLifted, selectionColor: component.selectionColor, transition: transition)
             
             transition.setPosition(view: self.selectedScrollView, position: CGRect(origin: CGPoint(), size: lensSize).center)
             transition.setBounds(view: self.selectedScrollView, bounds: CGRect(origin: CGPoint(x: self.scrollView.contentOffset.x, y: 0.0), size: lensSize))

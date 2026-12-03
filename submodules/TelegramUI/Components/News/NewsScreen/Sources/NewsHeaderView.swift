@@ -253,7 +253,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         let softEdgeHeight = params.isSearchActive ? self.activeSearchNavigationHeight : geometry.edgeEffectHeight + NewsHeaderView.softEdgeExtension
         let softEdgeFrame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: softEdgeHeight))
         transition.setFrame(view: self.softEdgeView, frame: softEdgeFrame)
-        self.softEdgeView.update(content: theme.list.plainBackgroundColor, blur: true, alpha: 1.0, contentGradient: NewsHeaderView.softEdgeGradient, rect: softEdgeFrame, edge: .top, edgeSize: softEdgeFrame.height, transition: transition)
+        self.softEdgeView.update(content: theme.list.plainBackgroundColor, blur: false, alpha: 1.0, contentGradient: NewsHeaderView.softEdgeGradient, rect: softEdgeFrame, edge: .top, edgeSize: softEdgeFrame.height, transition: transition)
         let gradientFrame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: geometry.edgeEffectHeight))
         transition.setFrame(view: self.gradientView, frame: gradientFrame)
         self.gradientView.update(content: theme.list.plainBackgroundColor, blur: false, alpha: 1.0, contentGradient: NewsHeaderView.staticGradient, rect: gradientFrame, edge: .top, edgeSize: gradientFrame.height, transition: transition)
