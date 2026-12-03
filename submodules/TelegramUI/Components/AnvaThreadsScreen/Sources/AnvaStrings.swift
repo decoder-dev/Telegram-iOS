@@ -19,23 +19,25 @@ public struct AnvaStrings {
     private static let chineseBundle = getAppBundle().url(forResource: "zh-Hans", withExtension: "lproj").flatMap(Bundle.init(url:))
 
     private func localized(_ key: String, fallbackValue: String? = nil) -> String {
-        if let value = self.strings.primaryComponent.dict[key] ?? self.strings.secondaryComponent?.dict[key] {
+        let legacyKey = "Anva." + String(key.dropFirst("BotThreads.".count))
+        if let value = self.strings.primaryComponent.dict[key] ?? self.strings.primaryComponent.dict[legacyKey]
+            ?? self.strings.secondaryComponent?.dict[key] ?? self.strings.secondaryComponent?.dict[legacyKey] {
             return value
         }
-        let fallback = fallbackValue ?? Self.englishBundle?.localizedString(forKey: key, value: nil, table: "Anva")
-        return self.bundledLocalization?.localizedString(forKey: key, value: fallback, table: "Anva") ?? fallback ?? key
+        let fallback = fallbackValue ?? Self.englishBundle?.localizedString(forKey: key, value: nil, table: "BotThreads")
+        return self.bundledLocalization?.localizedString(forKey: key, value: fallback, table: "BotThreads") ?? fallback ?? key
     }
 
     public static func newThreadMenuTitle(strings: PresentationStrings) -> String {
-        return Self(strings: strings).localized("Anva.NewThreadMenuAction", fallbackValue: strings.Chat_NewThreadInfo_Title)
+        return Self(strings: strings).localized("BotThreads.NewThreadMenuAction", fallbackValue: strings.Chat_NewThreadInfo_Title)
     }
 
     public static func messageActionsTitle(strings: PresentationStrings) -> String {
-        return Self(strings: strings).localized("Anva.MessageActions", fallbackValue: "Message Actions")
+        return Self(strings: strings).localized("BotThreads.MessageActions", fallbackValue: "Message Actions")
     }
 
     var homeTitle: String {
-        return self.localized("Anva.Home")
+        return self.localized("BotThreads.Home")
     }
 
     var draftLabel: String {
@@ -52,55 +54,55 @@ public struct AnvaStrings {
     }
 
     var markAllAsRead: String {
-        return self.localized("Anva.MarkAllAsRead", fallbackValue: self.strings.ChatList_Context_MarkAllAsRead)
+        return self.localized("BotThreads.MarkAllAsRead", fallbackValue: self.strings.ChatList_Context_MarkAllAsRead)
     }
 
     var botsTitle: String {
-        return self.localized("Anva.Bots")
+        return self.localized("BotThreads.Bots")
     }
 
     var managedBotsEmptyTitle: String {
-        return self.localized("Anva.ManagedBotsEmpty")
+        return self.localized("BotThreads.ManagedBotsEmpty")
     }
 
     var managedBotsErrorTitle: String {
-        return self.localized("Anva.ManagedBotsError")
+        return self.localized("BotThreads.ManagedBotsError")
     }
 
     var searchPlaceholder: String {
-        return self.localized("Anva.SearchPlaceholder")
+        return self.localized("BotThreads.SearchPlaceholder")
     }
 
     var messageSearchResults: String {
-        return self.localized("Anva.MessageSearchResults")
+        return self.localized("BotThreads.MessageSearchResults")
     }
 
     var emptyTitle: String {
-        return self.localized("Anva.EmptyTitle")
+        return self.localized("BotThreads.EmptyTitle")
     }
 
     var emptyBody: String {
-        return self.localized("Anva.EmptyBody")
+        return self.localized("BotThreads.EmptyBody")
     }
 
     var emptyAction: String {
-        return self.localized("Anva.EmptyAction")
+        return self.localized("BotThreads.EmptyAction")
     }
 
     var noResults: String {
-        return self.localized("Anva.NoResults")
+        return self.localized("BotThreads.NoResults")
     }
 
     var unknownBot: String {
-        return self.localized("Anva.Bot")
+        return self.localized("BotThreads.Bot")
     }
 
     var noMessages: String {
-        return self.localized("Anva.NoMessages")
+        return self.localized("BotThreads.NoMessages")
     }
 
     func youPrefix(_ text: String) -> String {
-        return self.localized("Anva.YouPrefix").replacingOccurrences(of: "%@", with: text)
+        return self.localized("BotThreads.YouPrefix").replacingOccurrences(of: "%@", with: text)
     }
 
     var pin: String {
@@ -112,19 +114,19 @@ public struct AnvaStrings {
     }
 
     var rename: String {
-        return self.localized("Anva.Rename")
+        return self.localized("BotThreads.Rename")
     }
 
     var remove: String {
-        return self.localized("Anva.Remove")
+        return self.localized("BotThreads.Remove")
     }
 
     var renameTitle: String {
-        return self.localized("Anva.RenameTitle")
+        return self.localized("BotThreads.RenameTitle")
     }
 
     var renamePlaceholder: String {
-        return self.localized("Anva.RenamePlaceholder")
+        return self.localized("BotThreads.RenamePlaceholder")
     }
 
     var cancel: String {
@@ -140,57 +142,57 @@ public struct AnvaStrings {
     }
 
     var pickerTitle: String {
-        return self.localized("Anva.EmptyAction")
+        return self.localized("BotThreads.EmptyAction")
     }
 
     var pickerBotSubtitle: String {
-        return self.localized("Anva.Bot")
+        return self.localized("BotThreads.Bot")
     }
 
     var pickerEmptyTitle: String {
-        return self.localized("Anva.PickerEmptyTitle")
+        return self.localized("BotThreads.PickerEmptyTitle")
     }
 
     func mediaLabel(for media: EngineMedia) -> String {
         switch media {
         case .image:
-            return self.localized("Anva.MediaPhoto")
+            return self.localized("BotThreads.MediaPhoto")
         case let .file(file):
             if file.isVideoSticker || file.isAnimatedSticker || file.isSticker {
-                return self.localized("Anva.MediaSticker")
+                return self.localized("BotThreads.MediaSticker")
             } else if file.isAnimated {
                 return "[GIF]"
             } else if file.isVideo {
-                return self.localized("Anva.MediaVideo")
+                return self.localized("BotThreads.MediaVideo")
             } else if file.isVoice {
-                return self.localized("Anva.MediaVoice")
+                return self.localized("BotThreads.MediaVoice")
             } else if file.isMusic {
-                return self.localized("Anva.MediaAudio")
+                return self.localized("BotThreads.MediaAudio")
             } else {
-                return self.localized("Anva.MediaFile")
+                return self.localized("BotThreads.MediaFile")
             }
         case .geo:
-            return self.localized("Anva.MediaLocation")
+            return self.localized("BotThreads.MediaLocation")
         case .contact:
-            return self.localized("Anva.MediaContact")
+            return self.localized("BotThreads.MediaContact")
         case .poll:
-            return self.localized("Anva.MediaPoll")
+            return self.localized("BotThreads.MediaPoll")
         case .webpage:
-            return self.localized("Anva.MediaLink")
+            return self.localized("BotThreads.MediaLink")
         case .todo:
-            return self.localized("Anva.MediaChecklist")
+            return self.localized("BotThreads.MediaChecklist")
         case .story:
-            return self.localized("Anva.MediaStory")
+            return self.localized("BotThreads.MediaStory")
         case .invoice:
-            return self.localized("Anva.MediaInvoice")
+            return self.localized("BotThreads.MediaInvoice")
         case .dice:
-            return self.localized("Anva.MediaDice")
+            return self.localized("BotThreads.MediaDice")
         case .game:
-            return self.localized("Anva.MediaGame")
+            return self.localized("BotThreads.MediaGame")
         case .action:
             return ""
         case .expiredContent, .unsupported, .webFile, .giveaway, .giveawayResults, .paidContent, .liveStream, .custom:
-            return self.localized("Anva.MediaMessage")
+            return self.localized("BotThreads.MediaMessage")
         }
     }
 
@@ -200,7 +202,7 @@ public struct AnvaStrings {
         }
         let delta = now - timestamp
         if delta >= 0 && delta < 60 {
-            return self.localized("Anva.JustNow")
+            return self.localized("BotThreads.JustNow")
         }
 
         let date = Date(timeIntervalSince1970: TimeInterval(timestamp))
@@ -211,7 +213,7 @@ public struct AnvaStrings {
             return AnvaStrings.timeFormatter.string(from: date)
         }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: nowDate), calendar.isDate(date, inSameDayAs: yesterday) {
-            return self.localized("Anva.Yesterday")
+            return self.localized("BotThreads.Yesterday")
         }
 
         let dateYear = calendar.component(.year, from: date)
