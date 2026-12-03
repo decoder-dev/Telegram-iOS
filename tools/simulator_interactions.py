@@ -407,7 +407,12 @@ def composer_paste(sim):
 
 
 def news_feed(sim):
-    sim.tap("open News from the tab bar", has_label("News"), bottom=True)
+    news_tab = has_label("News")
+    deny_contacts = has_label("Don’t Allow")
+    control = sim.wait("News tab or first-launch contacts prompt", lambda node: news_tab(node) or deny_contacts(node))
+    if deny_contacts(control):
+        sim.tap("dismiss the contacts permission prompt", deny_contacts)
+    sim.tap("open News from the tab bar", news_tab, bottom=True)
     sim.wait("For you opens with the recommended post", has_text("Вышло обновление клиента"))
     sim.tap("open the Added feed", has_label("Added"))
     sim.wait("Added shows the subscribed channel post", has_text("Новые идеи для интерфейса"))
@@ -640,7 +645,8 @@ def main():
         if signed_in_tests:
             for appearance in appearances:
                 sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
-                sim.seed()
+                if any(test is not news_feed for test, _ in signed_in_tests):
+                    sim.seed()
                 for test, screen in signed_in_tests:
                     if test is news_feed:
                         sim.seed(news=True)
