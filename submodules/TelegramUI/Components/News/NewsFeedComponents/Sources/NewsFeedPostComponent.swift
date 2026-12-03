@@ -55,7 +55,8 @@ private func newsPostThumbnail(_ messages: [EngineMessage]) -> (EngineMessage, N
 private func newsPostText(component: NewsFeedPostComponent, fontSize: CGFloat, maxLength: Int) -> NSAttributedString {
     let theme = component.theme
     let font = Font.regular(floor(fontSize * 15.0 / 17.0))
-    if let message = component.messages.first(where: { !$0.text.isEmpty }) {
+    let matchingCaption = component.searchWords.isEmpty ? nil : component.messages.first { !newsSearchMatchRanges(in: $0.text, queryWords: component.searchWords).isEmpty }
+    if let message = matchingCaption ?? component.messages.first(where: { !$0.text.isEmpty }) {
         // The chat list's preview rule (which also keeps quotes and code blocks out, whose block layout breaks the
         // line limit), with italic drawn upright too.
         var entities: [MessageTextEntity] = []
@@ -64,10 +65,24 @@ private func newsPostText(component: NewsFeedPostComponent, fontSize: CGFloat, m
                 entities = chatListPreviewTextEntities(attribute.entities)
             }
         }
-        let prefix = newsPreviewTextPrefix(message.text, entities: entities, maxLength: maxLength)
+        let firstMatch = newsSearchMatchRanges(in: message.text, queryWords: component.searchWords).first
+        let start = firstMatch.map { newsSearchSnippetStart(message.text, firstMatchOffset: $0.location) } ?? 0
+        let suffix = newsPreviewTextSuffix(message.text, entities: entities, from: start)
+        let prefix = newsPreviewTextPrefix(suffix.text, entities: suffix.entities, maxLength: maxLength)
         // One character for one, so the entity ranges stay valid.
         let text = prefix.text.replacingOccurrences(of: "\n", with: " ")
-        return chatListPreviewAttributedString(text, entities: prefix.entities, strings: component.strings, dateTimeFormat: component.dateTimeFormat, font: font, italicFont: font, textColor: theme.list.itemPrimaryTextColor, message: message._asMessage())
+        let preview = chatListPreviewAttributedString(text, entities: prefix.entities, strings: component.strings, dateTimeFormat: component.dateTimeFormat, font: font, italicFont: font, textColor: theme.list.itemPrimaryTextColor, message: message._asMessage())
+        guard !component.searchWords.isEmpty else {
+            return preview
+        }
+        let highlighted = NSMutableAttributedString(attributedString: preview)
+        if start > 0 {
+            highlighted.insert(NSAttributedString(string: "…", font: font, textColor: theme.list.itemPrimaryTextColor), at: 0)
+        }
+        for range in newsSearchMatchRanges(in: highlighted.string, queryWords: component.searchWords) {
+            highlighted.addAttribute(.foregroundColor, value: theme.list.itemAccentColor, range: range)
+        }
+        return highlighted
     }
     guard let message = component.messages.first else {
         return NSAttributedString()
@@ -105,9 +120,10 @@ public final class NewsFeedPostComponent: Component {
     public let appearTime: Double?
     /// The row's swipe actions; nil for rows that do not swipe (search results).
     public let swipe: NewsPostSwipe?
+    public let searchWords: [String]
     public let action: () -> Void
 
-    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, action: @escaping () -> Void) {
+    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, searchWords: [String] = [], action: @escaping () -> Void) {
         self.context = context
         self.theme = theme
         self.strings = strings
@@ -122,6 +138,7 @@ public final class NewsFeedPostComponent: Component {
         self.fading = fading
         self.appearTime = appearTime
         self.swipe = swipe
+        self.searchWords = searchWords
         self.action = action
     }
 
@@ -163,6 +180,9 @@ public final class NewsFeedPostComponent: Component {
             return false
         }
         if lhs.appearTime != rhs.appearTime {
+            return false
+        }
+        if lhs.searchWords != rhs.searchWords {
             return false
         }
         // The closures are per post and the list's; only whether the row swipes changes how it looks.

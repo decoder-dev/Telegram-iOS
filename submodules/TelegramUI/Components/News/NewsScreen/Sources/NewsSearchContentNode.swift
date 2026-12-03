@@ -81,7 +81,7 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
             // `newsSearchResults` finds each post once; still never hand CoreList a repeated identity.
             var usedIdentities = Set<AnyHashable>()
             for document in newsSearchResults(queryWords: self.queryWords, documents: corpus.documents) {
-                if let item = newsPostItem(entry: document.entry, messages: corpus.messages, environment: environment), usedIdentities.insert(item.identity).inserted {
+                if let item = newsPostItem(entry: document.entry, messages: corpus.messages, environment: environment, searchWords: self.queryWords), usedIdentities.insert(item.identity).inserted {
                     items.append(item)
                 }
             }
