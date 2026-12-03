@@ -286,6 +286,10 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     transaction.removeHole(peerId: victor.id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.pinned), range: 1 ... Int32.max)
     transaction.resetIncomingReadStates(readStates)
 
+    if let entry = CodableEntry(CachedRecentPeers(enabled: true, ids: [victor.id, alexey.id])) {
+        transaction.putItemCacheEntry(id: cachedRecentPeersEntryId(), entry: entry)
+    }
+
     if CommandLine.arguments.contains("--ui-test-seed-news") {
         updateAppConfiguration(transaction: transaction) { configuration in
             var configuration = configuration

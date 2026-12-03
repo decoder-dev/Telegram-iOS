@@ -62,6 +62,22 @@ public func _internal_getRecentPeers(transaction: Transaction) -> [PeerId] {
     return entry.ids
 }
 
+func recentCorrespondentIds(categories: [Api.TopPeerCategoryPeers]) -> [PeerId] {
+    var ids: [PeerId] = []
+    var seen = Set<PeerId>()
+    for category in categories {
+        guard case let .topPeerCategoryPeers(data) = category, case .topPeerCategoryCorrespondents = data.category else {
+            continue
+        }
+        for peer in data.peers {
+            if case let .topPeer(data) = peer, seen.insert(data.peer.peerId).inserted {
+                ids.append(data.peer.peerId)
+            }
+        }
+    }
+    return ids
+}
+
 public func _internal_managedUpdatedRecentPeers(accountPeerId: PeerId, postbox: Postbox, network: Network) -> Signal<Void, NoError> {
     let key = PostboxViewKey.cachedItem(cachedRecentPeersEntryId())
     let peersEnabled = postbox.combinedView(keys: [key])
@@ -87,7 +103,8 @@ public func _internal_managedUpdatedRecentPeers(accountPeerId: PeerId, postbox: 
                     let parsedPeers = AccumulatedPeers(users: users)
                     updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
 
-                    if let entry = CodableEntry(CachedRecentPeers(enabled: true, ids: users.map { $0.peerId })) {
+                    let ids = recentCorrespondentIds(categories: topPeersData.categories)
+                    if let entry = CodableEntry(CachedRecentPeers(enabled: true, ids: ids)) {
                         transaction.putItemCacheEntry(id: cachedRecentPeersEntryId(), entry: entry)
                     }
                 case .topPeersNotModified:
