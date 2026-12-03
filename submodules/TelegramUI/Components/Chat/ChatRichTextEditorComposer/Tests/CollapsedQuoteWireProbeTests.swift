@@ -5,24 +5,7 @@ import TelegramCore
 import RichTextEditorCore
 @testable import ChatRichTextEditorComposer
 
-/// WHERE a folded quote's `collapsed` flag dies on the way to the wire — measured, and pinned so the
-/// next person does not re-derive it.
-///
-/// Reported 2026-09-15 as "sending or editing a folded quote produces no folding". The composer's
-/// send chain is
-///
-///   editor `Document` → `ChatInputContent` → `isEntityExpressible()` → `InstantPage` → Api.PageBlock
-///
-/// and every client hop preserves the flag. The loss is at the LAST one and is a schema gap rather
-/// than a defect in any of this code: `pageBlockBlockquote` carries `collapsed` in its `flags`, but
-/// `pageBlockBlockquoteBlocks` — the constructor a quote of two or more blocks MUST use — has no
-/// such field (`InstantPage.swift`, `apiInputBlock`). So the flag survives for an empty or
-/// single-paragraph quote and is dropped for every other shape, arriving back as `false`.
-///
-/// Closing it needs `pageBlockBlockquoteBlocks flags:# collapsed:flags.0?true` server-side. Until
-/// then these are CHARACTERIZATION tests: they assert what the code does, and the multi-block one
-/// documents a known loss rather than blessing a bug. When the schema gains the field, that test
-/// should FAIL and be rewritten to assert preservation.
+/// The editor preserves a folded quote and its block structure before the API encoder receives it.
 final class CollapsedQuoteWireProbeTests: XCTestCase {
     private func para(_ id: String, _ text: String) -> Block {
         .paragraph(ParagraphBlock(id: BlockID(id), runs: [TextRun(text: text)]))
@@ -49,7 +32,7 @@ final class CollapsedQuoteWireProbeTests: XCTestCase {
         XCTAssertFalse(sent(foldedQuote(children: [para("a", "one"), para("b", "two")])).entityExpressible)
     }
 
-    /// Every CLIENT hop preserves the flag, whatever the quote's shape. The loss is at the wire.
+    /// Preserve the flag across every editor conversion.
     func test_theClientChainPreservesTheFlagForEveryShape() {
         XCTAssertEqual(sent(foldedQuote(children: [para("a", "one")])).collapsed, true)
         XCTAssertEqual(sent(foldedQuote(children: [para("a", "one"), para("b", "two")])).collapsed, true)
@@ -64,11 +47,7 @@ final class CollapsedQuoteWireProbeTests: XCTestCase {
                        "an author line rides in the caption and does not change the block count")
     }
 
-    /// KNOWN GAP, asserted so it is visible rather than folklore: two or more blocks force
-    /// `pageBlockBlockquoteBlocks`, which has no `collapsed` field, and the fold is lost on send.
-    /// Rewrite this to assert preservation once the schema carries the flag.
-    func test_aMultiBlockQuoteHasAShapeTheWireCannotExpress() {
-        XCTAssertEqual(sent(foldedQuote(children: [para("a", "one"), para("b", "two")])).innerBlocks, 2,
-                       "2 blocks → pageBlockBlockquoteBlocks → the collapsed flag is dropped on the wire")
+    func test_aMultiBlockQuoteRetainsBothBlocks() {
+        XCTAssertEqual(sent(foldedQuote(children: [para("a", "one"), para("b", "two")])).innerBlocks, 2)
     }
 }

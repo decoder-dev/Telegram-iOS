@@ -290,5 +290,27 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     transaction.removeHole(peerId: victor.id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.pinned), range: 1 ... Int32.max)
     transaction.resetIncomingReadStates(readStates)
 
+    if CommandLine.arguments.contains("--ui-test-seed-news") {
+        updateAppConfiguration(transaction: transaction) { configuration in
+            var configuration = configuration
+            configuration.data = .dictionary(["news_feed": .string("enabled")])
+            return configuration
+        }
+
+        func feedEntry(peerId: PeerId) -> EngineFeedEntry? {
+            let id = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: 1)
+            guard let message = transaction.getMessage(id) else {
+                return nil
+            }
+            return EngineFeedEntry(position: EngineFeedPosition(date: message.timestamp, peerId: peerId, id: id.id), messageIds: [id], groupingKey: nil)
+        }
+        if let post = feedEntry(peerId: news.id), let entry = CodableEntry(CachedForYouFeed(items: [.post(post)])) {
+            transaction.putItemCacheEntry(id: forYouFeedCacheEntryId(), entry: entry)
+        }
+        if let post = feedEntry(peerId: design.id), let entry = CodableEntry(CachedAddedFeed(entries: [post], readMaxPosition: nil)) {
+            transaction.putItemCacheEntry(id: addedFeedCacheEntryId(filterId: 0), entry: entry)
+        }
+    }
+
     transaction.setState(AuthorizedAccountState(isTestingEnvironment: false, masterDatacenterId: 2, peerId: fixtureSelfPeerId, state: nil, invalidatedChannels: []))
 }

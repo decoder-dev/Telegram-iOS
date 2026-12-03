@@ -2056,7 +2056,13 @@ public extension TelegramEngine {
                             timeInViewMs: Int32(metric.timeInViewMs),
                             activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
                             heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
-                            seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded())
+                            seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded()),
+                            flags: 0,
+                            recommendationId: nil,
+                            recommendationRank: nil,
+                            recommendationRole: nil,
+                            surface: nil,
+                            eventTime: nil
                         ))
                     }
                 ))

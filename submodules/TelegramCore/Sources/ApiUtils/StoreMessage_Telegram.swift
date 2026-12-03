@@ -691,7 +691,7 @@ func textMediaAndExpirationTimerFromApiMedia(_ media: Api.MessageMedia?, _ peerI
                     isSafe: (flags & (1 << 4)) != 0
                 ), nil)
             }
-        case .messageMediaUnsupported:
+        case .messageMediaUnsupported, .messageMediaWidget:
             return (TelegramMediaUnsupported(), nil, nil, nil, nil, nil)
         case .messageMediaEmpty:
             break

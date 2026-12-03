@@ -91,9 +91,12 @@ class Simulator:
                 raise RuntimeError(f"{marker.name} did not confirm {expected}")
             time.sleep(1)
 
-    def seed(self):
+    def seed(self, *, news=False):
         marker = self.marker("ui-test-login.done")
-        self.launch("--ui-test-fixture")
+        arguments = ["--ui-test-fixture"]
+        if news:
+            arguments.append("--ui-test-seed-news")
+        self.launch(*arguments)
         self.wait_for_marker(marker, "ok", 180)
 
     def launch_screen(self, screen, appearance):
@@ -403,6 +406,15 @@ def composer_paste(sim):
     sim.wait("pasted text in the composer", lambda node: INPUT(node) and has_text(value)(node))
 
 
+def news_feed(sim):
+    sim.tap("open News from the tab bar", has_label("News"), bottom=True)
+    sim.wait("For you opens with the recommended post", has_text("Вышло обновление клиента"))
+    sim.tap("open the Added feed", has_label("Added"))
+    sim.wait("Added shows the subscribed channel post", has_text("Новые идеи для интерфейса"))
+    sim.tap("return to For you", has_label("For you"))
+    sim.wait("recommended post is visible again", has_text("Вышло обновление клиента"))
+
+
 def chat_list_edit(sim):
     sim.tap("start editing the chat list", has_label("Edit"))
     sim.wait("Done in selection mode", has_label("Done"))
@@ -557,6 +569,7 @@ SIGNED_IN_TESTS = (
     (attachment_picker, "chats"),
     (chat_folders, "chats-folders"),
     (mini_app_navigation, "chat:user:1001:mini-app"),
+    (news_feed, "chats"),
 )
 
 
@@ -626,6 +639,8 @@ def main():
                 sim.simctl("ui", "appearance", appearance)
                 sim.seed()
                 for test, screen in signed_in_tests:
+                    if test is news_feed:
+                        sim.seed(news=True)
                     record_result(run_test(sim, test, appearance, screen))
     finally:
         sim.stop()

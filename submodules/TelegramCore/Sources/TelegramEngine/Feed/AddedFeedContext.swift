@@ -45,7 +45,6 @@ private func fetchAddedFeedPage(account: Account, filterId: Int32, offsetToMaxRe
         }
     }
 #else
-    // The feed API is parked (layer 232): an empty page with no read mark, nothing sent.
     return .single(AddedFeedPage(entries: [], readMaxPosition: nil))
 #endif
 }

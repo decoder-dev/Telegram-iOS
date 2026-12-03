@@ -172,7 +172,7 @@ final class AuthorizedApplicationContext {
         bindArchiveLockSession(context: context)
         
         self.showCallsTab = showCallsTab
-        self.showNewsTab = isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 })
+        self.showNewsTab = isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium)
         
         self.notificationController = NotificationContainerController(context: context)
         
@@ -907,9 +907,12 @@ final class AuthorizedApplicationContext {
             }
         })
 
-        self.showNewsTabDisposable = (context.appConfiguration
-        |> map { appConfiguration -> Bool in
-            return isNewsFeedEnabled(appConfiguration: appConfiguration)
+        self.showNewsTabDisposable = (combineLatest(
+            context.appConfiguration,
+            context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+        )
+        |> map { appConfiguration, peer -> Bool in
+            return isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: peer?.isPremium ?? false)
         }
         |> distinctUntilChanged
         |> deliverOnMainQueue).start(next: { [weak self] value in

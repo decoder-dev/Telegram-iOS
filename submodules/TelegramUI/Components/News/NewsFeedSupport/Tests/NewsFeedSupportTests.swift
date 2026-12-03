@@ -170,57 +170,31 @@ final class NewsFeedSupportTests: XCTestCase {
         XCTAssertNil(newsNewestFullyVisiblePosition(rows: rows, viewport: viewport))
     }
 
-    // MARK: dev gate and kill switch
+    // MARK: Server access
 
-    private func configuration(_ value: JSON?, dev: Double? = 1.0) -> AppConfiguration {
+    private func configuration(_ value: JSON?) -> AppConfiguration {
         var configuration = AppConfiguration.defaultValue
-        var data: [String: JSON] = [:]
         if let value {
-            data[newsFeedEnabledAppConfigurationKey] = value
-        }
-        if let dev {
-            data["dev"] = .number(dev)
-        }
-        if !data.isEmpty {
-            configuration.data = .dictionary(data)
+            configuration.data = .dictionary([newsFeedAppConfigurationKey: value])
         }
         return configuration
     }
 
-    // The app-config rule, as it applies once the feed API is compiled in.
-    private func isEnabled(_ configuration: AppConfiguration) -> Bool {
-        return isNewsFeedEnabled(appConfiguration: configuration, apiIsAvailable: true)
-    }
-
-    func testNewsIsForDevOnly() {
-        XCTAssertFalse(self.isEnabled(AppConfiguration.defaultValue))
-        XCTAssertFalse(self.isEnabled(self.configuration(nil, dev: nil)))
-        XCTAssertFalse(self.isEnabled(self.configuration(nil, dev: 0.0)))
-        XCTAssertTrue(self.isEnabled(self.configuration(nil, dev: 1.0)))
-        // The kill switch alone does not enable it.
-        XCTAssertFalse(self.isEnabled(self.configuration(.bool(true), dev: nil)))
-    }
-
-    func testKillSwitchFollowsABool() {
-        XCTAssertFalse(self.isEnabled(self.configuration(.bool(false))))
-        XCTAssertTrue(self.isEnabled(self.configuration(.bool(true))))
-    }
-
-    func testKillSwitchParsesNumbersAndIgnoresOtherTypes() {
-        XCTAssertFalse(self.isEnabled(self.configuration(.number(0.0))))
-        XCTAssertTrue(self.isEnabled(self.configuration(.number(1.0))))
-        XCTAssertTrue(self.isEnabled(self.configuration(.string("false"))))
-    }
-
-    // Layer 232 parks the feed API: News stays off whatever the app config says.
-    func testNewsIsOffWhileTheFeedApiIsParked() {
-        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(nil, dev: 1.0), apiIsAvailable: false))
-        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.bool(true), dev: 1.0), apiIsAvailable: false))
-    }
-
-    // Call sites pass no argument: the gate follows the build's feed API.
-    func testTheGateFollowsTheBuildsFeedApi() {
-        XCTAssertEqual(isNewsFeedEnabled(appConfiguration: self.configuration(nil, dev: 1.0)), newsFeedApiIsAvailable)
+    func testNewsFollowsTheServerAccessAndPremiumStatus() {
+        let cases: [(JSON?, Bool, Bool)] = [
+            (.string("enabled"), true, true),
+            (.string("premium"), false, true),
+            (.string("disabled"), false, false),
+            (.string("unknown"), false, false),
+            (.bool(true), false, false),
+            (nil, false, false)
+        ]
+        for (value, withoutPremium, withPremium) in cases {
+            let config = self.configuration(value)
+            XCTAssertEqual(isNewsFeedEnabled(appConfiguration: config, isPremium: false, apiIsAvailable: true), withoutPremium)
+            XCTAssertEqual(isNewsFeedEnabled(appConfiguration: config, isPremium: true, apiIsAvailable: true), withPremium)
+            XCTAssertFalse(isNewsFeedEnabled(appConfiguration: config, isPremium: true, apiIsAvailable: false))
+        }
     }
 
     // MARK: preview text
