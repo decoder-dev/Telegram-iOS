@@ -10,12 +10,20 @@ public struct AnvaStrings {
     init(strings: PresentationStrings) {
         self.strings = strings
         let languageCodes = [strings.primaryComponent.languageCode, strings.baseLanguageCode]
-        self.bundledLocalization = languageCodes.contains { code in
-            code.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first == "zh"
-        } ? Self.chineseBundle : nil
+        self.bundledLocalization = languageCodes.lazy.compactMap { code -> Bundle? in
+            switch code.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first {
+            case "ru":
+                return Self.russianBundle
+            case "zh":
+                return Self.chineseBundle
+            default:
+                return nil
+            }
+        }.first
     }
 
     private static let englishBundle = getAppBundle().url(forResource: "en", withExtension: "lproj").flatMap(Bundle.init(url:))
+    private static let russianBundle = getAppBundle().url(forResource: "ru", withExtension: "lproj").flatMap(Bundle.init(url:))
     private static let chineseBundle = getAppBundle().url(forResource: "zh-Hans", withExtension: "lproj").flatMap(Bundle.init(url:))
 
     private func localized(_ key: String, fallbackValue: String? = nil) -> String {

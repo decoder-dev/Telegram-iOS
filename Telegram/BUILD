@@ -291,7 +291,9 @@ filegroup(
     name = "AppStringResources",
     srcs = [
         "Telegram-iOS/en.lproj/Localizable.strings",
-    ] + [
+    ] + glob([
+        "Telegram-iOS/*.lproj/BotThreads.strings",
+    ]) + [
         "{}.lproj/Localizable.strings".format(language) for language in empty_languages
     ],
     # //Tests/ComposerHarness bundles these. `defaultPresentationStrings` FORCE-UNWRAPS
