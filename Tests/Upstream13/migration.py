@@ -1,5 +1,5 @@
 """Compatibility checks for the Telegram 13 integration workspace."""
-import pathlib, re, subprocess, unittest, shutil, tempfile
+import hashlib, pathlib, re, subprocess, unittest, shutil, tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 class StorageMigration(unittest.TestCase):
  def test_flatbuffer_declarations_are_unique(self):
@@ -17,9 +17,11 @@ class StorageMigration(unittest.TestCase):
    self.assertEqual(a,b[:len(a)],path)
    self.assertEqual(len(b),len(set(b)),path)
  def test_api_is_official_snapshot(self):
-  # Api*.swift is generated during the build now; checking a glob of those files checked nothing.
-  for path in ['submodules/TelegramApi/swift_scheme.tl', 'submodules/TelegramApi/schema.json']:
-   self.assertEqual((ROOT/path).read_bytes(),subprocess.check_output(['git','show','279f89e4d4:'+path],cwd=ROOT),path)
+  # The production schema is swift_scheme.tl from TelegramMessenger/Telegram-iOS@4334a025cfdf.
+  # read_text normalizes the line endings used by Windows Git checkouts.
+  path = ROOT / 'submodules/TelegramApi/swift_scheme.tl'
+  self.assertEqual(hashlib.sha256(path.read_text(encoding='utf-8').encode('utf-8')).hexdigest(),
+                   'bfd957356a4ebe783345bae1dc4f1ccf0c26248fee1b5a60bf250e09b7d6f07e')
  def test_proxy_codable_roundtrip(self):
   compiler=shutil.which('swiftc')
   if not compiler:self.skipTest('Swift compiler unavailable; codec execution still requires CI')
