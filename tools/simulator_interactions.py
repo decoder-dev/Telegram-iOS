@@ -1,6 +1,7 @@
 """Exercise the installed Telegram app with simulator touches and accessibility assertions."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -368,11 +369,16 @@ def sticker_panel_reply(sim):
 
     _, compact_y, _, compact_height = frame(sim.wait("compact pack row while replying", visible_pack))
     pack_y = str(round(compact_y + compact_height / 2))
-    sim.input("swipe", "--start-x", "270", "--start-y", pack_y,
-              "--end-x", "82", "--end-y", pack_y, "--duration", "0.45")
     composer_bottom = toggle_y + toggle_height
-    sim.wait("expanded pack thumbnails below the composer", lambda node: visible_pack(node)
-             and frame(node)[3] >= 55 and frame(node)[1] >= composer_bottom - 2, timeout=8)
+    # The row collapses shortly after a swipe. Read accessibility while the finger is moving.
+    with ThreadPoolExecutor(max_workers=1) as gestures:
+        swipe = gestures.submit(
+            sim.input, "swipe", "--start-x", "270", "--start-y", pack_y,
+            "--end-x", "82", "--end-y", pack_y, "--duration", "8", "--delta", "8",
+        )
+        sim.wait("expanded pack thumbnails below the composer", lambda node: visible_pack(node)
+                 and frame(node)[3] >= 55 and frame(node)[1] >= composer_bottom - 2, timeout=18)
+        swipe.result()
     sim.wait("keyboard toggle after browsing packs", keyboard, bottom=True)
     wait_for_message_above("reply strip after browsing packs", ACCESSORY_CLOSE)
     sim.wait("pack row returns to its compact height", lambda node: visible_pack(node) and frame(node)[3] <= 30)
