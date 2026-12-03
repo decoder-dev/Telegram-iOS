@@ -416,15 +416,17 @@ def news_feed(sim):
         x, y, width, height = frame(control)
         sim.tap_at(x + width / 2, y + height / 2)
     sim.tap("open News from the tab bar", news_tab, bottom=True)
-    sim.wait("For you opens with the recommended post", has_text("Вышло обновление клиента"))
+    recommended_post = has_text("Сегодня созвон в 11:00.")
+    sim.wait("For you opens with the recommended post", recommended_post)
+    sim.wait("sample update announcement is absent", has_text("Новости BananaGram"), absent=True)
     sim.tap("open the Added feed", has_label("Added"))
     sim.wait("Added shows the subscribed channel post", has_text("Новые идеи для интерфейса"))
     sim.tap("return to For you", has_label("For you"))
-    sim.wait("recommended post is visible again", has_text("Вышло обновление клиента"))
+    sim.wait("recommended post is visible again", recommended_post)
 
     sim.tap("return to Chats", has_label("Chats"), bottom=True)
     sim.tap("reopen the preloaded News tab", news_tab, bottom=True)
-    sim.wait("recommended post stays available after reopening News", has_text("Вышло обновление клиента"))
+    sim.wait("recommended post stays available after reopening News", recommended_post)
 
 
 def chat_list_edit(sim):

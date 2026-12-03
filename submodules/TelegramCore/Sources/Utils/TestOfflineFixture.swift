@@ -151,10 +151,9 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     let victor = fixtureUser(1002, "Виктор", "Кравцов")
     let alexey = fixtureUser(1003, "Алексей", "Морозов")
     let team = fixtureChannel(2001, "Команда BananaGram")
-    let news = fixtureChannel(2002, "Новости BananaGram")
     let design = fixtureChannel(2003, "Дизайн-сообщество")
     let trip = fixtureChannel(2004, "Заметки о поездке")
-    updatePeersCustom(transaction: transaction, peers: [me, maria, victor, alexey, team, news, design, trip], update: { _, updated in updated })
+    updatePeersCustom(transaction: transaction, peers: [me, maria, victor, alexey, team, design, trip], update: { _, updated in updated })
     // What a server would have filled in on first open: the users' cached data, and the three people as contacts, so a
     // private chat opens as one with a contact instead of waiting for data no server will send. A user's chat (Saved
     // Messages included) shows its history only once the business intro is known (`isPossibleIntroLoaded` in
@@ -183,9 +182,6 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
             (2 * 60 * minute, false, "Новый набор экранов готов."),
             (40 * minute, false, "Посмотрите список чатов и настройки."),
             (20 * minute, false, "Алексей: макеты обновлены")
-        ]),
-        (news as Peer, false, 0, [
-            (90 * minute, false, "Вышло обновление клиента: новый список чатов и системная навигация.")
         ]),
         (alexey as Peer, false, 0, [
             (day + 5 * 60 * minute, false, "Голосовое сообщение · 0:18"),
@@ -304,7 +300,7 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
             }
             return EngineFeedEntry(position: EngineFeedPosition(date: message.timestamp, peerId: peerId, id: id.id), messageIds: [id], groupingKey: nil)
         }
-        if let post = feedEntry(peerId: news.id), let entry = CodableEntry(CachedForYouFeed(items: [.post(post)])) {
+        if let post = feedEntry(peerId: team.id), let entry = CodableEntry(CachedForYouFeed(items: [.post(post)])) {
             transaction.putItemCacheEntry(id: forYouFeedCacheEntryId(), entry: entry)
         }
         if let post = feedEntry(peerId: design.id), let entry = CodableEntry(CachedAddedFeed(entries: [post], readMaxPosition: nil)) {
