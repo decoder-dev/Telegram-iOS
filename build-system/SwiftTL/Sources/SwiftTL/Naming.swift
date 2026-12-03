@@ -1,6 +1,7 @@
 import Foundation
 
 private let reservedIdentifiers: [String] = [
+    "guard",
     "protocol",
     "private"
 ]
