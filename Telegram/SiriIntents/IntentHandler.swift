@@ -1036,7 +1036,10 @@ private final class WidgetIntentHandler {
         let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: encryptionKey, salt: encryptionSalt)
         self.encryptionParameters = encryptionParameters
         
-        let view = AccountManager<TelegramAccountManagerTypes>.getCurrentRecords(basePath: rootPath + "/accounts-metadata")
+        guard let view = AccountManager<TelegramAccountManagerTypes>.getCurrentRecords(basePath: rootPath + "/accounts-metadata") else {
+            self.allAccounts.set(.single([]))
+            return
+        }
         
         var result: [(AccountRecordId, Int, PeerId, Bool)] = []
         for record in view.records {
