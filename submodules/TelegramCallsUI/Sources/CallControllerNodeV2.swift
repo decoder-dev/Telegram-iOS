@@ -19,7 +19,7 @@ import MetalEngine
 import DeviceAccess
 import LibYuvBinding
 
-final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol {
+final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
     private struct PanGestureState {
         var offsetFraction: CGFloat
         
@@ -258,7 +258,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             self.callScreen.recordPillView?.setRecording(isRecording)
         })
         
-        self.view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:))))
+        let panRecognizer = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
+        panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
+        self.view.addGestureRecognizer(panRecognizer)
         
         self.signalQualityTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true, block: { [weak self] _ in
             guard let self else {
@@ -601,6 +603,16 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             callScreenState.lifecycleState = mappedLifecycleState
             callScreenState.remoteVideo = self.remoteVideo
             callScreenState.localVideo = self.localVideo
+            if case .paused = callState.videoState {
+                callScreenState.isLocalVideoPaused = true
+            } else {
+                callScreenState.isLocalVideoPaused = false
+            }
+            if case .paused = callState.remoteVideoState {
+                callScreenState.isRemoteVideoPaused = true
+            } else {
+                callScreenState.isRemoteVideoPaused = false
+            }
             
             switch callState.remoteBatteryLevel {
             case .low:
@@ -779,6 +791,15 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     func expandFromPipIfPossible() {
     }
     
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Two fingers on a full-screen video start a pinch to zoom it (`PrivateCallScreen`), not a swipe to minimize.
+        if gestureRecognizer is UIPanGestureRecognizer && gestureRecognizer.view === self.view && gestureRecognizer.numberOfTouches >= 2 && self.callScreen.isVideoZoomable(at: gestureRecognizer.location(in: self.callScreen)) {
+            return false
+        }
+        // As before the pan had this delegate: the view's own answer (yes) decides.
+        return true
+    }
+
     @objc private func panGesture(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
         case .began, .changed:

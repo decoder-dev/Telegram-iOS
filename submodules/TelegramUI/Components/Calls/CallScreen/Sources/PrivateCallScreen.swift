@@ -9,7 +9,7 @@ import SwiftSignalKit
 import UIKitRuntimeUtils
 import TelegramPresentationData
 
-public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictureControllerDelegate {
+public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictureControllerDelegate, UIGestureRecognizerDelegate {
     public struct State: Equatable {
         public struct SignalInfo: Equatable {
             public var quality: Double
@@ -79,6 +79,8 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         public var isRemoteAudioMuted: Bool
         public var localVideo: VideoSource?
         public var remoteVideo: VideoSource?
+        public var isLocalVideoPaused = false
+        public var isRemoteVideoPaused = false
         public var isRemoteBatteryLow: Bool
         public var isEnergySavingEnabled: Bool
         public var isConferencePossible: Bool
@@ -153,6 +155,9 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                 return false
             }
             if lhs.localVideo !== rhs.localVideo {
+                return false
+            }
+            if lhs.isLocalVideoPaused != rhs.isLocalVideoPaused || lhs.isRemoteVideoPaused != rhs.isRemoteVideoPaused {
                 return false
             }
             if lhs.remoteVideo !== rhs.remoteVideo {
@@ -245,6 +250,8 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
     private var isEmojiKeyExpanded: Bool = false
     private var areControlsHidden: Bool = false
     private var swapLocalAndRemoteVideo: Bool = false
+    private var pinchRecognizer: UIPinchGestureRecognizer?
+    private weak var zoomingVideoContainerView: VideoContainerView?
     public private(set) var isPictureInPictureRequested: Bool = false
     private var isPictureInPictureActive: Bool = false
     
@@ -359,6 +366,11 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         
         self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
         
+        let pinchRecognizer = UIPinchGestureRecognizer(target: self, action: #selector(self.pinchGesture(_:)))
+        pinchRecognizer.delegate = self
+        self.pinchRecognizer = pinchRecognizer
+        self.addGestureRecognizer(pinchRecognizer)
+
         self.backButtonView.pressAction = { [weak self] in
             guard let self else {
                 return
@@ -520,6 +532,74 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             }
         }
     }
+
+    /// Whether a pinch at `point` (in this view) zooms the full-screen video: only on that video, on the half-folded
+    /// screen the half above the fold. `CallControllerNodeV2` then leaves a two-finger pan there to the pinch rather
+    /// than minimizing the call.
+    public func isVideoZoomable(at point: CGPoint) -> Bool {
+        guard !self.isEmojiKeyExpanded, let videoContainerView = self.videoContainerViews.first(where: { $0.isZoomable }) else {
+            return false
+        }
+        return videoContainerView.bounds.contains(self.convert(point, to: videoContainerView))
+    }
+
+    override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === self.pinchRecognizer {
+            return self.isVideoZoomable(at: gestureRecognizer.location(in: self))
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    /// Pinch-to-zoom on the full-screen video, as on a group call's expanded video. Touches on a control (a button, the
+    /// minimized video) are not the pinch's, so it never starts there.
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === self.pinchRecognizer {
+            var view = touch.view
+            while let current = view, current !== self {
+                if current is UIControl {
+                    return false
+                }
+                view = current.superview
+            }
+        }
+        return true
+    }
+
+    @objc private func pinchGesture(_ recognizer: UIPinchGestureRecognizer) {
+        let cancel: () -> Void = {
+            recognizer.isEnabled = false
+            recognizer.isEnabled = true
+        }
+        switch recognizer.state {
+        case .began:
+            guard !self.isEmojiKeyExpanded, let videoContainerView = self.videoContainerViews.first(where: { $0.isZoomable }), videoContainerView.beginZoom(location: recognizer.location(in: videoContainerView), numberOfTouches: recognizer.numberOfTouches) else {
+                cancel()
+                return
+            }
+            self.zoomingVideoContainerView = videoContainerView
+            fallthrough
+        case .changed:
+            guard let videoContainerView = self.zoomingVideoContainerView else {
+                return
+            }
+            // A video that went away while it fades out.
+            if !self.videoContainerViews.contains(where: { $0 === videoContainerView }) {
+                videoContainerView.resetZoom()
+                self.zoomingVideoContainerView = nil
+                cancel()
+                return
+            }
+            if !videoContainerView.updateZoom(scale: recognizer.scale, location: recognizer.location(in: videoContainerView), numberOfTouches: recognizer.numberOfTouches) {
+                self.zoomingVideoContainerView = nil
+                cancel()
+            }
+        case .ended, .cancelled, .failed:
+            self.zoomingVideoContainerView?.endZoom()
+            self.zoomingVideoContainerView = nil
+        default:
+            break
+        }
+    }
     
     public func beginPictureInPictureIfPossible() {
         if let pipController = self.pipController, (self.activeLocalVideoSource != nil || self.activeRemoteVideoSource != nil) {
@@ -561,6 +641,8 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         }
         
         if let videoSource = activeVideoSources.first, let videoContainerView = self.videoContainerViews.first(where: { $0.key == videoSource.0 }) {
+            // The group call takes the layer as it is: not zoomed.
+            videoContainerView.resetZoom()
             videoContainerView.videoContainerLayerTaken = true
             return ((videoContainerView.videoContainerLayer, videoContainerView.currentVideoOutput), videoSource.1)
         }
@@ -1092,6 +1174,8 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                 videoContainerView.video = videoSource
             }
             
+            videoContainerView.isVideoPaused = videoSource === self.activeRemoteVideoSource ? params.state.isRemoteVideoPaused : params.state.isLocalVideoPaused
+
             let videoContainerTransition = transition
             if animateIn {
                 if i == 0 && self.videoContainerViews.count == 1 {
