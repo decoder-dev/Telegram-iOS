@@ -42,7 +42,7 @@ final class NewsAddedFeedBinding {
     var updated: ((_ windowReplaced: Bool) -> Void)?
 
     init(context: AccountContext) {
-        self.feed = context.engine.feed.addedFeedContext(filterId: 0)
+        self.feed = context.engine.feed.addedFeedContext(filterId: 0, requestsHeld: true)
         let engine = context.engine
         let state = self.feed.state
         let ids = state

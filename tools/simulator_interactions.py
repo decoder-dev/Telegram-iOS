@@ -422,6 +422,10 @@ def news_feed(sim):
     sim.tap("return to For you", has_label("For you"))
     sim.wait("recommended post is visible again", has_text("Вышло обновление клиента"))
 
+    sim.tap("return to Chats", has_label("Chats"), bottom=True)
+    sim.tap("reopen the preloaded News tab", news_tab, bottom=True)
+    sim.wait("recommended post stays available after reopening News", has_text("Вышло обновление клиента"))
+
 
 def chat_list_edit(sim):
     sim.tap("start editing the chat list", has_label("Edit"))

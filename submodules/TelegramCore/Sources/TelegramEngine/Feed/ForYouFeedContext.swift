@@ -46,6 +46,7 @@ private func fetchForYouBatch(account: Account, limit: Int32, refresh: Bool = fa
 private final class ForYouFeedContextImpl {
     private let queue: Queue
     private let account: Account
+    private let requestHold: FeedRequestHold
 
     private var state = ForYouFeedContext.State(items: [], isLoadingMore: false, isRefreshing: false, isExhausted: false, hasError: false, didLoadSnapshot: false)
     private let statePromise = Promise<ForYouFeedContext.State>()
@@ -58,9 +59,10 @@ private final class ForYouFeedContextImpl {
         return self.statePromise.get()
     }
 
-    init(queue: Queue, account: Account) {
+    init(queue: Queue, account: Account, requestsHeld: Bool) {
         self.queue = queue
         self.account = account
+        self.requestHold = FeedRequestHold(isHeld: requestsHeld)
         self.pushState()
 
         let entryId = forYouFeedCacheEntryId()
@@ -91,6 +93,9 @@ private final class ForYouFeedContextImpl {
     }
 
     func loadMore() {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.loadMore() }) {
+            return
+        }
         guard self.state.didLoadSnapshot, !self.state.isLoadingMore, !self.state.isRefreshing, !self.state.isExhausted else {
             return
         }
@@ -119,6 +124,9 @@ private final class ForYouFeedContextImpl {
     }
 
     func refresh() {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.refresh() }) {
+            return
+        }
         guard self.state.didLoadSnapshot, !self.state.isRefreshing else {
             return
         }
@@ -142,6 +150,10 @@ private final class ForYouFeedContextImpl {
             self.pushState()
             self.persist()
         }))
+    }
+
+    func releaseRequests() {
+        self.requestHold.release()
     }
 
     private func persist() {
@@ -183,11 +195,17 @@ public final class ForYouFeedContext {
         }
     }
 
-    init(account: Account) {
+    init(account: Account, requestsHeld: Bool) {
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return ForYouFeedContextImpl(queue: queue, account: account)
+            return ForYouFeedContextImpl(queue: queue, account: account, requestsHeld: requestsHeld)
         })
+    }
+
+    public func releaseRequests() {
+        self.impl.with { impl in
+            impl.releaseRequests()
+        }
     }
 
     public func loadMore() {

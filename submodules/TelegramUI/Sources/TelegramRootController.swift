@@ -293,6 +293,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.accountSettingsController = accountSettingsController
         self.rootTabController = tabBarController
         self.pushViewController(tabBarController, animated: false)
+        self.preloadNewsIfAvailable()
         self.contactsTabDisposable?.dispose()
         self.contactsTabDisposable = (forkExtrasSettings(accountManager: self.context.sharedContext.accountManager)
         |> map { $0.showContactsTab }
@@ -340,6 +341,19 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         let selected = rootTabController.currentController
         let selectedIndex = controllers.firstIndex(where: { $0 === selected }) ?? controllers.firstIndex(where: { $0 === self.chatListController })
         rootTabController.setControllers(controllers, selectedIndex: selectedIndex)
+        self.preloadNewsIfAvailable()
+    }
+
+    private func preloadNewsIfAvailable() {
+        guard self.currentShowNewsTab, let newsController = self.newsController, !newsController.isNodeLoaded else {
+            return
+        }
+        DispatchQueue.main.async { [weak self, weak newsController] in
+            guard let self, let newsController, self.currentShowNewsTab, self.newsController === newsController else {
+                return
+            }
+            newsController.preloadCachedFeed()
+        }
     }
     
     public func openChatsController(activateSearch: Bool, filter: ChatListSearchFilter = .chats, query: String? = nil) {

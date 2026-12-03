@@ -60,6 +60,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var skeletonRowLayoutCache: (width: CGFloat, theme: PresentationTheme, strings: PresentationStrings, layout: NewsSkeletonModelRow)?
     private var foregroundDisposable: Disposable?
     var isScreenVisible = false
+    private var didReleaseRequests = false
 
     private var searchDisplayController: SearchDisplayController?
     private var searchContentNode: NewsSearchContentNode?
@@ -329,7 +330,17 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
     }
 
+    private func releaseRequestsIfNeeded() {
+        guard !self.didReleaseRequests else {
+            return
+        }
+        self.didReleaseRequests = true
+        self.forYou.releaseRequests()
+        self.added.feed.releaseRequests()
+    }
+
     func didAppear() {
+        self.releaseRequestsIfNeeded()
         self.isScreenVisible = true
         self.refreshController.isScreenVisible = true
         self.added.feed.revalidate()
@@ -345,11 +356,13 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
 
     func markAllAsRead() {
+        self.releaseRequestsIfNeeded()
         self.added.feed.markAllRead()
     }
 
     /// The current page reloads under its skeleton, from the top.
     func reloadFeed() {
+        self.releaseRequestsIfNeeded()
         self.activeList.scroll(toIndex: 0, pointOffset: 0.0, transition: .immediate)
         if self.selectedSegment == 0 {
             self.forYou.reloadFeed()

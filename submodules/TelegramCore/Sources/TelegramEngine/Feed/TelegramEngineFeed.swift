@@ -17,16 +17,20 @@ public extension TelegramEngine {
             self.account = account
         }
 
-        public func addedFeedContext(filterId: Int32) -> AddedFeedContext {
-            return AddedFeedContext(account: self.account, filterId: filterId)
+        public func addedFeedContext(filterId: Int32, requestsHeld: Bool = false) -> AddedFeedContext {
+            return AddedFeedContext(account: self.account, filterId: filterId, requestsHeld: requestsHeld)
         }
 
-        public func forYouFeedContext() -> ForYouFeedContext {
-            return ForYouFeedContext(account: self.account)
+        public func forYouFeedContext(requestsHeld: Bool = false) -> ForYouFeedContext {
+            return ForYouFeedContext(account: self.account, requestsHeld: requestsHeld)
         }
 
         public func interestCategories() -> Signal<EngineInterestCategories?, NoError> {
             return _internal_feedInterestCategories(account: self.account)
+        }
+
+        public func refreshInterestCategories() -> Signal<Never, NoError> {
+            return _internal_refreshFeedInterestCategories(account: self.account)
         }
 
         public func setInterestCategories(ids: [Int32]) -> Signal<Never, NoError> {
