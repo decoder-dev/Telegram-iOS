@@ -408,10 +408,13 @@ def composer_paste(sim):
 
 def news_feed(sim):
     news_tab = has_label("News")
-    deny_contacts = has_label("Don’t Allow")
-    control = sim.wait("News tab or first-launch contacts prompt", lambda node: news_tab(node) or deny_contacts(node))
-    if deny_contacts(control):
-        sim.tap("dismiss the contacts permission prompt", deny_contacts)
+    deny_permission = has_label("Don’t Allow")
+    for _ in range(3):
+        control = sim.wait("News tab or first-launch permission prompt", lambda node: news_tab(node) or deny_permission(node))
+        if news_tab(control):
+            break
+        x, y, width, height = frame(control)
+        sim.tap_at(x + width / 2, y + height / 2)
     sim.tap("open News from the tab bar", news_tab, bottom=True)
     sim.wait("For you opens with the recommended post", has_text("Вышло обновление клиента"))
     sim.tap("open the Added feed", has_label("Added"))
