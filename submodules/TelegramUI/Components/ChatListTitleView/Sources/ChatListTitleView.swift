@@ -222,7 +222,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
                 
                 self.lockView.updateTheme(self.theme)
                 
-                self.activityIndicator.type = .custom(self.theme.rootController.navigationBar.primaryTextColor, 22.0, 1.5, false)
+                self.activityIndicator.type = Self.networkActivityIndicatorType(theme: self.theme)
                 self.proxyNode.theme = self.theme
             }
         }
@@ -236,6 +236,11 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         }
     }
     
+    /// Keep the chat-list network status on the themed ring across iOS versions and theme changes.
+    private static func networkActivityIndicatorType(theme: PresentationTheme) -> ActivityIndicatorType {
+        return .custom(theme.rootController.navigationBar.buttonColor, 22.0, 1.5, true)
+    }
+
     public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer) {
         self.context = context
         self.theme = theme
@@ -251,7 +256,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         self.titleNode.isOpaque = false
         self.titleNode.isUserInteractionEnabled = false
         
-        self.activityIndicator = ActivityIndicator(type: .custom(theme.rootController.navigationBar.primaryTextColor, 22.0, 1.5, false), speed: .slow)
+        self.activityIndicator = ActivityIndicator(type: Self.networkActivityIndicatorType(theme: theme), speed: .slow)
         let activityIndicatorSize = self.activityIndicator.measure(CGSize(width: 100.0, height: 100.0))
         self.activityIndicator.frame = CGRect(origin: CGPoint(), size: activityIndicatorSize)
         
