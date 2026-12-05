@@ -556,6 +556,7 @@ jobs:
           )
           BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"
           xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
+          xcrun simctl privacy "$UDID" grant contacts "$BUNDLE_ID"
           xcrun simctl addmedia "$UDID" qa-artifacts/welcome-light.png
           python3 tools/simulator_interactions.py \
             --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
