@@ -183,7 +183,9 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     let day: Int32 = 24 * 60 * minute
 
     // (peer, archived, unread count, messages: (seconds ago, outgoing, text))
-    let chats: [(peer: Peer, archived: Bool, unread: Int, messages: [(ago: Int32, outgoing: Bool, text: String)])] = [
+    typealias FixtureMessage = (ago: Int32, outgoing: Bool, text: String)
+    typealias FixtureChat = (peer: Peer, archived: Bool, unread: Int, messages: [FixtureMessage])
+    let baseChats: [FixtureChat] = [
         (maria as Peer, false, 2, [
             (52 * minute, true, "Привет! Как идёт работа над новым дизайном?"),
             (14 * minute, false, "Отлично, почти готово."),
@@ -213,8 +215,13 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
         (trip as Peer, true, 0, [
             (6 * day, false, "Фотографии с поездки — в альбоме.")
         ])
-    ] + scrollPeers.enumerated().map { index, peer in
-        (peer as Peer, false, 0, [((Int32(index) + 7) * day, false, "Archive gesture fixture")])
+    ]
+    var chats = baseChats
+    for (index, peer) in scrollPeers.enumerated() {
+        let ageInDays = Int32(index) + 7
+        let message: FixtureMessage = (ageInDays * day, false, "Archive gesture fixture")
+        let chat: FixtureChat = (peer, false, 0, [message])
+        chats.append(chat)
     }
 
     var readStates: [PeerId: [MessageId.Namespace: PeerReadState]] = [:]
