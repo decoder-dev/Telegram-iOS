@@ -69,6 +69,8 @@ on:
       - 'submodules/ItemListUI/Sources/Items/ItemListMultilineInputItem.swift'
       - 'Tests/NetworkPolicies/**'
       - 'Tests/NetworkRecovery/**'
+      - 'Tests/SimulatorInteractions/**'
+      - 'tools/simulator_interactions.py'
       - 'submodules/TelegramCore/Sources/TelegramEngine/Feed/**'
       - 'submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift'
       - 'Tests/ForkRefinements/**'
@@ -91,6 +93,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      - name: Simulator input recovery
+        run: python3 -m unittest discover -s Tests/SimulatorInteractions -v
       - name: Telegram 13 migration and fork compatibility
         run: |
           python3 Tests/Upstream13/parse.py

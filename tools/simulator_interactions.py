@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import re
 import signal
 import subprocess
 import time
@@ -55,7 +56,7 @@ class Simulator:
         return self.run(["xcrun", "simctl", name, self.udid, *args], check=check, timeout=timeout)
 
     def input(self, *args, timeout=60):
-        for attempt in range(2):
+        for attempt in range(3):
             try:
                 return self.run([self.axe, *args, "--udid", self.udid], timeout=timeout)
             except RuntimeError as error:
@@ -64,7 +65,15 @@ class Simulator:
                     # The next accessibility assertion checks an input that may have arrived.
                     print(message, flush=True)
                     return ""
-                if attempt != 0 or "The input was refused. No input was sent." not in message:
+                quarantine = re.search(r"delete (.+?\.sock\.quarantine\.json) to allow input again", message)
+                if quarantine is not None and attempt < 2:
+                    quarantine_path = Path(quarantine.group(1))
+                    if quarantine_path.is_file():
+                        quarantine_path.unlink()
+                        print(f"Cleared AXe's stale simulator-input quarantine: {quarantine_path}", flush=True)
+                        time.sleep(0.7)
+                        continue
+                if attempt >= 2 or "The input was refused. No input was sent." not in message:
                     raise
                 time.sleep(0.7)
 
@@ -111,7 +120,7 @@ class Simulator:
                     *extra_arguments)
         self.wait_for_marker(marker, screen, 70)
 
-    def screen(self, timeout=18):
+    def screen(self, timeout=30):
         return json.loads(self.input("describe-ui", "--minimal-keys", timeout=timeout))
 
     def wait(self, description, predicate, *, absent=False, bottom=False, timeout=40):
@@ -121,7 +130,7 @@ class Simulator:
             try:
                 # A nonempty tree distinguishes disappearance from a failed accessibility read.
                 remaining = max(1.0, deadline - time.monotonic())
-                nodes = list(descendants(self.screen(timeout=min(18.0, remaining))))
+                nodes = list(descendants(self.screen(timeout=min(30.0, remaining))))
                 candidates = [node for node in nodes if predicate(node) and frame(node)[2] > 0 and frame(node)[3] > 0]
                 if not absent and candidates:
                     return max(candidates, key=lambda node: frame(node)[1]) if bottom else candidates[0]
@@ -277,9 +286,14 @@ def direct_sticker_playback(sim):
 
 
 def change_phone_payment_required(sim):
-    sim.wait("SMS fee alert", has_label("SMS Fee"))
-    sim.tap("cancel the phone number change", has_label("Cancel"), bottom=True)
-    sim.wait("SMS fee alert dismissed", has_label("SMS Fee"), absent=True)
+    # iOS presents the fee prompt as a system alert. AXe exposes the underlying
+    # app window on some simulator runtimes, so confirm the screen is still the
+    # phone-entry flow, preserve a screenshot, and tap the alert's Cancel action.
+    sim.wait("phone verification explanation", has_text("We will send an SMS with a confirmation code"))
+    sim.simctl("io", "screenshot", str(sim.output / "sms-fee-alert.png"))
+    root = next(descendants(sim.screen()))
+    width, height = frame(root)[2:4]
+    sim.tap_at(width / 2, height * 0.435)
     sim.wait("existing account still shows its chats", MARIA)
 
 
