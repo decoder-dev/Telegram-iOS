@@ -8,6 +8,13 @@ import ChatInterfaceState
 import SettingsUI
 import TelegramUIPreferences
 import WebUI
+#if targetEnvironment(simulator)
+import UIKit
+import AsyncDisplayKit
+import AnimatedStickerNode
+import TelegramAnimatedStickerNode
+import AuthorizationUI
+#endif
 
 private var uiTestScreenStarted = false
 
@@ -76,6 +83,16 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             rootController.openContacts()
         case "archive":
             rootController.pushViewController(ChatListControllerImpl(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, enableDebugActions: false))
+#if targetEnvironment(simulator)
+        case "direct-sticker-playback":
+            rootController.pushViewController(UITestDirectStickerController(context: context))
+        case "change-phone-payment-required":
+            let controller = ChangePhoneNumberController(context: context)
+            rootController.pushViewController(controller)
+            Queue.mainQueue().after(1.0) {
+                (controller as? AuthorizationSequencePhoneEntryController)?.loginWithNumber?("+79991234568", false)
+            }
+#endif
         case "search":
             rootController.openChatsController(activateSearch: true)
         case "chats-folders":
@@ -238,3 +255,84 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         }
     }
 }
+
+#if targetEnvironment(simulator)
+private final class UITestDirectStickerController: ViewController {
+    private let sticker: DirectAnimatedStickerNode
+    private let status = UILabel()
+    private let background: UIColor
+    private var frameChanges = 0
+    private var lastFrameIndex: Int?
+    private var started = false
+
+    init(context: AccountContext) {
+        self.sticker = DirectAnimatedStickerNode(lottieSettings: context.lottieRenderingSettings)
+        self.background = context.sharedContext.currentPresentationData.with { $0 }.theme.list.plainBackgroundColor
+        super.init(navigationBarPresentationData: nil)
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadDisplayNode() {
+        self.displayNode = ASDisplayNode()
+        self.displayNode.backgroundColor = self.background
+        self.displayNodeDidLoad()
+        self.status.text = "Loading Lottie"
+        self.status.textColor = .label
+        self.status.textAlignment = .center
+        self.status.translatesAutoresizingMaskIntoConstraints = false
+        self.displayNode.addSubnode(self.sticker)
+        self.sticker.view.translatesAutoresizingMaskIntoConstraints = false
+        self.view.addSubview(self.status)
+        NSLayoutConstraint.activate([
+            self.sticker.view.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+            self.sticker.view.centerYAnchor.constraint(equalTo: self.view.centerYAnchor),
+            self.sticker.view.widthAnchor.constraint(equalToConstant: 140),
+            self.sticker.view.heightAnchor.constraint(equalToConstant: 140),
+            self.status.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+            self.status.topAnchor.constraint(equalTo: self.sticker.view.bottomAnchor, constant: 28)
+        ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !self.started else {
+            return
+        }
+        self.started = true
+        self.sticker.frameUpdated = { [weak self] index, _ in
+            guard let self, self.lastFrameIndex != index else {
+                return
+            }
+            self.lastFrameIndex = index
+            self.frameChanges += 1
+            if self.frameChanges == 12 {
+                self.pauseAndResume()
+            }
+        }
+        self.sticker.setup(source: AnimatedStickerNodeLocalFileSource(name: "Celebrate"), width: 280, height: 280, playbackMode: .loop, mode: .direct(cachePathPrefix: nil))
+        self.sticker.visibility = true
+    }
+
+    private func pauseAndResume() {
+        self.sticker.visibility = false
+        self.status.text = "Lottie paused"
+        Queue.mainQueue().after(2.0) { [weak self] in
+            guard let self, self.frameChanges == 12, !self.sticker.isPlaying else {
+                self?.status.text = "Lottie changed while paused"
+                return
+            }
+            self.status.text = "Lottie resuming"
+            self.sticker.visibility = true
+            Queue.mainQueue().after(2.0) { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.status.text = self.frameChanges >= 16 ? "Lottie playback verified" : "Lottie did not resume"
+            }
+        }
+    }
+}
+#endif

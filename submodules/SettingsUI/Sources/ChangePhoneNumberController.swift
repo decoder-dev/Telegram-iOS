@@ -42,7 +42,13 @@ public func ChangePhoneNumberController(context: AccountContext) -> ViewControll
         requestDisposable.set((
             authorizationPushConfiguration
             |> castError(RequestChangeAccountPhoneNumberVerificationError.self)
-            |> mapToSignal { authorizationPushConfiguration in
+            |> mapToSignal { authorizationPushConfiguration -> Signal<ChangeAccountPhoneNumberData, RequestChangeAccountPhoneNumberVerificationError> in
+                #if targetEnvironment(simulator)
+                if CommandLine.arguments.contains("--ui-test"),
+                   CommandLine.arguments.contains("--ui-test-phone-payment-required") {
+                    return .fail(.paymentRequired)
+                }
+                #endif
                 return context.engine.accountData.requestChangeAccountPhoneNumberVerification(
                     apiId: context.sharedContext.networkArguments.apiId,
                     apiHash: context.sharedContext.networkArguments.apiHash,

@@ -105,6 +105,8 @@ class Simulator:
         marker = self.marker("ui-test-screen.started")
         theme = {"light": "day", "dark": "night"}.get(appearance, appearance)
         extra_arguments = ["--ui-test-reactions"] if screen == "chat:user:1001:keyboard" else []
+        if screen == "change-phone-payment-required":
+            extra_arguments.append("--ui-test-phone-payment-required")
         self.launch("--ui-test-keep-data", "--ui-test-theme", theme, "--ui-test-language", "en", "--ui-test-screen", screen,
                     *extra_arguments)
         self.wait_for_marker(marker, screen, 70)
@@ -267,6 +269,18 @@ def chat_list_overscroll(sim):
     bottom = edit[1] + edit[3]
     sim.wait("search close to the chat list title after the pull",
              lambda node: SEARCH_OPEN(node) and bottom - 8 <= frame(node)[1] <= bottom + 32)
+
+
+def direct_sticker_playback(sim):
+    sim.wait("Lottie advances, stays paused and resumes", has_label("Lottie playback verified"))
+    sim.wait("Lottie never advances while paused", has_label("Lottie changed while paused"), absent=True)
+
+
+def change_phone_payment_required(sim):
+    sim.wait("SMS fee alert", has_label("SMS Fee"))
+    sim.tap("cancel the phone number change", has_label("Cancel"), bottom=True)
+    sim.wait("SMS fee alert dismissed", has_label("SMS Fee"), absent=True)
+    sim.wait("existing account still shows its chats", MARIA)
 
 
 def archive_gestures(sim):
@@ -626,6 +640,8 @@ SIGNED_IN_TESTS = (
     (file_sheet, "chat:user:1001:file-actions"),
     (composer, "chats"),
     (sticker_panel_reply, "chats"),
+    (direct_sticker_playback, "direct-sticker-playback"),
+    (change_phone_payment_required, "change-phone-payment-required"),
     (composer_paste, "chats"),
     (long_message_menu_with_keyboard, "chat:user:1001:keyboard"),
     (gallery_selection, "chats"),
