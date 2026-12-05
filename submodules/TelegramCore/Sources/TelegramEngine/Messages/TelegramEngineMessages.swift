@@ -1786,7 +1786,7 @@ public extension TelegramEngine {
             return _internal_beginStoryLivestream(account: self.account, peerId: peerId, rtmp: rtmp, privacy: privacy, isForwardingDisabled: isForwardingDisabled, messagesEnabled: messagesEnabled, sendPaidMessageStars: sendPaidMessageStars)
         }
         
-        public func allStoriesUploadEvents() -> Signal<(Int32, Int32), NoError> {
+        public func allStoriesUploadEvents() -> Signal<StoryUploadEvent, NoError> {
             guard let pendingStoryManager = self.account.pendingStoryManager else {
                 return .complete()
             }

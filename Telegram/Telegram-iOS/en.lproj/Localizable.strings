@@ -1464,6 +1464,7 @@
 "Map.ETAHours_many" = "%@ h";
 
 "ChangePhone.ErrorOccupied" = "The number %@ is already connected to a Telegram account. Please delete that account before migrating to the new number.";
+"ChangePhone.PaymentRequired" = "Telegram requires payment to send a verification SMS to this number. Your current number and session are still active.";
 
 "AccessDenied.LocationTracking" = "Telegram needs access to your location to show you on the map.\n\nPlease go to Settings > Privacy > Location Services and set it to ON.";
 
@@ -9735,6 +9736,7 @@ Sorry for the inconvenience.";
 "Story.Editor.TooltipVideoSavedToPhotos" = "Video saved to Photos.";
 
 "Story.Editor.Uploading" = "Uploading...";
+"Story.Editor.UploadFailed" = "The upload failed. Please try again.";
 
 "Story.Editor.Tool.Enhance" = "Enhance";
 "Story.Editor.Tool.Brightness" = "Brightness";

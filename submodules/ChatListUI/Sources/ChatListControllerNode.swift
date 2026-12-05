@@ -586,6 +586,7 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
                 return [.rightEdge]
             }
         }, edgeWidth: .widthMultiplier(factor: 1.0 / 6.0, min: 22.0, max: 80.0))
+        panRecognizer.requiresHorizontalEdgeMovement = true
         panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
         panRecognizer.delaysTouchesBegan = false
         panRecognizer.cancelsTouchesInView = true

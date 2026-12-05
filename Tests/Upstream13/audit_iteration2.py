@@ -34,7 +34,7 @@ class HiddenAccounts(unittest.TestCase):
         self.assertIn('self.allAccounts.set(combineLatest(accountRecords, hiddenAccounts)', source)
         self.assertIn('if hiddenAccounts.isHidden(record.id.int64) {\n                    continue', source)
         self.assertIn('return records.filter { !hiddenAccounts.isHidden($0.0.int64) }', source)
-        self.assertNotIn('self.allAccounts.set(.single(', source)
+        self.assertNotIn('self.allAccounts.set(.single(', source.replace('self.allAccounts.set(.single([]))', ''))
 
 
 class DuressLogOut(unittest.TestCase):

@@ -91,11 +91,13 @@ class Simulator:
                 raise RuntimeError(f"{marker.name} did not confirm {expected}")
             time.sleep(1)
 
-    def seed(self, *, news=False):
+    def seed(self, *, news=False, archive_gestures=False):
         marker = self.marker("ui-test-login.done")
         arguments = ["--ui-test-fixture"]
         if news:
             arguments.append("--ui-test-seed-news")
+        if archive_gestures:
+            arguments.append("--ui-test-seed-archive-gestures")
         self.launch(*arguments)
         self.wait_for_marker(marker, "ok", 180)
 
@@ -265,6 +267,54 @@ def chat_list_overscroll(sim):
     bottom = edit[1] + edit[3]
     sim.wait("search close to the chat list title after the pull",
              lambda node: SEARCH_OPEN(node) and bottom - 8 <= frame(node)[1] <= bottom + 32)
+
+
+def archive_gestures(sim):
+    archive = has_label("Archived Chats", prefix=True)
+    victor = has_label("Виктор Кравцов", prefix=True)
+    edit = frame(sim.wait("chat list Edit button", has_label("Edit")))
+    top = edit[1] + edit[3]
+
+    def visible(predicate):
+        return lambda node: predicate(node) and top < frame(node)[1] < top + 630
+
+    def swipe(start_x, start_y, end_x, end_y, duration):
+        sim.input("swipe", "--start-x", str(round(start_x)), "--start-y", str(round(start_y)),
+                  "--end-x", str(round(end_x)), "--end-y", str(round(end_y)), "--duration", str(duration))
+
+    # Start inside the avatar and the camera's activation zone while the list is stationary.
+    x, y, width, height = frame(sim.wait("visible first chat", visible(MARIA)))
+    time.sleep(0.7)
+    avatar_x, avatar_y = x + 38, y + height / 2
+    swipe(avatar_x, avatar_y, avatar_x, avatar_y - 125, 0.55)
+    sim.wait("list moved upward from the avatar",
+             lambda node: MARIA(node) and frame(node)[1] < y - 36)
+
+    _, new_y, _, new_height = frame(sim.wait("first chat after the swipe", MARIA))
+    return_y = max(top + 20, new_y + new_height / 2)
+    swipe(x + width / 2, return_y, x + width / 2, return_y + 330, 0.55)
+    sim.wait("archive returned to the top", visible(archive))
+
+    # A full swipe commits the trailing Archive action without assuming it is exposed in AX.
+    x, y, width, height = frame(sim.wait("conversation to archive", visible(victor)))
+    swipe(x + width - 34, y + height / 2, x + 14, y + height / 2, 0.6)
+    sim.wait("archived conversation leaves the main list", visible(victor), absent=True)
+    sim.tap("open archive to verify the conversation moved", visible(archive))
+    archive_contents = lambda node: victor(node) or has_label("Got it")(node)
+    if has_label("Got it")(sim.wait("archived chat or archive introduction", archive_contents)):
+        sim.tap("dismiss the archive introduction", has_label("Got it"))
+    sim.wait("conversation present in the archive", victor)
+    go_back(sim)
+
+    x, y, width, height = frame(sim.wait("archive row to hide", visible(archive)))
+    swipe(x + width - 34, y + height / 2, x + 14, y + height / 2, 0.6)
+    sim.wait("archive row hidden by its swipe action", visible(archive), absent=True)
+    sim.tap("dismiss archive undo if it intercepts the next gesture", has_label("Chats"), bottom=True)
+    x, y, width, height = frame(sim.wait("first chat with archive hidden", visible(MARIA)))
+    swipe(x + width / 2, y + height / 2, x + width / 2, y + height / 2 + 200, 0.6)
+    sim.wait("hidden archive revealed by pulling down", visible(archive))
+    swipe(x + width / 2, y + height / 2 + 170, x + width / 2, max(top + 10, y - 22), 0.6)
+    sim.wait("temporarily revealed archive hides on scrolling up", visible(archive), absent=True)
 
 
 def chat_profile_and_back(sim):
@@ -584,6 +634,7 @@ SIGNED_IN_TESTS = (
     (chat_folders, "chats-folders"),
     (mini_app_navigation, "chat:user:1001:mini-app"),
     (news_feed, "chats"),
+    (archive_gestures, "chats"),
 )
 
 
@@ -654,11 +705,13 @@ def main():
         if signed_in_tests:
             for appearance in appearances:
                 sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
-                if any(test is not news_feed for test, _ in signed_in_tests):
+                if any(test not in (news_feed, archive_gestures) for test, _ in signed_in_tests):
                     sim.seed()
                 for test, screen in signed_in_tests:
                     if test is news_feed:
                         sim.seed(news=True)
+                    elif test is archive_gestures:
+                        sim.seed(archive_gestures=True)
                     record_result(run_test(sim, test, appearance, screen))
     finally:
         sim.stop()

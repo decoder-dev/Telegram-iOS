@@ -153,7 +153,19 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     let team = fixtureChannel(2001, "Команда BananaGram")
     let design = fixtureChannel(2003, "Дизайн-сообщество")
     let trip = fixtureChannel(2004, "Заметки о поездке")
-    updatePeersCustom(transaction: transaction, peers: [me, maria, victor, alexey, team, design, trip], update: { _, updated in updated })
+    let scrollPeers: [TelegramChannel]
+    if CommandLine.arguments.contains("--ui-test-seed-archive-gestures") {
+        scrollPeers = (0..<15).map { fixtureChannel(Int64(3100 + $0), "QA Scroll Chat \($0 + 1)") }
+        updateAppConfiguration(transaction: transaction, { configuration in
+            var configuration = configuration
+            configuration.data = .dictionary(["stories_posting": .string("enabled")])
+            return configuration
+        })
+    } else {
+        scrollPeers = []
+    }
+    let fixturePeers: [Peer] = [me, maria, victor, alexey, team, design, trip]
+    updatePeersCustom(transaction: transaction, peers: fixturePeers + scrollPeers.map { $0 as Peer }, update: { _, updated in updated })
     // What a server would have filled in on first open: the users' cached data, and the three people as contacts, so a
     // private chat opens as one with a contact instead of waiting for data no server will send. A user's chat (Saved
     // Messages included) shows its history only once the business intro is known (`isPossibleIntroLoaded` in
@@ -201,7 +213,9 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
         (trip as Peer, true, 0, [
             (6 * day, false, "Фотографии с поездки — в альбоме.")
         ])
-    ]
+    ] + scrollPeers.enumerated().map { index, peer in
+        (peer as Peer, false, 0, [((Int32(index) + 7) * day, false, "Archive gesture fixture")])
+    }
 
     var readStates: [PeerId: [MessageId.Namespace: PeerReadState]] = [:]
     // Cloud message ids of private chats and basic groups are global to the account (`globalMessageIdsPeerIdNamespaces`),

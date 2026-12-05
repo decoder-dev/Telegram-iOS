@@ -346,8 +346,8 @@ final class PendingStoryManager {
         
         var storyObserverContexts: [Int32: Bag<(Float) -> Void>] = [:]
         
-        private let allStoriesEventsPipe = ValuePipe<(Int32, Int32)>()
-        var allStoriesUploadEvents: Signal<(Int32, Int32), NoError> {
+        private let allStoriesEventsPipe = ValuePipe<StoryUploadEvent>()
+        var allStoriesUploadEvents: Signal<StoryUploadEvent, NoError> {
             return self.allStoriesEventsPipe.signal()
         }
         
@@ -527,10 +527,12 @@ final class PendingStoryManager {
                             }
                         case let .completed(id):
                             if let id = id {
-                                self.allStoriesEventsPipe.putNext((stableId, id))
+                                self.allStoriesEventsPipe.putNext(.completed(stableId: stableId, id: id))
                             }
                             // wait for the local state to change via Postbox
                             break
+                        case .failed:
+                            self.storyUploadFailed(stableId: stableId)
                         }
                     })
                 } else {
@@ -562,10 +564,12 @@ final class PendingStoryManager {
                             }
                         case let .completed(id):
                             if let id = id {
-                                self.allStoriesEventsPipe.putNext((stableId, id))
+                                self.allStoriesEventsPipe.putNext(.completed(stableId: stableId, id: id))
                             }
                             // wait for the local state to change via Postbox
                             break
+                        case .failed:
+                            self.storyUploadFailed(stableId: stableId)
                         }
                     })
                 }
@@ -574,6 +578,15 @@ final class PendingStoryManager {
             self.processContextsUpdated()
         }
         
+        private func storyUploadFailed(stableId: Int32) {
+            let _ = (removePendingStoryUpload(postbox: self.postbox, stableId: stableId)
+            |> deliverOn(self.queue)).start(next: { [weak self] removed in
+                if removed {
+                    self?.allStoriesEventsPipe.putNext(.failed)
+                }
+            })
+        }
+
         private func processContextsUpdated() {
             var currentProgress: [PeerId: Float] = [:]
             for peerId in self.queuedPendingItems {
@@ -669,7 +682,7 @@ final class PendingStoryManager {
         }
     }
     
-    public func allStoriesUploadEvents() -> Signal<(Int32, Int32), NoError> {
+    public func allStoriesUploadEvents() -> Signal<StoryUploadEvent, NoError> {
         return self.impl.signalWith { impl, subscriber in
             return impl.allStoriesUploadEvents.start(next: subscriber.putNext)
         }

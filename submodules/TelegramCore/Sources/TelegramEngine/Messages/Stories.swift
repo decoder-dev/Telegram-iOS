@@ -902,6 +902,11 @@ public enum StoryUploadResult {
     case completed(Int32?)
 }
 
+public enum StoryUploadEvent {
+    case completed(stableId: Int32, id: Int32)
+    case failed
+}
+
 enum PendingStoryUploadInternalPhase {
     case processing
     case uploading
@@ -910,6 +915,7 @@ enum PendingStoryUploadInternalPhase {
 enum PendingStoryUploadResult {
     case progress(Float, PendingStoryUploadInternalPhase)
     case completed(Int32?)
+    case failed
 }
 
 private func prepareUploadStoryContent(account: Account, media: EngineStoryInputMedia) -> Media {
@@ -949,6 +955,8 @@ private func prepareUploadStoryContent(account: Account, media: EngineStoryInput
             mimeType: "video/mp4",
             size: nil,
             attributes: [
+                // The encoder can start feeding the upload before the final size is known.
+                TelegramMediaFileAttribute.hintFileIsLarge,
                 TelegramMediaFileAttribute.Video(duration: duration, size: dimensions, flags: .supportsStreaming, preloadSize: nil, coverTime: coverTime, videoCodec: nil)
             ],
             alternativeRepresentations: []
@@ -980,7 +988,7 @@ private func uploadedStoryContent(postbox: Postbox, network: Network, media: Med
         forceReupload: true,
         isGrouped: false,
         passFetchProgress: passFetchProgress,
-        forceNoBigParts: true,
+        forceNoBigParts: false,
         peerId: accountPeerId,
         messageId: nil,
         attributes: attributes,
@@ -1118,7 +1126,11 @@ func _internal_uploadStory(
 }
 
 func _internal_cancelStoryUpload(account: Account, stableId: Int32) {
-    let _ = (account.postbox.transaction { transaction in
+    let _ = removePendingStoryUpload(postbox: account.postbox, stableId: stableId).start()
+}
+
+func removePendingStoryUpload(postbox: Postbox, stableId: Int32) -> Signal<Bool, NoError> {
+    return postbox.transaction { transaction in
         var currentState: Stories.LocalState
         if let value = transaction.getLocalStoryState()?.get(Stories.LocalState.self) {
             currentState = value
@@ -1173,8 +1185,10 @@ func _internal_cancelStoryUpload(account: Account, stableId: Int32) {
                 currentState.items.remove(at: index)
             }
             transaction.setLocalStoryState(state: CodableEntry(currentState))
+            return true
         }
-    }).start()
+        return false
+    }
 }
 
 func _internal_beginStoryLivestream(account: Account, peerId: EnginePeer.Id, rtmp: Bool, privacy: EngineStoryPrivacy, isForwardingDisabled: Bool, messagesEnabled: Bool, sendPaidMessageStars: Int64?) -> Signal<EngineStoryItem?, NoError> {
@@ -1342,7 +1356,7 @@ func _internal_uploadStoryImpl(
     }
     |> mapToSignal { inputPeerAndForwardInfoPeer -> Signal<PendingStoryUploadResult, NoError> in
         guard let (inputPeer, forwardInfoPeer) = inputPeerAndForwardInfoPeer, let inputPeer = apiInputPeer(inputPeer) else {
-            return .single(.completed(nil))
+            return .single(.failed)
         }
         
         var mediaReference: AnyMediaReference?
@@ -1447,6 +1461,9 @@ func _internal_uploadStoryImpl(
                             return .single(nil)
                         }
                         |> mapToSignal { updates -> Signal<PendingStoryUploadResult, NoError> in
+                            guard updates != nil else {
+                                return .single(.failed)
+                            }
                             return postbox.transaction { transaction -> PendingStoryUploadResult in
                                 var currentState: Stories.LocalState
                                 if let value = transaction.getLocalStoryState()?.get(Stories.LocalState.self) {
@@ -1536,12 +1553,12 @@ func _internal_uploadStoryImpl(
                             }
                         }
                     default:
-                        return .complete()
+                        return .single(.failed)
                     }
                 }
                 |> switchToLatest
             default:
-                return .complete()
+                return .single(.failed)
             }
         }
     }
@@ -1573,7 +1590,7 @@ func _internal_uploadBotPreviewImpl(
     }
     |> mapToSignal { inputUser -> Signal<PendingStoryUploadResult, NoError> in
         guard let inputUser else {
-            return .single(.completed(nil))
+            return .single(.failed)
         }
         
         let passFetchProgress = media is TelegramMediaFile
@@ -1601,7 +1618,7 @@ func _internal_uploadBotPreviewImpl(
                         }
                         |> mapToSignal { resultPreviewMedia -> Signal<PendingStoryUploadResult, NoError> in
                             guard let resultPreviewMedia else {
-                                return .single(.completed(nil))
+                                return .single(.failed)
                             }
                             switch resultPreviewMedia {
                             case let .botPreviewMedia(botPreviewMediaData):
@@ -1655,12 +1672,12 @@ func _internal_uploadBotPreviewImpl(
                             }
                         }
                     default:
-                        return .complete()
+                        return .single(.failed)
                     }
                 }
                 |> switchToLatest
             default:
-                return .complete()
+                return .single(.failed)
             }
         }
     }

@@ -122,6 +122,7 @@ public func ChangePhoneNumberController(context: AccountContext) -> ViewControll
         }, error: { [weak controller] error in
             controller?.inProgress = false
                             
+            var title: String? = nil
             let text: String
             var actions: [TextAlertAction] = []
             switch error {
@@ -165,17 +166,24 @@ public func ChangePhoneNumberController(context: AccountContext) -> ViewControll
                         controller?.present(alertController, in: .window(.root))
                     }
                 }))
+            case .paymentRequired:
+                title = presentationData.strings.Login_Fee_Title
+                text = presentationData.strings.ChangePhone_PaymentRequired
+                actions.append(TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: { [weak controller] in
+                    controller?.dismiss()
+                }))
             case .generic:
                 text = presentationData.strings.Login_UnknownError
                 actions.append(TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {}))
             }
             
             controller?.dismissConfirmation()
-            controller?.present(textAlertController(context: context, title: nil, text: text, actions: actions), in: .window(.root))
+            controller?.present(textAlertController(context: context, title: title, text: text, actions: actions), in: .window(.root))
         }))
     }
     
     dismissImpl = { [weak controller] in
+        requestDisposable.set(nil)
         controller?.dismiss()
     }
     

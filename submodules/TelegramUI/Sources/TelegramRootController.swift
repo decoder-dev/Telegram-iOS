@@ -33,6 +33,8 @@ import ShareWithPeersScreen
 import ChatEmptyNode
 import NewsScreen
 import AnvaThreadsScreen
+import AlertUI
+import PresentationDataUtils
 
 private class DetailsChatPlaceholderNode: ASDisplayNode, NavigationDetailsPlaceholderNode {
     private var presentationData: PresentationData
@@ -149,8 +151,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 guard let self else {
                     return
                 }
-                let (stableId, id) = event
-                moveStorySource(engine: self.context.engine, peerId: self.context.account.peerId, from: Int64(stableId), to: Int64(id))
+                switch event {
+                case let .completed(stableId, id):
+                    moveStorySource(engine: self.context.engine, peerId: self.context.account.peerId, from: Int64(stableId), to: Int64(id))
+                case .failed:
+                    let strings = self.context.sharedContext.currentPresentationData.with { $0 }.strings
+                    let alert = textAlertController(context: self.context, title: nil, text: strings.Story_Editor_UploadFailed, actions: [
+                        TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
+                    ])
+                    (self.viewControllers.last as? ViewController)?.present(alert, in: .window(.root))
+                }
             })
         }
     }

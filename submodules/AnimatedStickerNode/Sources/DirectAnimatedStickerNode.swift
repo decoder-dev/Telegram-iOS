@@ -300,6 +300,10 @@ public final class DirectAnimatedStickerNode: ASDisplayNode, AnimatedStickerNode
         if self.loadFrameTasks[frameIndex] != nil {
             return
         }
+        // Lottie renders by index. Video decoding advances a sequential source.
+        if self.lottieInstance != nil && self.frameImages[frameIndex] != nil {
+            return
+        }
         
         let task = LoadFrameTask()
         self.loadFrameTasks[frameIndex] = task

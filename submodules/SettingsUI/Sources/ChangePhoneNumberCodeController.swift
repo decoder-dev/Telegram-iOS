@@ -239,7 +239,17 @@ func changePhoneNumberCodeController(context: AccountContext, phoneNumber: Strin
                             ).start(next: { next in
                                 currentDataPromise?.set(.single(next))
                             }, error: { error in
-                                
+                                subscriber.putCompletion()
+                                if case .paymentRequired = error {
+                                    Queue.mainQueue().async {
+                                        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+                                        presentControllerImpl?(textAlertController(context: context, title: strings.Login_Fee_Title, text: strings.ChangePhone_PaymentRequired, actions: [
+                                            TextAlertAction(type: .defaultAction, title: strings.Common_Cancel, action: { dismissImpl?() })
+                                        ]), nil)
+                                    }
+                                }
+                            }, completed: {
+                                subscriber.putCompletion()
                             })
                         }
                     }
