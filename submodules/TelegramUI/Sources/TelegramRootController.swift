@@ -156,10 +156,11 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                     moveStorySource(engine: self.context.engine, peerId: self.context.account.peerId, from: Int64(stableId), to: Int64(id))
                 case .failed:
                     let strings = self.context.sharedContext.currentPresentationData.with { $0 }.strings
-                    let alert = textAlertController(context: self.context, title: nil, text: strings.Story_Editor_UploadFailed, actions: [
+                    let text = ForkPresentationLanguage.prefersRussianStrings ? "Не удалось загрузить историю. Попробуйте ещё раз." : strings.Story_Editor_UploadFailed
+                    let alert = textAlertController(context: self.context, title: nil, text: text, actions: [
                         TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
                     ])
-                    (self.viewControllers.last as? ViewController)?.present(alert, in: .window(.root))
+                    self.context.sharedContext.mainWindow?.present(alert, on: .root)
                 }
             })
         }

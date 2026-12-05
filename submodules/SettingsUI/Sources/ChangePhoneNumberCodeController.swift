@@ -243,7 +243,7 @@ func changePhoneNumberCodeController(context: AccountContext, phoneNumber: Strin
                                 if case .paymentRequired = error {
                                     Queue.mainQueue().async {
                                         let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
-                                        presentControllerImpl?(textAlertController(context: context, title: strings.Login_Fee_Title, text: strings.ChangePhone_PaymentRequired, actions: [
+                                        presentControllerImpl?(textAlertController(context: context, title: strings.Login_Fee_Title, text: changePhonePaymentRequiredText(strings: strings), actions: [
                                             TextAlertAction(type: .defaultAction, title: strings.Common_Cancel, action: { dismissImpl?() })
                                         ]), nil)
                                     }

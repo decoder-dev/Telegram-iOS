@@ -5,6 +5,7 @@ import AsyncDisplayKit
 import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
+import TelegramUIPreferences
 import ProgressNavigationButtonNode
 import AccountContext
 import AlertUI
@@ -14,6 +15,12 @@ import PhoneNumberFormat
 import CoreTelephony
 import MessageUI
 import AuthorizationUI
+
+func changePhonePaymentRequiredText(strings: PresentationStrings) -> String {
+    return ForkPresentationLanguage.prefersRussianStrings
+        ? "Telegram требует оплату за проверочное SMS на этот номер. Ваш текущий номер и сеанс остаются активными."
+        : strings.ChangePhone_PaymentRequired
+}
 
 public func ChangePhoneNumberController(context: AccountContext) -> ViewController {
     var dismissImpl: (() -> Void)?
@@ -168,7 +175,7 @@ public func ChangePhoneNumberController(context: AccountContext) -> ViewControll
                 }))
             case .paymentRequired:
                 title = presentationData.strings.Login_Fee_Title
-                text = presentationData.strings.ChangePhone_PaymentRequired
+                text = changePhonePaymentRequiredText(strings: presentationData.strings)
                 actions.append(TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: { [weak controller] in
                     controller?.dismiss()
                 }))

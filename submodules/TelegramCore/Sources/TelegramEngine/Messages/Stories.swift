@@ -955,8 +955,6 @@ private func prepareUploadStoryContent(account: Account, media: EngineStoryInput
             mimeType: "video/mp4",
             size: nil,
             attributes: [
-                // The encoder can start feeding the upload before the final size is known.
-                TelegramMediaFileAttribute.hintFileIsLarge,
                 TelegramMediaFileAttribute.Video(duration: duration, size: dimensions, flags: .supportsStreaming, preloadSize: nil, coverTime: coverTime, videoCodec: nil)
             ],
             alternativeRepresentations: []
@@ -970,6 +968,13 @@ private func prepareUploadStoryContent(account: Account, media: EngineStoryInput
 
 private func uploadedStoryContent(postbox: Postbox, network: Network, media: Media, mediaReference: AnyMediaReference?, embeddedStickers: [TelegramMediaFile], accountPeerId: PeerId, messageMediaPreuploadManager: MessageMediaPreuploadManager, revalidationContext: MediaReferenceRevalidationContext, auxiliaryMethods: AccountAuxiliaryMethods, passFetchProgress: Bool) -> (signal: Signal<PendingMessageUploadedContentResult?, NoError>, media: Media) {
     let originalMedia: Media = media
+    let uploadMedia: Media
+    if let file = media as? TelegramMediaFile, file.isVideo, !file.attributes.contains(.hintFileIsLarge) {
+        // An incremental video export can upload its first part before its final size is known.
+        uploadMedia = file.withUpdatedAttributes(file.attributes + [.hintFileIsLarge])
+    } else {
+        uploadMedia = media
+    }
     let contentToUpload: MessageContentToUpload
     
     var attributes: [MessageAttribute] = []
@@ -993,7 +998,7 @@ private func uploadedStoryContent(postbox: Postbox, network: Network, media: Med
         messageId: nil,
         attributes: attributes,
         text: "",
-        media: [media],
+        media: [uploadMedia],
         mediaReference: mediaReference
     )
         

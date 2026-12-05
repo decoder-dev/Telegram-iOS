@@ -309,7 +309,6 @@ def archive_gestures(sim):
     x, y, width, height = frame(sim.wait("archive row to hide", visible(archive)))
     swipe(x + width - 34, y + height / 2, x + 14, y + height / 2, 0.6)
     sim.wait("archive row hidden by its swipe action", visible(archive), absent=True)
-    sim.tap("dismiss archive undo if it intercepts the next gesture", has_label("Chats"), bottom=True)
     x, y, width, height = frame(sim.wait("first chat with archive hidden", visible(MARIA)))
     swipe(x + width / 2, y + height / 2, x + width / 2, y + height / 2 + 200, 0.6)
     sim.wait("hidden archive revealed by pulling down", visible(archive))
