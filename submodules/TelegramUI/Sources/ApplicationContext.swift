@@ -690,6 +690,10 @@ final class AuthorizedApplicationContext {
                 guard let strongSelf = self else {
                     return
                 }
+                if CommandLine.arguments.contains("--ui-test-skip-permission-prompts") {
+                    strongSelf.currentPermissionsState = nil
+                    return
+                }
                 
                 let contactsTimestamp = contactsPermissionWarningNotice.value.flatMap({ ApplicationSpecificNotice.getTimestampValue($0) })
                 let notificationsTimestamp = notificationsPermissionWarningNotice.value.flatMap({ ApplicationSpecificNotice.getTimestampValue($0) })

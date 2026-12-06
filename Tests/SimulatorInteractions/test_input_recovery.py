@@ -31,6 +31,14 @@ class SimulatorInputTests(unittest.TestCase):
             self.assertEqual(result, "")
             run.assert_called_once()
 
+    def test_ui_test_launch_skips_system_permission_prompts(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            simulator = Simulator("device", "bundle", "axe", Path(temporary_directory))
+            with patch.object(Simulator, "run", return_value="") as run:
+                simulator.launch("--ui-test-keep-data", "--ui-test-screen", "chats")
+            command = run.call_args.args[0]
+            self.assertIn("--ui-test-skip-permission-prompts", command)
+
 
 if __name__ == "__main__":
     unittest.main()

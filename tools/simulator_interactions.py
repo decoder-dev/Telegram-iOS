@@ -84,7 +84,8 @@ class Simulator:
             print(f"Simulator cleanup timed out: {error}", flush=True)
 
     def launch(self, *args):
-        self.run(["xcrun", "simctl", "launch", "--terminate-running-process", self.udid, self.bundle_id, "--ui-test", *args])
+        self.run(["xcrun", "simctl", "launch", "--terminate-running-process", self.udid, self.bundle_id,
+                  "--ui-test", *args, "--ui-test-skip-permission-prompts"])
 
     def marker(self, name):
         data = Path(self.simctl("get_app_container", self.bundle_id, "data"))

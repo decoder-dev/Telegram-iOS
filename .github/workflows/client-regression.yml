@@ -71,6 +71,7 @@ on:
       - 'Tests/NetworkRecovery/**'
       - 'Tests/SimulatorInteractions/**'
       - 'tools/simulator_interactions.py'
+      - 'submodules/TelegramUI/Sources/ApplicationContext.swift'
       - 'submodules/TelegramCore/Sources/TelegramEngine/Feed/**'
       - 'submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift'
       - 'Tests/ForkRefinements/**'
