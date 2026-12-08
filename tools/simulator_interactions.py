@@ -357,6 +357,23 @@ def chat_profile_and_back(sim):
     sim.wait("chat title after swipe back", TITLE, absent=True)
 
 
+def profile_music_and_avatar(sim):
+    music = has_label("Simulator Profile Track QA Artist")
+    call = has_label("Call")
+    sim.tap("open chat", MARIA)
+    sim.tap("open profile", TITLE)
+    compact_music = frame(sim.wait("profile music in the colored header", music))
+    call_frame = frame(sim.wait("profile call button", call))
+
+    time.sleep(0.4)
+    # Center of the avatar, above the profile name and action row.
+    sim.tap_at(compact_music[0] + compact_music[2] / 2, 125)
+    sim.wait("music under the expanded photo",
+             lambda node: music(node) and frame(node)[1] > compact_music[1] + 32)
+    sim.wait("actions under the expanded photo",
+             lambda node: call(node) and frame(node)[1] > call_frame[1] + 32)
+
+
 def saved_chats_and_links(sim):
     back = frame(sim.wait("Back in the Saved Messages navigation", has_label("Back", prefix=True)))
     chats_tab = lambda node: has_label("Chats")(node) and frame(node)[1] < 200
@@ -649,6 +666,7 @@ SIGNED_IN_TESTS = (
     (saved_chats_and_links, "saved-chats"),
     (settings_and_saved_messages, "settings"),
     (chat_profile_and_back, "chats"),
+    (profile_music_and_avatar, "chats"),
     (chat_list_edit, "chats"),
     (message_actions, "chats"),
     (reply_and_cancel, "chats"),

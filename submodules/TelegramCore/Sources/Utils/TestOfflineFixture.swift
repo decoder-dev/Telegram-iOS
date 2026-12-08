@@ -61,7 +61,7 @@ public func test_createOfflineFixtureAccount(
             return .complete()
         }
         return account.postbox.transaction { transaction -> Void in
-            test_seedOfflineFixture(transaction: transaction, seedConfiguration: account.postbox.seedConfiguration, appVersion: networkArguments.appVersion)
+            test_seedOfflineFixture(transaction: transaction, seedConfiguration: account.postbox.seedConfiguration, mediaBox: account.postbox.mediaBox, appVersion: networkArguments.appVersion)
             test_seedOfflineStickerPacks(transaction: transaction, mediaBox: account.postbox.mediaBox)
         }
         |> mapToSignal { _ -> Signal<Never, NoError> in
@@ -128,15 +128,15 @@ public func test_showOfflineFixtureBirthday(account: Account) {
     }
 }
 
-private func fixtureUser(_ id: Int64, _ firstName: String, _ lastName: String?, phone: String? = nil) -> TelegramUser {
-    return TelegramUser(id: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(id)), accessHash: nil, firstName: firstName, lastName: lastName, username: nil, phone: phone, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+private func fixtureUser(_ id: Int64, _ firstName: String, _ lastName: String?, phone: String? = nil, profileColor: PeerNameColor? = nil, photo: [TelegramMediaImageRepresentation] = []) -> TelegramUser {
+    return TelegramUser(id: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(id)), accessHash: nil, firstName: firstName, lastName: lastName, username: nil, phone: phone, photo: photo, botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: profileColor, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
 }
 
 private func fixtureChannel(_ id: Int64, _ title: String) -> TelegramChannel {
     return TelegramChannel(id: PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(id)), accessHash: nil, title: title, username: nil, photo: [], creationDate: 0, version: 0, participationStatus: .member, info: .broadcast(TelegramChannelBroadcastInfo(flags: [])), flags: [], restrictionInfo: nil, adminRights: nil, bannedRights: nil, defaultBannedRights: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, emojiStatus: nil, approximateBoostLevel: nil, subscriptionUntilDate: nil, verificationIconFileId: nil, sendPaidMessageStars: nil, linkedMonoforumId: nil)
 }
 
-private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration: SeedConfiguration, appVersion: String) {
+private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration: SeedConfiguration, mediaBox: MediaBox, appVersion: String) {
     // What a real sign-in does to a fresh postbox (`signUpWithName`): no chat list hole to fill, app settings, state.
     if let hole = seedConfiguration.initializeChatListWithHole.topLevel {
         transaction.replaceChatListHole(groupId: .root, index: hole.index, hole: nil)
@@ -147,7 +147,17 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     initializedAppSettingsAfterLogin(transaction: transaction, appVersion: appVersion, syncContacts: false)
 
     let me = fixtureUser(777001, "Анна", "Смирнова", phone: "79991234567")
-    let maria = fixtureUser(1001, "Мария", "Козлова")
+    // Four high-contrast blocks make the expanded photo's edges visible in recordings.
+    let avatarResource = LocalFileMediaResource(fileId: 777301)
+    var profilePhoto: [TelegramMediaImageRepresentation] = []
+    if let avatarData = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAZ0lEQVR4nO3PMRGAMAwAwPhgRUBNsOIhDqqiUx2ACRyiIUO2v3sDH8c5Ws31tAoBAQEBAQEBAQEBAQEBAQEBAQEBAQEBgXLge3er685WAgICAgICAgICAgICAgICAgICAgICAgJZDfy0gzUe0dzyJgAAAABJRU5ErkJggg==") {
+        mediaBox.storeResourceData(avatarResource.id, data: avatarData, synchronous: true)
+        profilePhoto = [TelegramMediaImageRepresentation(
+            dimensions: PixelDimensions(width: 64, height: 64), resource: avatarResource,
+            progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false
+        )]
+    }
+    let maria = fixtureUser(1001, "Мария", "Козлова", profileColor: .violet, photo: profilePhoto)
     let victor = fixtureUser(1002, "Виктор", "Кравцов")
     let alexey = fixtureUser(1003, "Алексей", "Морозов")
     let team = fixtureChannel(2001, "Команда BananaGram")
@@ -175,6 +185,22 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     transaction.updatePeerCachedData(peerIds: userIds, update: { _, current in
         let data = (current as? CachedUserData) ?? CachedUserData()
         return data.withUpdatedBusinessIntro(nil).withUpdatedPeerStatusSettings(PeerStatusSettings())
+    })
+    // Metadata only: the offline profile fixture exercises the music row without downloading a track.
+    let profileTrack = TelegramMediaFile(
+        fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 777300),
+        partialReference: nil,
+        resource: EmptyMediaResource(),
+        previewRepresentations: [],
+        videoThumbnails: [],
+        immediateThumbnailData: nil,
+        mimeType: "audio/mpeg",
+        size: nil,
+        attributes: [.Audio(isVoice: false, duration: 60, title: "Simulator Profile Track", performer: "QA Artist", waveform: nil)],
+        alternativeRepresentations: []
+    )
+    transaction.updatePeerCachedData(peerIds: [maria.id], update: { _, current in
+        return (current as? CachedUserData ?? CachedUserData()).withUpdatedSavedMusic(profileTrack)
     })
     transaction.replaceContactPeerIds([maria.id, victor.id, alexey.id])
 

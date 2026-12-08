@@ -343,15 +343,12 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
         
         transition.updateSublayerTransformScale(node: self.contentNode, scale: 1.0 * fraction + 0.001 * (1.0 - fraction))
         
-        // The capsule radius follows its height as the header collapses.
-        let capsuleRadius = backgroundFrame.height * 0.5
-        transition.updateCornerRadius(layer: self.backgroundView.layer, cornerRadius: capsuleRadius)
+        let cornerRadius = min(11.0, backgroundFrame.height * 0.5, backgroundFrame.width * 0.5)
+        transition.updateCornerRadius(layer: self.backgroundView.layer, cornerRadius: cornerRadius)
         // The context source contains only the foreground; its backdrop is a
         // separate shared-blur mask. Match both its rounded shape and its visible
         // bounds, including a partially collapsed header.
-        self.referenceNode.contextMenuSourcePath = UIBezierPath(roundedRect: backgroundFrame, cornerRadius: capsuleRadius)
-        //self.backgroundNode.update(size: backgroundFrame.size, cornerRadius: min(11.0, backgroundFrame.height * 0.5), transition: transition)
-        //self.backgroundNode.updateColor(color: backgroundColor, transition: transition)
+        self.referenceNode.contextMenuSourcePath = UIBezierPath(roundedRect: backgroundFrame, cornerRadius: cornerRadius)
         transition.updateFrame(node: self.iconNode, frame: CGRect(origin: CGPoint(x: floor((size.width - iconSize.width) / 2.0), y: 1.0), size: iconSize))
         if let animatedIconView = self.animatedIcon?.view {
             transition.updateFrame(view: animatedIconView, frame: CGRect(origin: CGPoint(x: floor((size.width - iconSize.width) / 2.0), y: 1.0), size: iconSize))

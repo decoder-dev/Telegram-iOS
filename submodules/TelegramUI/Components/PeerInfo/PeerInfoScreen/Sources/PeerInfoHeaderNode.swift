@@ -173,23 +173,15 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     private(set) var expansionGlassTint: UIColor?
     /// The round avatar's frame in `avatarClippingNode`, also while the photo is expanded (where it would be).
     private(set) var expansionRoundAvatarFrame: CGRect?
-    /// What an expansion fades with the list: the header's decorations around the name, which the prototype's header
-    /// does not have — those that move with the status (`expansionStatusFollowerViews`), and the music strip and its
-    /// platter, which ride the page.
+    /// The status decorations and music row fade with the list during expansion.
     var expansionDecorationViews: [UIView] {
         var views = self.expansionStatusFollowerViews
         if let view = self.music?.view {
             views.append(view)
         }
-        if let view = self.musicBackground {
-            views.append(view)
-        }
         return views
     }
-    /// The header's part of the page an expansion moves with the status, with the list (the prototype's actions and
-    /// music island): the buttons' container, which carries the buttons and their blur, whose mask draws the buttons'
-    /// platters and the music strip's (a platter moved on its own is clipped at the blur's frame, sized to the buttons'
-    /// row), and the music strip.
+    /// The action buttons and the music row move with the page during expansion.
     var expansionPageViews: [UIView] {
         var views: [UIView] = [self.buttonsContainerNode.view]
         if let view = self.music?.view {
@@ -219,7 +211,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     let searchBarContainer: SparseNode
     let editingEdgeEffectView: EdgeEffectView
     
-    var musicBackground: UIView?
     var music: ComponentView<Empty>?
     var walletBalance: ComponentView<Empty>?
     private var walletBalanceCutoutIcon: (color: UIColor, image: UIImage)?
@@ -1263,7 +1254,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         self.updateNavigationGlass?(navigationContentsCanBeExpanded ? .plain : .tinted(headerButtonBackgroundColor), navigationTransition)
         
         self.titleNode.updateTintColor(color: navigationContentsPrimaryColor, transition: navigationTransition)
-        self.subtitleNode.updateTintColor(color: navigationContentsSecondaryColor, transition: navigationTransition)
+        let subtitleTint = hasCoverColor && !state.isEditing
+            ? navigationContentsSecondaryColor.mixedWith(navigationContentsPrimaryColor, alpha: 0.35 * backgroundBannerAlpha)
+            : navigationContentsSecondaryColor
+        self.subtitleNode.updateTintColor(color: subtitleTint, transition: navigationTransition)
         self.panelSubtitleNode.updateTintColor(color: navigationContentsSecondaryColor, transition: navigationTransition)
         var titleBrightness: CGFloat = 0.0
         navigationContentsPrimaryColor.getHue(nil, saturation: nil, brightness: &titleBrightness, alpha: nil)
@@ -2793,148 +2787,105 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
 
-        if currentSavedMusic != nil {
-            var musicTransition = transition
-            if hasBackground || self.isAvatarExpanded {
-                if self.musicBackground == nil {
-                    musicTransition = .immediate
-                }
-                let musicBackground = self.musicBackground ?? {
-                    let musicBackground = UIView()
-                    musicBackground.backgroundColor = .white
-                    self.buttonsMaskView.addSubview(musicBackground)
-                    self.musicBackground = musicBackground
-                    if transition.isAnimated {
-                        musicBackground.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                    }
-                    return musicBackground
-                }()
-                musicTransition.updateFrame(view: musicBackground, frame: CGRect(origin: CGPoint(x: 0.0, y: backgroundHeight - 24.0 - buttonRightOrigin.y), size: CGSize(width: backgroundFrame.width, height: 24.0)))
-
-                musicTransition.updateAlpha(layer: musicBackground.layer, alpha: 1.0)
-            } else if let musicBackground = self.musicBackground {
-                self.musicBackground = nil
-                if transition.isAnimated {
-                    musicBackground.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
-                        musicBackground.removeFromSuperview()
-                    })
-                } else {
-                    musicBackground.removeFromSuperview()
-                }
-            }
-
+        if let currentSavedMusic {
+            // The row sits directly on the cover. The shared mask below the actions only colors their buttons.
             let isOverlay = self.isAvatarExpanded || hasBackground
-            let stripSecondaryColor = hasCoverColor ? navigationContentsSecondaryColor.mixedWith(.white, alpha: 0.45) : navigationContentsSecondaryColor
+            let musicPrimaryColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemAccentColor
+            let musicSecondaryColor: UIColor = isOverlay ? UIColor(white: 0.9, alpha: 1.0) : presentationData.theme.list.itemSecondaryTextColor
             let musicBandWidth = max(0.0, backgroundFrame.width - stripLeft - stripRight)
-            if let currentSavedMusic {
-                var artist = presentationData.strings.MediaPlayer_UnknownArtist
-                var track: String?
-                for attribute in currentSavedMusic.attributes {
-                    if case let  .Audio(_, _, title, performer, _) = attribute {
-                        artist = performer ?? artist
-                        track = title
-                        break
-                    }
+            var artist = presentationData.strings.MediaPlayer_UnknownArtist
+            var track: String?
+            for attribute in currentSavedMusic.attributes {
+                if case let  .Audio(_, _, title, performer, _) = attribute {
+                    artist = performer ?? artist
+                    track = title
+                    break
                 }
-                if track == nil {
-                    if let fileName = currentSavedMusic.fileName {
-                        track = fileName
-                    } else {
-                        track = presentationData.strings.MediaPlayer_UnknownTrack
-                    }
+            }
+            if track == nil {
+                if let fileName = currentSavedMusic.fileName {
+                    track = fileName
+                } else {
+                    track = presentationData.strings.MediaPlayer_UnknownTrack
                 }
+            }
 
-                let music = self.music ?? {
-                    let componentView = ComponentView<Empty>()
-                    self.music = componentView
-                    return componentView
-                }()
+            let music = self.music ?? {
+                let componentView = ComponentView<Empty>()
+                self.music = componentView
+                return componentView
+            }()
 
-                let musicString = NSMutableAttributedString()
-                // Keep music inside the profile band, including when a side strip is visible.
-                let musicFontSize = floor(listFontSize * 12.0 / 17.0)
-                musicString.append(NSAttributedString(string: track ?? "", font: Font.semibold(musicFontSize), textColor: isOverlay ? .white : presentationData.theme.list.itemAccentColor))
-                let artistSeparatorIndex = musicString.length
-                musicString.append(NSAttributedString(string: " \(artist)", font: Font.regular(musicFontSize), textColor: stripSecondaryColor))
-                musicString.addAttribute(.kern, value: CGFloat(2.0), range: NSRange(location: artistSeparatorIndex, length: 1))
+            let musicString = NSMutableAttributedString()
+            // Keep music inside the profile band, including when a side strip is visible.
+            let musicFontSize = floor(listFontSize * 12.0 / 17.0)
+            musicString.append(NSAttributedString(string: track ?? "", font: Font.semibold(musicFontSize), textColor: musicPrimaryColor))
+            let artistSeparatorIndex = musicString.length
+            musicString.append(NSAttributedString(string: " \(artist)", font: Font.regular(musicFontSize), textColor: musicSecondaryColor))
+            musicString.addAttribute(.kern, value: CGFloat(2.0), range: NSRange(location: artistSeparatorIndex, length: 1))
 
-                let musicSize = music.update(
-                    transition: .immediate,
-                    component: AnyComponent(
-                        PlainButtonComponent(
-                            content: AnyComponent(
-                                HStack([
-                                    AnyComponentWithIdentity(
-                                        id: "icon",
-                                        component: AnyComponent(BundleIconComponent(name: "Media Editor/SmallAudio", tintColor: isOverlay ? .white : presentationData.theme.list.itemAccentColor))
-                                    ),
-                                    AnyComponentWithIdentity(
-                                        id: "label",
-                                        component: AnyComponent(MarqueeComponent(attributedText: musicString, maxWidth: max(1.0, musicBandWidth - 96.0)))
-                                    ),
-                                    AnyComponentWithIdentity(
-                                        id: "arrow",
-                                        component: AnyComponent(BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: stripSecondaryColor))
-                                    )
-                                ], spacing: 4.0)
-                            ),
-                            minSize: CGSize(width: musicBandWidth, height: musicHeight),
-                            action: { [weak self] in
-                                self?.displaySavedMusic?()
-                            }
-                        )
-                    ),
-                    environment: {},
-                    containerSize: CGSize(width: musicBandWidth, height: musicHeight)
-                )
-                let musicFrame = CGRect(origin: CGPoint(x: stripLeft, y: (apparentBackgroundHeight - backgroundHeight) + backgroundHeight - musicHeight - (hasBackground || self.isAvatarExpanded ? 0.0 : 4.0) + 1.0 - UIScreenPixel), size: musicSize)
-                if let musicView = music.view {
-                    musicView.isAccessibilityElement = true
-                    musicView.accessibilityLabel = musicString.string
-                    musicView.accessibilityTraits = [.button]
-                    musicView.accessibilityElementsHidden = false
-                    for subview in musicView.subviews {
-                        subview.accessibilityElementsHidden = true
-                    }
-                    if musicView.superview == nil {
-                        // A newly loaded strip item fades in at its final position.
-                        ContainedViewLayoutTransition.immediate.updateFrame(view: musicView, frame: musicFrame)
-                        self.regularContentNode.view.addSubview(musicView)
-                        if transition.isAnimated {
-                            musicView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+            let musicSize = music.update(
+                transition: .immediate,
+                component: AnyComponent(
+                    PlainButtonComponent(
+                        content: AnyComponent(
+                            HStack([
+                                AnyComponentWithIdentity(
+                                    id: "icon",
+                                    component: AnyComponent(BundleIconComponent(name: "Media Editor/SmallAudio", tintColor: musicPrimaryColor))
+                                ),
+                                AnyComponentWithIdentity(
+                                    id: "label",
+                                    component: AnyComponent(MarqueeComponent(attributedText: musicString, maxWidth: max(1.0, musicBandWidth - 96.0)))
+                                ),
+                                AnyComponentWithIdentity(
+                                    id: "arrow",
+                                    component: AnyComponent(BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: musicSecondaryColor))
+                                )
+                            ], spacing: 4.0)
+                        ),
+                        minSize: CGSize(width: musicBandWidth, height: musicHeight),
+                        action: { [weak self] in
+                            self?.displaySavedMusic?()
                         }
-                    } else if additive {
-                        musicTransition.updateFrameAdditiveToCenter(view: musicView, frame: musicFrame)
-                    } else {
-                        musicTransition.updateFrame(view: musicView, frame: musicFrame)
+                    )
+                ),
+                environment: {},
+                containerSize: CGSize(width: musicBandWidth, height: musicHeight)
+            )
+            let musicFrame = CGRect(origin: CGPoint(x: stripLeft, y: (apparentBackgroundHeight - backgroundHeight) + backgroundHeight - musicHeight - (hasBackground || self.isAvatarExpanded ? 0.0 : 4.0) + 1.0 - UIScreenPixel), size: musicSize)
+            if let musicView = music.view {
+                musicView.isAccessibilityElement = true
+                musicView.accessibilityLabel = musicString.string
+                musicView.accessibilityTraits = [.button]
+                musicView.accessibilityElementsHidden = false
+                for subview in musicView.subviews {
+                    subview.accessibilityElementsHidden = true
+                }
+                if musicView.superview == nil {
+                    // A newly loaded strip item fades in at its final position.
+                    ContainedViewLayoutTransition.immediate.updateFrame(view: musicView, frame: musicFrame)
+                    self.regularContentNode.view.addSubview(musicView)
+                    if transition.isAnimated {
+                        musicView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                     }
+                } else if additive {
+                    transition.updateFrameAdditiveToCenter(view: musicView, frame: musicFrame)
+                } else {
+                    transition.updateFrame(view: musicView, frame: musicFrame)
+                }
 
-                    ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut).updateAlpha(layer: musicView.layer, alpha: backgroundBannerAlpha)
-                }
+                ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut).updateAlpha(layer: musicView.layer, alpha: backgroundBannerAlpha)
             }
-        } else {
-            if let musicBackground = self.musicBackground {
-                self.musicBackground = nil
-                if transition.isAnimated {
-                    musicBackground.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
-                        musicBackground.removeFromSuperview()
-                    })
-                } else {
-                    musicBackground.removeFromSuperview()
-                }
-            }
-        }
-        if currentSavedMusic == nil {
-            if let music = self.music {
-                self.music = nil
-                music.view?.isUserInteractionEnabled = false
-                if transition.isAnimated {
-                    music.view?.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
-                        music.view?.removeFromSuperview()
-                    })
-                } else {
+        } else if let music = self.music {
+            self.music = nil
+            music.view?.isUserInteractionEnabled = false
+            if transition.isAnimated {
+                music.view?.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
                     music.view?.removeFromSuperview()
-                }
+                })
+            } else {
+                music.view?.removeFromSuperview()
             }
         }
         if currentWalletBalance == nil, let balance = self.walletBalance {
