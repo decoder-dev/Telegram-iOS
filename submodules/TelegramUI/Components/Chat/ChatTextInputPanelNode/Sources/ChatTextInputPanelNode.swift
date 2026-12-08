@@ -5483,25 +5483,26 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     @objc public func _translate(_ sender: Any) {
-        var text = NSAttributedString()
-        self.interfaceInteraction?.updateTextInputStateAndMode { current, inputMode in
-            text = current.inputText.attributedSubstring(from: NSMakeRange(current.selectionRange.lowerBound, current.selectionRange.count))
-            return (current, inputMode)
+        guard let interaction = self.interfaceInteraction else {
+            return
         }
-        self.interfaceInteraction?.presentInputTextTranslation(text, { [weak self] attributedString in
-            guard let self else {
+        let original = self.inputTextState
+        let range = NSRange(location: original.selectionRange.lowerBound, length: original.selectionRange.count)
+        let input = original.inputText
+        guard range.length > 0, NSMaxRange(range) <= input.length else {
+            return
+        }
+        interaction.presentInputTextTranslation(input.attributedSubstring(from: range), { [weak interaction] translation in
+            guard translation.length > 0 else {
                 return
             }
-            self.interfaceInteraction?.updateTextInputStateAndMode { current, inputMode in
-                if !current.selectionRange.isEmpty {
-                    let range = NSRange(location: current.selectionRange.lowerBound, length: current.selectionRange.count)
-                    return (current.replacingFlatRange(range, with: attributedString), .text)
-                } else {
-                    // No selection: the whole composer is replaced by newly translated text. Building a
-                    // fresh state is correct here — there is no existing structure to preserve, and
-                    // mapping one blob of translation back onto blocks is not well defined.
-                    return (ChatTextInputState(inputText: attributedString), inputMode)
+            interaction?.updateTextInputStateAndMode { current, inputMode in
+                // Dismissing the sheet can reset the selection or replace the input panel.
+                // Only apply to the draft the user selected, using its original selection.
+                guard current.content == original.content else {
+                    return (current, inputMode)
                 }
+                return (current.replacingFlatRange(range, with: translation), .text)
             }
         })
     }

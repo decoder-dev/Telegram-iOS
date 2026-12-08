@@ -170,5 +170,27 @@ class TranslatorWiring(unittest.TestCase):
         self.assertIn('undoText: self.presentationData.strings.Undo_Undo', source)
 
 
+class ComposerTranslationApply(unittest.TestCase):
+    def test_apply_uses_the_original_selection_after_dismissal(self):
+        panel = read('submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift')
+        translate = panel.split('public func _translate(', 1)[1].split('@objc public func', 1)[0]
+        before, callback = translate.split('[weak interaction] translation in')
+        self.assertIn('let original = self.inputTextState', before)
+        self.assertIn('location: original.selectionRange.lowerBound', before)
+        self.assertIn('guard current.content == original.content', callback)
+        self.assertIn('current.replacingFlatRange(range, with: translation)', callback)
+        self.assertNotIn('current.selectionRange', callback)
+
+        screen = read('submodules/TelegramUI/Components/TextProcessingScreen/Sources/TextProcessingScreen.swift')
+        self.assertIn('controller()?.dismiss(completion: completion)', screen)
+        self.assertIn('dismissWithCompletion(true, {\n                                applyResult(result)\n', screen)
+
+    def test_visible_rich_translation_is_forwarded_to_the_composer(self):
+        chat = read('submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift')
+        translate = chat.split('presentInputTextTranslation: {', 1)[1].split('}, sendEmoji:', 1)[0]
+        self.assertIn('chatTextInputState(fromComposedRichMessage: text).inputText', translate)
+        self.assertIn('replace(translation)', translate)
+
+
 if __name__ == '__main__':
     unittest.main()

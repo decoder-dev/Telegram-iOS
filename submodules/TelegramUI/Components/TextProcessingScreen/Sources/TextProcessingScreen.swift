@@ -1538,18 +1538,17 @@ private final class TextProcessingSheetComponent: Component {
             let theme = environmentValue.theme.withModalBlocksBackground()
             let fontSize = component.context.sharedContext.currentPresentationData.with({ $0 }).listsFontSize.baseDisplaySize
 
-            let dismiss: (Bool) -> Void = { [weak self] animated in
+            let dismissWithCompletion: (Bool, (() -> Void)?) -> Void = { [weak self] animated, completion in
                 if animated {
                     self?.animateOut.invoke(Action { _ in
-                        if let controller = controller() {
-                            controller.dismiss(completion: nil)
-                        }
+                        controller()?.dismiss(completion: completion)
                     })
                 } else {
-                    if let controller = controller() {
-                        controller.dismiss(completion: nil)
-                    }
+                    controller()?.dismiss(completion: completion)
                 }
+            }
+            let dismiss: (Bool) -> Void = { animated in
+                dismissWithCompletion(animated, nil)
             }
 
             var performMainAction: () -> Void = {}
@@ -1612,8 +1611,9 @@ private final class TextProcessingSheetComponent: Component {
                             guard let self, let result = self.contentExternalState.result else {
                                 return
                             }
-                            applyResult(result)
-                            dismiss(true)
+                            dismissWithCompletion(true, {
+                                applyResult(result)
+                            })
                         }
                     } else {
                         actionButtonTitle = environmentValue.strings.TextProcessing_ActionClose

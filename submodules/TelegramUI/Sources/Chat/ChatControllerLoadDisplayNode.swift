@@ -4701,13 +4701,9 @@ extension ChatControllerImpl {
                     self.push(await TextProcessingScreen(
                         context: self.context,
                         mode: .translate(fromLanguage: language, applyResult: { text in
-                            switch text {
-                            case let .plain(text, entities):
-                                replace(chatInputStateStringWithAppliedEntities(text, entities: entities))
-                            case .rich, .empty:
-                                // This flow translates the (plain) contents of the text input panel, and the API
-                                // only returns a rich result for rich input, so there is nothing to apply here.
-                                break
+                            let translation = chatTextInputState(fromComposedRichMessage: text).inputText
+                            if translation.length > 0 {
+                                replace(translation)
                             }
                         }),
                         inputText: .plain(text: text.string, entities: entities),
