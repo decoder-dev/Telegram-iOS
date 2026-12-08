@@ -366,8 +366,8 @@ def profile_music_and_avatar(sim):
     call_frame = frame(sim.wait("profile call button", call))
 
     time.sleep(0.4)
-    # Center of the avatar, above the profile name and action row.
-    sim.tap_at(compact_music[0] + compact_music[2] / 2, 125)
+    # The signed-in simulator fixture uses the taller profile header. The avatar is centered at y=200 pt.
+    sim.tap_at(compact_music[0] + compact_music[2] / 2, 200)
     sim.wait("music under the expanded photo",
              lambda node: music(node) and frame(node)[1] > compact_music[1] + 32)
     sim.wait("actions under the expanded photo",
