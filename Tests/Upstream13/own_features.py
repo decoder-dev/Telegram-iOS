@@ -1057,10 +1057,10 @@ print("Account-scoped ghost exceptions: isolation/persistence/revocation/overrid
 
     def test_profile_action_buttons_keep_their_rounded_shape_without_a_glass_rim(self):
         button = read('submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderButtonNode.swift')
-        # Radius is half the height (a capsule) for the mask and the context-menu source.
-        self.assertIn('let capsuleRadius = backgroundFrame.height * 0.5', button)
-        self.assertNotIn('min(16.0, backgroundFrame.height * 0.5)', button)
-        self.assertIn('cornerRadius: capsuleRadius)', button)
+        # Use the same classic radius for the mask and the context-menu source.
+        self.assertIn('let cornerRadius = min(11.0, backgroundFrame.height * 0.5, backgroundFrame.width * 0.5)', button)
+        self.assertIn('updateCornerRadius(layer: self.backgroundView.layer, cornerRadius: cornerRadius)', button)
+        self.assertIn('UIBezierPath(roundedRect: backgroundFrame, cornerRadius: cornerRadius)', button)
         self.assertNotIn('glassEdgeView', button)
         header = read('submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift')
         # Both profile-colour paths (star gift and ordinary profile colour) use the light veil in BananaGram themes.
