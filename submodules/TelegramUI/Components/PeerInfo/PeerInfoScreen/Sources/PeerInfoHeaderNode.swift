@@ -2857,6 +2857,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             if let musicView = music.view {
                 musicView.isAccessibilityElement = true
                 musicView.accessibilityLabel = musicString.string
+                musicView.accessibilityIdentifier = self.isAvatarExpanded ? "PeerInfo.ProfileMusic.Expanded" : "PeerInfo.ProfileMusic"
                 musicView.accessibilityTraits = [.button]
                 musicView.accessibilityElementsHidden = false
                 for subview in musicView.subviews {

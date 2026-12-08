@@ -362,16 +362,18 @@ def profile_music_and_avatar(sim):
     call = has_label("Call")
     sim.tap("open chat", MARIA)
     sim.tap("open profile", TITLE)
-    compact_music = frame(sim.wait("profile music in the colored header", music))
-    call_frame = frame(sim.wait("profile call button", call))
+    compact = has_id("PeerInfo.ProfileMusic")
+    expanded = has_id("PeerInfo.ProfileMusic.Expanded")
+    compact_music = frame(sim.wait("profile music in the colored header", lambda node: music(node) and compact(node)))
+    sim.wait("profile call button", call)
 
     time.sleep(0.4)
-    # The signed-in simulator fixture uses the taller profile header. The avatar is centered at y=200 pt.
+    # The fixture uses the tall profile header, with its avatar centered at y=200 pt.
     sim.tap_at(compact_music[0] + compact_music[2] / 2, 200)
-    sim.wait("music under the expanded photo",
-             lambda node: music(node) and frame(node)[1] > compact_music[1] + 32)
-    sim.wait("actions under the expanded photo",
-             lambda node: call(node) and frame(node)[1] > call_frame[1] + 32)
+    expanded_music = frame(sim.wait("music under the expanded photo", lambda node: music(node) and expanded(node)))
+    expanded_call = frame(sim.wait("actions under the expanded photo", call))
+    if expanded_call[1] + expanded_call[3] > expanded_music[1] + 1:
+        raise AssertionError(f"Expanded profile actions overlap the music row: {expanded_call} and {expanded_music}")
 
 
 def saved_chats_and_links(sim):

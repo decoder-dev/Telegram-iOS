@@ -129,7 +129,9 @@ public func test_showOfflineFixtureBirthday(account: Account) {
 }
 
 private func fixtureUser(_ id: Int64, _ firstName: String, _ lastName: String?, phone: String? = nil, profileColor: PeerNameColor? = nil, photo: [TelegramMediaImageRepresentation] = []) -> TelegramUser {
-    return TelegramUser(id: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(id)), accessHash: nil, firstName: firstName, lastName: lastName, username: nil, phone: phone, photo: photo, botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: profileColor, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+    // A synthetic hash lets the offline gallery construct an avatar reference for the fixture photo.
+    let accessHash: TelegramPeerAccessHash? = photo.isEmpty ? nil : .personal(0)
+    return TelegramUser(id: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(id)), accessHash: accessHash, firstName: firstName, lastName: lastName, username: nil, phone: phone, photo: photo, botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: profileColor, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
 }
 
 private func fixtureChannel(_ id: Int64, _ title: String) -> TelegramChannel {
