@@ -1014,6 +1014,7 @@ private func uploadedStoryContent(postbox: Postbox, network: Network, media: Med
         contentSignal
         |> map(Optional.init)
         |> `catch` { _ -> Signal<PendingMessageUploadedContentResult?, NoError> in
+            Logger.shared.log("StoryUpload", "Could not prepare or upload story media")
             return .single(nil)
         },
         originalMedia
@@ -1446,6 +1447,7 @@ func _internal_uploadStoryImpl(
                             apiMusic = .inputDocument(.init(id: resource.fileId, accessHash: resource.accessHash, fileReference: Buffer(data: fileReference)))
                         }
                         
+                        Logger.shared.log("StoryUpload", "Sending story publication request")
                         return network.request(Api.functions.stories.sendStory(
                             flags: flags,
                             peer: inputPeer,
@@ -1462,7 +1464,10 @@ func _internal_uploadStoryImpl(
                             music: apiMusic
                         ))
                         |> map(Optional.init)
-                        |> `catch` { _ -> Signal<Api.Updates?, NoError> in
+                        |> `catch` { error -> Signal<Api.Updates?, NoError> in
+                            let description = error.errorDescription ?? ""
+                            let reason = description.range(of: "^[A-Z][A-Z0-9_]{0,79}$", options: .regularExpression) != nil ? description : "unknown"
+                            Logger.shared.log("StoryUpload", "Story publication failed: \(error.errorCode) \(reason)")
                             return .single(nil)
                         }
                         |> mapToSignal { updates -> Signal<PendingStoryUploadResult, NoError> in
@@ -1492,7 +1497,7 @@ func _internal_uploadStoryImpl(
                                                 if let parsedStory = Stories.StoredItem(apiStoryItem: story, peerId: toPeerId, transaction: transaction) {
                                                     var items = transaction.getStoryItems(peerId: toPeerId)
                                                     var updatedItems: [Stories.Item] = []
-                                                    if items.firstIndex(where: { $0.id == id }) == nil, case let .item(item) = parsedStory {
+                                                    if !items.contains(where: { $0.id == idValue }), case let .item(item) = parsedStory {
                                                         let updatedItem = Stories.Item(
                                                             id: item.id,
                                                             timestamp: item.timestamp,

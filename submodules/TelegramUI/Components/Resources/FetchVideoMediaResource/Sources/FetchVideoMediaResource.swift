@@ -205,6 +205,28 @@ private final class FetchVideoLibraryMediaResourceContext {
 
 private let throttlingContext = FetchVideoLibraryMediaResourceContext()
 
+private func finishStoryVideoExport(
+    _ file: EngineTempBoxFile,
+    values: MediaEditorValues,
+    subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>
+) {
+    var information = stat()
+    guard stat(file.path, &information) == 0, information.st_size > 0 else {
+        EngineTempBox.shared.dispose(file)
+        Logger.shared.log("StoryUpload", "Export finished without a readable video file")
+        subscriber.putError(.generic)
+        return
+    }
+    if values.qualityPreset == .videoMessage, information.st_size > (values.videoMessageEncoding ?? .default).maximumFileSize {
+        EngineTempBox.shared.dispose(file)
+        subscriber.putError(.generic)
+        return
+    }
+    Logger.shared.log("StoryUpload", "Video file ready: \(information.st_size) bytes")
+    subscriber.putNext(.moveTempFile(file: file))
+    subscriber.putCompletion()
+}
+
 public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibraryMediaResource, alwaysUseModernPipeline: Bool = true) -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError> {
     let signal = Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError> { subscriber in
         subscriber.putNext(.reset)
@@ -221,80 +243,48 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
                 let options = PHImageRequestOptions()
                 options.isNetworkAccessAllowed = true
                 options.deliveryMode = .highQualityFormat
-                requestId = PHImageManager.default().requestImage(for: asset, targetSize: PHImageManagerMaximumSize, contentMode: .default, options: options, resultHandler: { image, _ in
+                requestId = PHImageManager.default().requestImage(for: asset, targetSize: PHImageManagerMaximumSize, contentMode: .default, options: options, resultHandler: { image, info in
+                    if (info?[PHImageResultIsDegradedKey] as? Bool) == true {
+                        return
+                    }
                     if alreadyReceivedAsset.swap(true) {
                         return
                     }
                     guard let image else {
+                        Logger.shared.log("StoryUpload", "Photo Library did not provide the image")
+                        subscriber.putError(.generic)
                         return
                     }
                     
                     Logger.shared.log("FetchVideoResource", "Got asset image \(asset.localIdentifier)")
                     
-                    var mediaEditorValues: MediaEditorValues?
-                    if case let .compress(adjustmentsValue) = resource.conversion, let adjustmentsValue, adjustmentsValue.isStory {
-                        if let values = try? JSONDecoder().decode(MediaEditorValues.self, from: adjustmentsValue.data.makeData()) {
-                            mediaEditorValues = values
-                        }
-                    } else {
-                        fatalError()
+                    guard case let .compress(adjustments) = resource.conversion, let adjustments, adjustments.isStory,
+                          let mediaEditorValues = try? JSONDecoder().decode(MediaEditorValues.self, from: adjustments.data.makeData()) else {
+                        Logger.shared.log("StoryUpload", "Image-to-video export has invalid adjustments")
+                        subscriber.putError(.generic)
+                        return
                     }
                     let tempFile = EngineTempBox.shared.tempFile(fileName: "video.mp4")
-                    let updatedSize = Atomic<Int64>(value: 0)
-                    if let mediaEditorValues {
-                        Logger.shared.log("FetchVideoResource", "Requesting video export")
-                        
-                        let configuration = recommendedVideoExportConfiguration(values: mediaEditorValues, duration: 5.0, image: true, frameRate: 30.0)
-                        let videoExport = MediaEditorVideoExport(postbox: postbox, subject: .image(image: image), configuration: configuration, outputPath: tempFile.path)
-                                                
-                        let statusDisposable = videoExport.status.start(next: { status in
-                            switch status {
-                            case .completed:
-                                var value = stat()
-                                if stat(tempFile.path, &value) == 0 {
-                                    if mediaEditorValues.qualityPreset == .videoMessage, value.st_size > (mediaEditorValues.videoMessageEncoding ?? .default).maximumFileSize {
-                                        EngineTempBox.shared.dispose(tempFile)
-                                        subscriber.putError(.generic)
-                                        return
-                                    }
-                                    let remuxedTempFile = TempBox.shared.tempFile(fileName: "video.mp4")
-                                    if !"".isEmpty, let size = fileSize(tempFile.path), size <= 32 * 1024 * 1024, FFMpegRemuxer.remux(tempFile.path, to: remuxedTempFile.path) {
-                                        TempBox.shared.dispose(tempFile)
-                                        subscriber.putNext(.moveTempFile(file: remuxedTempFile))
-                                    } else {
-                                        TempBox.shared.dispose(remuxedTempFile)
-                                        if let data = try? Data(contentsOf: URL(fileURLWithPath: tempFile.path), options: [.mappedRead]) {
-                                            var range: Range<Int64>?
-                                            let _ = updatedSize.modify { updatedSize in
-                                                range = updatedSize ..< value.st_size
-                                                return value.st_size
-                                            }
-                                            //print("finish size = \(Int(value.st_size)), range: \(range!)")
-                                            subscriber.putNext(.dataPart(resourceOffset: range!.lowerBound, data: data, range: range!, complete: false))
-                                            subscriber.putNext(.replaceHeader(data: data, range: 0 ..< 1024))
-                                            subscriber.putNext(.dataPart(resourceOffset: Int64(data.count), data: Data(), range: 0 ..< 0, complete: true))
-                                        }
-                                    }
-                                } else {
-                                    subscriber.putError(.generic)
-                                }
-                                subscriber.putCompletion()
-                                
-                                EngineTempBox.shared.dispose(tempFile)
-                            case .failed:
-                                subscriber.putError(.generic)
-                            case let .progress(progress):
-                                subscriber.putNext(.progressUpdated(progress))
-                            default:
-                                break
-                            }
-                        })
-                        
-                        disposable.set(ActionDisposable {
-                            statusDisposable.dispose()
-                            videoExport.cancel()
-                        })
-                    }
+                    let configuration = recommendedVideoExportConfiguration(values: mediaEditorValues, duration: 5.0, image: true, frameRate: 30.0)
+                    let videoExport = MediaEditorVideoExport(postbox: postbox, subject: .image(image: image), configuration: configuration, outputPath: tempFile.path)
+                    let statusDisposable = videoExport.status.start(next: { status in
+                        switch status {
+                        case .completed:
+                            finishStoryVideoExport(tempFile, values: mediaEditorValues, subscriber: subscriber)
+                        case .failed:
+                            EngineTempBox.shared.dispose(tempFile)
+                            Logger.shared.log("StoryUpload", "Image-to-video export failed")
+                            subscriber.putError(.generic)
+                        case let .progress(progress):
+                            subscriber.putNext(.progressUpdated(progress))
+                        default:
+                            break
+                        }
+                    })
+                    disposable.set(ActionDisposable {
+                        statusDisposable.dispose()
+                        videoExport.cancel()
+                    })
                 })
             } else {
                 let options = PHVideoRequestOptions()
@@ -306,6 +296,8 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
                         return
                     }
                     guard let avAsset else {
+                        Logger.shared.log("FetchVideoResource", "Photo Library did not provide the video")
+                        subscriber.putError(.generic)
                         return
                     }
                     
@@ -348,6 +340,11 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
 //                            }
                         }
                     }
+                    if isStory && mediaEditorValues == nil {
+                        Logger.shared.log("StoryUpload", "Library video has invalid adjustments")
+                        subscriber.putError(.generic)
+                        return
+                    }
                     let tempFile = EngineTempBox.shared.tempFile(fileName: "video.mp4")
                     let updatedSize = Atomic<Int64>(value: 0)
                     if let mediaEditorValues {
@@ -358,6 +355,10 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
                         let statusDisposable = videoExport.status.start(next: { status in
                             switch status {
                             case .completed:
+                                if isStory {
+                                    finishStoryVideoExport(tempFile, values: mediaEditorValues, subscriber: subscriber)
+                                    return
+                                }
                                 var value = stat()
                                 if stat(tempFile.path, &value) == 0 {
                                     if mediaEditorValues.qualityPreset == .videoMessage, value.st_size > (mediaEditorValues.videoMessageEncoding ?? .default).maximumFileSize {
@@ -472,6 +473,9 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
                     }
                 })
             }
+        } else {
+            Logger.shared.log("FetchVideoResource", "Video asset is unavailable in Photo Library")
+            subscriber.putError(.generic)
         }
         
         return ActionDisposable {
@@ -548,6 +552,11 @@ public func fetchLocalFileVideoMediaResource(postbox: Postbox, resource: LocalFi
                 }
             }
         }
+        if isStory && mediaEditorValues == nil {
+            Logger.shared.log("StoryUpload", "Local video has invalid adjustments")
+            subscriber.putError(.generic)
+            return EmptyDisposable
+        }
         let tempFile = EngineTempBox.shared.tempFile(fileName: "video.mp4")
         let updatedSize = Atomic<Int64>(value: 0)
         if let mediaEditorValues {
@@ -560,6 +569,8 @@ public func fetchLocalFileVideoMediaResource(postbox: Postbox, resource: LocalFi
                 duration = avAsset.duration.seconds
                 subject = .video(asset: avAsset, isStory: isStory)
             } else {
+                EngineTempBox.shared.dispose(tempFile)
+                subscriber.putError(.generic)
                 return EmptyDisposable
             }
             
@@ -569,6 +580,10 @@ public func fetchLocalFileVideoMediaResource(postbox: Postbox, resource: LocalFi
             let statusDisposable = videoExport.status.start(next: { status in
                 switch status {
                 case .completed:
+                    if isStory {
+                        finishStoryVideoExport(tempFile, values: mediaEditorValues, subscriber: subscriber)
+                        return
+                    }
                     var value = stat()
                     if stat(tempFile.path, &value) == 0 {
                         if mediaEditorValues.qualityPreset == .videoMessage, value.st_size > (mediaEditorValues.videoMessageEncoding ?? .default).maximumFileSize {
