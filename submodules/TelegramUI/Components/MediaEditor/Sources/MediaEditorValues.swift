@@ -1997,6 +1997,12 @@ public func recommendedVideoExportConfiguration(values: MediaEditorValues, durat
     
     var useHEVC = hasHEVCHardwareEncoder
     var useVP9 = false
+    // Story uploads are sent through the stories API, which can reject otherwise valid
+    // HEVC MP4s with MEDIA_FILE_INVALID. Use AVC for stories for reliable server-side
+    // validation and playback across clients.
+    if values.isStory {
+        useHEVC = false
+    }
     if let qualityPreset = values.qualityPreset {
         let sourceSize = values.originalDimensions.cgSize
         let cropSize = values.cropRect.flatMap { $0.isEmpty ? nil : $0.size } ?? sourceSize

@@ -4,6 +4,38 @@ import SwiftSignalKit
 @testable import TelegramCore
 
 final class MultipartUploadTests: XCTestCase {
+    /// Story video exports may be uploaded before their final size is known. A size hint
+    /// must start the upload in big-file mode, or files crossing 30 MiB are sent as
+    /// `saveFilePart` and the server rejects them.
+    func testLargeFileHintUsesBigPartsWhileResourceIsGrowing() {
+        let path = NSTemporaryDirectory() + "multipart-upload-\(UUID().uuidString)"
+        let size = 1024 * 1024
+        XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data(count: size)))
+        defer {
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        let data = Promise<MultipartUploadData>()
+        let uploadedParts = Atomic<[(index: Int, size: Int, big: Bool)]>(value: [])
+        let firstGrowingPartUploaded = expectation(description: "the growing upload starts with big parts")
+        let manager = MultipartUploadManager(headerSize: 32, data: data.get(), encryptionKey: nil, hintFileSize: nil, hintFileIsLarge: true, forceNoBigParts: false, useLargerParts: false, increaseParallelParts: false, uploadPart: { part in
+            let _ = uploadedParts.modify { $0 + [(part.index, part.data.count, part.bigPart)] }
+            if part.index == 1 {
+                firstGrowingPartUploaded.fulfill()
+            }
+            return .complete()
+        }, progress: { _ in
+        }, completed: { _ in
+        })
+        manager.start()
+
+        data.set(.single(.resourceData(MediaResourceData(path: path, offset: 0, size: Int64(size), complete: false))))
+
+        wait(for: [firstGrowingPartUploaded], timeout: 5.0)
+        XCTAssertEqual(uploadedParts.with { $0.first?.index }, 1)
+        XCTAssertEqual(uploadedParts.with { $0.first?.size }, 512 * 1024)
+        XCTAssertEqual(uploadedParts.with { $0.first?.big }, true)
+    }
+
     /// A file uploaded while it is still being written (a recorded video) sends its first part last,
     /// once the file is complete. If the file can no longer be read by then, the upload failed silently
     /// and waited for ever.
