@@ -19,6 +19,43 @@ import PresentationDataUtils
 import LegacyComponents
 import LegacyMediaPickerUI
 
+private func avatarMediaExportSubject(localIdentifier: String) -> Signal<(MediaEditorVideoExport.Subject, Double), UploadPeerPhotoError> {
+    return Signal { subscriber in
+        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
+        guard let asset = fetchResult.firstObject else {
+            subscriber.putError(.generic)
+            return EmptyDisposable
+        }
+
+        if asset.mediaType == .video {
+            let options = PHVideoRequestOptions()
+            options.deliveryMode = .highQualityFormat
+            options.isNetworkAccessAllowed = true
+            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, _ in
+                guard let avAsset else {
+                    subscriber.putError(.generic)
+                    return
+                }
+                subscriber.putNext((.video(asset: avAsset, isStory: true), avAsset.duration.seconds))
+                subscriber.putCompletion()
+            }
+        } else {
+            let options = PHImageRequestOptions()
+            options.deliveryMode = .highQualityFormat
+            options.isNetworkAccessAllowed = true
+            PHImageManager.default().requestImage(for: asset, targetSize: PHImageManagerMaximumSize, contentMode: .default, options: options) { image, _ in
+                guard let image else {
+                    subscriber.putError(.generic)
+                    return
+                }
+                subscriber.putNext((.image(image: image), 3.0))
+                subscriber.putCompletion()
+            }
+        }
+        return EmptyDisposable
+    }
+}
+
 private func sharedSetupProfilePhotoUpload(context: AccountContext, image: UIImage, mode: PeerInfoAvatarEditingMode) -> LocalFileMediaResource? {
     guard let data = image.jpegData(compressionQuality: 0.6) else {
         return nil
@@ -261,7 +298,7 @@ public extension PeerInfoScreenImpl {
     
     static func updateProfilePhoto(parentController: ViewController, context: AccountContext, peer: EnginePeer, image: UIImage, mode: PeerInfoAvatarEditingMode, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?) {
         guard let resource = sharedSetupProfilePhotoUpload(context: context, image: image, mode: mode) else {
-            uploadStatus?.set(.single(.done))
+            uploadStatus?.set(.single(.failed))
             return
         }
         
@@ -305,6 +342,9 @@ public extension PeerInfoScreenImpl {
             if case .complete = result {
                 dismissStatus?()
             }
+        }, error: { _ in
+            uploadStatus?.set(.single(.failed))
+            dismissStatus?()
         }))
     }
     
@@ -322,7 +362,7 @@ public extension PeerInfoScreenImpl {
             }
         }
         guard let photoResource = sharedSetupProfilePhotoUpload(context: context, image: image, mode: mode) else {
-            uploadStatus?.set(.single(.done))
+            uploadStatus?.set(.single(.failed))
             return
         }
         
@@ -336,45 +376,32 @@ public extension PeerInfoScreenImpl {
         
         let videoResource: Signal<TelegramMediaResource?, UploadPeerPhotoError>
         if uploadVideo, let video, let values {
-            var exportSubject: Signal<(MediaEditorVideoExport.Subject, Double), NoError>?
+            var exportSubject: Signal<(MediaEditorVideoExport.Subject, Double), UploadPeerPhotoError>?
             switch video {
             case let .imageFile(path):
                 if let image = UIImage(contentsOfFile: path) {
                     exportSubject = .single((.image(image: image), 3.0))
+                } else {
+                    exportSubject = .fail(.generic)
                 }
             case let .videoFile(path):
-                let asset = AVURLAsset(url: NSURL(fileURLWithPath: path) as URL)
-                exportSubject = .single((.video(asset: asset, isStory: false), asset.duration.seconds))
-            case let .asset(localIdentifier):
-                exportSubject = Signal { subscriber in
-                    let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
-                    if fetchResult.count != 0 {
-                        let asset = fetchResult.object(at: 0)
-                        if asset.mediaType == .video {
-                            PHImageManager.default().requestAVAsset(forVideo: asset, options: nil) { avAsset, _, _ in
-                                if let avAsset {
-                                    subscriber.putNext((.video(asset: avAsset, isStory: true), avAsset.duration.seconds))
-                                    subscriber.putCompletion()
-                                }
-                            }
-                        } else {
-                            let options = PHImageRequestOptions()
-                            options.deliveryMode = .highQualityFormat
-                            PHImageManager.default().requestImage(for: asset, targetSize: PHImageManagerMaximumSize, contentMode: .default, options: options) { image, _ in
-                                if let image {
-                                    subscriber.putNext((.image(image: image), 3.0))
-                                    subscriber.putCompletion()
-                                }
-                            }
-                        }
+                if FileManager.default.fileExists(atPath: path) {
+                    let asset = AVURLAsset(url: NSURL(fileURLWithPath: path) as URL)
+                    let duration = asset.duration.seconds
+                    if duration.isFinite && duration > 0.0 {
+                        exportSubject = .single((.video(asset: asset, isStory: false), duration))
+                    } else {
+                        exportSubject = .fail(.generic)
                     }
-                    return EmptyDisposable
+                } else {
+                    exportSubject = .fail(.generic)
                 }
+            case let .asset(localIdentifier):
+                exportSubject = avatarMediaExportSubject(localIdentifier: localIdentifier)
             }
             
             if let exportSubject {
                 videoResource = exportSubject
-                |> castError(UploadPeerPhotoError.self)
                 |> mapToSignal { exportSubject, duration in
                     return Signal<TelegramMediaResource?, UploadPeerPhotoError> { subscriber in
                         let configuration = recommendedVideoExportConfiguration(values: values, duration: duration, forceFullHd: true, frameRate: 60.0, isAvatar: true)
@@ -384,13 +411,19 @@ public extension PeerInfoScreenImpl {
                         |> deliverOnMainQueue).startStandalone(next: { status in
                             switch status {
                             case .completed:
-                                if let data = try? Data(contentsOf: URL(fileURLWithPath: tempFile.path), options: .mappedIfSafe) {
-                                    let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max))
-                                    TelegramEngine(account: account).resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data, synchronous: true)
-                                    subscriber.putNext(resource)
-                                    subscriber.putCompletion()
+                                guard let data = try? Data(contentsOf: URL(fileURLWithPath: tempFile.path), options: .mappedIfSafe), !data.isEmpty else {
+                                    EngineTempBox.shared.dispose(tempFile)
+                                    subscriber.putError(.generic)
+                                    return
                                 }
+                                let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max))
+                                TelegramEngine(account: account).resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data, synchronous: true)
                                 EngineTempBox.shared.dispose(tempFile)
+                                subscriber.putNext(resource)
+                                subscriber.putCompletion()
+                            case .failed:
+                                EngineTempBox.shared.dispose(tempFile)
+                                subscriber.putError(.generic)
                             case .progress:
                                 break
                             default:
@@ -443,6 +476,9 @@ public extension PeerInfoScreenImpl {
             if case .complete = result {
                 dismissStatus?()
             }
+        }, error: { _ in
+            uploadStatus?.set(.single(.failed))
+            dismissStatus?()
         }))
     }
 }
@@ -830,7 +866,7 @@ extension PeerInfoScreenImpl {
     
     public func updateProfilePhoto(_ image: UIImage, mode: PeerInfoAvatarEditingMode, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?) {
         guard let resource = setupProfilePhotoUpload(image: image, mode: mode, indefiniteProgress: false) else {
-            uploadStatus?.set(.single(.done))
+            uploadStatus?.set(.single(.failed))
             return
         }
         
@@ -922,6 +958,14 @@ extension PeerInfoScreenImpl {
                     }
                 })
             }
+        }, error: { [weak self] _ in
+            guard let self else { return }
+            uploadStatus?.set(.single(.failed))
+            self.controllerNode.state = self.controllerNode.state.withUpdatingAvatar(nil).withAvatarUploadProgress(nil)
+            if let (layout, navigationHeight) = self.controllerNode.validLayout {
+                self.controllerNode.containerLayoutUpdated(layout: layout, navigationHeight: navigationHeight, transition: .immediate, additive: false)
+            }
+            dismissStatus?()
         }))
     }
     
@@ -939,7 +983,7 @@ extension PeerInfoScreenImpl {
             }
         }
         guard let photoResource = self.setupProfilePhotoUpload(image: image, mode: mode, indefiniteProgress: !uploadVideo) else {
-            uploadStatus?.set(.single(.done))
+            uploadStatus?.set(.single(.failed))
             return
         }
         
@@ -953,45 +997,32 @@ extension PeerInfoScreenImpl {
         
         let videoResource: Signal<TelegramMediaResource?, UploadPeerPhotoError>
         if uploadVideo, let video, let values {
-            var exportSubject: Signal<(MediaEditorVideoExport.Subject, Double), NoError>?
+            var exportSubject: Signal<(MediaEditorVideoExport.Subject, Double), UploadPeerPhotoError>?
             switch video {
             case let .imageFile(path):
                 if let image = UIImage(contentsOfFile: path) {
                     exportSubject = .single((.image(image: image), 3.0))
+                } else {
+                    exportSubject = .fail(.generic)
                 }
             case let .videoFile(path):
-                let asset = AVURLAsset(url: NSURL(fileURLWithPath: path) as URL)
-                exportSubject = .single((.video(asset: asset, isStory: false), asset.duration.seconds))
-            case let .asset(localIdentifier):
-                exportSubject = Signal { subscriber in
-                    let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
-                    if fetchResult.count != 0 {
-                        let asset = fetchResult.object(at: 0)
-                        if asset.mediaType == .video {
-                            PHImageManager.default().requestAVAsset(forVideo: asset, options: nil) { avAsset, _, _ in
-                                if let avAsset {
-                                    subscriber.putNext((.video(asset: avAsset, isStory: true), avAsset.duration.seconds))
-                                    subscriber.putCompletion()
-                                }
-                            }
-                        } else {
-                            let options = PHImageRequestOptions()
-                            options.deliveryMode = .highQualityFormat
-                            PHImageManager.default().requestImage(for: asset, targetSize: PHImageManagerMaximumSize, contentMode: .default, options: options) { image, _ in
-                                if let image {
-                                    subscriber.putNext((.image(image: image), 3.0))
-                                    subscriber.putCompletion()
-                                }
-                            }
-                        }
+                if FileManager.default.fileExists(atPath: path) {
+                    let asset = AVURLAsset(url: NSURL(fileURLWithPath: path) as URL)
+                    let duration = asset.duration.seconds
+                    if duration.isFinite && duration > 0.0 {
+                        exportSubject = .single((.video(asset: asset, isStory: false), duration))
+                    } else {
+                        exportSubject = .fail(.generic)
                     }
-                    return EmptyDisposable
+                } else {
+                    exportSubject = .fail(.generic)
                 }
+            case let .asset(localIdentifier):
+                exportSubject = avatarMediaExportSubject(localIdentifier: localIdentifier)
             }
             
             if let exportSubject {
                 videoResource = exportSubject
-                |> castError(UploadPeerPhotoError.self)
                 |> mapToSignal { [weak self] exportSubject, duration in
                     return Signal<TelegramMediaResource?, UploadPeerPhotoError> { [weak self] subscriber in
                         let configuration = recommendedVideoExportConfiguration(values: values, duration: duration, forceFullHd: true, frameRate: 60.0, isAvatar: true)
@@ -1004,18 +1035,24 @@ extension PeerInfoScreenImpl {
                             }
                             switch status {
                             case .completed:
-                                if let data = try? Data(contentsOf: URL(fileURLWithPath: tempFile.path), options: .mappedIfSafe) {
-                                    let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max))
-                                    TelegramEngine(account: account).resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data, synchronous: true)
-                                    subscriber.putNext(resource)
-                                    subscriber.putCompletion()
+                                guard let data = try? Data(contentsOf: URL(fileURLWithPath: tempFile.path), options: .mappedIfSafe), !data.isEmpty else {
+                                    EngineTempBox.shared.dispose(tempFile)
+                                    subscriber.putError(.generic)
+                                    return
                                 }
+                                let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max))
+                                TelegramEngine(account: account).resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data, synchronous: true)
                                 EngineTempBox.shared.dispose(tempFile)
+                                subscriber.putNext(resource)
+                                subscriber.putCompletion()
                             case let .progress(progress):
                                 Queue.mainQueue().async {
                                     self.controllerNode.state = self.controllerNode.state.withAvatarUploadProgress(.value(CGFloat(progress * 0.45)))
                                     self.requestLayout(transition: .immediate)
                                 }
+                            case .failed:
+                                EngineTempBox.shared.dispose(tempFile)
+                                subscriber.putError(.generic)
                             default:
                                 break
                             }
@@ -1122,6 +1159,14 @@ extension PeerInfoScreenImpl {
                     }
                 })
             }
+        }, error: { [weak self] _ in
+            guard let self else { return }
+            uploadStatus?.set(.single(.failed))
+            self.controllerNode.state = self.controllerNode.state.withUpdatingAvatar(nil).withAvatarUploadProgress(nil)
+            if let (layout, navigationHeight) = self.controllerNode.validLayout {
+                self.controllerNode.containerLayoutUpdated(layout: layout, navigationHeight: navigationHeight, transition: .immediate, additive: false)
+            }
+            dismissStatus?()
         }))
     }
     
