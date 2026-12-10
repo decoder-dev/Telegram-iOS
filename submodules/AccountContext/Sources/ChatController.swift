@@ -1112,6 +1112,16 @@ public final class PeerInfoNavigationSourceTag {
 public enum PeerInfoAvatarUploadStatus {
     case progress(Float)
     case done
+    case failed
+
+    public var isTerminalUploadStatus: Bool {
+        switch self {
+        case .progress:
+            return false
+        case .done, .failed:
+            return true
+        }
+    }
 }
 
 public protocol PeerInfoScreen: ViewController {

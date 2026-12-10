@@ -175,7 +175,7 @@ private final class AvatarUploadToastScreenComponent: Component {
                         self.state?.updated(transition: .spring(duration: 0.4))
                     }
                     
-                    if case .done = status, self.doneTimer == nil {
+                    if status.isTerminalUploadStatus, self.doneTimer == nil {
                         self.doneTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 4.0, repeats: false, block: { [weak self] _ in
                             guard let self else {
                                 return
@@ -193,6 +193,7 @@ private final class AvatarUploadToastScreenComponent: Component {
             let listFontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             
             var isDone = false
+            var isFailed = false
             let effectiveProgress: CGFloat
             switch self.status {
             case let .progress(value):
@@ -200,6 +201,9 @@ private final class AvatarUploadToastScreenComponent: Component {
             case .done:
                 isDone = true
                 effectiveProgress = 1.0
+            case .failed:
+                isFailed = true
+                effectiveProgress = 0.0
             }
             let previousIsDone = self.currentIsDone
             self.currentIsDone = isDone
@@ -238,14 +242,18 @@ private final class AvatarUploadToastScreenComponent: Component {
             }
             
             var textItems: [AnimatedTextComponent.Item] = []
-            
-            if commonPrefixLength != 0 {
-                textItems.append(AnimatedTextComponent.Item(id: AnyHashable(0), isUnbreakable: true, content: .text(String(uploadingString[uploadingString.startIndex ..< uploadingString.index(uploadingString.startIndex, offsetBy: commonPrefixLength)]))))
-            }
-            if isDone {
-                textItems.append(AnimatedTextComponent.Item(id: AnyHashable(1), isUnbreakable: true, content: .text(String(doneString[doneString.index(doneString.startIndex, offsetBy: commonPrefixLength)...]))))
+
+            if isFailed {
+                textItems.append(AnimatedTextComponent.Item(id: AnyHashable(1), isUnbreakable: false, content: .text(environment.strings.Login_UnknownError)))
             } else {
-                textItems.append(AnimatedTextComponent.Item(id: AnyHashable(1), isUnbreakable: true, content: .text(String(uploadingString[uploadingString.index(uploadingString.startIndex, offsetBy: commonPrefixLength)...]))))
+                if commonPrefixLength != 0 {
+                    textItems.append(AnimatedTextComponent.Item(id: AnyHashable(0), isUnbreakable: true, content: .text(String(uploadingString[uploadingString.startIndex ..< uploadingString.index(uploadingString.startIndex, offsetBy: commonPrefixLength)]))))
+                }
+                if isDone {
+                    textItems.append(AnimatedTextComponent.Item(id: AnyHashable(1), isUnbreakable: true, content: .text(String(doneString[doneString.index(doneString.startIndex, offsetBy: commonPrefixLength)...]))))
+                } else {
+                    textItems.append(AnimatedTextComponent.Item(id: AnyHashable(1), isUnbreakable: true, content: .text(String(uploadingString[uploadingString.index(uploadingString.startIndex, offsetBy: commonPrefixLength)...]))))
+                }
             }
             
             let actionButtonSize = self.actionButton.update(
