@@ -394,6 +394,19 @@ def saved_chats_and_links(sim):
     sim.wait("regular chat list after leaving Saved Messages", has_label("Edit"))
 
 
+def without_vpn_settings(sim):
+    status = frame(sim.wait("connection status", has_label("Connection Status")))
+    switch = sim.wait("Connect Without VPN switch", has_label("Connect Without VPN"))
+    switch_frame = frame(switch)
+    if (switch.get("AXValue") or "").lower() != "off":
+        raise AssertionError("Connect Without VPN must be off before the user opts in")
+    if switch_frame[1] < status[1] + status[3] - 2:
+        raise AssertionError(f"Connect Without VPN overlaps the connection status: {switch_frame} vs {status}")
+    manual_proxy = frame(sim.wait("manual proxy switch", has_label("Use Proxy")))
+    if manual_proxy[1] < switch_frame[1] + switch_frame[3]:
+        raise AssertionError("The automatic connection switch must be above the manual proxy controls")
+
+
 def settings_and_saved_messages(sim):
     sim.wait("Devices in the Settings group", has_label("Devices"))
     sim.tap("Saved Messages in Settings", has_label("Saved Messages"))
@@ -667,6 +680,7 @@ SIGNED_IN_TESTS = (
     (search, "chats"),
     (saved_chats_and_links, "saved-chats"),
     (settings_and_saved_messages, "settings"),
+    (without_vpn_settings, "url:tg://settings/data/proxy"),
     (chat_profile_and_back, "chats"),
     (profile_music_and_avatar, "chats"),
     (chat_list_edit, "chats"),
