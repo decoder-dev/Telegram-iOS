@@ -22,6 +22,10 @@ struct ProxySettings: Equatable {
     var activeServer: ProxyServerSettings?
     var automaticServers: [ProxyServerSettings] = []
     var servers: [ProxyServerSettings] = []
+    var usesAutomaticProxy: Bool {
+        enabled && autoFetchPublicMtProxy
+            && (activeServer == nil || activeServer.map(automaticServers.contains) == true)
+    }
 }
 let automaticMtProxyStoredLimit = 40
 let automaticMtProxyProbeLimit = 20
@@ -119,7 +123,81 @@ lateActive.connectionStatusUpdated(.connecting(proxyAddress: nil, proxyHasConnec
 precondition(lateActive.candidateServers.values.count == 20 && lateActive.candidateServers.values.contains(a))
 print("Auto MTProxy: manual/OFF state, stale selection, list refresh, bounded pool, offline recovery and fallback timers passed")
 """
+settings_source = (root / "submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift").read_text(encoding="utf-8")
+settings_start = settings_source.index("public struct ProxySettings:")
+settings_end = settings_source.index("\n}", settings_start) + 2
+settings_model = settings_source[settings_start:settings_end]
+settings_fixture = r"""
+import Foundation
+
+public struct ProxyServerSettings: Codable, Hashable {
+    enum Connection: String, Codable { case socks5, mtp, web, vless }
+    let id: Int
+    let connection: Connection
+}
+
+enum ProxyRotationTimeouts { static let defaultIndex: Int32 = 2 }
+
+struct StringCodingKey: CodingKey, ExpressibleByStringLiteral {
+    let stringValue: String
+    var intValue: Int? { nil }
+    init(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { return nil }
+    init(stringLiteral: String) { self.init(stringValue: stringLiteral) }
+}
+"""
+settings_tests = r"""
+let manual = ProxyServerSettings(id: 1, connection: .socks5)
+let other = ProxyServerSettings(id: 2, connection: .vless)
+let automatic = ProxyServerSettings(id: 3, connection: .mtp)
+
+// Cold launch, first toggle, exit before any proxy is found.
+var fresh = ProxySettings.defaultSettings
+precondition(!fresh.usesAutomaticProxy && fresh.effectiveActiveServer == nil)
+fresh.setAutoFetchPublicMtProxy(true)
+precondition(fresh.usesAutomaticProxy && fresh.effectiveActiveServer == nil)
+fresh.setAutoFetchPublicMtProxy(false)
+precondition(!fresh.enabled && !fresh.autoFetchPublicMtProxy)
+
+// Switching away from a manual server does not lose the selection even across a relaunch.
+var configured = ProxySettings(enabled: true, servers: [other, manual], activeServer: manual, useForCalls: true, autoRotateProxies: true)
+configured.setAutoFetchPublicMtProxy(true)
+precondition(configured.usesAutomaticProxy && configured.activeServer == nil && !configured.autoRotateProxies)
+configured.automaticServers = [automatic]
+configured.activeServer = automatic
+configured = try JSONDecoder().decode(ProxySettings.self, from: JSONEncoder().encode(configured))
+precondition(configured.usesAutomaticProxy && configured.effectiveActiveServer == automatic)
+configured.setAutoFetchPublicMtProxy(false)
+precondition(configured.effectiveActiveServer == manual && configured.autoRotateProxies)
+precondition(configured.servers == [other, manual] && configured.automaticServers.isEmpty)
+
+// Selecting a manual route from another entry point wins over a previously saved selection.
+configured.setAutoFetchPublicMtProxy(true)
+configured.automaticServers = [automatic]
+configured.activeServer = other
+precondition(!configured.usesAutomaticProxy)
+configured.setAutoFetchPublicMtProxy(false)
+precondition(configured.effectiveActiveServer == other)
+
+// A previously disabled selection stays disabled and a deleted server is never restored.
+configured.enabled = false
+configured.setAutoFetchPublicMtProxy(true)
+configured.setAutoFetchPublicMtProxy(false)
+precondition(!configured.enabled && configured.activeServer == other)
+configured.setAutoFetchPublicMtProxy(true)
+configured.servers.removeAll { $0 == other }
+configured.setAutoFetchPublicMtProxy(false)
+precondition(!configured.enabled && configured.activeServer == nil)
+
+// Legacy data has neither the new field nor automatic mode enabled.
+let legacy = try JSONDecoder().decode(ProxySettings.self, from: Data(#"{"servers":[],"enabled":0}"#.utf8))
+precondition(!legacy.enabled && !legacy.usesAutomaticProxy)
+print("Without VPN toggle: activation, settings round trip, manual restore, explicit override and migration passed")
+"""
 with tempfile.TemporaryDirectory(prefix='auto-mtproxy-') as tmp:
+    mode_file = pathlib.Path(tmp) / 'mode.swift'
+    mode_file.write_text(settings_fixture + settings_model + "\n" + settings_tests, encoding="utf-8")
+    subprocess.run(['swift', str(mode_file)], check=True)
     file = pathlib.Path(tmp) / 'main.swift'
     file.write_text(fixture + reducers + tests.replace('__METHODS__', methods), encoding='utf-8')
     subprocess.run(['swift', str(file)], check=True)

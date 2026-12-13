@@ -46,6 +46,8 @@ private final class ProxySettingsControllerArguments {
 }
 
 private enum ProxySettingsControllerSection: Int32 {
+    case status
+    case automaticConnection
     case enabled
     case servers
     case share
@@ -73,6 +75,7 @@ private enum ProxySettingsControllerEntryId: Equatable, Hashable {
 public enum ProxySettingsEntryTag: ItemListItemTag, Equatable {
     case edit
     case useProxy
+    case automaticConnection
     case shareList
     case useForCalls
     
@@ -107,13 +110,17 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     
     var section: ItemListSectionId {
         switch self {
-            case .statusCard, .enabled:
+            case .statusCard:
+                return ProxySettingsControllerSection.status.rawValue
+            case .enabled:
                 return ProxySettingsControllerSection.enabled.rawValue
+            case .autoFetch, .autoFetchInfo:
+                return ProxySettingsControllerSection.automaticConnection.rawValue
             case .serversHeader, .addProxy, .server:
                 return ProxySettingsControllerSection.servers.rawValue
             case .shareProxyList:
                 return ProxySettingsControllerSection.share.rawValue
-            case .useLocalDNS, .useLocalDNSInfo, .autoRotate, .autoRotateTimeout, .autoRotateTimeoutInfo, .autoRotateInfo, .autoFetch, .autoFetchInfo:
+            case .useLocalDNS, .useLocalDNSInfo, .autoRotate, .autoRotateTimeout, .autoRotateTimeoutInfo, .autoRotateInfo:
                 return ProxySettingsControllerSection.advanced.rawValue
             case .useForCalls, .useForCallsInfo:
                 return ProxySettingsControllerSection.calls.rawValue
@@ -265,21 +272,19 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     }
     
     /// Position in the list; must match the order `proxySettingsControllerEntries` appends rows in. The list diff
-    /// relies on `<` agreeing with that order: Auto MTProxy is appended before Auto-rotate, while the old comparison
-    /// put Auto-rotate first, so toggling either one inserted rows without removing the old ones and the screen
-    /// showed them twice.
+    /// relies on `<` matching the order in which entries are appended.
     private var sortRank: Int {
         switch self {
-            case .statusCard: return -1
-            case .enabled: return 0
+            case .statusCard: return -4
+            case .enabled: return -1
             case .serversHeader: return 1
             case .addProxy: return 2
             case .server: return 3
             case .shareProxyList: return 4
             case .useLocalDNS: return 5
             case .useLocalDNSInfo: return 6
-            case .autoFetch: return 7
-            case .autoFetchInfo: return 8
+            case .autoFetch: return -3
+            case .autoFetchInfo: return -2
             case .autoRotate: return 9
             case .autoRotateTimeout: return 10
             case .autoRotateTimeoutInfo: return 11
@@ -354,7 +359,7 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
             case let .autoFetch(_, text, value):
                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.toggleAutoFetch(value)
-                })
+                }, tag: ProxySettingsEntryTag.automaticConnection)
             case let .autoFetchInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .useForCalls(_, text, value):
@@ -369,9 +374,9 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
 
 private func proxySettingsControllerEntries(theme: PresentationTheme, strings: PresentationStrings, state: ProxySettingsControllerState, proxySettings: ProxySettings, statuses: [ProxyServerSettings: ProxyServerStatus], connectionStatus: ConnectionStatus) -> [ProxySettingsControllerEntry] {
     var entries: [ProxySettingsControllerEntry] = []
+    let russian = ForkPresentationLanguage.prefersRussianStrings
 
     do {
-        let russian = ForkPresentationLanguage.prefersRussianStrings
         let title: String
         var connected = false
         switch connectionStatus {
@@ -389,9 +394,20 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
         } else {
             detail = russian ? "Без прокси" : "No proxy"
         }
-        entries.append(.statusCard(theme, title, detail, connected))
+        if proxySettings.usesAutomaticProxy, proxySettings.activeServer == nil, case .connecting = connectionStatus {
+            entries.append(.statusCard(theme, russian ? "Поиск прокси…" : "Finding a proxy…", detail, false))
+        } else {
+            entries.append(.statusCard(theme, title, detail, connected))
+        }
     }
-    entries.append(.enabled(theme, strings.ChatSettings_ConnectionType_UseProxy, proxySettings.enabled, proxySettings.servers.isEmpty && !proxySettings.autoFetchPublicMtProxy))
+    let automaticInfo = russian
+        ? "BananaGram сам подбирает публичный MTProxy. Оператор прокси видит ваш IP. Звонки могут требовать отдельного маршрута."
+        : "BananaGram selects a public MTProxy automatically. The proxy operator can see your IP. Calls may need a separate route."
+    entries.append(.autoFetch(theme, ForkProxySettingsStrings.automaticConnectionTitle, proxySettings.usesAutomaticProxy))
+    entries.append(.autoFetchInfo(theme, automaticInfo))
+    if !proxySettings.usesAutomaticProxy {
+        entries.append(.enabled(theme, strings.ChatSettings_ConnectionType_UseProxy, proxySettings.enabled, proxySettings.servers.isEmpty))
+    }
     entries.append(.serversHeader(theme, strings.SocksProxySetup_SavedProxies))
     entries.append(.addProxy(theme, strings.SocksProxySetup_AddProxy, state.editing))
     var index = 0
@@ -467,40 +483,31 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
     let autoRotateTimeoutTitle: String
     let autoRotateTimeoutInfo: String
     let autoRotateInfo: String
-    let autoFetchTitle: String
-    let autoFetchInfo: String
-    let preferRussian = ForkPresentationLanguage.prefersRussianStrings
-    if preferRussian {
+    if russian {
         useLocalDNSTitle = "Локальный DNS для прокси"
         useLocalDNSInfo = "Резолвить домен прокси через системный DNS вместо Google DoH (быстрее, если DoH недоступен)."
         autoRotateTitle = "Автосмена прокси"
         autoRotateTimeoutTitle = "Таймаут перед сменой"
         autoRotateTimeoutInfo = "Сколько ждать подключения через текущий прокси, прежде чем проверить остальные и переключиться на самый быстрый."
-        autoRotateInfo = "При зависании на подключении проверяет сохранённые MTProxy и SOCKS5 и переключается на самый быстрый. Не работает вместе с «Авто MTProxy»."
-        autoFetchTitle = "Авто MTProxy"
-        autoFetchInfo = "Скачивает публичные MTProxy-списки и держит соединение на самом быстром живом сервере. Только MTProxy; WEB- и SOCKS-прокси настраиваются вручную. Чужие ноды не читают чаты, но видят IP."
+        autoRotateInfo = "При зависании на подключении проверяет сохранённые MTProxy и SOCKS5 и переключается на самый быстрый."
     } else {
         useLocalDNSTitle = "Local DNS for Proxy"
         useLocalDNSInfo = "Resolve proxy hostnames via system DNS instead of Google DoH (avoids DoH timeouts)."
         autoRotateTitle = "Auto-rotate Proxies"
         autoRotateTimeoutTitle = "Switch Timeout"
         autoRotateTimeoutInfo = "How long to wait while connecting via the active proxy before probing the rest and switching to the fastest live one."
-        autoRotateInfo = "When stuck connecting via the active proxy, probes saved MTProxy and SOCKS5 servers and switches to the lowest-latency live one. Cannot be used together with Auto MTProxy."
-        autoFetchTitle = "Auto MTProxy"
-        autoFetchInfo = "Downloads public MTProxy lists and keeps the connection on the fastest live server. MTProxy only — WEB and SOCKS proxies are configured manually. Third-party nodes cannot read chats, but they see your IP."
+        autoRotateInfo = "When stuck connecting via the active proxy, BananaGram probes saved MTProxy and SOCKS5 servers and switches to the fastest available one."
     }
     entries.append(.useLocalDNS(theme, useLocalDNSTitle, proxySettings.useLocalDNSForProxyHosts))
     entries.append(.useLocalDNSInfo(theme, useLocalDNSInfo))
-    entries.append(.autoFetch(theme, autoFetchTitle, proxySettings.autoFetchPublicMtProxy))
-    entries.append(.autoFetchInfo(theme, autoFetchInfo))
     let rotationEligibleCount = proxySettings.manualRotationEligibleServers.count
-    if rotationEligibleCount > 1 && !proxySettings.autoFetchPublicMtProxy {
+    if rotationEligibleCount > 1 && !proxySettings.usesAutomaticProxy {
         entries.append(.autoRotate(theme, autoRotateTitle, proxySettings.autoRotateProxies))
         if proxySettings.autoRotateProxies {
             let timeoutIndex = max(0, min(Int(proxySettings.proxyRotationTimeoutIndex), ProxyRotationTimeouts.seconds.count - 1))
             let timeoutSeconds = ProxyRotationTimeouts.seconds[timeoutIndex]
             let timeoutLabel: String
-            if preferRussian {
+            if russian {
                 timeoutLabel = "\(timeoutSeconds) с"
             } else {
                 timeoutLabel = "\(timeoutSeconds) s"
@@ -525,7 +532,7 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
                 entries.append(.useForCallsInfo(theme, ForkWebProxyStrings.callsNote))
             case .vless:
                 entries.append(.useForCalls(theme, strings.SocksProxySetup_UseForCalls, proxySettings.useForCalls))
-                let vlessCallsInfo = preferRussian ? "Звонки идут через встроенный VLESS-туннель (без P2P-утечек)." : "Calls go through the embedded VLESS tunnel (no P2P leaks)."
+                let vlessCallsInfo = russian ? "Звонки идут через встроенный VLESS-туннель (без P2P-утечек)." : "Calls go through the embedded VLESS tunnel (no P2P leaks)."
                 entries.append(.useForCallsInfo(theme, vlessCallsInfo))
             case .mtp:
                 break
@@ -585,6 +592,9 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
     let arguments = ProxySettingsControllerArguments(toggleEnabled: { value in
         let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
             var current = current
+            if current.autoFetchPublicMtProxy {
+                current.setAutoFetchPublicMtProxy(false)
+            }
             current.enabled = value
             return current
         }).start()
@@ -593,11 +603,10 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
     }, activateServer: { server in
         let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
             var current = current
-            if current.activeServer != server {
-                if let _ = current.servers.firstIndex(of: server) {
-                    current.activeServer = server
-                    current.enabled = true
-                }
+            if current.manualServers.contains(server) {
+                current.setAutoFetchPublicMtProxy(false)
+                current.activeServer = server
+                current.enabled = true
             }
             return current
         }).start()
@@ -639,10 +648,10 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
     }, toggleAutoRotate: { value in
         let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
             var current = current
-            current.autoRotateProxies = value
             if value {
                 current.setAutoFetchPublicMtProxy(false)
             }
+            current.autoRotateProxies = value
             return current
         }).start()
     }, openRotationTimeoutPicker: {
@@ -651,9 +660,6 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
         let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
             var current = current
             current.setAutoFetchPublicMtProxy(value)
-            if value {
-                current.autoRotateProxies = false
-            }
             return current
         }).start()
     }, shareProxyList: {

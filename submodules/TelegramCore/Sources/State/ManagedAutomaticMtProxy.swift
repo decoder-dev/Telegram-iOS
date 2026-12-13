@@ -503,14 +503,14 @@ private final class AutomaticMtProxyContext {
             }
             let isInitial = !self.didReceiveSettings
             self.didReceiveSettings = true
-            let wasEnabled = self.currentSettings.autoFetchPublicMtProxy
+            let wasEnabled = self.currentSettings.usesAutomaticProxy
             if self.currentSettings.activeServer != settings.activeServer || self.currentSettings.enabled != settings.enabled {
                 self.connectionFallbackTimer?.invalidate()
                 self.connectionFallbackTimer = nil
                 self.excludedActiveServer = nil
             }
             self.currentSettings = settings
-            if settings.autoFetchPublicMtProxy {
+            if settings.usesAutomaticProxy {
                 if self.cachedFetchedServers.isEmpty, !settings.automaticServers.isEmpty {
                     self.cachedFetchedServers = settings.automaticServers
                 }
@@ -543,7 +543,7 @@ private final class AutomaticMtProxyContext {
                 return
             }
             self.currentStatuses = statuses
-            guard self.currentSettings.autoFetchPublicMtProxy, !self.waitingForNetwork else {
+            guard self.currentSettings.usesAutomaticProxy, !self.waitingForNetwork else {
                 return
             }
             if let active = self.currentSettings.activeServer, case .notAvailable? = statuses[active] {
@@ -578,13 +578,13 @@ private final class AutomaticMtProxyContext {
     }
     
     private func refreshProxyList() {
-        guard self.currentSettings.autoFetchPublicMtProxy else {
+        guard self.currentSettings.usesAutomaticProxy else {
             return
         }
         self.fetchDisposable?.dispose()
         self.fetchDisposable = (fetchAutomaticMtProxyServers()
         |> deliverOn(self.queue)).start(next: { [weak self] servers in
-            guard let self, self.currentSettings.autoFetchPublicMtProxy, !servers.isEmpty else {
+            guard let self, self.currentSettings.usesAutomaticProxy, !servers.isEmpty else {
                 return
             }
             self.cachedFetchedServers = servers
@@ -655,7 +655,7 @@ private final class AutomaticMtProxyContext {
             self.candidateServers.set(.single([]))
             return
         }
-        if wasWaiting, self.currentSettings.autoFetchPublicMtProxy {
+        if wasWaiting, self.currentSettings.usesAutomaticProxy {
             // Recreate probes whose one-shot ping expired while the device was offline.
             let pool = self.currentSettings.automaticServers
             var probe = Array(pool.prefix(automaticMtProxyProbeLimit))
@@ -664,7 +664,7 @@ private final class AutomaticMtProxyContext {
             }
             self.candidateServers.set(.single(probe))
         }
-        guard self.currentSettings.autoFetchPublicMtProxy, self.currentSettings.enabled else {
+        guard self.currentSettings.usesAutomaticProxy else {
             self.connectionFallbackTimer?.invalidate()
             self.connectionFallbackTimer = nil
             return
@@ -701,7 +701,7 @@ private final class AutomaticMtProxyContext {
                 return
             }
             self.connectionFallbackTimer = nil
-            guard self.currentSettings.autoFetchPublicMtProxy, self.currentSettings.enabled else {
+            guard self.currentSettings.usesAutomaticProxy else {
                 return
             }
             guard !self.waitingForNetwork, self.currentSettings.activeServer == activeServer else {
@@ -732,7 +732,7 @@ private final class AutomaticMtProxyContext {
     }
     
     private func activateBestProxyIfNeeded() {
-        guard self.currentSettings.autoFetchPublicMtProxy, self.currentSettings.enabled, !self.waitingForNetwork else {
+        guard self.currentSettings.usesAutomaticProxy, !self.waitingForNetwork else {
             return
         }
         var pool = self.currentSettings.automaticServers
