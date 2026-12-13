@@ -41,7 +41,7 @@ func managedNetworkPathReconnect(network: Network) -> Signal<Never, NoError> {
                 guard debounceTimer === timer, !disposed.with({ $0 }) else { return }
                 debounceTimer = nil
                 Logger.shared.log("Network", "path changed (\(previous) → \(signature)), rebuilding transport")
-                network.rebuildTransport()
+                network.rebuildTransport(networkPathChanged: true)
             }, queue: queue)
             debounceTimer?.start()
         }

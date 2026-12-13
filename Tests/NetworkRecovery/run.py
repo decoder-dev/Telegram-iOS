@@ -284,6 +284,25 @@ fallback.recordSuccess(probeToken: currentProbe)
 let recovered = fallback.shouldAttemptWebSocket()
 precondition(recovered.allowed && recovered.probeToken == nil, "the active probe restores normal traffic")
 
+for _ in 0..<3 {
+    fallback.recordAllEndpointsFailed(probeToken: nil)
+    uptime += 5
+}
+uptime += 120
+let oldPathProbe = fallback.shouldAttemptWebSocket().probeToken!
+fallback.recordAllEndpointsFailed(probeToken: oldPathProbe)
+precondition(!fallback.shouldAttemptWebSocket().allowed)
+
+fallback.networkPathChanged()
+let newPathProbe = fallback.shouldAttemptWebSocket().probeToken!
+precondition(oldPathProbe != newPathProbe)
+precondition(!fallback.shouldAttemptWebSocket().allowed, "only one new-path probe is allowed")
+fallback.recordSuccess(probeToken: oldPathProbe)
+precondition(!fallback.shouldAttemptWebSocket().allowed, "an old path cannot validate a new one")
+fallback.recordAllEndpointsFailed(probeToken: newPathProbe)
+uptime += 240
+precondition(fallback.shouldAttemptWebSocket().probeToken != nil, "the new path starts from the initial backoff")
+
 let closed = WebSocketDial()
 closed.reportedDisconnection = true
 closed.connect(timeout: 12)
