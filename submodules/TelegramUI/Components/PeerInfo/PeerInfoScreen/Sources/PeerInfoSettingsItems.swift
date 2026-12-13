@@ -181,8 +181,8 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         }
         
         let proxyType: String
-        if settings.proxySettings.autoFetchPublicMtProxy, settings.proxySettings.enabled {
-            proxyType = ForkProxySettingsStrings.autoFetchValue
+        if settings.proxySettings.usesAutomaticProxy {
+            proxyType = ForkProxySettingsStrings.automaticConnectionTitle
         } else if settings.proxySettings.enabled, let activeServer = settings.proxySettings.activeServer {
             switch activeServer.connection {
             case .mtp:

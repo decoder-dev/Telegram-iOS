@@ -134,9 +134,8 @@ public enum ForkProxyDescriptionStrings {
 /// Data & Storage row and the peer-info settings row). Same reason as `ForkWebProxyStrings`:
 /// fork-private keys are never in Telegram's localisation catalogue.
 public enum ForkProxySettingsStrings {
-    /// Value shown when public MTProxy auto-fetch owns the connection.
-    public static var autoFetchValue: String {
-        return ForkPresentationLanguage.prefersRussianStrings ? "Авто" : "Auto"
+    public static var automaticConnectionTitle: String {
+        return ForkPresentationLanguage.prefersRussianStrings ? "Без VPN" : "Connect Without VPN"
     }
 }
 

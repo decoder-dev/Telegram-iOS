@@ -140,6 +140,13 @@ public enum ProxyRotationTimeouts {
 }
 
 public struct ProxySettings: Codable, Equatable {
+    private struct SavedProxySelection: Codable, Equatable {
+        let enabled: Bool
+        let server: ProxyServerSettings?
+        let autoRotate: Bool
+    }
+
+    private var savedProxySelection: SavedProxySelection?
     public var enabled: Bool
     public var servers: [ProxyServerSettings]
     public var activeServer: ProxyServerSettings?
@@ -203,6 +210,7 @@ public struct ProxySettings: Codable, Equatable {
             self.autoFetchPublicMtProxy = false
         }
         self.automaticServers = (try? container.decode([ProxyServerSettings].self, forKey: "automaticServers")) ?? []
+        self.savedProxySelection = try? container.decode(SavedProxySelection.self, forKey: "savedProxySelection")
         // Fork invariant: WebSocket MTProto transport is always on (no settings toggle).
         self.webSocketTransportEnabled = true
         self.webSocketFallbackToDirect = ((try? container.decode(Int32.self, forKey: "webSocketFallbackToDirect")) ?? 1) != 0
@@ -222,6 +230,7 @@ public struct ProxySettings: Codable, Equatable {
         // under "autoFetchPublicMtProxy" was written here and never read by anything.
         try container.encode((self.autoFetchPublicMtProxy ? 1 : 0) as Int32, forKey: "autoFetchMtProxy")
         try container.encode(self.automaticServers, forKey: "automaticServers")
+        try container.encodeIfPresent(self.savedProxySelection, forKey: "savedProxySelection")
         try container.encode((self.webSocketTransportEnabled ? 1 : 0) as Int32, forKey: "webSocketTransportEnabled")
         try container.encode((self.webSocketFallbackToDirect ? 1 : 0) as Int32, forKey: "webSocketFallbackToDirect")
     }
@@ -252,21 +261,47 @@ public struct ProxySettings: Codable, Equatable {
         }
     }
     
-    /// Enable or disable public MTProxy auto-fetch. Turning off removes only auto-pulled servers.
+    public var usesAutomaticProxy: Bool {
+        return self.enabled && self.autoFetchPublicMtProxy
+            && (self.activeServer == nil || self.activeServer.map(self.automaticServers.contains) == true)
+    }
+
+    /// Temporarily switch to automatic MTProxy selection and restore the previous route on exit.
     public mutating func setAutoFetchPublicMtProxy(_ enabled: Bool) {
+        let wasAutomatic = self.autoFetchPublicMtProxy
+        let automatic = Set(self.automaticServers)
         self.autoFetchPublicMtProxy = enabled
         if enabled {
+            let hasManualSelection = self.activeServer.map { !automatic.contains($0) } ?? false
+            if !wasAutomatic || hasManualSelection {
+                self.savedProxySelection = SavedProxySelection(
+                    enabled: self.enabled,
+                    server: self.activeServer,
+                    autoRotate: self.autoRotateProxies
+                )
+                self.activeServer = nil
+            }
             self.enabled = true
+            self.autoRotateProxies = false
             return
         }
-        let automatic = Set(self.automaticServers)
         if !automatic.isEmpty {
             self.servers = self.servers.filter { !automatic.contains($0) }
         }
         self.automaticServers = []
-        if let active = self.activeServer, automatic.contains(active) {
+        if let saved = self.savedProxySelection {
+            self.savedProxySelection = nil
+            let currentManual = self.activeServer.flatMap { automatic.contains($0) ? nil : $0 }
+            if currentManual == nil {
+                self.activeServer = saved.server.flatMap { self.servers.contains($0) ? $0 : nil }
+                self.enabled = saved.enabled && self.activeServer != nil
+            }
+            self.autoRotateProxies = saved.autoRotate
+        } else if let active = self.activeServer, automatic.contains(active) {
             self.activeServer = self.servers.first
             self.enabled = self.activeServer != nil
+        } else if wasAutomatic, self.activeServer == nil {
+            self.enabled = false
         }
     }
 }

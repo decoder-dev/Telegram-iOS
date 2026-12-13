@@ -3738,6 +3738,18 @@ private func proxySearchableItems(context: AccountContext, servers: [ProxyServer
     )
     items.append(
         SettingsSearchableItem(
+            id: "data/proxy/without-vpn",
+            title: ForkProxySettingsStrings.automaticConnectionTitle,
+            alternate: ["VPN", "MTProxy", "Zapret", "запрет", "обход блокировок"],
+            icon: icon,
+            breadcrumbs: [strings.Settings_Proxy],
+            present: { context, _, present in
+                presentProxySettings(context, present, .automaticConnection)
+            }
+        )
+    )
+    items.append(
+        SettingsSearchableItem(
             id: "data/proxy/edit",
             icon: icon,
             isVisible: false,
