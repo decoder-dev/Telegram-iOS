@@ -114,6 +114,9 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
     
     MTSessionInfo *_sessionInfo;
     MTTimeFixContext *_timeFixContext;
+    // A time sync may enqueue several pings before the first send completes.
+    // Any answer can end the sync; later answers to that burst are ignored.
+    NSMutableSet<NSNumber *> *_timeFixMessageIds;
     
     MTTransport *_transport;
     
@@ -169,6 +172,7 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
         [_context addChangeListener:self];
         
         _messageServices = [[NSMutableArray alloc] init];
+        _timeFixMessageIds = [[NSMutableSet alloc] init];
         
         _sessionInfo = [[MTSessionInfo alloc] initWithRandomSessionIdAndContext:_context];
         
@@ -299,6 +303,7 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
         }];
         
         _timeFixContext = nil;
+        [_timeFixMessageIds removeAllObjects];
         
         if (_transport != nil)
             [self removeMessageService:_transport];
@@ -380,6 +385,7 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
         
         _sessionInfo = [[MTSessionInfo alloc] initWithRandomSessionIdAndContext:_context];
         _timeFixContext = nil;
+        [_timeFixMessageIds removeAllObjects];
         
         for (NSInteger i = (NSInteger)_messageServices.count - 1; i >= 0; i--)
         {
@@ -581,6 +587,7 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
     {
         if ((_mtState & MTProtoStateAwaitingTimeFixAndSalts) == 0)
         {
+            [_timeFixMessageIds removeAllObjects];
             [self setMtState:_mtState | MTProtoStateAwaitingTimeFixAndSalts];
             
             [self requestTimeResync];
@@ -594,6 +601,7 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
     {
         if ((_mtState & MTProtoStateAwaitingTimeFixAndSalts) != 0)
         {
+            _timeFixContext = nil;
             [self setMtState:_mtState & (~MTProtoStateAwaitingTimeFixAndSalts)];
             
             for (NSInteger i = (NSInteger)_messageServices.count - 1; i >= 0; i--)
@@ -712,6 +720,16 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
 - (bool)timeFixOrSaltsMissing
 {
     return _mtState & MTProtoStateAwaitingTimeFixAndSalts;
+}
+
+- (bool)takeTimeFixPing:(int64_t)messageId
+{
+    NSNumber *key = @(messageId);
+    if (![_timeFixMessageIds containsObject:key])
+        return false;
+
+    [_timeFixMessageIds removeObject:key];
+    return true;
 }
 
 - (bool)isStopped
@@ -1433,6 +1451,7 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
             {
                 if (transactionData != nil)
                 {
+                    [_timeFixMessageIds addObject:@(timeFixMessageId)];
                     __weak MTProto *weakSelf = self;
                     transactionReady(@[[[MTTransportTransaction alloc] initWithPayload:transactionData completion:^(bool success, id transactionId)
                     {
@@ -1440,15 +1459,18 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
                         {
                             if (success)
                             {
-                                if (transactionId != nil)
+                                if (transactionId != nil && [self timeFixOrSaltsMissing] && [_timeFixMessageIds containsObject:@(timeFixMessageId)])
                                 {
                                     _timeFixContext = [[MTTimeFixContext alloc] initWithMessageId:timeFixMessageId messageSeqNo:timeFixSeqNo transactionId:transactionId timeFixAbsoluteStartTime:MTAbsoluteSystemTime()];
                                 }
                             }
                             else
                             {
-                                __strong MTProto *strongSelf = weakSelf;
-                                [strongSelf requestTransportTransaction];
+                                if ([self takeTimeFixPing:timeFixMessageId] && [self timeFixOrSaltsMissing])
+                                {
+                                    __strong MTProto *strongSelf = weakSelf;
+                                    [strongSelf requestTransportTransaction];
+                                }
                             }
                         }];
                     } needsQuickAck:false expectsDataInResponse:true]]);
@@ -2459,13 +2481,14 @@ static bool isBytesEqualConstTime(uint8_t const *bytes1, uint8_t const *bytes2, 
             // (which gates every outgoing transaction); if the follow-up time-fix ping was then
             // lost, nothing re-applied the salt or re-armed a transaction, so the session wedged
             // until the DC closed the socket (~90-120s, surfaced to the user as a stuck "Updating").
-            if (_timeFixContext != nil && badMessageId == _timeFixContext.messageId)
-                _timeFixContext = nil;
-
-            int64_t validSalt = ((MTBadServerSaltNotificationMessage *)badMsgNotification).nextServerSalt;
-            NSTimeInterval timeDifference = incomingMessage.messageId / 4294967296.0 - [[NSDate date] timeIntervalSince1970];
-            [self completeTimeSync];
-            [self timeSyncInfoChanged:timeDifference saltList:@[[[MTDatacenterSaltInfo alloc] initWithSalt:validSalt firstValidMessageId:incomingMessage.messageId lastValidMessageId:incomingMessage.messageId + (4294967296 * 30 * 60)]] authInfoSelector:authInfoSelector];
+            bool isTimeFixPing = [self takeTimeFixPing:badMessageId];
+            if (!isTimeFixPing || [self timeFixOrSaltsMissing])
+            {
+                int64_t validSalt = ((MTBadServerSaltNotificationMessage *)badMsgNotification).nextServerSalt;
+                NSTimeInterval timeDifference = incomingMessage.messageId / 4294967296.0 - [[NSDate date] timeIntervalSince1970];
+                [self completeTimeSync];
+                [self timeSyncInfoChanged:timeDifference saltList:@[[[MTDatacenterSaltInfo alloc] initWithSalt:validSalt firstValidMessageId:incomingMessage.messageId lastValidMessageId:incomingMessage.messageId + (4294967296 * 30 * 60)]] authInfoSelector:authInfoSelector];
+            }
         }
         else
         {
@@ -2474,13 +2497,14 @@ static bool isBytesEqualConstTime(uint8_t const *bytes1, uint8_t const *bytes2, 
                 case 16:
                 case 17:
                 {
-                    if (_timeFixContext != nil && badMessageId == _timeFixContext.messageId)
+                    if ([self takeTimeFixPing:badMessageId])
                     {
-                        _timeFixContext = nil;
-                        
-                        NSTimeInterval timeDifference = incomingMessage.messageId / 4294967296.0 - [[NSDate date] timeIntervalSince1970];
-                        [self completeTimeSync];
-                        [self timeSyncInfoChanged:timeDifference saltList:nil authInfoSelector:authInfoSelector];
+                        if ([self timeFixOrSaltsMissing])
+                        {
+                            NSTimeInterval timeDifference = incomingMessage.messageId / 4294967296.0 - [[NSDate date] timeIntervalSince1970];
+                            [self completeTimeSync];
+                            [self timeSyncInfoChanged:timeDifference saltList:nil authInfoSelector:authInfoSelector];
+                        }
                     }
                     else
                         [self initiateTimeSync];
@@ -2603,9 +2627,8 @@ static bool isBytesEqualConstTime(uint8_t const *bytes1, uint8_t const *bytes2, 
                 [messageService mtProto:self receivedMessage:incomingMessage authInfoSelector:authInfoSelector networkType:networkType];
         }
         
-        if (_timeFixContext != nil && [incomingMessage.body isKindOfClass:[MTPongMessage class]] && ((MTPongMessage *)incomingMessage.body).messageId == _timeFixContext.messageId)
+        if ([incomingMessage.body isKindOfClass:[MTPongMessage class]] && [self takeTimeFixPing:((MTPongMessage *)incomingMessage.body).messageId] && [self timeFixOrSaltsMissing])
         {
-            _timeFixContext = nil;
             [self completeTimeSync];
             
             if ([self canAskForTransactions] || [self canAskForServiceTransactions])

@@ -48,13 +48,19 @@ final class MTWebSocketFallbackCoordinator {
 
     private let state = Atomic<State>(value: State())
 
+    private let uptime: () -> Double
+
+    init(uptime: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+        self.uptime = uptime
+    }
+
     /// Whether a connection being opened now may use WebSocket.
     ///
     /// This consumes a probe permission, so it is a method rather than a property: while the
     /// fallback is engaged it answers true exactly once per wait, and false to everything else until
     /// that attempt has reported success or failure.
     func shouldAttemptWebSocket() -> (allowed: Bool, probeToken: Int?) {
-        let timestamp = ProcessInfo.processInfo.systemUptime
+        let timestamp = self.uptime()
         var grantedProbeToken: Int?
         let state = self.state.modify { state in
             var state = state
@@ -93,7 +99,7 @@ final class MTWebSocketFallbackCoordinator {
     }
 
     func recordAllEndpointsFailed(probeToken: Int?) {
-        let timestamp = ProcessInfo.processInfo.systemUptime
+        let timestamp = self.uptime()
         var engagedFallback = false
         var probeFailed = false
         let state = self.state.modify { state in
@@ -133,10 +139,19 @@ final class MTWebSocketFallbackCoordinator {
         }
     }
 
-    func recordSuccess() {
+    func recordSuccess(probeToken: Int?) {
         var liftedFallback = false
         _ = self.state.modify { state in
             var state = state
+            if state.fallbackSince != nil {
+                // Only the current probe can lift fallback. Other sockets may still
+                // deliver data from before the network changed.
+                guard let probeToken = probeToken, state.probeToken == probeToken else {
+                    return state
+                }
+            } else if probeToken != nil {
+                return state
+            }
             state.policy.recordSuccess()
             state.lastCountedFailureTimestamp = nil
             if state.fallbackSince != nil {
@@ -821,7 +836,7 @@ final class MTWebSocketConnectionInterface: NSObject, MTTcpConnectionInterface {
             self.didReceivePayload = true
             if !self.recordedAttemptOutcome {
                 self.recordedAttemptOutcome = true
-                self.fallbackCoordinator?.recordSuccess()
+                self.fallbackCoordinator?.recordSuccess(probeToken: self.probeToken)
             }
         }
 
