@@ -31,6 +31,23 @@ class SimulatorInputTests(unittest.TestCase):
             self.assertEqual(result, "")
             run.assert_called_once()
 
+    def test_continues_from_a_verified_partial_text_prefix(self):
+        simulator = Simulator("device", "bundle", "axe", Path("."))
+        observations = ({"AXValue": "start "}, {"AXValue": "start Reply "}, {"AXValue": "start Reply draft"})
+        with patch.object(simulator, "wait", side_effect=observations), patch.object(simulator, "input") as send:
+            simulator.type_append(lambda node: True, "Reply draft")
+        self.assertEqual([invocation.args for invocation in send.call_args_list], [
+            ("type", "Reply draft"), ("type", "draft"),
+        ])
+
+    def test_does_not_repeat_text_when_the_observed_input_is_not_a_prefix(self):
+        simulator = Simulator("device", "bundle", "axe", Path("."))
+        observations = ({"AXValue": "start"}, {"AXValue": "other"}, AssertionError("unexpected text"))
+        with patch.object(simulator, "wait", side_effect=observations), patch.object(simulator, "input") as send:
+            with self.assertRaisesRegex(AssertionError, "unexpected text"):
+                simulator.type_append(lambda node: True, "Reply draft")
+        send.assert_called_once_with("type", "Reply draft")
+
     def test_ui_test_launch_skips_system_permission_prompts(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             simulator = Simulator("device", "bundle", "axe", Path(temporary_directory))

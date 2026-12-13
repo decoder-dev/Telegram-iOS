@@ -151,6 +151,18 @@ class Simulator:
     def tap_at(self, x, y):
         self.input("tap", "-x", str(round(x)), "-y", str(round(y)), "--tap-style", "simulator")
 
+    def type_append(self, input_field, text):
+        before = self.wait("focused input field", input_field).get("AXValue") or ""
+        expected = before + text
+        self.input("type", text)
+        # AXe may have sent a prefix before reporting an interrupted input. Only
+        # send a suffix after reading what was actually inserted in the editor.
+        current = self.wait("text insertion", lambda node: input_field(node)
+                            and (node.get("AXValue") or "") != before, timeout=12).get("AXValue") or ""
+        if current != expected and current.startswith(before) and expected.startswith(current):
+            self.input("type", expected[len(current):])
+        self.wait("complete typed text", lambda node: input_field(node) and node.get("AXValue") == expected)
+
     def hold_at(self, x, y):
         self.input("touch", "-x", str(round(x)), "-y", str(round(y)), "--down", "--up", "--delay", "0.72")
 
@@ -319,9 +331,10 @@ def archive_gestures(sim):
     sim.wait("list moved upward from the avatar",
              lambda node: MARIA(node) and frame(node)[1] < y - 36)
 
-    _, new_y, _, new_height = frame(sim.wait("first chat after the swipe", MARIA))
-    return_y = max(top + 20, new_y + new_height / 2)
-    swipe(x + width / 2, return_y, x + width / 2, return_y + 330, 0.55)
+    # Return using a vertical drag starting inside the list even when the
+    # first conversation has already scrolled above the navigation bar.
+    return_y = top + 220
+    swipe(x + width / 2, return_y, x + width / 2, return_y + 330, 0.32)
     sim.wait("archive returned to the top", visible(archive))
 
     # A full swipe commits the trailing Archive action without assuming it is exposed in AX.
@@ -364,16 +377,26 @@ def profile_music_and_avatar(sim):
     sim.tap("open profile", TITLE)
     compact = has_id("PeerInfo.ProfileMusic")
     expanded = has_id("PeerInfo.ProfileMusic.Expanded")
-    compact_music = frame(sim.wait("profile music in the colored header", lambda node: music(node) and compact(node)))
-    sim.wait("profile call button", call)
+    initial = sim.wait("music in the profile header", lambda node: music(node) and (compact(node) or expanded(node)))
+    initial_music = frame(initial)
+    initial_call = frame(sim.wait("profile call button", call))
+    if initial_call[1] + initial_call[3] > initial_music[1] + 1:
+        raise AssertionError(f"Profile actions overlap music: {initial_call} and {initial_music}")
 
     time.sleep(0.4)
-    # The fixture uses the tall profile header, with its avatar centered at y=200 pt.
-    sim.tap_at(compact_music[0] + compact_music[2] / 2, 200)
-    expanded_music = frame(sim.wait("music under the expanded photo", lambda node: music(node) and expanded(node)))
-    expanded_call = frame(sim.wait("actions under the expanded photo", call))
-    if expanded_call[1] + expanded_call[3] > expanded_music[1] + 1:
-        raise AssertionError(f"Expanded profile actions overlap the music row: {expanded_call} and {expanded_music}")
+    if expanded(initial):
+        x = str(round(initial_music[0] + initial_music[2] / 2))
+        sim.input("swipe", "--start-x", x, "--start-y", "380",
+                  "--end-x", x, "--end-y", "245", "--duration", "0.35")
+        after = compact
+    else:
+        # The fixture centers the compact avatar at y=200 pt.
+        sim.tap_at(initial_music[0] + initial_music[2] / 2, 200)
+        after = expanded
+    changed_music = frame(sim.wait("music after changing the avatar layout", lambda node: music(node) and after(node)))
+    changed_call = frame(sim.wait("actions after changing the avatar layout", call))
+    if changed_call[1] + changed_call[3] > changed_music[1] + 1:
+        raise AssertionError(f"Profile actions overlap music after the layout change: {changed_call} and {changed_music}")
 
 
 def saved_chats_and_links(sim):
@@ -424,7 +447,7 @@ def reply_and_cancel(sim):
     if close[1] + close[3] > editor[1] + 8:
         raise AssertionError(f"Reply row overlaps the editor: {close} and {editor}")
     sim.tap("reply editor", INPUT)
-    sim.input("type", "Reply draft")
+    sim.type_append(INPUT, "Reply draft")
     draft = lambda node: INPUT(node) and has_text("Reply draft")(node)
     sim.wait("reply draft typed", draft)
     sim.tap("clear the reply", ACCESSORY_CLOSE)
@@ -437,12 +460,11 @@ def composer(sim):
     # The editor view is created lazily when the empty input field gets focus.
     x, y, width, height = frame(sim.wait("attachment control beside the empty input", ATTACHMENT))
     sim.tap_at(x + width + 30, y + height / 2)
-    sim.wait("focused chat text input", INPUT)
-    sim.input("type", "Simulator QAZ")
+    sim.type_append(INPUT, "Simulator QAZ")
     sim.wait("first typed draft", lambda node: INPUT(node) and has_text("Simulator QAZ")(node))
     sim.input("key", "42")  # USB keyboard Backspace
     sim.input("key-combo", "--modifiers", "225", "--key", "40")  # Shift+Return inserts a new line
-    sim.input("type", "Second line")
+    sim.type_append(INPUT, "Second line")
     draft = lambda node: INPUT(node) and has_text("Simulator QA\nSecond line")(node)
     sim.wait("edited multiline draft", draft)
     go_back(sim)
@@ -776,6 +798,9 @@ def main():
                         sim.seed(news=True)
                     elif test is archive_gestures:
                         sim.seed(archive_gestures=True)
+                    elif test in (sticker_panel_reply, composer_paste):
+                        # These scenarios depend on the absence of a saved draft.
+                        sim.seed()
                     record_result(run_test(sim, test, appearance, screen))
     finally:
         sim.stop()
