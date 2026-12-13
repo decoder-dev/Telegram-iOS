@@ -1100,12 +1100,15 @@ public final class Network: NSObject {
     /// is a single flag rather than a counter, so an unconditional `resume()` would wake a connection
     /// the app had deliberately paused. The current `shouldKeepConnection` value decides instead:
     /// when it is false the connection stays paused, exactly as the subscription in `init` left it.
-    func rebuildTransport() {
+    func rebuildTransport(networkPathChanged: Bool = false) {
         let _ = (self.shouldKeepConnection.get()
         |> take(1)
         |> deliverOn(self.queue)).start(next: { [weak self] shouldKeepConnection in
             guard let strongSelf = self else {
                 return
+            }
+            if networkPathChanged {
+                strongSelf.webSocketFallbackCoordinator?.networkPathChanged()
             }
             strongSelf.mainSession.setPaused(true)
             if shouldKeepConnection, !strongSelf.webProxyBootstrapPaused {

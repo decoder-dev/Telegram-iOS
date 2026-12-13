@@ -83,6 +83,23 @@ final class MTWebSocketFallbackCoordinator {
         return (grantedProbeToken != nil, grantedProbeToken)
     }
 
+    /// Backoff accumulated on the old path says nothing about the new one.
+    /// Keep direct fallback until exactly one probe proves the new path works.
+    func networkPathChanged() {
+        let timestamp = self.uptime()
+        _ = self.state.modify { state in
+            var state = state
+            state.policy.recordSuccess()
+            state.lastCountedFailureTimestamp = nil
+            if state.fallbackSince != nil {
+                state.probeToken = nil
+                state.fallbackRetryInterval = Self.initialFallbackRetryInterval
+                state.fallbackSince = timestamp - state.fallbackRetryInterval
+            }
+            return state
+        }
+    }
+
     func abortProbe(probeToken: Int?) {
         guard let probeToken = probeToken else {
             return
