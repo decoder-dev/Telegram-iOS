@@ -998,11 +998,14 @@ private final class CommunityEditScreenComponent: Component {
                                 self.isUpdatingAvatar = true
                             }
                             self.state?.updated(transition: .easeInOut(duration: 0.2))
-                        case .done:
+                        case .done, .failed:
                             self.isUpdatingAvatar = false
                             self.uploadingAvatarImage = nil
                             self.avatarUploadProgress = nil
                             self.state?.updated(transition: .easeInOut(duration: 0.2))
+                            if case .failed = status {
+                                self.presentError()
+                            }
                         }
                     }, completed: { [weak self] in
                         guard let self, self.isUpdatingAvatar else {
