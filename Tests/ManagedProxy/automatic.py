@@ -124,8 +124,8 @@ precondition(lateActive.candidateServers.values.count == 20 && lateActive.candid
 print("Auto MTProxy: manual/OFF state, stale selection, list refresh, bounded pool, offline recovery and fallback timers passed")
 """
 settings_source = (root / "submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift").read_text(encoding="utf-8")
-settings_start = settings_source.index("public struct ProxySettings:")
-settings_end = settings_source.index("\n}", settings_start) + 2
+settings_start = settings_source.index("public enum ProxyRotationTimeouts")
+settings_end = settings_source.index("\n}", settings_source.index("public struct ProxySettings:")) + 2
 settings_model = settings_source[settings_start:settings_end]
 settings_fixture = r"""
 import Foundation
@@ -135,8 +135,6 @@ public struct ProxyServerSettings: Codable, Hashable {
     let id: Int
     let connection: Connection
 }
-
-enum ProxyRotationTimeouts { static let defaultIndex: Int32 = 2 }
 
 struct StringCodingKey: CodingKey, ExpressibleByStringLiteral {
     let stringValue: String
