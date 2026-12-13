@@ -31,6 +31,10 @@ trim = extract('submodules/TelegramCore/Sources/State/AccountViewTracker.swift',
                '    func trimCachedData()', '\n    }')
 ws_connect = extract('submodules/TelegramCore/Sources/Network/MTWebSocketConnectionInterface.swift',
                      '        func connect(timeout: Double)', '\n        }')
+ws_fallback = extract('submodules/TelegramCore/Sources/Network/MTWebSocketConnectionInterface.swift',
+                      'final class MTWebSocketFallbackCoordinator {', '\n}')
+ws_policy = extract('submodules/MTWebSocketTransport/Sources/WebSocketFallbackPolicy.swift',
+                    'public struct WebSocketFallbackPolicy {', '\n}')
 fixture = '''import Foundation
 final class Logger {
     static let shared = Logger()
@@ -117,6 +121,16 @@ final class WebSocketDial {
     var dials = 0
     func dialCurrentCandidate() { dials += 1 }
 ''' + ws_connect + '\n}\n'
+fixture += '''
+final class Atomic<Value> {
+    private var value: Value
+    init(value: Value) { self.value = value }
+    func modify(_ transform: (Value) -> Value) -> Value {
+        self.value = transform(self.value)
+        return self.value
+    }
+}
+''' + ws_policy + '\n' + ws_fallback + '\n'
 
 tests = '''
 var health = NetworkEndpointHealth()
@@ -248,6 +262,28 @@ print("Endpoint cooldown, probe ownership, EOF permutations and active cache own
 let ws = WebSocketDial()
 for _ in 0..<100 { ws.connect(timeout: 12) }
 precondition(ws.dials == 1 && ws.endpointSelector.resets == 1)
+
+var uptime: Double = 0
+let fallback = MTWebSocketFallbackCoordinator(uptime: { uptime })
+for _ in 0..<3 {
+    fallback.recordAllEndpointsFailed(probeToken: nil)
+    uptime += 5
+}
+precondition(!fallback.shouldAttemptWebSocket().allowed)
+fallback.recordSuccess(probeToken: nil)
+precondition(!fallback.shouldAttemptWebSocket().allowed, "an earlier socket must not end fallback")
+
+uptime = 130
+let abandonedProbe = fallback.shouldAttemptWebSocket().probeToken!
+fallback.abortProbe(probeToken: abandonedProbe)
+let currentProbe = fallback.shouldAttemptWebSocket().probeToken!
+precondition(abandonedProbe != currentProbe)
+fallback.recordSuccess(probeToken: abandonedProbe)
+precondition(!fallback.shouldAttemptWebSocket().allowed, "an abandoned probe must not end fallback")
+fallback.recordSuccess(probeToken: currentProbe)
+let recovered = fallback.shouldAttemptWebSocket()
+precondition(recovered.allowed && recovered.probeToken == nil, "the active probe restores normal traffic")
+
 let closed = WebSocketDial()
 closed.reportedDisconnection = true
 closed.connect(timeout: 12)
