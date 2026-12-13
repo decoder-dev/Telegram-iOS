@@ -272,7 +272,7 @@ def search(sim):
     if not 0 < y < 180:
         raise AssertionError(f"Search is outside the top navigation: y={y}")
     sim.tap("active search field", SEARCH_FIELD)
-    sim.input("type", "BananaGram")
+    sim.type_append(SEARCH_FIELD, "BananaGram")
     sim.wait("query typed in search field", lambda node: SEARCH_FIELD(node) and has_text("BananaGram")(node))
     sim.wait("local BananaGram result", has_label("Команда BananaGram", prefix=True))
     sim.tap("clear search", has_id("search.clear"))
@@ -418,7 +418,7 @@ def saved_chats_and_links(sim):
 
 
 def without_vpn_settings(sim):
-    status = frame(sim.wait("connection status", has_label("Connection Status")))
+    status = frame(sim.wait("connection status", has_label("Connection Status"), timeout=85))
     switch = sim.wait("Connect Without VPN switch", has_label("Connect Without VPN"))
     switch_frame = frame(switch)
     if (switch.get("AXValue") or "").lower() != "off":
