@@ -44,6 +44,7 @@ class Simulator:
         self.bundle_id = bundle_id
         self.axe = str(axe)
         self.output = output
+        self.appearance = "light"
 
     @staticmethod
     def run(command, *, check=True, timeout=60):
@@ -112,6 +113,7 @@ class Simulator:
         self.wait_for_marker(marker, "ok", 180)
 
     def launch_screen(self, screen, appearance):
+        self.appearance = appearance
         marker = self.marker("ui-test-screen.started")
         theme = {"light": "day", "dark": "night"}.get(appearance, appearance)
         extra_arguments = ["--ui-test-reactions"] if screen == "chat:user:1001:keyboard" else []
@@ -371,32 +373,36 @@ def chat_profile_and_back(sim):
 
 
 def profile_music_and_avatar(sim):
+    appearance = sim.appearance
+    cover_switch = has_label("Large Profile Cover")
     music = has_label("Simulator Profile Track QA Artist")
     call = has_label("Call")
-    sim.tap("open chat", MARIA)
-    sim.tap("open profile", TITLE)
-    compact = has_id("PeerInfo.ProfileMusic")
-    expanded = has_id("PeerInfo.ProfileMusic.Expanded")
-    initial = sim.wait("music in the profile header", lambda node: music(node) and (compact(node) or expanded(node)))
-    initial_music = frame(initial)
-    initial_call = frame(sim.wait("profile call button", call))
-    if initial_call[1] + initial_call[3] > initial_music[1] + 1:
-        raise AssertionError(f"Profile actions overlap music: {initial_call} and {initial_music}")
 
-    time.sleep(0.4)
-    if expanded(initial):
-        x = str(round(initial_music[0] + initial_music[2] / 2))
-        sim.input("swipe", "--start-x", x, "--start-y", "380",
-                  "--end-x", x, "--end-y", "245", "--duration", "0.35")
-        after = compact
-    else:
-        # The fixture centers the compact avatar at y=200 pt.
-        sim.tap_at(initial_music[0] + initial_music[2] / 2, 200)
-        after = expanded
-    changed_music = frame(sim.wait("music after changing the avatar layout", lambda node: music(node) and after(node)))
-    changed_call = frame(sim.wait("actions after changing the avatar layout", call))
-    if changed_call[1] + changed_call[3] > changed_music[1] + 1:
-        raise AssertionError(f"Profile actions overlap music after the layout change: {changed_call} and {changed_music}")
+    def change_cover(enabled):
+        state = sim.wait("Large Profile Cover setting", cover_switch, timeout=65)
+        value = (state.get("AXValue") or "").lower()
+        if value not in ("on", "off"):
+            raise AssertionError("Large Profile Cover has no binary switch value")
+        if (value == "on") != enabled:
+            x, y, width, height = frame(state)
+            # Use the actual switch side of the row.
+            sim.tap_at(x + width - 40, y + height / 2)
+
+    def open_profile_and_check(identifier):
+        sim.launch_screen("chats", appearance)
+        sim.tap("open chat", MARIA)
+        sim.tap("open profile", TITLE)
+        variant = has_id(identifier)
+        music_frame = frame(sim.wait("music in the selected profile layout", lambda node: music(node) and variant(node)))
+        call_frame = frame(sim.wait("profile call button", call))
+        if call_frame[1] + call_frame[3] > music_frame[1] + 1:
+            raise AssertionError(f"Profile actions overlap music in {identifier}: {call_frame} and {music_frame}")
+
+    change_cover(False)
+    open_profile_and_check("PeerInfo.ProfileMusic")
+    sim.launch_screen("extras:profile", appearance)
+    change_cover(True)
+    open_profile_and_check("PeerInfo.ProfileMusic.Expanded")
 
 
 def saved_chats_and_links(sim):
@@ -704,7 +710,7 @@ SIGNED_IN_TESTS = (
     (settings_and_saved_messages, "settings"),
     (without_vpn_settings, "url:tg://settings/data/proxy"),
     (chat_profile_and_back, "chats"),
-    (profile_music_and_avatar, "chats"),
+    (profile_music_and_avatar, "extras:profile"),
     (chat_list_edit, "chats"),
     (message_actions, "chats"),
     (reply_and_cancel, "chats"),
