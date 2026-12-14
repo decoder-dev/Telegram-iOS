@@ -112,7 +112,7 @@ class Simulator:
         self.launch(*arguments)
         self.wait_for_marker(marker, "ok", 180)
 
-    def launch_screen(self, screen, appearance):
+    def launch_screen(self, screen, appearance, *launch_arguments):
         self.appearance = appearance
         marker = self.marker("ui-test-screen.started")
         theme = {"light": "day", "dark": "night"}.get(appearance, appearance)
@@ -120,7 +120,7 @@ class Simulator:
         if screen == "change-phone-payment-required":
             extra_arguments.append("--ui-test-phone-payment-required")
         self.launch("--ui-test-keep-data", "--ui-test-theme", theme, "--ui-test-language", "en", "--ui-test-screen", screen,
-                    *extra_arguments)
+                    *extra_arguments, *launch_arguments)
         self.wait_for_marker(marker, screen, 70)
 
     def screen(self, timeout=30):
@@ -374,35 +374,20 @@ def chat_profile_and_back(sim):
 
 def profile_music_and_avatar(sim):
     appearance = sim.appearance
-    cover_switch = has_label("Large Profile Cover")
     music = has_label("Simulator Profile Track QA Artist")
     call = has_label("Call")
 
-    def change_cover(enabled):
-        state = sim.wait("Large Profile Cover setting", cover_switch, timeout=65)
-        value = (state.get("AXValue") or "").lower()
-        if value not in ("on", "off"):
-            raise AssertionError("Large Profile Cover has no binary switch value")
-        if (value == "on") != enabled:
-            x, y, width, height = frame(state)
-            # Use the actual switch side of the row.
-            sim.tap_at(x + width - 40, y + height / 2)
-
-    def open_profile_and_check(identifier):
-        sim.launch_screen("chats", appearance)
-        sim.tap("open chat", MARIA)
-        sim.tap("open profile", TITLE)
+    # The argument domain sets each cover for this launch only. Open the fixture
+    # profile directly so a late AX frame or chat-list tap cannot select the wrong screen.
+    for expanded in (False, True):
+        sim.launch_screen("chat:user:1001:profile", appearance,
+                          "-GhostProfileV2", "YES", "-GhostProfileCover", "YES" if expanded else "NO")
+        identifier = "PeerInfo.ProfileMusic.Expanded" if expanded else "PeerInfo.ProfileMusic"
         variant = has_id(identifier)
-        music_frame = frame(sim.wait("music in the selected profile layout", lambda node: music(node) and variant(node)))
+        music_frame = frame(sim.wait(f"music in {identifier}", lambda node: music(node) and variant(node), timeout=85))
         call_frame = frame(sim.wait("profile call button", call))
         if call_frame[1] + call_frame[3] > music_frame[1] + 1:
             raise AssertionError(f"Profile actions overlap music in {identifier}: {call_frame} and {music_frame}")
-
-    change_cover(False)
-    open_profile_and_check("PeerInfo.ProfileMusic")
-    sim.launch_screen("extras:profile", appearance)
-    change_cover(True)
-    open_profile_and_check("PeerInfo.ProfileMusic.Expanded")
 
 
 def saved_chats_and_links(sim):
@@ -710,7 +695,7 @@ SIGNED_IN_TESTS = (
     (settings_and_saved_messages, "settings"),
     (without_vpn_settings, "url:tg://settings/data/proxy"),
     (chat_profile_and_back, "chats"),
-    (profile_music_and_avatar, "extras:profile"),
+    (profile_music_and_avatar, None),
     (chat_list_edit, "chats"),
     (message_actions, "chats"),
     (reply_and_cancel, "chats"),
@@ -731,6 +716,7 @@ SIGNED_IN_TESTS = (
 
 
 def run_test(sim, test, appearance, screen=None):
+    sim.appearance = appearance
     name = f"{appearance}-{test.__name__.replace('_', '-')}"
     print(f"RUN {name}", flush=True)
     started = time.monotonic()
