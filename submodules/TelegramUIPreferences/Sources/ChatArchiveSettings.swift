@@ -24,8 +24,7 @@ public struct ChatArchiveSettings: Equatable, Codable {
     /// Biometric enrollment (`LAContext.evaluatedPolicyDomainState`) at the time Face ID / Touch ID unlock was trusted.
     /// A different enrollment (a newly added face or finger) must not open the Archive.
     public var biometricsDomainState: Data?
-    /// What the password locks: the Archive folder and its chats, and Saved Messages. At least one of the two; both by
-    /// default, which is how the lock always behaved.
+    /// What the password locks. Both standard targets default to on for older settings.
     public var locksArchive: Bool
     public var locksSavedMessages: Bool
     public var individuallyLockedPeers: Set<EnginePeer.Id>
@@ -309,7 +308,7 @@ public final class ArchiveLockSession {
     public var isLockActive: Bool {
         self.lock.lock()
         defer { self.lock.unlock() }
-        return self.passwordConfigured || self.savedMessagesLocked || !self.lockedPeerIds.isEmpty || self.unlocked
+        return self.passwordConfigured || self.unlocked || (self.lockedPeerIdsBindingAccountId == self.passwordBindingAccountId && !self.lockedPeerIds.isEmpty)
     }
     
     /// Fires whenever the session is re-locked (Lock Now / background / unarchive / leaving Archive).
@@ -583,8 +582,7 @@ public final class ArchiveLockSession {
         }
     }
     
-    /// Cached peer IDs currently sitting in a password-protected Archive. Empty when no
-    /// password is set. Used by the sync Peer Info gate (`archivePeerInfoAllowed`).
+    /// Peer IDs protected by the account's chat, Archive or Saved Messages lock.
     public func currentLockedPeerIds() -> Set<EnginePeer.Id> {
         self.lock.lock()
         defer { self.lock.unlock() }
@@ -597,8 +595,7 @@ public final class ArchiveLockSession {
         return self.lockedPeerIdsResolved
     }
     
-    /// True when this peer must not open Peer Info without an unlock: password is set, the
-    /// session is locked, and the peer is (or might still be) in Archive.
+    /// True when the current lock prevents opening this peer.
     ///
     /// Until the locked-peer-id cache has been read once, this fails closed for every peer so
     /// a launch race cannot push archived profile UI.
@@ -615,6 +612,9 @@ public final class ArchiveLockSession {
         }
         if self.passwordConfigured && !self.lockedPeerIdsResolved {
             return true
+        }
+        if !self.passwordConfigured && self.lockedPeerIdsBindingAccountId != self.passwordBindingAccountId {
+            return false
         }
         return self.lockedPeerIds.contains(peerId)
     }
