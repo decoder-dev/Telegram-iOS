@@ -475,7 +475,9 @@ def automatic_ai_composer(sim):
     attachment = sim.wait("chat attachment control", ATTACHMENT)
     x, y, width, height = frame(attachment)
     sim.tap_at(x + width + 30, y + height / 2)
-    sim.type_append(INPUT, "AI first draft")
+    detail = " The simulator checks that editing and sending preserve the entire text, including this longer sentence that wraps across three lines."
+    first_draft = "AI first draft." + detail
+    sim.type_append(INPUT, first_draft)
     sim.tap("AI Editor", editor)
     sim.tap("Fix grammar", fix)
     sim.tap("Always use in this chat", enable)
@@ -483,7 +485,7 @@ def automatic_ai_composer(sim):
     sim.wait("Saved style can be removed", disable)
     sim.snapshot(f"{sim.appearance}-automatic-ai-style-enabled")
     sim.tap("Apply edited draft", has_label("Apply"))
-    sim.wait("AI output was applied to the composer", lambda node: INPUT(node) and has_text("Edited: AI first draft")(node))
+    sim.wait("AI output was applied to the composer", lambda node: INPUT(node) and node.get("AXValue") == "Edited: " + first_draft)
     sim.tap("Send manually edited draft", send, bottom=True)
     sim.wait("manual AI result sent exactly once", lambda node: not INPUT(node) and has_text("Edited: AI first draft")(node))
     sim.wait("manual result was not edited again", has_text("Edited: Edited: AI first draft"), absent=True)
@@ -511,7 +513,7 @@ def automatic_ai_composer(sim):
     sim.tap("Send original explicitly", original)
     sim.wait("original was sent", message("AI offline failure"))
 
-    type_draft("AI editing disabled")
+    type_draft("AI editing disabled." + detail)
     sim.tap("Reopen AI Editor", editor)
     sim.tap("Turn off automatic AI editing", disable)
     sim.wait("saved AI settings removed", disable, absent=True)

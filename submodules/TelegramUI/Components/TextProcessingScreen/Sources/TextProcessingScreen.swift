@@ -1653,6 +1653,7 @@ private final class TextProcessingSheetComponent: Component {
             if self.component == nil {
                 self.styles = component.initialStyles
             }
+            self.component = component
             
             self.state = state
 
@@ -1989,18 +1990,21 @@ private final class TextProcessingSheetComponent: Component {
                         lottieSettings: component.context.lottieRenderingSettings
                     )),
                     leftItem: AnyComponent(
-                        ButtonComponent(
-                            background: .init(color: .clear, foreground: theme.chat.inputPanel.panelControlColor, pressedColor: theme.list.itemHighlightedBackgroundColor),
-                            content: AnyComponentWithIdentity(id: "close", component: AnyComponent(
+                        GlassBarButtonComponent(
+                            size: CGSize(width: 44.0, height: 44.0),
+                            backgroundColor: nil,
+                            isDark: theme.overallDarkAppearance,
+                            state: .generic,
+                            component: AnyComponentWithIdentity(id: "close", component: AnyComponent(
                                 BundleIconComponent(
                                     name: "Navigation/Close",
                                     tintColor: theme.chat.inputPanel.panelControlColor
                                 )
                             )),
-                            accessibilityLabel: environmentValue.strings.TextProcessing_ActionClose,
-                            action: {
+                            action: { _ in
                                 dismiss(true)
-                            }
+                            },
+                            accessibilityLabel: environmentValue.strings.TextProcessing_ActionClose
                         )
                     ),
                     rightItem: displayInfoButton ? AnyComponent(
