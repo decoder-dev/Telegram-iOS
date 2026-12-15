@@ -141,9 +141,9 @@ then
 			PLATFORM="linux"
 		else
 		CFLAGS="$EXTRA_CFLAGS -arch $ARCH"
-		if [ "$RAW_ARCH" = "sim_arm64" ]; then
+		if [ "$RAW_ARCH" = "sim_arm64" ] || [ "$RAW_ARCH" = "x86_64" ]; then
 			PLATFORM="iPhoneSimulator"
-		    CFLAGS="$CFLAGS -mios-simulator-version-min=$DEPLOYMENT_TARGET --target=arm64-apple-ios$DEPLOYMENT_TARGET-simulator"
+		    CFLAGS="$CFLAGS -mios-simulator-version-min=$DEPLOYMENT_TARGET --target=$ARCH-apple-ios$DEPLOYMENT_TARGET-simulator"
 		elif [ "$RAW_ARCH" = "macos_arm64" ]; then
 			PLATFORM="MacOSX"
 		    CFLAGS="$CFLAGS -mmacosx-version-min=14.0 --target=arm64-apple-macosx14.0"
