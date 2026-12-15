@@ -1194,6 +1194,7 @@ private func mappedChatListNodeViewListTransition(
 private struct ChatListLockedRows: Equatable {
     var archive: Bool
     var savedMessages: Bool
+    var individual: Set<EnginePeer.Id>
 }
 
 private final class ChatListOpaqueTransactionState {
@@ -2081,15 +2082,23 @@ public final class ChatListNode: ListViewImpl {
         // rebuild the entry instead of leaving a previously laid-out preview on screen.
         // The Saved Messages row follows its own lock: with only Saved Messages locked it used to stay in the list with
         // its last message, and with only the Archive locked it was hidden for nothing.
-        let lockSources: Signal<(Bool, Bool, Bool), NoError> = combineLatest(
+        let individualLocks = context.engine.data.subscribe(
+            TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
+        )
+        |> map { preference -> Set<EnginePeer.Id> in
+            guard let settings = preference?.get(ChatArchiveSettings.self), settings.isPasswordConfigured else {
+                return []
+            }
+            return settings.individuallyLockedPeers
+        }
+        let archiveFolderContentsHidden = combineLatest(
             ArchiveLockSession.shared.unlockedSignal,
             archiveFolderLockSignal(context: context),
-            savedMessagesLockSignal(context: context)
+            savedMessagesLockSignal(context: context),
+            individualLocks
         )
-        let archiveFolderContentsHidden: Signal<ChatListLockedRows, NoError> = lockSources
-        |> map { (values: (Bool, Bool, Bool)) -> ChatListLockedRows in
-            let (unlocked, isPasswordProtected, isSavedMessagesLocked) = values
-            return ChatListLockedRows(archive: isPasswordProtected && !unlocked, savedMessages: isSavedMessagesLocked && !unlocked)
+        |> map { unlocked, isPasswordProtected, isSavedMessagesLocked, individual -> ChatListLockedRows in
+            return ChatListLockedRows(archive: isPasswordProtected && !unlocked, savedMessages: isSavedMessagesLocked && !unlocked, individual: unlocked ? [] : individual)
         }
         |> distinctUntilChanged
         
@@ -2343,7 +2352,7 @@ public final class ChatListNode: ListViewImpl {
             
             let innerIsMainTab = location == .chatList(groupId: .root) && chatListFilter == nil
             
-            let (rawEntries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: savedMessagesPeer, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: innerIsMainTab, omitArchiveFolder: omitArchiveFolder, forceArchiveCollapsed: forceArchiveCollapsed, redactArchiveFolderContents: archiveFolderContentsHidden.archive, hideSavedMessages: archiveFolderContentsHidden.savedMessages, hideProxySponsor: hideProxySponsor, hideEmptyReplyDrafts: hideEmptyReplyDrafts)
+            let (rawEntries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: savedMessagesPeer, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: innerIsMainTab, omitArchiveFolder: omitArchiveFolder, forceArchiveCollapsed: forceArchiveCollapsed, redactArchiveFolderContents: archiveFolderContentsHidden.archive, hideSavedMessages: archiveFolderContentsHidden.savedMessages, individuallyLockedPeers: archiveFolderContentsHidden.individual, hideProxySponsor: hideProxySponsor, hideEmptyReplyDrafts: hideEmptyReplyDrafts)
             var isEmpty = true
             var entries = rawEntries.filter { entry in
                 switch entry {

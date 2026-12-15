@@ -8942,6 +8942,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         super.viewDidDisappear(animated)
         if self.isNodeLoaded {
             self.chatDisplayNode.cancelAutomaticAISend()
+            self.chatDisplayNode.offlineDictation?.cancel()
+            self.chatDisplayNode.offlineDictation = nil
         }
         if case .standard(.previewing) = self.mode {
             return

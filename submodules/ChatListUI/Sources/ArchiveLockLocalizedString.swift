@@ -20,6 +20,12 @@ public enum ArchiveLockLocalizedString {
             "ArchiveLock.Footer": "Archive and Saved Messages are hidden. Tap Settings 10 times to reveal access, then enter the password or use biometrics. Access closes when leaving or backgrounding the app. Archived chats remain muted.",
             "ArchiveLock.EnterTitle": "Archive Password",
             "ArchiveLock.EnterText": "Enter the password to open Archive and Saved Messages",
+            "IndividualChatLock.Title": "Locked Chat",
+            "IndividualChatLock.Add": "Lock Chat",
+            "IndividualChatLock.Remove": "Remove Chat Lock",
+            "IndividualChatLock.Prompt": "Enter your password to open this chat.",
+            "IndividualChatLock.SetupTitle": "Set Chat Password",
+            "IndividualChatLock.SetupPrompt": "This password protects the chats you lock. You can manage it in Archive settings.",
             "ArchiveLock.Unlock": "Unlock",
             "ArchiveLock.PasswordPlaceholder": "Password",
             "ArchiveLock.SetTitle": "Set Archive Password",
@@ -99,6 +105,12 @@ public enum ArchiveLockLocalizedString {
             "ArchiveLock.Footer": "Архив и «Избранное» скрыты. Нажмите «Настройки» 10 раз, чтобы показать вход, затем введите пароль или используйте биометрию. При выходе или сворачивании приложения доступ закрывается. Архивированные чаты остаются без звука.",
             "ArchiveLock.EnterTitle": "Пароль архива",
             "ArchiveLock.EnterText": "Введите пароль, чтобы открыть архив и «Избранное»",
+            "IndividualChatLock.Title": "Чат заблокирован",
+            "IndividualChatLock.Add": "Заблокировать чат",
+            "IndividualChatLock.Remove": "Снять блокировку чата",
+            "IndividualChatLock.Prompt": "Введите пароль, чтобы открыть этот чат.",
+            "IndividualChatLock.SetupTitle": "Установить пароль для чатов",
+            "IndividualChatLock.SetupPrompt": "Пароль защищает заблокированные чаты. Изменить его можно в настройках архива.",
             "ArchiveLock.Unlock": "Разблокировать",
             "ArchiveLock.PasswordPlaceholder": "Пароль",
             "ArchiveLock.SetTitle": "Задать пароль архива",
@@ -248,6 +260,12 @@ public enum ArchiveLockLocalizedString {
     public static var showAccountText: String { string(forKey: "ArchiveLock.ShowAccountText") }
     public static var enterTitle: String { string(forKey: "ArchiveLock.EnterTitle") }
     public static var enterText: String { string(forKey: "ArchiveLock.EnterText") }
+    static var individualChatTitle: String { string(forKey: "IndividualChatLock.Title") }
+    static var individualChatAdd: String { string(forKey: "IndividualChatLock.Add") }
+    static var individualChatRemove: String { string(forKey: "IndividualChatLock.Remove") }
+    static var individualChatPrompt: String { string(forKey: "IndividualChatLock.Prompt") }
+    static var individualChatSetupTitle: String { string(forKey: "IndividualChatLock.SetupTitle") }
+    static var individualChatSetupPrompt: String { string(forKey: "IndividualChatLock.SetupPrompt") }
     public static var unlock: String { string(forKey: "ArchiveLock.Unlock") }
     public static var passwordPlaceholder: String { string(forKey: "ArchiveLock.PasswordPlaceholder") }
     public static var setTitle: String { string(forKey: "ArchiveLock.SetTitle") }

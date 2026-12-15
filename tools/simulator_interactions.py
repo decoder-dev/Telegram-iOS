@@ -746,6 +746,53 @@ def file_sheet(sim):
     sim.wait("attachment control after cancelling file options", ATTACHMENT)
 
 
+def offline_dictation_prompt(sim):
+    open_chat(sim)
+    draft = sim.wait("message editor", INPUT).get("AXValue")
+    x, y, width, height = frame(sim.wait("attachment control", ATTACHMENT))
+    sim.hold_at(x + width / 2, y + height / 2)
+    sim.wait("offline dictation action", has_label("Start Dictation"))
+    sim.tap("cancel offline dictation", has_label("Cancel"))
+    sim.wait("dictation prompt dismissed", has_label("Start Dictation"), absent=True)
+    assert sim.wait("message editor still available", INPUT).get("AXValue") == draft
+
+
+def individual_chat_lock(sim):
+    password = "QAchatLock12"
+    locked_title = has_label("Locked Chat")
+    set_title = has_label("Set Chat Password")
+    password_field = has_label("Password")
+
+    def hold_chat():
+        x, y, width, height = frame(sim.wait("chat row", MARIA))
+        sim.hold_at(x + width / 2, y + height / 2)
+
+    def enter_password(action):
+        sim.tap("focus the secure password field", password_field)
+        sim.input("type", password)
+        sim.tap(f"confirm with {action}", has_label(action))
+
+    hold_chat()
+    sim.tap("lock the individual chat", has_label("Lock Chat"))
+    try:
+        sim.wait("prompt to create the shared password", set_title, timeout=5)
+    except AssertionError:
+        # The fixture may already have the password from a previous theme.
+        sim.wait("chat list remains available", MARIA)
+    else:
+        enter_password("Continue")
+        sim.wait("confirm new chat password", has_label("Confirm Password"))
+        enter_password("Done")
+    sim.tap("open the locked chat", MARIA)
+    sim.wait("chat password screen", locked_title)
+    sim.wait("message protected while the lock is shown", fixture_message, absent=True)
+    enter_password("Unlock")
+    sim.wait("message visible after authentication", fixture_message)
+    go_back(sim)
+    sim.tap("reopen chat after leaving", MARIA)
+    sim.wait("password screen returns", locked_title)
+
+
 SIGNED_IN_TESTS = (
     (tabs_and_archive, "chats"),
     (chat_list_overscroll, "chats"),
@@ -772,6 +819,8 @@ SIGNED_IN_TESTS = (
     (mini_app_navigation, "chat:user:1001:mini-app"),
     (news_feed, "chats"),
     (archive_gestures, "chats"),
+    (offline_dictation_prompt, "chat:user:1001:ai-composer"),
+    (individual_chat_lock, "chats"),
 )
 
 
@@ -850,7 +899,7 @@ def main():
                         sim.seed(news=True)
                     elif test is archive_gestures:
                         sim.seed(archive_gestures=True)
-                    elif test in (sticker_panel_reply, composer_paste):
+                    elif test in (sticker_panel_reply, composer_paste, individual_chat_lock):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
                     record_result(run_test(sim, test, appearance, screen))

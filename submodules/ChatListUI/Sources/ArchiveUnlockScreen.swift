@@ -14,6 +14,7 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
     enum Subject {
         case archive
         case savedMessages
+        case individualChat
         case hiddenAccount
     }
 
@@ -92,6 +93,8 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
             return ArchiveLockLocalizedString.lockedArchiveTitle
         case .savedMessages:
             return ArchiveLockLocalizedString.lockedSavedTitle
+        case .individualChat:
+            return ArchiveLockLocalizedString.individualChatTitle
         case .hiddenAccount:
             return ArchiveLockLocalizedString.lockedHiddenTitle
         }
@@ -103,6 +106,8 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
             return ArchiveLockLocalizedString.screenTitle
         case .savedMessages:
             return ArchiveLockLocalizedString.savedNavigationTitle
+        case .individualChat:
+            return ArchiveLockLocalizedString.individualChatTitle
         }
     }
 
@@ -112,6 +117,8 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
             return "archivebox.fill"
         case .savedMessages:
             return "bookmark.fill"
+        case .individualChat:
+            return "lock.fill"
         case .hiddenAccount:
             return "person.crop.circle.badge.questionmark"
         }

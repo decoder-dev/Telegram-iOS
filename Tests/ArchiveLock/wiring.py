@@ -119,8 +119,10 @@ assert "return settings.isSavedMessagesLocked" in session_source and "return set
 assert "if settings.isArchiveLocked {" in session_source and "settings.isSavedMessagesLocked, let peerId" in session_source, "The locked peers follow what the password locks"
 assert "isPasswordConfigured: archiveFolderLockSignal(context: context)" in helpers, "The folder's Settings × 10 presentation follows the Archive lock"
 assert "bindSavedMessagesLock(accountId:" in helpers
-assert "guard forSavedMessages ? settings.locksSavedMessages : settings.locksArchive else {" in helpers, "An unlocked target opens without the password"
-assert "let covered = isSavedMessages ? settings.locksSavedMessages : (group == .archive && settings.locksArchive)" in helpers
+assert "guard isIndividualLock || (forSavedMessages ? settings.locksSavedMessages : settings.locksArchive) else {" in helpers, "An unlocked target opens without the password"
+assert "settings.individuallyLockedPeers.contains(peerId) || (isSavedMessages ? settings.locksSavedMessages : (group == .archive && settings.locksArchive))" in helpers
+assert "if settings.locksPeer(peerId)" in session_source, "Individually locked chats redact notifications"
+assert "var peerIds = settings.individuallyLockedPeers" in session_source, "An individual lock participates in relocking and search"
 lock_targets = helpers[helpers.index("public func setArchiveLockTargets("):helpers.index("public func removeArchivePassword(")]
 assert "verifyPassword: true" in lock_targets and "let weakens" in lock_targets, "Locking less needs the password"
 chat_list_node = read("submodules/ChatListUI/Sources/Node/ChatListNode.swift")
@@ -135,7 +137,7 @@ assert "setArchiveLockTargets(context: context" in archive_settings, "Archive se
 
 # Scenes 27, 53: every unlock that opens something asks on the full-screen lock, not an alert.
 unlock = helpers[helpers.index("public func ensureArchiveUnlocked("):helpers.index("public func ensureArchivedPeerAccessible(")]
-assert "fullScreenSubject: forSavedMessages ? .savedMessages : .archive" in unlock, "Archive and Saved Messages unlock on the full screen"
+assert "isIndividualLock ? .individualChat : (forSavedMessages ? .savedMessages : .archive)" in unlock and "fullScreenSubject: subject" in unlock, "Every chat target unlocks on the full screen"
 hidden_unlock = helpers[helpers.index("public func ensureHiddenAccountUnlocked("):helpers.index("public func setAccountHidden(")]
 assert "fullScreenSubject: .hiddenAccount" in hidden_unlock, "A hidden account unlocks on the full screen"
 prompt = helpers[helpers.index("private var activePasswordPrompts:"):helpers.index("private var archiveAlertThemeSubscriptionKey")]

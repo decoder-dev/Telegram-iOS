@@ -50,4 +50,23 @@ final class ArchiveSettingsTests: XCTestCase {
         XCTAssertFalse(unprotected.isArchiveLocked)
         XCTAssertFalse(unprotected.isSavedMessagesLocked)
     }
+
+    func testIndividualChatLockPreservesItsScopeAndRoundTrips() throws {
+        let peer = EnginePeer.Id(42)
+        let other = EnginePeer.Id(43)
+        let settings = ChatArchiveSettings.default.withUpdatedIsPasswordConfigured(true)
+            .withUpdatedIndividualLock(peer, locked: true)
+            .withUpdatedLockTargets(archive: false, savedMessages: false)
+            .withUpdatedUseBiometrics(true)
+        let saved = try JSONDecoder().decode(ChatArchiveSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertTrue(saved.locksPeer(peer))
+        XCTAssertFalse(saved.locksPeer(other))
+        XCTAssertFalse(saved.isArchiveLocked)
+        XCTAssertFalse(saved.isSavedMessagesLocked)
+        let removed = saved.withUpdatedIndividualLock(peer, locked: false)
+        let restored = try JSONDecoder().decode(ChatArchiveSettings.self, from: JSONEncoder().encode(removed))
+        XCTAssertFalse(restored.locksPeer(peer))
+        XCTAssertFalse(restored.isArchiveLocked)
+        XCTAssertTrue(saved.withUpdatedIsPasswordConfigured(false).individuallyLockedPeers.isEmpty)
+    }
 }

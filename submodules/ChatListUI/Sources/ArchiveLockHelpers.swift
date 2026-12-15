@@ -334,11 +334,8 @@ private func archiveLockedPeerIdsSignal(context: AccountContext) -> Signal<Set<E
     let passwordConfigured = context.engine.data.subscribe(
         TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
     )
-    |> map { preference -> [Bool] in
-        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
-        // What is locked is part of the key: switching the lock between the Archive and Saved Messages left the old
-        // set in place, and the profile gate, relock-on-leave and background dismissal used it.
-        return [settings.isPasswordConfigured, settings.isArchiveLocked, settings.isSavedMessagesLocked]
+    |> map { preference in
+        return preference?.get(ChatArchiveSettings.self) ?? .default
     }
     |> distinctUntilChanged
     
@@ -346,8 +343,8 @@ private func archiveLockedPeerIdsSignal(context: AccountContext) -> Signal<Set<E
         passwordConfigured,
         context.engine.messages.chatList(group: .archive, count: 100)
     )
-    |> mapToSignal { lockKey, _ -> Signal<Set<EnginePeer.Id>, NoError> in
-        if !lockKey[0] {
+    |> mapToSignal { settings, _ -> Signal<Set<EnginePeer.Id>, NoError> in
+        if !settings.isPasswordConfigured {
             return .single([])
         }
         return context.account.postbox.transaction { transaction in
@@ -543,6 +540,7 @@ func alignKeepArchivedUnmutedIfNeeded(context: AccountContext) {
 public func ensureArchiveUnlocked(
     context: AccountContext,
     forSavedMessages: Bool = false,
+    individuallyLockedPeer: EnginePeer.Id? = nil,
     present: @escaping (ViewController) -> Void,
     completion: @escaping (ArchiveUnlockResult) -> Void
 ) {
@@ -559,7 +557,8 @@ public func ensureArchiveUnlocked(
             return
         }
         // The password covers only what the owner chose (Archive settings → what it locks).
-        guard forSavedMessages ? settings.locksSavedMessages : settings.locksArchive else {
+        let isIndividualLock = individuallyLockedPeer.map(settings.locksPeer) ?? false
+        guard isIndividualLock || (forSavedMessages ? settings.locksSavedMessages : settings.locksArchive) else {
             completion(.notProtected)
             return
         }
@@ -577,10 +576,11 @@ public func ensureArchiveUnlocked(
         }
 
         func showPasswordPrompt() {
+            let subject: ArchiveUnlockScreen.Subject = isIndividualLock ? .individualChat : (forSavedMessages ? .savedMessages : .archive)
             presentArchivePasswordAlert(
                 context: context,
-                title: ArchiveLockLocalizedString.enterTitle,
-                message: ArchiveLockLocalizedString.enterText,
+                title: isIndividualLock ? ArchiveLockLocalizedString.individualChatTitle : ArchiveLockLocalizedString.enterTitle,
+                message: isIndividualLock ? ArchiveLockLocalizedString.individualChatPrompt : ArchiveLockLocalizedString.enterText,
                 confirmTitle: ArchiveLockLocalizedString.unlock,
                 verifyPassword: true,
                 onSuccess: {
@@ -604,7 +604,7 @@ public func ensureArchiveUnlocked(
                     completion(.cancelled)
                 },
                 allowOwnerReset: true,
-                fullScreenSubject: forSavedMessages ? .savedMessages : .archive
+                fullScreenSubject: subject
             )
         }
 
@@ -705,7 +705,7 @@ public func ensureArchivedPeerAccessible(
         let settings = preference?.get(ChatArchiveSettings.self) ?? .default
         let protected = migrateAndResolvePasswordProtected(context: context, settings: settings)
         let isSavedMessages = peerId == context.account.peerId
-        let covered = isSavedMessages ? settings.locksSavedMessages : (group == .archive && settings.locksArchive)
+        let covered = settings.individuallyLockedPeers.contains(peerId) || (isSavedMessages ? settings.locksSavedMessages : (group == .archive && settings.locksArchive))
         guard covered, protected else {
             completion(.notProtected)
             return
@@ -714,7 +714,7 @@ public func ensureArchivedPeerAccessible(
             completion(.unlocked)
             return
         }
-        ensureArchiveUnlocked(context: context, forSavedMessages: isSavedMessages, present: present, completion: completion)
+        ensureArchiveUnlocked(context: context, forSavedMessages: isSavedMessages, individuallyLockedPeer: peerId, present: present, completion: completion)
     })
 }
 
@@ -1009,11 +1009,11 @@ private func presentUIAlert(context: AccountContext, alert: UIAlertController, o
     }
 }
 
-public func setArchivePassword(context: AccountContext, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
+public func setArchivePassword(context: AccountContext, firstLockedPeer: EnginePeer.Id? = nil, present: @escaping (ViewController) -> Void, completion: @escaping (Bool) -> Void) {
     presentArchivePasswordAlert(
         context: context,
-        title: ArchiveLockLocalizedString.setTitle,
-        message: ArchiveLockLocalizedString.setText,
+        title: firstLockedPeer == nil ? ArchiveLockLocalizedString.setTitle : ArchiveLockLocalizedString.individualChatSetupTitle,
+        message: firstLockedPeer == nil ? ArchiveLockLocalizedString.setText : ArchiveLockLocalizedString.individualChatSetupPrompt,
         confirmTitle: ArchiveLockLocalizedString.continueAction,
         verifyPassword: false,
         onSuccess: {
@@ -1036,7 +1036,14 @@ public func setArchivePassword(context: AccountContext, present: @escaping (View
             // first Face ID unlock after a new password ask for the password again.
             let domainState = LocalAuth.currentBiometricsDomainState()
             let _ = updateChatArchiveSettings(engine: context.engine) { current in
-                current.clearingLegacyPasswordHash().withUpdatedIsPasswordConfigured(true).withUpdatedPasswordVerifier(verifier).withUpdatedBiometricsDomainState(current.useBiometrics ? domainState : nil)
+                var updated = current.clearingLegacyPasswordHash().withUpdatedIsPasswordConfigured(true).withUpdatedPasswordVerifier(verifier).withUpdatedBiometricsDomainState(current.useBiometrics ? domainState : nil)
+                if let firstLockedPeer {
+                    updated = updated.withUpdatedIndividualLock(firstLockedPeer, locked: true)
+                    if !current.isPasswordConfigured {
+                        updated = updated.withUpdatedLockTargets(archive: false, savedMessages: false)
+                    }
+                }
+                return updated
             }.startStandalone()
             return true
         }
