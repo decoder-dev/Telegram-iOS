@@ -2767,26 +2767,7 @@ arm64_specific_sources = ["webrtc/" + path for path in [
     "common_audio/third_party/ooura/fft_size_128/ooura_fft_neon.cc",
 ]]
 
-x86_64_specific_sources = ["webrtc/" + path for path in [
-    "common_audio/fir_filter_avx2.cc",
-    "common_audio/fir_filter_avx2.h",
-    "common_audio/fir_filter_sse.cc",
-    "common_audio/fir_filter_sse.h",
-    "common_audio/resampler/sinc_resampler_avx2.cc",
-    "common_audio/resampler/sinc_resampler_sse.cc",
-    "common_audio/signal_processing/complex_bit_reverse.c",
-    "common_audio/signal_processing/filter_ar_fast_q12.c",
-    "common_audio/third_party/ooura/fft_size_128/ooura_fft_sse2.cc",
-    "modules/audio_processing/aec3/adaptive_fir_filter_avx2.cc",
-    "modules/audio_processing/aec3/adaptive_fir_filter_erl_avx2.cc",
-    "modules/audio_processing/aec3/fft_data_avx2.cc",
-    "modules/audio_processing/aec3/matched_filter_avx2.cc",
-    "modules/audio_processing/aec3/vector_math_avx2.cc",
-    "modules/audio_processing/agc2/rnn_vad/vector_math_avx2.cc",
-]]
-
 arch_specific_sources = select({
-    "@build_bazel_rules_apple//apple:ios_x86_64": x86_64_specific_sources,
     "@build_bazel_rules_apple//apple:ios_arm64": common_arm_specific_sources + arm64_specific_sources,
     "//build-system:ios_sim_arm64": common_arm_specific_sources + arm64_specific_sources,
     "//conditions:default": common_arm_specific_sources + arm64_specific_sources,
@@ -2837,7 +2818,6 @@ arm64_specific_flags = [
 
 # Flatten platform + arch flags into a single select to avoid nested selects
 arch_specific_cflags = select({
-    "@build_bazel_rules_apple//apple:ios_x86_64": platform_shared_flags + apple_specific_flags,
     "@build_bazel_rules_apple//apple:ios_arm64": platform_shared_flags + apple_specific_flags + arm64_specific_flags,
     "//build-system:ios_sim_arm64": platform_shared_flags + apple_specific_flags + arm64_specific_flags,
     "@platforms//os:linux": platform_shared_flags + linux_specific_flags + arm64_specific_flags,

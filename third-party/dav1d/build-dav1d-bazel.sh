@@ -18,12 +18,6 @@ elif [ "$ARCH" = "sim_arm64" ]; then
     custom_xcode_path="$(xcode-select -p)/"
     sed -i '' "s|/Applications/Xcode.app/Contents/Developer/|$custom_xcode_path|g" "$TARGET_CROSSFILE"
     CROSSFILE="../package/crossfiles/arm64-iPhoneSimulator-custom.meson"
-elif [ "$ARCH" = "sim_x86_64" ]; then
-    custom_xcode_path="$(xcode-select -p)/"
-    CROSSFILE="../package/crossfiles/x86_64-iPhoneSimulator-custom.meson"
-    sed -e "s|/Applications/Xcode.app/Contents/Developer/|$custom_xcode_path|g" \
-        -e "s|arm64|x86_64|g" \
-        "$BUILD_DIR/arm64-iPhoneSimulator.meson" > "$BUILD_DIR/dav1d/package/crossfiles/x86_64-iPhoneSimulator-custom.meson"
 elif [ "$ARCH" = "macos_arm64" ]; then
     TARGET_CROSSFILE="$BUILD_DIR/dav1d/package/crossfiles/arm64-MacOSX-custom.meson"
     custom_xcode_path="$(xcode-select -p)"

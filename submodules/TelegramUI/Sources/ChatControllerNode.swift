@@ -4928,7 +4928,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var automaticAIStyle: AiComposeChatStyle?
     private var automaticAIStyleDisposable: Disposable?
     private var automaticAISendRequest: MetaDisposable?
-    private var automaticAIProgress: OverlayStatusController?
+    private var automaticAIProgress: ViewController?
     private var lastAIComposedContent: ChatInputContent?
 
     private var automaticAIStylePeerId: EnginePeer.Id? {
