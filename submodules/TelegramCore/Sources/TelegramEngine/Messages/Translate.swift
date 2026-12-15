@@ -860,7 +860,15 @@ public enum TelegramAIComposeMessageError {
     case nonPremiumFlood
 }
 
-func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mode: TelegramComposeAIMessageMode) -> Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError> {
+func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mode: TelegramComposeAIMessageMode, chatStyle: AiComposeChatStyle? = nil) -> Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError> {
+    #if targetEnvironment(simulator)
+    if test_usesOfflineAIComposer(account: account), case let .plain(value, _) = text {
+        if chatStyle != nil && value == "AI offline failure" {
+            return .fail(.generic)
+        }
+        return .single(TelegramAIComposeMessageResult(text: .plain(text: "Edited: " + value, entities: []), diffRanges: []))
+    }
+    #endif
     var flags: Int32 = 0
     var translateToLang: String?
     var changeTone: Api.InputAiComposeTone?
@@ -914,6 +922,24 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
         }
     }
     
+    if let chatStyle, case let .inputAiComposeStyle(style) = chatStyle.apiStyle {
+        flags = 0
+        translateToLang = style.toLang
+        changeTone = style.tone
+        if chatStyle.proofread {
+            flags |= 1 << 0
+        }
+        if translateToLang != nil {
+            flags |= 1 << 1
+        }
+        if changeTone != nil {
+            flags |= 1 << 2
+        }
+        if chatStyle.emojify {
+            flags |= 1 << 3
+        }
+    }
+
     switch text {
     case .empty, .plain:
         let inputText: Api.TextWithEntities

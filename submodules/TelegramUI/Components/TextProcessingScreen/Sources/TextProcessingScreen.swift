@@ -48,6 +48,7 @@ final class TextProcessingContentComponent: Component {
     let externalState: ExternalState
     let context: AccountContext
     let mode: TextProcessingScreen.Mode
+    let automaticStylePeerId: EnginePeer.Id?
     let previewIconFile: TelegramMediaFile?
     let styles: [TextProcessingScreen.Style]
     let inputText: ComposedRichMessage
@@ -68,6 +69,7 @@ final class TextProcessingContentComponent: Component {
         externalState: ExternalState,
         context: AccountContext,
         mode: TextProcessingScreen.Mode,
+        automaticStylePeerId: EnginePeer.Id?,
         previewIconFile: TelegramMediaFile?,
         styles: [TextProcessingScreen.Style],
         inputText: ComposedRichMessage,
@@ -88,6 +90,7 @@ final class TextProcessingContentComponent: Component {
         self.styles = styles
         self.context = context
         self.mode = mode
+        self.automaticStylePeerId = automaticStylePeerId
         self.previewIconFile = previewIconFile
         self.inputText = inputText
         self.initialEditState = initialEditState
@@ -129,6 +132,9 @@ final class TextProcessingContentComponent: Component {
 
         private let modeTabs = ComponentView<Empty>()
         private let actionsSection = ComponentView<Empty>()
+        private var automaticStyle: AiComposeChatStyle?
+        private var automaticStyleDisposable: Disposable?
+        private var isSavingAutomaticStyle = false
         
         private var previewIcon: ComponentView<Empty>?
         private var previewTitle: ComponentView<Empty>?
@@ -197,6 +203,7 @@ final class TextProcessingContentComponent: Component {
         
         deinit {
             self.currentStylePreviewDisposable?.dispose()
+            self.automaticStyleDisposable?.dispose()
         }
         
         private func externalStatesUpdated() {
@@ -227,12 +234,91 @@ final class TextProcessingContentComponent: Component {
             }
             
             component.externalState.nonPremiumFloodTriggered = self.translateState.nonPremiumFloodTriggered || self.stylizeState.nonPremiumFloodTriggered || self.fixState.nonPremiumFloodTriggered
+            if component.automaticStylePeerId != nil, !self.isUpdating {
+                self.state?.updated(transition: .immediate)
+            }
             
             /*#if DEBUG
             component.externalState.nonPremiumFloodTriggered = true
             #endif*/
         }
         
+        private var selectedAutomaticStyle: AiComposeChatStyle? {
+            switch self.currentMode {
+            case .translate:
+                guard let result = self.translateState.result, result.text != nil, !result.language.isEmpty, !self.translateState.isProcessing else {
+                    return nil
+                }
+                return AiComposeChatStyle(style: self.translateState.style, toLanguage: result.language, emojify: self.translateState.emojify)
+            case .stylize:
+                guard self.stylizeState.result?.text != nil, !self.stylizeState.isProcessing else {
+                    return nil
+                }
+                return AiComposeChatStyle(style: self.stylizeState.style, toLanguage: nil, emojify: self.stylizeState.emojify)
+            case .fix:
+                guard self.fixState.result?.text != nil, !self.fixState.isProcessing else {
+                    return nil
+                }
+                return AiComposeChatStyle(style: .neutral, toLanguage: nil, emojify: false, proofread: true)
+            }
+        }
+
+        private func saveAutomaticStyle(_ style: AiComposeChatStyle?) {
+            guard let component = self.component, let peerId = component.automaticStylePeerId, !self.isSavingAutomaticStyle else {
+                return
+            }
+            self.isSavingAutomaticStyle = true
+            self.state?.updated(transition: .immediate)
+            let _ = (component.context.engine.messages.setAiComposeChatStyle(peerId: peerId, style: style)
+            |> timeout(12.0, queue: .mainQueue(), alternate: .fail(.generic))
+            |> deliverOnMainQueue).startStandalone(error: { [weak self] _ in
+                guard let self else {
+                    return
+                }
+                self.isSavingAutomaticStyle = false
+                self.state?.updated(transition: .immediate)
+                if let strings = self.environment?.strings {
+                    self.component?.displayToast(strings.TextProcessing_AutomaticStyleSaveError)
+                }
+            }, completed: { [weak self] in
+                self?.isSavingAutomaticStyle = false
+                self?.state?.updated(transition: .immediate)
+            })
+        }
+
+        private func automaticStyleAction(title: String, style: AiComposeChatStyle?, theme: PresentationTheme, fontSize: CGFloat) -> AnyComponentWithIdentity<Empty> {
+            return AnyComponentWithIdentity(id: style == nil ? "automaticStyleOff" : "automaticStyleSave", component: AnyComponent(ListActionItemComponent(
+                theme: theme,
+                style: .legacy,
+                title: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(
+                    string: title,
+                    font: Font.regular(fontSize),
+                    textColor: theme.list.itemAccentColor
+                )))),
+                accessory: self.isSavingAutomaticStyle ? .activity : nil,
+                action: { [weak self] _ in
+                    guard let self, !self.isSavingAutomaticStyle else {
+                        return
+                    }
+                    if style != nil, self.automaticStyle == nil, let component = self.component, let environment = self.environment {
+                        environment.controller()?.push(textAlertController(
+                            context: component.context,
+                            title: environment.strings.TextProcessing_AlwaysUse,
+                            text: environment.strings.TextProcessing_AlwaysUseFooter,
+                            actions: [
+                                TextAlertAction(type: .genericAction, title: environment.strings.Common_Cancel, action: {}),
+                                TextAlertAction(type: .defaultAction, title: environment.strings.TextProcessing_AutomaticStyleEnable, action: { [weak self] in
+                                    self?.saveAutomaticStyle(style)
+                                })
+                            ]
+                        ))
+                    } else {
+                        self.saveAutomaticStyle(style)
+                    }
+                }
+            )))
+        }
+
         private func saveState() {
             guard let component = self.component else {
                 return
@@ -578,6 +664,21 @@ final class TextProcessingContentComponent: Component {
 
             self.component = component
             self.environment = environment
+
+            if isFirstTime, let peerId = component.automaticStylePeerId {
+                self.automaticStyleDisposable = (component.context.engine.data.subscribe(
+                    TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: peerId)
+                )
+                |> deliverOnMainQueue).start(next: { [weak self] style in
+                    guard let self, self.automaticStyle != style else {
+                        return
+                    }
+                    self.automaticStyle = style
+                    if !self.isUpdating {
+                        self.state?.updated(transition: .immediate)
+                    }
+                })
+            }
             self.state = state
             
             if isFirstTime {
@@ -1235,6 +1336,24 @@ final class TextProcessingContentComponent: Component {
                 }
             }
             
+            if component.automaticStylePeerId != nil {
+                if let style = self.selectedAutomaticStyle, style != self.automaticStyle {
+                    actionsSectionItems.append(self.automaticStyleAction(
+                        title: self.automaticStyle == nil ? environment.strings.TextProcessing_AlwaysUse : environment.strings.TextProcessing_AutomaticStyleUpdate,
+                        style: style,
+                        theme: theme,
+                        fontSize: fontSize
+                    ))
+                }
+                if self.automaticStyle != nil {
+                    actionsSectionItems.append(self.automaticStyleAction(
+                        title: environment.strings.TextProcessing_AutomaticStyleDisable,
+                        style: nil,
+                        theme: theme,
+                        fontSize: fontSize
+                    ))
+                }
+            }
             if !actionsSectionItems.isEmpty {
                 contentHeight += 24.0
                 let actionsSectionSize = self.actionsSection.update(
@@ -1258,6 +1377,8 @@ final class TextProcessingContentComponent: Component {
                     transition.setFrame(view: actionsSectionView, frame: actionsSectionFrame)
                 }
                 contentHeight += actionsSectionSize.height + 3.0
+            } else {
+                self.actionsSection.view?.removeFromSuperview()
             }
             
             contentHeight += 106.0
@@ -1311,6 +1432,7 @@ private final class TextProcessingSheetComponent: Component {
 
     let context: AccountContext
     let mode: TextProcessingScreen.Mode
+    let automaticStylePeerId: EnginePeer.Id?
     let ignoredTranslationLanguages: [String]
     let initialStyles: [TextProcessingScreen.Style]
     let inputText: ComposedRichMessage
@@ -1323,6 +1445,7 @@ private final class TextProcessingSheetComponent: Component {
     init(
         context: AccountContext,
         mode: TextProcessingScreen.Mode,
+        automaticStylePeerId: EnginePeer.Id?,
         ignoredTranslationLanguages: [String],
         initialStyles: [TextProcessingScreen.Style],
         inputText: ComposedRichMessage,
@@ -1334,6 +1457,7 @@ private final class TextProcessingSheetComponent: Component {
     ) {
         self.context = context
         self.mode = mode
+        self.automaticStylePeerId = automaticStylePeerId
         self.ignoredTranslationLanguages = ignoredTranslationLanguages
         self.initialStyles = initialStyles
         self.inputText = inputText
@@ -1591,16 +1715,18 @@ private final class TextProcessingSheetComponent: Component {
                             send?(data)
                             return true
                         }
-                        isMainActionEnabled = !self.contentExternalState.isProcessing
+                        isMainActionEnabled = !self.contentExternalState.isProcessing && self.contentExternalState.result != nil
                         hasLongPressActions = sendContextActions != nil
                         performMainAction = { [weak self] in
                             guard let self else {
                                 return
                             }
-                            if let result = self.contentExternalState.result {
-                                completion(result)
+                            guard let result = self.contentExternalState.result else {
+                                return
                             }
-                            dismiss(true)
+                            dismissWithCompletion(true, {
+                                completion(result)
+                            })
                         }
                     }
                 case let .translate(_, applyResult):
@@ -1751,6 +1877,7 @@ private final class TextProcessingSheetComponent: Component {
                         externalState: self.contentExternalState,
                         context: component.context,
                         mode: component.mode,
+                        automaticStylePeerId: component.automaticStylePeerId,
                         previewIconFile: component.previewIconFile,
                         styles: self.styles,
                         inputText: component.inputText,
@@ -1862,18 +1989,16 @@ private final class TextProcessingSheetComponent: Component {
                         lottieSettings: component.context.lottieRenderingSettings
                     )),
                     leftItem: AnyComponent(
-                        GlassBarButtonComponent(
-                            size: CGSize(width: 44.0, height: 44.0),
-                            backgroundColor: nil,
-                            isDark: theme.overallDarkAppearance,
-                            state: .glass,
-                            component: AnyComponentWithIdentity(id: "close", component: AnyComponent(
+                        ButtonComponent(
+                            background: .init(color: .clear, foreground: theme.chat.inputPanel.panelControlColor, pressedColor: theme.list.itemHighlightedBackgroundColor),
+                            content: AnyComponentWithIdentity(id: "close", component: AnyComponent(
                                 BundleIconComponent(
                                     name: "Navigation/Close",
                                     tintColor: theme.chat.inputPanel.panelControlColor
                                 )
                             )),
-                            action: { _ in
+                            accessibilityLabel: environmentValue.strings.TextProcessing_ActionClose,
+                            action: {
                                 dismiss(true)
                             }
                         )
@@ -1883,7 +2008,7 @@ private final class TextProcessingSheetComponent: Component {
                             size: CGSize(width: 44.0, height: 44.0),
                             backgroundColor: nil,
                             isDark: theme.overallDarkAppearance,
-                            state: .glass,
+                            state: .generic,
                             component: AnyComponentWithIdentity(id: "info", component: AnyComponent(
                                 BundleIconComponent(
                                     name: "Navigation/Info",
@@ -2299,7 +2424,8 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
         mode: Mode,
         inputText: ComposedRichMessage,
         copyResult: ((ComposedRichMessage) -> Void)?,
-        translateChat: ((String) -> Void)?
+        translateChat: ((String) -> Void)?,
+        automaticStylePeerId: EnginePeer.Id? = nil
     ) async {
         self.context = context
         
@@ -2376,6 +2502,7 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
             component: TextProcessingSheetComponent(
                 context: context,
                 mode: mode,
+                automaticStylePeerId: automaticStylePeerId,
                 ignoredTranslationLanguages: translationSettings.ignoredLanguages ?? [],
                 initialStyles: styles,
                 inputText: inputText,

@@ -117,6 +117,8 @@ class Simulator:
         marker = self.marker("ui-test-screen.started")
         theme = {"light": "day", "dark": "night"}.get(appearance, appearance)
         extra_arguments = ["--ui-test-reactions"] if screen == "chat:user:1001:keyboard" else []
+        if screen == "chat:user:1001:ai-composer":
+            extra_arguments.append("--ui-test-ai-composer")
         if screen == "change-phone-payment-required":
             extra_arguments.append("--ui-test-phone-payment-required")
         self.launch("--ui-test-keep-data", "--ui-test-theme", theme, "--ui-test-language", "en", "--ui-test-screen", screen,
@@ -464,6 +466,61 @@ def composer(sim):
     sim.wait("draft restored on reopening the chat", draft)
 
 
+def automatic_ai_composer(sim):
+    editor = has_id("chat.ai-editor")
+    fix = has_label("Fix")
+    enable = has_label("Always use in this chat")
+    disable = has_label("Turn off automatic AI editing")
+    send = has_label("Send")
+    attachment = sim.wait("chat attachment control", ATTACHMENT)
+    x, y, width, height = frame(attachment)
+    sim.tap_at(x + width + 30, y + height / 2)
+    sim.type_append(INPUT, "AI first draft")
+    sim.tap("AI Editor", editor)
+    sim.tap("Fix grammar", fix)
+    sim.tap("Always use in this chat", enable)
+    sim.tap("Confirm automatic AI editing", has_label("Enable"))
+    sim.wait("Saved style can be removed", disable)
+    sim.snapshot(f"{sim.appearance}-automatic-ai-style-enabled")
+    sim.tap("Apply edited draft", has_label("Apply"))
+    sim.wait("AI output was applied to the composer", lambda node: INPUT(node) and has_text("Edited: AI first draft")(node))
+    sim.tap("Send manually edited draft", send, bottom=True)
+    sim.wait("manual AI result sent exactly once", lambda node: not INPUT(node) and has_text("Edited: AI first draft")(node))
+    sim.wait("manual result was not edited again", has_text("Edited: Edited: AI first draft"), absent=True)
+
+    def type_draft(text):
+        x, y, width, height = frame(sim.wait("attachment control", ATTACHMENT))
+        sim.tap_at(x + width + 30, y + height / 2)
+        sim.type_append(INPUT, text)
+
+    def message(text):
+        return lambda node: (node.get("AXUniqueId") or "").startswith("message.") and has_text(text)(node)
+
+    type_draft("AI automatic draft")
+    sim.tap("Send new draft", send, bottom=True)
+    sim.wait("automatically edited message", message("Edited: AI automatic draft"))
+    type_draft("AI offline failure")
+    sim.tap("Send with offline AI", send, bottom=True)
+    original = has_label("Send Original")
+    sim.wait("offline confirmation", original)
+    sim.wait("offline draft was not sent", message("AI offline failure"), absent=True)
+    sim.snapshot(f"{sim.appearance}-automatic-ai-offline")
+    sim.tap("Cancel sending original", has_label("Cancel"))
+    sim.wait("original draft remains", lambda node: INPUT(node) and has_text("AI offline failure")(node))
+    sim.tap("Retry with offline AI", send, bottom=True)
+    sim.tap("Send original explicitly", original)
+    sim.wait("original was sent", message("AI offline failure"))
+
+    type_draft("AI editing disabled")
+    sim.tap("Reopen AI Editor", editor)
+    sim.tap("Turn off automatic AI editing", disable)
+    sim.wait("saved AI settings removed", disable, absent=True)
+    sim.tap("Close the editor without applying", has_label("Close"))
+    sim.tap("Send with automatic editing disabled", send, bottom=True)
+    sim.wait("message after disabling auto AI", message("AI editing disabled"))
+    sim.wait("no AI output after disabling", message("Edited: AI editing disabled"), absent=True)
+
+
 def sticker_panel_reply(sim):
     stickers = has_label("Stickers")
     keyboard = has_label("Keyboard")
@@ -701,6 +758,7 @@ SIGNED_IN_TESTS = (
     (reply_and_cancel, "chats"),
     (file_sheet, "chat:user:1001:file-actions"),
     (composer, "chats"),
+    (automatic_ai_composer, "chat:user:1001:ai-composer"),
     (sticker_panel_reply, "chats"),
     (direct_sticker_playback, "direct-sticker-playback"),
     (change_phone_payment_required, "change-phone-payment-required"),

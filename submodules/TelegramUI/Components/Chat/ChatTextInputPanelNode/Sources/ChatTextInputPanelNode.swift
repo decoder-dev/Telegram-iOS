@@ -3781,6 +3781,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 self.attachmentButtonBackground.contentView.addSubview(aiButton.icon)
                 self.attachmentButtonBackground.contentView.addSubview(aiButton.button)
             }
+            aiButton.button.isAccessibilityElement = isAIButtonVisible
+            aiButton.button.accessibilityTraits = .button
+            aiButton.button.accessibilityIdentifier = "chat.ai-editor"
+            aiButton.button.accessibilityLabel = interfaceState.strings.TextProcessing_TitleEdit
             aiButton.icon.tintColor = interfaceState.theme.chat.inputPanel.panelControlColor
             let aiSlot = CGRect(origin: CGPoint(), size: CGSize(width: 40.0, height: 40.0))
             transition.updateFrame(view: aiButton.button, frame: aiSlot)

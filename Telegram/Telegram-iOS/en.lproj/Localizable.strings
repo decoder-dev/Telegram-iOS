@@ -16223,6 +16223,14 @@ Error: %8$@";
 "Chat.PanelSetBotPhoto" = "Set Profile Photo";
 
 "TextProcessing.TitleEdit" = "AI Editor";
+"TextProcessing.AlwaysUse" = "Always use in this chat";
+"TextProcessing.AlwaysUseFooter" = "Telegram AI will rewrite new text messages with the selected settings when you tap Send.";
+"TextProcessing.AutomaticStyleEnable" = "Enable";
+"TextProcessing.AutomaticStyleUpdate" = "Update saved AI style";
+"TextProcessing.AutomaticStyleDisable" = "Turn off automatic AI editing";
+"TextProcessing.AutomaticStyleSaveError" = "Could not save the chat's AI settings. Try again.";
+"TextProcessing.AutomaticStyleSendError" = "AI editing is unavailable right now. Retry or send the original text.";
+"TextProcessing.AutomaticStyleSendOriginal" = "Send Original";
 "TextProcessing.TitleTranslate" = "Translation";
 "TextProcessing.TabTranslate" = "Translate";
 "TextProcessing.TabStylize" = "Style";
