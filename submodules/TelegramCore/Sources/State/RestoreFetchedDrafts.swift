@@ -85,11 +85,12 @@ func _internal_synchronizeableChatInputState(accountPeerId: PeerId, peerId: Peer
 // Applies drafts fetched via fetchChatList (regular dialogs, threadId nil) with a newer-wins guard:
 // a fetched draft is written only when the peer has no local draft, or the fetched draft's `date` is
 // strictly newer than the local draft's timestamp. So a fresh login restores everything, and a live-session
-// hole-fill never clobbers a newer local edit. Only non-empty `.draftMessage` drafts are passed in, so a
-// fetch never clears a draft (clearing stays with the real-time updateDraftMessage path).
+// hole-fill never clobbers a newer local edit. An empty server draft can still carry the chat's
+// AI style. Record the style, leaving draft clearing to real-time updates.
 func _internal_applyFetchedChatInputStates(transaction: Transaction, accountPeerId: PeerId, inputStates: [(PeerId, Api.DraftMessage)]) {
     for (peerId, apiDraft) in inputStates {
-        guard let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft) else {
+        _internal_storeAiComposeChatStyle(transaction: transaction, peerId: peerId, style: _internal_aiComposeChatStyle(apiDraft: apiDraft))
+        guard case .draftMessage = apiDraft, let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft) else {
             continue
         }
         var localTimestamp: Int32?

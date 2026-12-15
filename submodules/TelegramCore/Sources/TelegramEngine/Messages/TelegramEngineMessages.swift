@@ -2104,6 +2104,14 @@ public extension TelegramEngine {
             return _internal_installAIMessageStyle(account: self.account, style: style)
         }
         
+        public func setAiComposeChatStyle(peerId: EnginePeer.Id, style: AiComposeChatStyle?) -> Signal<Never, SetAiComposeChatStyleError> {
+            return _internal_setAiComposeChatStyle(account: self.account, peerId: peerId, style: style)
+        }
+
+        public func composeAIMessage(text: ComposedRichMessage, chatStyle: AiComposeChatStyle) -> Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError> {
+            return _internal_composeAIMessage(account: self.account, text: text, mode: .proofread, chatStyle: chatStyle)
+        }
+
         public func composeAIMessage(text: ComposedRichMessage, mode: TelegramComposeAIMessageMode) -> Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError> {
             return _internal_composeAIMessage(account: self.account, text: text, mode: mode)
         }

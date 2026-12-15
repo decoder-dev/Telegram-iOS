@@ -358,6 +358,7 @@ private enum PreferencesKeyValues: Int32 {
     case webBrowserSettings = 49
     case communitiesState = 50
     case unreadCounterTagsState = 51
+    case aiComposeChatStyle = 56
 }
 
 public func applicationSpecificPreferencesKey(_ value: Int32) -> ValueBoxKey {
@@ -639,6 +640,13 @@ public struct PreferencesKeys {
         return key
     }
     
+    public static func aiComposeChatStyle(peerId: PeerId) -> ValueBoxKey {
+        let key = ValueBoxKey(length: 12)
+        key.setInt32(0, value: PreferencesKeyValues.aiComposeChatStyle.rawValue)
+        key.setInt64(4, value: peerId.toInt64())
+        return key
+    }
+
     public static func emojiGameInfo() -> ValueBoxKey {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: PreferencesKeyValues.emojiGameInfo.rawValue)

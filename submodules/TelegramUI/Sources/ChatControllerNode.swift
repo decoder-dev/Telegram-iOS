@@ -9,6 +9,7 @@ import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
 import TextFormat
+import OverlayStatusController
 import AccountContext
 import TelegramNotices
 import TelegramUniversalVideoContent
@@ -1018,6 +1019,18 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         } else if let peerId = self.chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
             self.textInputPanelNode?.isAIEnabled = true
         }
+        if let peerId = self.automaticAIStylePeerId {
+            self.automaticAIStyleDisposable = (self.context.engine.data.subscribe(
+                TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: peerId)
+            )
+            |> deliverOnMainQueue).start(next: { [weak self] style in
+                guard let self, self.automaticAIStyle != style else {
+                    return
+                }
+                self.automaticAIStyle = style
+                self.cancelAutomaticAISend()
+            })
+        }
         self.textInputPanelNode?.textInputAccessoryPanel = textInputAccessoryPanel
         self.textInputPanelNode?.textInputContextPanel = textInputContextPanel
         self.textInputPanelNode?.storedInputLanguage = chatPresentationInterfaceState.interfaceState.inputLanguage
@@ -1118,6 +1131,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         let liveCount = ChatControllerNode.liveInstanceCount.modify { $0 - 1 }
         Logger.shared.log("Chat", "closed \(self.chatLocation) live=\(liveCount)")
 
+        self.automaticAIStyleDisposable?.dispose()
+        self.automaticAISendRequest?.dispose()
         self.interactiveEmojisDisposable?.dispose()
         self.openStickersDisposable?.dispose()
         self.displayVideoUnmuteTipDisposable?.dispose()
@@ -4910,8 +4925,122 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         needs.update(peerId: peerId, media: media)
     }
 
+    private var automaticAIStyle: AiComposeChatStyle?
+    private var automaticAIStyleDisposable: Disposable?
+    private var automaticAISendRequest: MetaDisposable?
+    private var automaticAIProgress: OverlayStatusController?
+    private var lastAIComposedContent: ChatInputContent?
+
+    private var automaticAIStylePeerId: EnginePeer.Id? {
+        guard case let .peer(peerId) = self.chatLocation, self.chatPresentationInterfaceState.subject == nil,
+              peerId.namespace != Namespaces.Peer.SecretChat else {
+            return nil
+        }
+        return peerId
+    }
+
+    func cancelAutomaticAISend() {
+        self.automaticAISendRequest?.dispose()
+        self.automaticAISendRequest = nil
+        self.automaticAIProgress?.dismiss()
+        self.automaticAIProgress = nil
+    }
+
+    private func rewriteBeforeSending(_ state: ChatInterfaceState, panel: ChatTextInputPanelNode, send: @escaping () -> Void) -> Bool {
+        guard !ForkAIFeaturesSettings.hidden, panel.isAIEnabled,
+              let style = self.automaticAIStyle, self.automaticAIStylePeerId != nil,
+              state.editMessage == nil, state.mediaDraftState == nil, state.postSuggestionState == nil,
+              state.forwardMessageIds?.isEmpty != false,
+              let controller = self.controller else {
+            return false
+        }
+        let content = state.composeInputState.content
+        if self.lastAIComposedContent == content {
+            return false
+        }
+        guard content.isEntityExpressible(), !content.isEmpty else {
+            return false
+        }
+        let text = trimChatInputText(expandedInputStateAttributedString(state.composeInputState.inputText))
+        guard text.length != 0 else {
+            return false
+        }
+        if self.automaticAISendRequest != nil {
+            return true
+        }
+        let request = MetaDisposable()
+        self.automaticAISendRequest = request
+        Queue.mainQueue().after(0.25) { [weak self, weak controller, weak request] in
+            guard let self, let controller, let request, self.automaticAISendRequest === request else {
+                return
+            }
+            let progress = OverlayStatusController(theme: controller.presentationData.theme, type: .loading(cancelled: { [weak self] in
+                self?.cancelAutomaticAISend()
+            }))
+            self.automaticAIProgress = progress
+            controller.present(progress, in: .window(.root))
+        }
+        let stillSendingSameDraft: () -> Bool = { [weak self, weak panel] in
+            guard let self, let panel, self.inputPanelNode === panel, panel.inputTextState.content == content,
+                  self.view.window != nil, UIApplication.shared.applicationState == .active,
+                  self.automaticAIStyle == style, !ForkAIFeaturesSettings.hidden else {
+                return false
+            }
+            let current = self.chatPresentationInterfaceState.interfaceState
+            return current.replyMessageSubject == state.replyMessageSubject
+                && current.forwardMessageIds == state.forwardMessageIds
+                && current.sendMessageEffect == state.sendMessageEffect
+                && current.editMessage == nil && current.mediaDraftState == nil && current.postSuggestionState == nil
+        }
+        let entities = generateTextEntities(text.string, enabledTypes: .all, currentEntities: generateChatInputTextEntities(text, maxAnimatedEmojisInText: 0))
+        let fail: () -> Void = { [weak self, weak controller] in
+            guard let self, let controller else {
+                return
+            }
+            self.cancelAutomaticAISend()
+            guard stillSendingSameDraft() else {
+                return
+            }
+            let strings = controller.presentationData.strings
+            controller.present(textAlertController(context: self.context, title: strings.TextProcessing_TitleEdit, text: strings.TextProcessing_AutomaticStyleSendError, actions: [
+                TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
+                TextAlertAction(type: .defaultAction, title: strings.TextProcessing_AutomaticStyleSendOriginal, action: { [weak self] in
+                    guard let self, stillSendingSameDraft() else {
+                        return
+                    }
+                    self.lastAIComposedContent = content
+                    send()
+                })
+            ]), in: .window(.root))
+        }
+        request.set((self.context.engine.messages.composeAIMessage(text: .plain(text: text.string, entities: entities), chatStyle: style)
+        |> timeout(12.0, queue: .mainQueue(), alternate: .fail(.generic))
+        |> deliverOnMainQueue).start(next: { [weak self] result in
+            guard let self else {
+                return
+            }
+            guard stillSendingSameDraft() else {
+                self.cancelAutomaticAISend()
+                return
+            }
+            guard case let .plain(rewritten, _) = result.text, !rewritten.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                fail()
+                return
+            }
+            self.cancelAutomaticAISend()
+            self.applyAIComposeResult(result.text, activateInput: false)
+            send()
+        }, error: { _ in
+            fail()
+        }))
+        return true
+    }
+
     func openAICompose() {
         guard !ForkAIFeaturesSettings.hidden else {
+            return
+        }
+        guard self.chatLocation.peerId?.namespace != Namespaces.Peer.SecretChat else {
             return
         }
         Task { @MainActor [weak self] in
@@ -5023,7 +5152,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                             return true
                     }), in: .current)
                 },
-                translateChat: nil
+                translateChat: nil,
+                automaticStylePeerId: isEdit ? nil : self.automaticAIStylePeerId
             ))
         }
     }
@@ -5035,6 +5165,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     /// old text, so Apply changed nothing and Send sent the original.
     func applyAIComposeResult(_ text: ComposedRichMessage, activateInput: Bool) {
         let state = chatTextInputState(fromComposedRichMessage: text)
+        self.lastAIComposedContent = state.content
         let previousContent = self.textInputPanelNode?.inputTextState.content
         if let interfaceInteraction = self.interfaceInteraction {
             interfaceInteraction.updateTextInputStateAndMode { _, inputMode in
@@ -5152,6 +5283,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return
             }
             
+            if !isScheduledMessages, !sendWithoutFormatting, !postpone, scheduleTime == nil,
+               self.rewriteBeforeSending(effectivePresentationInterfaceState.interfaceState, panel: textInputPanelNode, send: { [weak self] in
+                   self?.sendCurrentMessage(silentPosting: silentPosting, repeatPeriod: repeatPeriod, messageEffect: messageEffect, completion: completion)
+               }) {
+                return
+            }
+            self.lastAIComposedContent = nil
             var messages: [EnqueueMessage] = []
             
             var effectiveInputText: NSAttributedString

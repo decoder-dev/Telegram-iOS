@@ -115,6 +115,14 @@ private func test_seedOfflineStickerPacks(transaction: Transaction, mediaBox: Me
     transaction.replaceItemCollections(namespace: namespace, itemCollections: collections)
 }
 
+#if targetEnvironment(simulator)
+func test_usesOfflineAIComposer(account: Account) -> Bool {
+    return account.peerId == fixtureSelfPeerId
+        && CommandLine.arguments.contains("--ui-test")
+        && CommandLine.arguments.contains("--ui-test-ai-composer")
+}
+#endif
+
 public func test_showOfflineFixtureBirthday(account: Account) {
     guard CommandLine.arguments.contains("--ui-test"), account.peerId == fixtureSelfPeerId else {
         return

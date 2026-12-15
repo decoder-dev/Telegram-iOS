@@ -8940,6 +8940,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        if self.isNodeLoaded {
+            self.chatDisplayNode.cancelAutomaticAISend()
+        }
         if case .standard(.previewing) = self.mode {
             return
         }
