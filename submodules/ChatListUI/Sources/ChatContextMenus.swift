@@ -111,6 +111,48 @@ private func chatContextMenuPeerIsMuted(peer: EnginePeer, notificationSettings: 
     }
 }
 
+func individualChatLockItem(context: AccountContext, peerId: EnginePeer.Id, settings: ChatArchiveSettings, controller: ChatListControllerImpl) -> ContextMenuItem {
+    let isLocked = settings.locksPeer(peerId)
+    return .action(ContextMenuActionItem(text: isLocked ? ArchiveLockLocalizedString.individualChatRemove : ArchiveLockLocalizedString.individualChatAdd, icon: { theme in
+        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor)
+    }, action: { [weak controller] _, dismiss in
+        dismiss(.default)
+        guard let controller else {
+            return
+        }
+        let present: (ViewController) -> Void = { [weak controller] rootController in
+            controller?.present(rootController, in: .window(.root))
+        }
+        let updateLock: () -> Void = { [weak controller] in
+            let _ = (updateChatArchiveSettings(engine: context.engine) { current in
+                current.isPasswordConfigured ? current.withUpdatedIndividualLock(peerId, locked: !isLocked) : current
+            }
+            |> deliverOnMainQueue).startStandalone(completed: {
+                if !isLocked {
+                    ArchiveLockSession.shared.relock()
+                    clearStaleArchiveNotifications(context: context, peerIds: [peerId])
+                    dismissOpenArchiveControllers(from: controller?.navigationController, context: context)
+                }
+            })
+        }
+        if isLocked {
+            ensureArchivedPeerAccessible(context: context, peerId: peerId, present: present, completion: { result in
+                if case .unlocked = result {
+                    updateLock()
+                }
+            })
+        } else if archiveIsPasswordProtected(peerId: context.account.peerId, settings: settings) {
+            updateLock()
+        } else {
+            setArchivePassword(context: context, firstLockedPeer: peerId, present: present, completion: { didSet in
+                if didSet {
+                    ArchiveLockSession.shared.relock()
+                }
+            })
+        }
+    }))
+}
+
 func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoInfo: ChatListNodeEntryPromoInfo?, source: ChatContextMenuSource, chatListController: ChatListControllerImpl?, joined: Bool) -> Signal<[ContextMenuItem], NoError> {
     let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
     let strings = presentationData.strings
@@ -160,14 +202,18 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
                     TelegramEngine.EngineData.Item.Peer.IsContact(id: peer.id),
                     TelegramEngine.EngineData.Item.Peer.NotificationSettings(id: peer.id),
                     TelegramEngine.EngineData.Item.NotificationSettings.Global(),
-                    TelegramEngine.EngineData.Item.Messages.PeerReadCounters(id: peer.id)
+                    TelegramEngine.EngineData.Item.Messages.PeerReadCounters(id: peer.id),
+                    TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
                 )
-                |> map { [weak chatListController] isContact, notificationSettings, globalNotificationSettings, readCounters -> [ContextMenuItem] in
+                |> map { [weak chatListController] isContact, notificationSettings, globalNotificationSettings, readCounters, archivePreference -> [ContextMenuItem] in
                     if promoInfo != nil {
                         return []
                     }
 
                     var items: [ContextMenuItem] = []
+                    if case .chatList = source, peer.id != context.account.peerId, let chatListController {
+                        items.append(individualChatLockItem(context: context, peerId: peer.id, settings: archivePreference?.get(ChatArchiveSettings.self) ?? .default, controller: chatListController))
+                    }
 
                     if case let .search(search) = source {
                         switch search {

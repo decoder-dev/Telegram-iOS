@@ -1804,6 +1804,13 @@ public final class PresentationCallImpl: PresentationCall {
             return nil
         }
     }
+
+    func screencastVideoForRecording() -> Signal<OngoingGroupCallContext.VideoFrameData, NoError>? {
+        guard self.isScreencastActive, !self.isMovedToConference else {
+            return nil
+        }
+        return self.screencastCapturer?.video()
+    }
     
     public func makeOutgoingVideoView(completion: @escaping (PresentationCallVideoView?) -> Void) {
         if self.isMovedToConference {

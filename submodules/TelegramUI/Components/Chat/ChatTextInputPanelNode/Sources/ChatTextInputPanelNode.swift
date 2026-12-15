@@ -419,6 +419,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private let statusDisposable = MetaDisposable()
     override public var interfaceInteraction: ChatPanelInterfaceInteraction? {
         didSet {
+            self.updateDictationAccessibilityAction()
             if let statuses = self.interfaceInteraction?.statuses {
                 self.statusDisposable.set((statuses.inlineSearch
                 |> distinctUntilChanged
@@ -929,6 +930,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         self.attachmentButton.addTarget(self, action: #selector(self.attachmentButtonPressed), for: .touchUpInside)
+        let dictationGesture = UILongPressGestureRecognizer(target: self, action: #selector(self.attachmentButtonHeld(_:)))
+        self.attachmentButton.addGestureRecognizer(dictationGesture)
         self.attachmentButton.highligthedChanged = { [weak self] highlighted in
             if let self {
                 if highlighted {
@@ -2184,6 +2187,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             } else {
                 if self.strings !== interfaceState.strings {
                     self.strings = interfaceState.strings
+                    self.updateDictationAccessibilityAction()
                     self.inputMenu.updateStrings(interfaceState.strings)
                     
                     for (_, button) in self.accessoryItemButtons {
@@ -4114,6 +4118,31 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.interfaceInteraction?.resumeMediaRecording()
     }
     
+    private func updateDictationAccessibilityAction() {
+        if let strings = self.strings, self.interfaceInteraction?.openOfflineDictation != nil {
+            self.attachmentButton.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: strings.OfflineDictation_Title, target: self, selector: #selector(self.accessibilityOpenOfflineDictation))
+            ]
+        } else {
+            self.attachmentButton.accessibilityCustomActions = nil
+        }
+    }
+
+    @objc private func accessibilityOpenOfflineDictation() -> Bool {
+        guard let open = self.interfaceInteraction?.openOfflineDictation else {
+            return false
+        }
+        open()
+        return true
+    }
+
+    @objc private func attachmentButtonHeld(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else {
+            return
+        }
+        self.interfaceInteraction?.openOfflineDictation?()
+    }
+
     @objc private func aiButtonPressed() {
         self.interfaceInteraction?.openAICompose()
     }

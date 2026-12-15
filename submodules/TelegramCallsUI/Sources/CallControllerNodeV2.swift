@@ -18,6 +18,7 @@ import TelegramVoip
 import MetalEngine
 import DeviceAccess
 import LibYuvBinding
+import PresentationDataUtils
 
 final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
     private struct PanGestureState {
@@ -171,7 +172,23 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             }
             let rawName = self.callScreenState?.name ?? ""
             let peerName = (rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rawName == " ") ? "" : rawName
-            CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName)
+            if CallRecording.shared.isRecording {
+                CallRecording.shared.stop(accountContext: self.call.context, call: self.call)
+            } else if #available(iOS 15.0, *), let presenter = self.present, self.call is PresentationCallImpl {
+                let strings = self.presentationData.strings
+                presenter(textAlertController(context: self.call.context, title: strings.CallVideoRecording_Title, text: strings.CallVideoRecording_Consent, actions: [
+                    TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
+                    TextAlertAction(type: .genericAction, title: strings.CallVideoRecording_AudioOnly, action: { [weak self] in
+                        guard let self else { return }
+                        CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName)
+                    }),
+                    TextAlertAction(type: .defaultAction, title: strings.CallVideoRecording_Start, action: { [weak self] in
+                        self?.startVideoRecording(peerName: peerName)
+                    })
+                ], actionLayout: .vertical))
+            } else {
+                CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName)
+            }
         }
         self.callScreen.endCallAction = { [weak self] in
             guard let self else {
@@ -322,14 +339,23 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         self.audioOutputCheckTimer?.invalidate()
         self.signalQualityTimer?.invalidate()
         self.applicationInForegroundDisposable?.dispose()
-        // Joker Mod: end any active call recording when the call screen goes away, and send it.
-        if CallRecording.shared.isRecording {
-            let rawName = self.callScreenState?.name ?? ""
-            let peerName = (rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rawName == " ") ? "" : rawName
-            CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName)
-        }
+        CallRecording.shared.stop(accountContext: self.call.context, call: self.call)
     }
     
+    private func startVideoRecording(peerName: String) {
+        guard case .active = self.callState?.state, !CallRecording.shared.isRecording else {
+            return
+        }
+        let announcement = EnqueueMessage.message(text: self.presentationData.strings.CallVideoRecording_Notice, attributes: [], inlineStickers: [:], mediaReference: nil, threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+        let _ = (enqueueMessages(account: self.call.context.account, peerId: self.call.peerId, messages: [announcement])
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] ids in
+            guard let self, case .active = self.callState?.state, ids.contains(where: { $0 != nil }), !CallRecording.shared.isRecording else {
+                return
+            }
+            CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName, includeVideo: true)
+        })
+    }
+
     func updateAudioOutputs(availableOutputs: [AudioSessionOutput], currentOutput: AudioSessionOutput?) {
         self.availableAudioOutputs = availableOutputs
         self.currentAudioOutput = currentOutput
@@ -563,6 +589,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         
         switch callState.state {
         case .terminating, .terminated:
+            CallRecording.shared.stop(accountContext: self.call.context, call: self.call)
             self.localVideo = nil
             self.remoteVideo = nil
         default:
@@ -911,7 +938,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     }
 }
 
-private func copyI420BufferToNV12Buffer(buffer: OngoingGroupCallContext.VideoFrameData.I420Buffer, pixelBuffer: CVPixelBuffer) -> Bool {
+func copyI420BufferToNV12Buffer(buffer: OngoingGroupCallContext.VideoFrameData.I420Buffer, pixelBuffer: CVPixelBuffer) -> Bool {
     guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange else {
         return false
     }

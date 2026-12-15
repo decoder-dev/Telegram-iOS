@@ -619,7 +619,7 @@ private func forkChatListDraftState(_ draft: EngineChatList.Draft?, hideEmptyRep
     return ChatListItemContent.DraftState(draft: draft)
 }
 
-func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool, omitArchiveFolder: Bool = false, forceArchiveCollapsed: Bool = false, redactArchiveFolderContents: Bool = false, hideSavedMessages: Bool? = nil, hideProxySponsor: Bool = false, hideEmptyReplyDrafts: Bool = false) -> (entries: [ChatListNodeEntry], loading: Bool) {
+func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool, omitArchiveFolder: Bool = false, forceArchiveCollapsed: Bool = false, redactArchiveFolderContents: Bool = false, hideSavedMessages: Bool? = nil, individuallyLockedPeers: Set<EnginePeer.Id> = [], hideProxySponsor: Bool = false, hideEmptyReplyDrafts: Bool = false) -> (entries: [ChatListNodeEntry], loading: Bool) {
     let hideSavedMessages = hideSavedMessages ?? redactArchiveFolderContents
     let savedMessagesPeer = hideSavedMessages ? nil : savedMessagesPeer
     let foundPeers = hideSavedMessages ? foundPeers.filter { $0.0.id != accountPeerId } : foundPeers
@@ -713,14 +713,15 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
         if let peerId = peerId, state.pendingRemovalItemIds.contains(ChatListNodeState.ItemId(peerId: peerId, threadId: threadId)) {
             continue loop
         }
-        var updatedMessages = entry.messages
-        var updatedCombinedReadState = entry.readCounters
+        let isIndividuallyLocked = individuallyLockedPeers.contains(entry.renderedPeer.peerId)
+        var updatedMessages = isIndividuallyLocked ? [] : entry.messages
+        var updatedCombinedReadState = isIndividuallyLocked ? nil : entry.readCounters
         if let peerId = peerId, state.pendingClearHistoryPeerIds.contains(ChatListNodeState.ItemId(peerId: peerId, threadId: threadId)) {
             updatedMessages = []
             updatedCombinedReadState = nil
         }
 
-        let draftState = forkChatListDraftState(entry.draft, hideEmptyReplies: hideEmptyReplyDrafts)
+        let draftState = isIndividuallyLocked ? nil : forkChatListDraftState(entry.draft, hideEmptyReplies: hideEmptyReplyDrafts)
                 
         var hasActiveRevealControls = false
         if let peerId {
@@ -761,7 +762,7 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
             readState: updatedCombinedReadState,
             isRemovedFromTotalUnreadCount: entry.isMuted,
             draftState: draftState,
-            mediaDraftContentType: entry.mediaDraftContentType,
+            mediaDraftContentType: isIndividuallyLocked ? nil : entry.mediaDraftContentType,
             peer: entry.renderedPeer,
             threadInfo: threadInfo,
             presence: entry.presence,
@@ -771,13 +772,13 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
             editing: state.editing,
             hasActiveRevealControls: hasActiveRevealControls,
             selected: isSelected,
-            inputActivities: inputActivities,
+            inputActivities: isIndividuallyLocked ? nil : inputActivities,
             promoInfo: nil,
-            hasFailedMessages: entry.hasFailed,
+            hasFailedMessages: !isIndividuallyLocked && entry.hasFailed,
             isContact: entry.isContact,
             autoremoveTimeout: entry.autoremoveTimeout,
-            forumTopicData: entry.forumTopicData,
-            topForumTopicItems: entry.topForumTopicItems,
+            forumTopicData: isIndividuallyLocked ? nil : entry.forumTopicData,
+            topForumTopicItems: isIndividuallyLocked ? [] : entry.topForumTopicItems,
             revealed: threadId == 1 && (state.hiddenItemShouldBeTemporaryRevealed || state.editing),
             storyState: entry.renderedPeer.peerId == accountPeerId ? nil : entry.storyStats.flatMap { stats -> ChatListNodeState.StoryState in
                 return ChatListNodeState.StoryState(

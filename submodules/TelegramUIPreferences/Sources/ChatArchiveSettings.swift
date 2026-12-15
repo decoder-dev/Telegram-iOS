@@ -28,6 +28,11 @@ public struct ChatArchiveSettings: Equatable, Codable {
     /// default, which is how the lock always behaved.
     public var locksArchive: Bool
     public var locksSavedMessages: Bool
+    public var individuallyLockedPeers: Set<EnginePeer.Id>
+
+    public func locksPeer(_ peerId: EnginePeer.Id) -> Bool {
+        return self.isPasswordConfigured && self.individuallyLockedPeers.contains(peerId)
+    }
 
     /// Whether the Archive folder and its chats are locked: a password is set and it covers them.
     public var isArchiveLocked: Bool {
@@ -43,7 +48,7 @@ public struct ChatArchiveSettings: Equatable, Codable {
         return ChatArchiveSettings(isHiddenByDefault: false, hiddenPsaPeerId: nil, legacyLockPasswordHash: nil, useBiometrics: false, isPasswordConfigured: false)
     }
 
-    public init(isHiddenByDefault: Bool, hiddenPsaPeerId: EnginePeer.Id?, legacyLockPasswordHash: String? = nil, useBiometrics: Bool = false, isPasswordConfigured: Bool = false, passwordVerifier: String? = nil, biometricsDomainState: Data? = nil, locksArchive: Bool = true, locksSavedMessages: Bool = true) {
+    public init(isHiddenByDefault: Bool, hiddenPsaPeerId: EnginePeer.Id?, legacyLockPasswordHash: String? = nil, useBiometrics: Bool = false, isPasswordConfigured: Bool = false, passwordVerifier: String? = nil, biometricsDomainState: Data? = nil, locksArchive: Bool = true, locksSavedMessages: Bool = true, individuallyLockedPeers: Set<EnginePeer.Id> = []) {
         self.isHiddenByDefault = isHiddenByDefault
         self.hiddenPsaPeerId = hiddenPsaPeerId
         self.legacyLockPasswordHash = legacyLockPasswordHash
@@ -51,7 +56,8 @@ public struct ChatArchiveSettings: Equatable, Codable {
         self.isPasswordConfigured = isPasswordConfigured
         self.passwordVerifier = passwordVerifier
         self.biometricsDomainState = biometricsDomainState
-        self.locksArchive = locksArchive || !locksSavedMessages
+        self.individuallyLockedPeers = individuallyLockedPeers
+        self.locksArchive = locksArchive
         self.locksSavedMessages = locksSavedMessages
     }
 
@@ -79,7 +85,8 @@ public struct ChatArchiveSettings: Equatable, Codable {
         let locksSavedMessages = ((try container.decodeIfPresent(Int32.self, forKey: "locksSavedMessages")) ?? 1) != 0
         let locksArchive = ((try container.decodeIfPresent(Int32.self, forKey: "locksArchive")) ?? 1) != 0
         self.locksSavedMessages = locksSavedMessages
-        self.locksArchive = locksArchive || !locksSavedMessages
+        self.individuallyLockedPeers = Set((try container.decodeIfPresent([Int64].self, forKey: "individuallyLockedPeers") ?? []).map(EnginePeer.Id.init))
+        self.locksArchive = locksArchive
         // Extensions must redact before the main app has migrated the legacy credential.
         self.isPasswordConfigured = self.isPasswordConfigured || self.legacyLockPasswordHash != nil || self.passwordVerifier != nil
     }
@@ -102,25 +109,36 @@ public struct ChatArchiveSettings: Equatable, Codable {
         try container.encodeIfPresent(self.biometricsDomainState, forKey: "biometricsDomainState")
         try container.encode((self.locksArchive ? 1 : 0) as Int32, forKey: "locksArchive")
         try container.encode((self.locksSavedMessages ? 1 : 0) as Int32, forKey: "locksSavedMessages")
+        try container.encode(self.individuallyLockedPeers.map { $0.toInt64() }.sorted(), forKey: "individuallyLockedPeers")
     }
 
     public func clearingLegacyPasswordHash() -> ChatArchiveSettings {
-        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: nil, useBiometrics: self.useBiometrics, isPasswordConfigured: self.isPasswordConfigured, passwordVerifier: self.passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages)
+        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: nil, useBiometrics: self.useBiometrics, isPasswordConfigured: self.isPasswordConfigured, passwordVerifier: self.passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: self.individuallyLockedPeers)
     }
 
     public func withUpdatedUseBiometrics(_ useBiometrics: Bool) -> ChatArchiveSettings {
-        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: useBiometrics, isPasswordConfigured: self.isPasswordConfigured, passwordVerifier: self.passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages)
+        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: useBiometrics, isPasswordConfigured: self.isPasswordConfigured, passwordVerifier: self.passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: self.individuallyLockedPeers)
     }
 
     public func withUpdatedIsPasswordConfigured(_ isPasswordConfigured: Bool) -> ChatArchiveSettings {
-        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: isPasswordConfigured ? self.useBiometrics : false, isPasswordConfigured: isPasswordConfigured, passwordVerifier: isPasswordConfigured ? self.passwordVerifier : nil, biometricsDomainState: isPasswordConfigured ? self.biometricsDomainState : nil, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages)
+        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: isPasswordConfigured ? self.useBiometrics : false, isPasswordConfigured: isPasswordConfigured, passwordVerifier: isPasswordConfigured ? self.passwordVerifier : nil, biometricsDomainState: isPasswordConfigured ? self.biometricsDomainState : nil, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: isPasswordConfigured ? self.individuallyLockedPeers : [])
     }
 
     /// Change what the password locks. At least one stays locked: asking for neither keeps the Archive.
     public func withUpdatedLockTargets(archive: Bool, savedMessages: Bool) -> ChatArchiveSettings {
         var result = self
         result.locksSavedMessages = savedMessages
-        result.locksArchive = archive || !savedMessages
+        result.locksArchive = archive || (!savedMessages && result.individuallyLockedPeers.isEmpty)
+        return result
+    }
+
+    public func withUpdatedIndividualLock(_ peerId: EnginePeer.Id, locked: Bool) -> ChatArchiveSettings {
+        var result = self
+        if locked {
+            result.individuallyLockedPeers.insert(peerId)
+        } else {
+            result.individuallyLockedPeers.remove(peerId)
+        }
         return result
     }
 
@@ -131,7 +149,7 @@ public struct ChatArchiveSettings: Equatable, Codable {
     }
 
     public func withUpdatedPasswordVerifier(_ passwordVerifier: String?) -> ChatArchiveSettings {
-        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: self.useBiometrics, isPasswordConfigured: self.isPasswordConfigured || passwordVerifier != nil, passwordVerifier: passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages)
+        return ChatArchiveSettings(isHiddenByDefault: self.isHiddenByDefault, hiddenPsaPeerId: self.hiddenPsaPeerId, legacyLockPasswordHash: self.legacyLockPasswordHash, useBiometrics: self.useBiometrics, isPasswordConfigured: self.isPasswordConfigured || passwordVerifier != nil, passwordVerifier: passwordVerifier, biometricsDomainState: self.biometricsDomainState, locksArchive: self.locksArchive, locksSavedMessages: self.locksSavedMessages, individuallyLockedPeers: self.individuallyLockedPeers)
     }
 }
 
@@ -291,7 +309,7 @@ public final class ArchiveLockSession {
     public var isLockActive: Bool {
         self.lock.lock()
         defer { self.lock.unlock() }
-        return self.passwordConfigured || self.unlocked
+        return self.passwordConfigured || self.savedMessagesLocked || !self.lockedPeerIds.isEmpty || self.unlocked
     }
     
     /// Fires whenever the session is re-locked (Lock Now / background / unarchive / leaving Archive).
@@ -595,10 +613,7 @@ public final class ArchiveLockSession {
         if let accountPeerId = self.passwordBindingAccountPeerId, peerId == accountPeerId {
             return self.savedMessagesLocked
         }
-        if !self.passwordConfigured {
-            return false
-        }
-        if !self.lockedPeerIdsResolved {
+        if self.passwordConfigured && !self.lockedPeerIdsResolved {
             return true
         }
         return self.lockedPeerIds.contains(peerId)
@@ -787,6 +802,9 @@ public func archiveIsPasswordProtected(peerId: EnginePeer.Id, settings: ChatArch
 public func archiveNotificationShouldRedact(transaction: Transaction, peerId: EnginePeer.Id) -> Bool {
     let savedMessagesPeerId = (transaction.getState() as? AuthorizedAccountState)?.peerId
     let settings = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)?.get(ChatArchiveSettings.self) ?? .default
+    if settings.locksPeer(peerId) {
+        return true
+    }
     if peerId == savedMessagesPeerId {
         return settings.isSavedMessagesLocked
     }
@@ -861,7 +879,7 @@ public func archiveLockedPeerIds(transaction: Transaction) -> Set<EnginePeer.Id>
     guard settings.isPasswordConfigured else {
         return []
     }
-    var peerIds = Set<EnginePeer.Id>()
+    var peerIds = settings.individuallyLockedPeers
     if settings.isArchiveLocked {
         peerIds.formUnion(transaction.chatListGetAllPeerIds(groupId: Namespaces.PeerGroup.archive))
     }

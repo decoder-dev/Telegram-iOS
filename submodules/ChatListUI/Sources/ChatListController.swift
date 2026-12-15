@@ -2049,7 +2049,18 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 // A locked chat (Saved Messages under its own lock, or an archived chat) gets no long-press preview: the
                 // preview is the chat itself, and a tap already asks for the password.
                 if ArchiveLockSession.shared.isLockedArchivedPeer(peer.peerId) {
-                    gesture?.cancel()
+                    let _ = (strongSelf.context.engine.data.get(
+                        TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
+                    )
+                    |> deliverOnMainQueue).startStandalone(next: { [weak strongSelf, weak node] preference in
+                        guard let strongSelf, let node, let settings = preference?.get(ChatArchiveSettings.self), settings.locksPeer(peer.peerId) else {
+                            gesture?.cancel()
+                            return
+                        }
+                        let items = [individualChatLockItem(context: strongSelf.context, peerId: peer.peerId, settings: settings, controller: strongSelf)]
+                        let menu = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: .reference(HeaderContextReferenceContentSource(controller: strongSelf, sourceView: node.view)), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
+                        strongSelf.present(menu, in: .window(.root))
+                    })
                     return
                 }
 

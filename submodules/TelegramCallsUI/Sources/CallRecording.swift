@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import AudioToolbox
 import AVFoundation
 import TelegramCore
@@ -33,6 +34,8 @@ public final class CallRecording {
     private var micFile: FileHandle?
     private var otherFile: FileHandle?
     private var recordingDirectory: URL?
+    private var recordingCall: ObjectIdentifier?
+    private var videoRecording: CallVideoRecording?
     private var micByteCount: UInt64 = 0
     private var otherByteCount: UInt64 = 0
     private var startedAt: Date?
@@ -46,23 +49,36 @@ public final class CallRecording {
     private init() {
     }
 
-    public func toggle(accountContext: AccountContext, call: PresentationCall, peerName: String) {
+    public func toggle(accountContext: AccountContext, call: PresentationCall, peerName: String, includeVideo: Bool = false) {
         if self.currentState {
-            self.stop(accountContext: accountContext, clearHandler: { handler in call.setJokerAudioRecordingHandler(handler) })
+            self.stop(accountContext: accountContext, call: call)
         } else {
-            self.start(accountContext: accountContext, peerName: peerName, setHandler: { handler in call.setJokerAudioRecordingHandler(handler) })
+            if includeVideo && !(call is PresentationCallImpl) {
+                return
+            }
+            self.start(accountContext: accountContext, peerName: peerName, callId: ObjectIdentifier(call), videoCall: includeVideo ? call as? PresentationCallImpl : nil, setHandler: { handler in call.setJokerAudioRecordingHandler(handler) })
         }
+    }
+
+    public func stop(accountContext: AccountContext, call: PresentationCall) {
+        guard self.recordingCall == ObjectIdentifier(call) else {
+            return
+        }
+        self.stop(accountContext: accountContext, clearHandler: { handler in call.setJokerAudioRecordingHandler(handler) })
     }
 
     public func toggle(accountContext: AccountContext, call: PresentationGroupCall, peerName: String) {
         if self.currentState {
+            guard self.recordingCall == ObjectIdentifier(call) else {
+                return
+            }
             self.stop(accountContext: accountContext, clearHandler: { handler in call.setJokerAudioRecordingHandler(handler) })
         } else {
-            self.start(accountContext: accountContext, peerName: peerName, setHandler: { handler in call.setJokerAudioRecordingHandler(handler) })
+            self.start(accountContext: accountContext, peerName: peerName, callId: ObjectIdentifier(call), videoCall: nil, setHandler: { handler in call.setJokerAudioRecordingHandler(handler) })
         }
     }
 
-    private func start(accountContext: AccountContext, peerName: String, setHandler: @escaping (AudioRecordingHandler?) -> Void) {
+    private func start(accountContext: AccountContext, peerName: String, callId: ObjectIdentifier, videoCall: PresentationCallImpl?, setHandler: @escaping (AudioRecordingHandler?) -> Void) {
         guard !self.currentState else {
             return
         }
@@ -95,6 +111,10 @@ public final class CallRecording {
         setHandler { [weak self] samples, frameCount, channels, sampleRate, isCapture in
             self?.appendFrames(samples: samples, frameCount: frameCount, channelCount: channels, sampleRate: sampleRate, isCapture: isCapture)
         }
+        self.recordingCall = callId
+        if let videoCall {
+            self.videoRecording = CallVideoRecording(url: directory.appendingPathComponent("video.mp4"), call: videoCall)
+        }
         self.currentState = true
         self.statePromise.set(true)
         self.startUpdateTimer()
@@ -109,6 +129,9 @@ public final class CallRecording {
         }
         clearHandler(nil)
         self.currentState = false
+        self.recordingCall = nil
+        let videoRecording = self.videoRecording
+        self.videoRecording = nil
         self.statePromise.set(false)
         self.stopUpdateTimer()
 
@@ -137,6 +160,47 @@ public final class CallRecording {
                 try? file?.write(contentsOf: Self.makeWavHeader(channels: 1, sampleRate: 48000, dataSize: UInt32(truncatingIfNeeded: bytes)))
             }
             try? file?.close()
+        }
+
+        if let videoRecording {
+            videoRecording.finish { [weak self] videoURL, offset in
+                guard let self else {
+                    try? FileManager.default.removeItem(at: directory)
+                    return
+                }
+                if #available(iOS 15.0, *) {
+                    Task {
+                        defer { try? FileManager.default.removeItem(at: directory) }
+                        do {
+                            guard let videoURL else {
+                                throw CocoaError(.fileReadCorruptFile)
+                            }
+                            let mic = (try? Data(contentsOf: micURL, options: .mappedIfSafe)) ?? Data()
+                            let remote = (try? Data(contentsOf: otherURL, options: .mappedIfSafe)) ?? Data()
+                            guard let audio = Self.encodeToM4A(pcm: Self.mergePCMData(mic: mic, other: remote)) else {
+                                throw CocoaError(.fileReadCorruptFile)
+                            }
+                            defer { try? FileManager.default.removeItem(at: audio) }
+                            let storage = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Call Recordings", isDirectory: true)
+                            try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+                            let destination = storage.appendingPathComponent("Call-\(UUID().uuidString).mp4")
+                            do {
+                                try await combineCallVideo(videoURL: videoURL, audioURL: audio, audioStart: offset, outputURL: destination)
+                            } catch {
+                                try? FileManager.default.removeItem(at: destination)
+                                throw error
+                            }
+                            self.presentVideoExport(context: accountContext, fileURL: destination)
+                        } catch {
+                            let strings = accountContext.sharedContext.currentPresentationData.with { $0 }.strings
+                            self.presentToast(context: accountContext, text: strings.CallVideoRecording_Failed)
+                        }
+                    }
+                } else {
+                    try? FileManager.default.removeItem(at: directory)
+                }
+            }
+            return
         }
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -369,6 +433,27 @@ public final class CallRecording {
             return "تسجيل \(date).\(ext)"
         } else {
             return "تسجيل \(trimmed) \(date).\(ext)"
+        }
+    }
+
+    private func presentVideoExport(context: AccountContext, fileURL: URL) {
+        DispatchQueue.main.async {
+            let bindings = context.sharedContext.applicationBindings
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            let strings = presentationData.strings
+            let overlay = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: strings.CallVideoRecording_Saved, timeout: 15.0, customUndoText: strings.Common_Share), action: { action in
+                guard case .undo = action else {
+                    return true
+                }
+                let activity = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+                if let rootView = bindings.getTopWindow()?.rootViewController?.view {
+                    activity.popoverPresentationController?.sourceView = rootView
+                    activity.popoverPresentationController?.sourceRect = CGRect(x: rootView.bounds.midX, y: rootView.bounds.midY, width: 1, height: 1)
+                }
+                bindings.presentNativeController(activity)
+                return true
+            })
+            context.sharedContext.mainWindow?.presentInGlobalOverlay(overlay)
         }
     }
 

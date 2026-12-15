@@ -4722,6 +4722,8 @@ extension ChatControllerImpl {
                 return
             }
             self.chatDisplayNode.openAICompose()
+        }, openOfflineDictation: { [weak self] in
+            self?.chatDisplayNode.openOfflineDictation()
         }, openExpandedInput: { [weak self] in
             guard let self else {
                 return
