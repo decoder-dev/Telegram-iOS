@@ -22,6 +22,7 @@ public final class GlassBarButtonComponent: Component {
     public let component: AnyComponentWithIdentity<Empty>
     public let action: ((UIView) -> Void)?
     public let tag: AnyObject?
+    public let accessibilityLabel: String?
 
     public init(
         size: CGSize?,
@@ -33,7 +34,8 @@ public final class GlassBarButtonComponent: Component {
         animateScale: Bool = true,
         component: AnyComponentWithIdentity<Empty>,
         action: ((UIView) -> Void)?,
-        tag: AnyObject? = nil
+        tag: AnyObject? = nil,
+        accessibilityLabel: String? = nil
     ) {
         self.size = size
         self.backgroundColor = backgroundColor
@@ -45,6 +47,7 @@ public final class GlassBarButtonComponent: Component {
         self.component = component
         self.action = action
         self.tag = tag
+        self.accessibilityLabel = accessibilityLabel
     }
 
     public static func ==(lhs: GlassBarButtonComponent, rhs: GlassBarButtonComponent) -> Bool {
@@ -70,6 +73,9 @@ public final class GlassBarButtonComponent: Component {
             return false
         }
         if lhs.component != rhs.component {
+            return false
+        }
+        if lhs.accessibilityLabel != rhs.accessibilityLabel {
             return false
         }
         if lhs.tag !== rhs.tag {
@@ -166,6 +172,11 @@ public final class GlassBarButtonComponent: Component {
             self.component = component
             
             self.containerView.isEnabled = component.isEnabled
+            if component.accessibilityLabel != nil || previousComponent?.accessibilityLabel != nil {
+                self.containerView.isAccessibilityElement = component.accessibilityLabel != nil && component.isVisible
+                self.containerView.accessibilityLabel = component.accessibilityLabel
+                self.containerView.accessibilityTraits = .button
+            }
             
             var componentView: ComponentView<Empty>
             var animateAppearance = false
