@@ -178,21 +178,17 @@ class BazelCommandLine:
                 # Always build universal Watch binaries.
                 '--watchos_cpus=arm64_32'
             ] + self.common_debug_args + ci_jobs
-        elif configuration in ('debug_sim_arm64', 'debug_sim_x86_64'):
-            simulator_cpu = 'sim_arm64' if configuration == 'debug_sim_arm64' else 'x86_64'
+        elif configuration == 'debug_sim_arm64':
             self.configuration_args = [
                 # bazel debug build configuration
                 '-c', 'dbg',
 
                 # Build single-architecture binaries. It is almost 2 times faster is 32-bit support is not required.
-                f'--ios_multi_cpus={simulator_cpu}',
+                '--ios_multi_cpus=sim_arm64',
 
                 # Always build universal Watch binaries.
                 '--watchos_cpus=arm64_32'
             ] + self.common_debug_args + ci_jobs
-            if simulator_cpu == 'x86_64':
-                # Keep AVX2 instructions inside WebRTC's CPU-dispatched implementations.
-                self.configuration_args.append(r'--per_file_copt=.*webrtc/.*_avx2\.cc$@-mavx2,-mfma')
         elif configuration == 'release_sim_arm64':
             self.configuration_args = [
                 # bazel optimized build configuration
@@ -1132,7 +1128,6 @@ if __name__ == '__main__':
         choices=[
             'debug_arm64',
             'debug_sim_arm64',
-            'debug_sim_x86_64',
             'release_sim_arm64',
             'release_arm64',
             'ci_arm64',
