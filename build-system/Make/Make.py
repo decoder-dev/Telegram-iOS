@@ -178,13 +178,14 @@ class BazelCommandLine:
                 # Always build universal Watch binaries.
                 '--watchos_cpus=arm64_32'
             ] + self.common_debug_args + ci_jobs
-        elif configuration == 'debug_sim_arm64':
+        elif configuration in ('debug_sim_arm64', 'debug_sim_x86_64'):
+            simulator_cpu = 'sim_arm64' if configuration == 'debug_sim_arm64' else 'x86_64'
             self.configuration_args = [
                 # bazel debug build configuration
                 '-c', 'dbg',
 
                 # Build single-architecture binaries. It is almost 2 times faster is 32-bit support is not required.
-                '--ios_multi_cpus=sim_arm64',
+                f'--ios_multi_cpus={simulator_cpu}',
 
                 # Always build universal Watch binaries.
                 '--watchos_cpus=arm64_32'
@@ -1128,6 +1129,7 @@ if __name__ == '__main__':
         choices=[
             'debug_arm64',
             'debug_sim_arm64',
+            'debug_sim_x86_64',
             'release_sim_arm64',
             'release_arm64',
             'ci_arm64',
