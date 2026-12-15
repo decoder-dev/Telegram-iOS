@@ -190,6 +190,9 @@ class BazelCommandLine:
                 # Always build universal Watch binaries.
                 '--watchos_cpus=arm64_32'
             ] + self.common_debug_args + ci_jobs
+            if simulator_cpu == 'x86_64':
+                # Keep AVX2 instructions inside WebRTC's CPU-dispatched implementations.
+                self.configuration_args.append(r'--per_file_copt=.*webrtc/.*_avx2\.cc$@-mavx2,-mfma')
         elif configuration == 'release_sim_arm64':
             self.configuration_args = [
                 # bazel optimized build configuration
