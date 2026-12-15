@@ -172,6 +172,17 @@ precondition(screenSuccesses == 2 && screenCancels == 23 && activePasswordPrompt
 precondition(ArchivePasswordKeychain.stored == "reset-password")
 print("Full-screen unlock: wrong password, cooldown, success, close, 20 release cycles, no host and owner reset: passed")
 print("Archive password persistence failure/retry, mismatches and 20 prompt release cycles: passed")
+
+archiveSettings.isPasswordConfigured = false
+let firstChat: EnginePeer.Id = 42
+var firstChatLockSuccess = false
+setArchivePassword(context: context, firstLockedPeer: firstChat, present: { _ in }, completion: { firstChatLockSuccess = $0 })
+precondition(presented.last?.message == ArchiveLockLocalizedString.individualChatSetupPrompt)
+submit("chat-password"); Queue.drain(); submit("chat-password"); Queue.drain()
+precondition(firstChatLockSuccess && archiveSettings.isPasswordConfigured)
+precondition(archiveSettings.individuallyLockedPeers == [firstChat])
+precondition(!archiveSettings.locksArchive && !archiveSettings.locksSavedMessages)
+print("First chat lock protects only the selected chat: passed")
 '''
 with tempfile.TemporaryDirectory(prefix='archive-password-flow-') as tmp:
     path = pathlib.Path(tmp) / 'main.swift'

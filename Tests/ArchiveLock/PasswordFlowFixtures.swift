@@ -78,7 +78,7 @@ struct PresentationValue {
     func with<T>(_ body: (Presentation) -> T) -> T { body(Presentation()) }
 }
 struct SharedContext { let currentPresentationData = PresentationValue() }
-enum EnginePeer { typealias Id = Int64 }
+public enum EnginePeer { public typealias Id = Int64 }
 struct Account { let peerId: EnginePeer.Id = 1 }
 public typealias ViewController = Any
 public final class AccountContext {
@@ -108,6 +108,8 @@ enum ArchivePasswordKeychain {
 enum ArchiveLockLocalizedString {
     static let setTitle = "Set"
     static let setText = "Set password"
+    static let individualChatSetupTitle = "Set Chat Password"
+    static let individualChatSetupPrompt = "Set a password for this chat"
     static let continueAction = "Continue"
     static let passwordPlaceholder = "Password"
     static let confirmTitle = "Confirm"
@@ -123,6 +125,9 @@ struct ChatArchiveSettings {
     var isPasswordConfigured = true
     var passwordVerifier: String? = "password"
     var useBiometrics = false
+    var locksArchive = true
+    var locksSavedMessages = true
+    var individuallyLockedPeers: Set<EnginePeer.Id> = []
     func clearingLegacyPasswordHash() -> Self { self }
     func withUpdatedIsPasswordConfigured(_ value: Bool) -> Self {
         var result = self; result.isPasswordConfigured = value; return result
@@ -131,6 +136,21 @@ struct ChatArchiveSettings {
         var result = self; result.passwordVerifier = value; return result
     }
     func withUpdatedBiometricsDomainState(_ value: Data?) -> Self { self }
+    func withUpdatedIndividualLock(_ peer: EnginePeer.Id, locked: Bool) -> Self {
+        var result = self
+        if locked {
+            result.individuallyLockedPeers.insert(peer)
+        } else {
+            result.individuallyLockedPeers.remove(peer)
+        }
+        return result
+    }
+    func withUpdatedLockTargets(archive: Bool, savedMessages: Bool) -> Self {
+        var result = self
+        result.locksArchive = archive
+        result.locksSavedMessages = savedMessages
+        return result
+    }
 }
 var archiveSettings = ChatArchiveSettings()
 func updateChatArchiveSettings(engine: Int, _ update: (ChatArchiveSettings) -> ChatArchiveSettings) -> Signal<Bool, NoError> {
