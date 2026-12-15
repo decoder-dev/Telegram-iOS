@@ -74,4 +74,21 @@ final class ArchiveSessionTests: XCTestCase {
         session.unlock()
         XCTAssertFalse(session.isUnlocked(accountPeerId: account), "A rebind forgets the previous account")
     }
+
+    func testIndividualChatRelocksWithoutRequiringArchiveProtection() {
+        let session = ArchiveLockSession.shared
+        let peer = EnginePeer.Id(6001)
+        session.bindPasswordProtection(accountId: 6001, isPasswordConfigured: .single(false))
+        session.bindLockedPeerIds(accountId: 6001, lockedPeerIds: .single([peer]))
+        XCTAssertFalse(session.isPasswordConfigured)
+        XCTAssertTrue(session.isLockActive)
+        XCTAssertTrue(session.isLockedArchivedPeer(peer))
+        session.unlock()
+        XCTAssertFalse(session.isLockedArchivedPeer(peer))
+        session.relock()
+        XCTAssertTrue(session.isLockedArchivedPeer(peer))
+        session.bindPasswordProtection(accountId: 6002, isPasswordConfigured: .single(false))
+        XCTAssertFalse(session.isLockActive)
+        XCTAssertFalse(session.isLockedArchivedPeer(peer))
+    }
 }

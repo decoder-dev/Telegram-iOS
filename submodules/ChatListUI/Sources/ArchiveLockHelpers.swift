@@ -306,7 +306,7 @@ public func restoreArchivePrivacyOnBecomeActive(context: AccountContext) {
     // (passwordConfigured || unlocked), and Face ID / Touch ID for Archive unlock resigns
     // active then becomes active again — dismissing here would pop the Archive that just
     // opened after a successful biometric unlock.
-    if (ArchiveLockSession.shared.isPasswordConfigured || ArchiveLockSession.shared.isSavedMessagesLocked) && !ArchiveLockSession.shared.isUnlocked {
+    if ArchiveLockSession.shared.isLockActive && !ArchiveLockSession.shared.isUnlocked {
         dismissOpenArchiveControllers(from: archiveNavigationController(context: context), context: context)
     }
     removeArchiveLockSwitcherCover(context: context)
@@ -1410,7 +1410,7 @@ public func markArchiveLockProtected(_ controller: UIViewController) {
 
 private func archiveLockShouldDismiss(_ controller: UIViewController, archivedPeerIds: Set<EnginePeer.Id>) -> Bool {
     if let chatList = controller as? ChatListControllerImpl, case .chatList(groupId: .archive) = chatList.location {
-        return true
+        return ArchiveLockSession.shared.isPasswordConfigured
     }
     if (objc_getAssociatedObject(controller, &archiveLockProtectedControllerKey) as? NSNumber)?.boolValue == true {
         return true
@@ -1547,9 +1547,7 @@ public func dismissOpenArchiveControllers(from navigationController: UINavigatio
     // the folder match (empty ids still dismisses `.archive` chat lists) is available.
     if let context {
         let _ = (context.account.postbox.transaction { transaction -> Set<EnginePeer.Id> in
-            var peerIds = Set(transaction.chatListGetAllPeerIds(groupId: Namespaces.PeerGroup.archive))
-            peerIds.insert(context.account.peerId)
-            return peerIds
+            return archiveLockedPeerIds(transaction: transaction)
         }
         |> deliverOnMainQueue).startStandalone(next: apply)
     } else {
@@ -1563,7 +1561,7 @@ public func dismissOpenArchiveControllers(from navigationController: UINavigatio
 public func lockArchiveAfterUnarchive(navigationController: UINavigationController?, context: AccountContext? = nil) {
     // Without a password the Archive behaves like the stock one: unarchiving a chat from inside it
     // removes that row and nothing else — it must not hide the folder or close the screen.
-    guard ArchiveLockSession.shared.isLockActive else {
+    guard ArchiveLockSession.shared.isPasswordConfigured else {
         return
     }
     ArchiveLockSession.shared.relock()
