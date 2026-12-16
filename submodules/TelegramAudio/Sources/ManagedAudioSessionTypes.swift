@@ -8,13 +8,14 @@ public enum ManagedAudioSessionType: Equatable {
     case ambient
     case play(mixWithOthers: Bool)
     case playWithPossiblePortOverride
+    case playWithPossiblePortOverrideAndMixWithOthers
     case record(speaker: Bool, video: Bool, withOthers: Bool)
     case voiceCall
     case videoCall
 
     var isPlay: Bool {
         switch self {
-        case .play, .ambient, .playWithPossiblePortOverride:
+        case .play, .ambient, .playWithPossiblePortOverride, .playWithPossiblePortOverrideAndMixWithOthers:
             return true
         default:
             return false

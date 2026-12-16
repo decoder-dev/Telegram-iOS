@@ -13,59 +13,6 @@ func managedAudioSessionLog(_ what: @autoclosure () -> String) {
     managedAudioSessionLogger(what())
 }
 
-private func describeAudioPort(_ port: AVAudioSessionPortDescription) -> String {
-    return "\(port.portName) [\(port.portType.rawValue)]"
-}
-
-/// Everything needed to tell "the app pinned this input" apart from "the system chose this input".
-func audioInputStateDescription() -> String {
-    let session = AVAudioSession.sharedInstance()
-    let preferred = session.preferredInput.map(describeAudioPort) ?? "<none>"
-    let current = session.currentRoute.inputs.map(describeAudioPort).joined(separator: ", ")
-    let available = (session.availableInputs ?? []).map(describeAudioPort).joined(separator: ", ")
-    return "preferredInput=\(preferred) route.inputs=[\(current)] available=[\(available)]"
-}
-
-
-public enum ManagedAudioSessionType: Equatable {
-    case ambient
-    case play(mixWithOthers: Bool)
-    case playWithPossiblePortOverride
-    case playWithPossiblePortOverrideAndMixWithOthers
-    case record(speaker: Bool, video: Bool, withOthers: Bool)
-    case voiceCall
-    case videoCall
-    
-    var isPlay: Bool {
-        switch self {
-        case .play, .ambient, .playWithPossiblePortOverride, .playWithPossiblePortOverrideAndMixWithOthers:
-            return true
-        default:
-            return false
-        }
-    }
-    
-    var isRecord: Bool {
-        switch self {
-        case .record:
-            return true
-        default:
-            return false
-        }
-    }
-    
-    /// The session a voice-message recording asks for.
-    ///
-    /// `pauseMusicOnRecording` is the Data & Storage "Pause Music While Recording" toggle. When it is
-    /// off the session mixes with other apps' audio instead of interrupting it, the same mapping the
-    /// round-video recorder (`VideoMessageCameraScreen`) and the legacy camera bridge
-    /// (`TelegramInitializeLegacyComponents`) apply; the story camera and media editor always mix
-    /// (bugs.telegram.org/c/24902).
-    public static func voiceMessageRecording(beginWithTone: Bool, pauseMusicOnRecording: Bool) -> ManagedAudioSessionType {
-        return .record(speaker: beginWithTone, video: false, withOthers: !pauseMusicOnRecording)
-    }
-}
-
 private func nativeCategoryForType(_ type: ManagedAudioSessionType, headphones: Bool, outputMode: AudioSessionOutputMode) -> AVAudioSession.Category {
     switch type {
     case .ambient:
@@ -84,69 +31,6 @@ private func nativeCategoryForType(_ type: ManagedAudioSessionType, headphones: 
             default:
                 return .playback
             }
-        }
-    }
-}
-
-public enum AudioSessionPortType {
-    case generic
-    case bluetooth
-    case wired
-}
-
-public struct AudioSessionPort: Equatable {
-    fileprivate let uid: String
-    public let name: String
-    public let type: AudioSessionPortType
-}
-
-public enum AudioSessionOutput: Equatable {
-    case builtin
-    case speaker
-    case headphones
-    case port(AudioSessionPort)
-}
-
-private let bluetoothPortTypes = Set<AVAudioSession.Port>([.bluetoothA2DP, .bluetoothLE, .bluetoothHFP])
-
-private extension AudioSessionOutput {
-    init(description: AVAudioSessionPortDescription) {
-        var type: AudioSessionPortType = .generic
-        if bluetoothPortTypes.contains(description.portType) {
-            type = .bluetooth
-        } else if description.uid == "Wired Headphones" || description.uid == "Wired Microphone" {
-            type = .wired
-        }
-        
-        self = .port(AudioSessionPort(uid: description.uid, name: description.portName, type: type))
-    }
-}
-
-public enum AudioSessionOutputMode: Equatable {
-    case system
-    case speakerIfNoHeadphones
-    case custom(AudioSessionOutput)
-    
-    public static func ==(lhs: AudioSessionOutputMode, rhs: AudioSessionOutputMode) -> Bool {
-        switch lhs {
-            case .system:
-                if case .system = rhs {
-                    return true
-                } else {
-                    return false
-                }
-            case .speakerIfNoHeadphones:
-                if case .speakerIfNoHeadphones = rhs {
-                    return true
-                } else {
-                    return false
-                }
-            case let .custom(output):
-                if case .custom(output) = rhs {
-                    return true
-                } else {
-                    return false
-                }
         }
     }
 }

@@ -11,6 +11,13 @@ def source(path):
 
 
 class MergeRecoveryTests(unittest.TestCase):
+    def test_audio_session_types_have_one_definition(self):
+        sources = ROOT / "submodules/TelegramAudio/Sources"
+        files = list(sources.glob("*.swift"))
+        for name in ("ManagedAudioSessionType", "AudioSessionPortType", "AudioSessionPort", "AudioSessionOutput", "AudioSessionOutputMode"):
+            definitions = [path.name for path in files if re.search(rf"(?m)^public (?:enum|struct) {name}\b", path.read_text(encoding="utf-8"))]
+            self.assertEqual(definitions, ["ManagedAudioSessionTypes.swift"], name)
+
     def test_tgvoip_build_has_unique_target_names(self):
         build = source("submodules/TgVoipWebrtc/BUILD")
         names = re.findall(r'(?m)^\w+\(\s*\n\s*name\s*=\s*["\']([^"\']+)["\']', build)
