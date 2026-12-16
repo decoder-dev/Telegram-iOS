@@ -757,26 +757,8 @@ private final class FetchImpl {
                 for pendingReadyPart in state.pendingReadyParts {
                     excludedRanges.insert(contentsOf: pendingReadyPart.partRange)
                 }
-                var excludedInHigherPriorities = RangeSet<Int64>()
-                for i in (0 ..< filteredRequiredRanges.count).reversed() {
-                    if let knownSize = self.knownSize {
-                        for i in 0 ..< filteredRequiredRanges.count {
-                            filteredRequiredRanges[i].remove(contentsOf: knownSize ..< Int64.max)
-                        }
-                    }
-                    filteredRequiredRanges[i].subtract(excludedInHigherPriorities)
-                    filteredRequiredRanges[i].subtract(state.completedRanges)
-                    for pendingPart in state.pendingParts {
-                        filteredRequiredRanges[i].remove(contentsOf: pendingPart.partRange)
-                    }
-                    for pendingReadyPart in state.pendingReadyParts {
-                        filteredRequiredRanges[i].remove(contentsOf: pendingReadyPart.partRange)
-                    }
-                    for pendingCdnReupload in state.pendingCdnReuploads {
-                        filteredRequiredRanges[i].subtract(pendingCdnReupload.ranges)
-                    }
-                    
-                    excludedInHigherPriorities.formUnion(filteredRequiredRanges[i])
+                for pendingCdnReupload in state.pendingCdnReuploads {
+                    excludedRanges.formUnion(pendingCdnReupload.ranges)
                 }
                 var filteredRequiredRanges = fetchV2PriorityRanges(
                     required: self.requiredRanges.map { (range: $0.value, priority: Int($0.priority.rawValue)) },
@@ -821,56 +803,14 @@ private final class FetchImpl {
                     }
                     
                     while state.pendingParts.count < maxPendingParts && state.pendingReadyParts.count < state.maxPendingParts {
-                        var found = false
-                        inner: for i in 0 ..< filteredRequiredRanges.count {
-                            let priorityIndex = (state.nextRangePriorityIndex + i) % filteredRequiredRanges.count
-                            
-                            guard let firstRange = filteredRequiredRanges[priorityIndex].ranges.first else {
-                                continue
-                            }
-                            
-                            state.nextRangePriorityIndex += 1
-                            
-                            let (partRange, alignedRange) = alignPartFetchRange(
-                                partRange: firstRange.lowerBound ..< min(firstRange.upperBound, firstRange.lowerBound + state.partSize),
-                                minPartSize: state.minPartSize,
-                                maxPartSize: state.maxPartSize,
-                                alignment: state.partAlignment,
-                                boundaryLimit: state.partDivision
-                            )
-                            
-                            var storePartRange = partRange
-                            do {
-                                storePartRange = alignedRange
-                                if logFetchV2Parts {
-                                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): take part \(partRange) (store aligned as \(storePartRange)")
-                                }
-                            }
-                            /*if case .cdn = state.fetchLocation {
-                                storePartRange = alignedRange
-                                if logFetchV2Parts {
-                                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): take part \(partRange) (store aligned as \(storePartRange)")
-                                }
-                            } else {
-                                if logFetchV2Parts {
-                                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): take part \(partRange) (aligned as \(alignedRange))")
-                                }
-                            }*/
-                            
-                            let pendingPart = PendingPart(
-                                partRange: storePartRange,
-                                fetchRange: alignedRange
-                            )
-                            state.pendingParts.append(pendingPart)
-                            // Alignment can cover bytes requested by other priorities in this update.
-                            for index in filteredRequiredRanges.indices {
-                                filteredRequiredRanges[index].remove(contentsOf: storePartRange)
-                            }
-                            
-                            found = true
-                            break inner
-                        }
-                        if !found {
+                        guard let (partRange, alignedRange) = fetchV2TakeNextPart(
+                            ranges: &filteredRequiredRanges,
+                            partSize: state.partSize,
+                            minPartSize: state.minPartSize,
+                            maxPartSize: state.maxPartSize,
+                            alignment: state.partAlignment,
+                            boundaryLimit: state.partDivision
+                        ) else {
                             break
                         }
                         

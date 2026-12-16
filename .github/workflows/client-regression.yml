@@ -139,8 +139,8 @@ jobs:
       - name: Archive privacy
         run: python3 Tests/ArchiveLock/wiring.py
         if: ${{ !cancelled() }}
-      - name: Portable Python regression suite
-        run: python3 Tests/Upstream13/portable_regression.py
+      - name: Portable network recovery checks
+        run: python3 Tests/NetworkRecovery/run.py --portable
         if: ${{ !cancelled() }}
 
   regression:

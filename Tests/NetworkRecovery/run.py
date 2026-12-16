@@ -3,6 +3,7 @@ import pathlib
 import json
 import subprocess
 import tempfile
+import sys
 
 root = pathlib.Path(__file__).resolve().parents[2]
 
@@ -21,8 +22,10 @@ priority = extract('submodules/Postbox/Sources/MediaBox.swift', 'public enum Med
 reference_cache = extract(fetch_source, 'final class FetchV2FileReferenceCache {', '\n}')
 part_alignment = extract(fetch_source, 'private let possiblePartLengths:', '\n}')
 range_filter_end = '\n                var maxPendingParts = state.maxPendingParts'
-range_filter = extract(fetch_source, '                var filteredRequiredRanges:', range_filter_end).removesuffix(range_filter_end)
-part_schedule = extract(fetch_source, '                    while state.pendingParts.count < maxPendingParts', '\n                    }')
+range_filter = extract(fetch_source, '                var excludedRanges = state.completedRanges', range_filter_end).removesuffix(range_filter_end)
+priority_ranges = extract(fetch_source, 'func fetchV2PriorityRanges(', '\n}')
+take_next_part = extract(fetch_source, 'func fetchV2TakeNextPart(', '\n}')
+part_schedule = extract(fetch_source, '                    while state.pendingParts.count < maxPendingParts', '\n                    }\n                }').removesuffix('\n                }')
 revalidation_source = 'submodules/TelegramCore/Sources/Network/FetchedMediaResource.swift'
 revalidation_error = extract(revalidation_source, 'enum RevalidateMediaReferenceError', '\n}')
 revalidation_end = '\n\nfinal class MediaReferenceRevalidationContext {'
@@ -64,7 +67,7 @@ struct CloudFile: TelegramMediaResource {
     let accessHash: Int64
 }
 ''' + reference_cache + '\n'
-fixture += part_alignment + '\n' + priority + '''
+fixture += part_alignment + '\n' + priority_ranges + '\n' + take_next_part + '\n' + priority + '''
 struct PendingPart {
     let partRange: Range<Int64>
     let fetchRange: Range<Int64>
@@ -318,6 +321,8 @@ with tempfile.TemporaryDirectory(prefix='telegram-recovery-') as tmp:
     subprocess.run(['swift', str(file)], check=True)
     file.write_text(fixture + health + tests)
     subprocess.run(['swift', str(file)], check=True)
+    if '--portable' in sys.argv:
+        sys.exit(0)
     revalidation_fixture = (root / 'Tests/NetworkRecovery/RevalidationFixtures.swift').read_text(encoding='utf-8')
     bag = (root / 'submodules/SSignalKit/SwiftSignalKit2/Source/Bag.swift').read_text(encoding='utf-8')
     file.write_text(revalidation_fixture.replace('// PRODUCTION_REVALIDATION', bag + '\n' + revalidation_error + '\n' + revalidation))
