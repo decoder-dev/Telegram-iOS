@@ -24,6 +24,9 @@ class WiringTests(unittest.TestCase):
         for name in ["FetchChatList.swift", "Holes.swift", "ResetState.swift"]:
             source = (SOURCE.parent / name).read_text(encoding="utf-8")
             lines = [line for line in source.splitlines() if 'Logger.shared.log("ChatListSync"' in line]
+            if name == "ResetState.swift":
+                # Upstream 13.5 moved reset diagnostics to the State category.
+                lines += [line for line in source.splitlines() if 'Logger.shared.log("State", "account reset:' in line or 'Logger.shared.log("State", "first-launch reset:' in line]
             self.assertTrue(lines)
             for line in lines:
                 self.assertNotIn("peerId)", line)

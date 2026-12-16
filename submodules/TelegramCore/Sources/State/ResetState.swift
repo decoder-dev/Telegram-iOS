@@ -355,7 +355,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                 let _ = keptToConfirm.swap((keptRegularIds, versions))
             }
             if !keptAboveTop.isEmpty {
-                Logger.shared.log("State", "account reset: kept the stored messages above the tops of \(keptAboveTop.sorted()) (channels, and private chats or basic groups with the account's stored pts past the reset's)")
+                Logger.shared.log("State", "account reset: kept the stored messages above the tops of \(keptAboveTop.count) chats (channels, and private chats or basic groups with the account's stored pts past the reset's)")
             }
             if !ghostTail.isEmpty {
                 let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, mediaBox: postbox.mediaBox, ids: ghostTail)
