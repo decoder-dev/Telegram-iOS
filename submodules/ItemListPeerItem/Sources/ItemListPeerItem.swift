@@ -1309,14 +1309,27 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
             
             labelInset += reorderInset
             
+            let tintedTitle = TextNodeTint.white(titleAttributedString, enabled: item.tintsText)
+            let tintedStatus = TextNodeTint.white(statusAttributedString, enabled: item.tintsText)
+            let tintedLabel = TextNodeTint.white(labelAttributedString, enabled: item.tintsText)
+            titleAttributedString = tintedTitle.text
+            statusAttributedString = tintedStatus.text
+            labelAttributedString = tintedLabel.text
+
             let usesLargeTextLayout = item.presentationData.fontSize.itemListBaseFontSize >= PresentationLayoutMetrics.multilineTextThreshold
-            let (labelLayout, labelApply) = makeLabelLayout(TextNodeLayoutArguments(attributedString: labelAttributedString, backgroundColor: nil, maximumNumberOfLines: usesLargeTextLayout ? 0 : labelMaximumNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - PresentationLayoutMetrics.listHorizontalInset - editingOffset - rightInset, height: CGFloat.greatestFiniteMagnitude), alignment: labelAlignment, lineSpacing: labelLineSpacing, cutout: nil, insets: UIEdgeInsets()))
+            let labelArguments = TextNodeLayoutArguments(attributedString: labelAttributedString, backgroundColor: nil, maximumNumberOfLines: usesLargeTextLayout ? 0 : labelMaximumNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - PresentationLayoutMetrics.listHorizontalInset - editingOffset - rightInset, height: CGFloat.greatestFiniteMagnitude), alignment: labelAlignment, lineSpacing: labelLineSpacing, cutout: nil, insets: UIEdgeInsets())
+            let (labelLayout, labelApply) = makeLabelLayout(labelArguments)
+            let labelEmojiApply = item.tintsText && labelLayout.hasEmojiContent ? makeLabelEmojiLayout(TextNodeTint.twinArguments(labelArguments)).1 : nil
             
             let constrainedTitleSize = CGSize(width: params.width - leftInset - 12.0 - editingOffset - rightInset - labelLayout.size.width - labelInset - titleIconsWidth, height: CGFloat.greatestFiniteMagnitude)
-            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleAttributedString, backgroundColor: nil, maximumNumberOfLines: usesLargeTextLayout ? 0 : 1, truncationType: .end, constrainedSize: constrainedTitleSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let titleArguments = TextNodeLayoutArguments(attributedString: titleAttributedString, backgroundColor: nil, maximumNumberOfLines: usesLargeTextLayout ? 0 : 1, truncationType: .end, constrainedSize: constrainedTitleSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets())
+            let (titleLayout, titleApply) = makeTitleLayout(titleArguments)
+            let titleEmojiApply = item.tintsText && titleLayout.hasEmojiContent ? makeTitleEmojiLayout(TextNodeTint.twinArguments(titleArguments)).1 : nil
             
             let constrainedStatusSize = CGSize(width: params.width - leftInset - 8.0 - editingOffset - rightInset - labelLayout.size.width - labelInset, height: CGFloat.greatestFiniteMagnitude)
-            let (statusLayout, statusApply) = makeStatusLayout(TextNodeLayoutArguments(attributedString: statusAttributedString, backgroundColor: nil, maximumNumberOfLines: usesLargeTextLayout ? 0 : 1, truncationType: .end, constrainedSize: constrainedStatusSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let statusArguments = TextNodeLayoutArguments(attributedString: statusAttributedString, backgroundColor: nil, maximumNumberOfLines: usesLargeTextLayout ? 0 : 1, truncationType: .end, constrainedSize: constrainedStatusSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets())
+            let (statusLayout, statusApply) = makeStatusLayout(statusArguments)
+            let statusEmojiApply = item.tintsText && statusLayout.hasEmojiContent ? makeStatusEmojiLayout(TextNodeTint.twinArguments(statusArguments)).1 : nil
             
             var insets = itemListNeighborsGroupedInsets(neighbors, params)
             if !item.hasTopGroupInset {

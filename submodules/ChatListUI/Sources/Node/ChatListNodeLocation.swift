@@ -126,6 +126,10 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
     if (filter.excludeRead || filter.excludeMuted) && !ForkRemovePingsSettings.enabled {
         messageTagSummary = ChatListMessageTagSummaryResultCalculation(addCount: ChatListMessageTagSummaryResultComponent(tag: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud), subtractCount: ChatListMessageTagActionsSummaryResultComponent(type: PendingMessageActionType.consumeUnseenPersonalMessage, namespace: Namespaces.Message.Cloud))
     }
+    var messageCounterKind: MessageCounterKind?
+    if filter.excludeRead || filter.excludeMuted {
+        messageCounterKind = .mention
+    }
     return ChatListFilterPredicate(includePeerIds: includePeers, excludePeerIds: excludePeers, pinnedPeerIds: filter.includePeers.pinnedPeers, messageCounterKind: messageCounterKind, includeAdditionalPeerGroupIds: includeAdditionalPeerGroupIds, include: { peer, isMuted, isUnread, isContact, messageTagSummaryResult in
         // Saved Messages is a contact in a folder's chat types, as in TDLib (`DialogFilter::need_dialog`), whether or
         // not the contact list holds the account itself: it enters and leaves that list with each user object the

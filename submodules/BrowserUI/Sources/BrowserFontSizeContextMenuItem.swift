@@ -25,6 +25,10 @@ final class BrowserFontSizeContextMenuItem: ContextMenuCustomItem {
 }
 
 
+private let highlightAlpha: CGFloat = 0.1
+private let highlightSideInset: CGFloat = 10.0
+private let highlightSpacing: CGFloat = 4.0
+
 private final class BrowserFontSizeContextMenuItemNode: ASDisplayNode, ContextMenuCustomNode {
     private var presentationData: PresentationData
     
