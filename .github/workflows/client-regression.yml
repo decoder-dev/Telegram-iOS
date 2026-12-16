@@ -139,6 +139,10 @@ jobs:
       - name: Archive privacy
         run: python3 Tests/ArchiveLock/wiring.py
         if: ${{ !cancelled() }}
+      - name: Portable Python regression suite
+        run: python3 Tests/Upstream13/portable_regression.py
+        if: ${{ !cancelled() }}
+
   regression:
     if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.parse_only && !inputs.portable_only) }}
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-26' }}

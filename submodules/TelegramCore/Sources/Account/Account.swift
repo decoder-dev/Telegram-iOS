@@ -1853,6 +1853,7 @@ public class Account {
     }
     
     private func postSmallLogIfNeeded() {
+        guard ForkTelegramStatisticsSettings.enabled else { return }
         #if !os(macOS)
         let timestamp = CFAbsoluteTimeGetCurrent()
         if self.lastSmallLogPostTimestamp == nil || self.lastSmallLogPostTimestamp! < timestamp - 30.0 {
