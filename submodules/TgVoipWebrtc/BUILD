@@ -1085,6 +1085,9 @@ cc_library(
     ],
 )
 
+broadcast_audio_sources = glob(["BroadcastAudio/*.cpp"])
+broadcast_media_sources = glob(["BroadcastMedia/*.cpp"])
+
 broadcast_audio_copts = [
     "-I{}/BroadcastAudio".format(package_name()),
     # As the objc_library sees it (`includes = ["PublicHeaders"]`): <TgVoipWebrtc/BroadcastAudioCoreC.h>.
