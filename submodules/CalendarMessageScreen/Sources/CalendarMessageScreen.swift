@@ -415,7 +415,7 @@ private final class DayComponent: Component {
             self.timestamp = component.timestamp
             self.index = component.media?.message.index
             self.isHighlightingEnabled = component.isEnabled && component.media != nil && !component.isSelecting
-            
+
             let previousSelection = self.currentSelection ?? component.selection
             let previousSelected = previousSelection != .none
             let isSelected = component.selection != .none
@@ -529,7 +529,7 @@ private final class DayComponent: Component {
             if animateMediaIn {
                 animateTitle = true
             }
-            
+
             self.highlightView.bounds = CGRect(origin: CGPoint(), size: contentFrame.size)
             self.highlightView.position = CGPoint(x: contentFrame.midX, y: contentFrame.midY)
 
@@ -545,9 +545,9 @@ private final class DayComponent: Component {
                     self.highlightView.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                 }
             }
-            
+
             self.highlightView.transform = CATransform3DMakeScale(contentScale, contentScale, 1.0)
-            
+
             if let _ = transition.userData(SelectionTransition.self), previousSelected != isSelected {
                 if self.mediaPreviewView == nil {
                     animateTitle = true
@@ -590,7 +590,7 @@ private final class DayComponent: Component {
                     self.highlightView.animateScale(from: minimizedContentScale, to: contentScale, duration: 0.2)
                 }
             }
-            
+
             if animateTitle {
                 let previousTitleView = SimpleLayer()
                 previousTitleView.contents = self.titleView.contents
@@ -601,7 +601,7 @@ private final class DayComponent: Component {
                 })
                 self.titleView.animateAlpha(from: 0.0, to: 1.0, duration: 0.16)
             }
-            
+
             self.titleView.contents = titleImage.cgImage
             let titleSize = titleImage.size
 
@@ -776,7 +776,7 @@ private final class MonthComponent: CombinedComponent {
             let monthAction = context.component.monthAction
             let firstDayStart = Int32(context.component.model.firstDay.timeIntervalSince1970)
             let lastDayStart = firstDayStart + 24 * 60 * 60 * Int32(context.component.model.numberOfDays - 1)
-            
+
             context.add(title
                 .position(CGPoint(x: titleFrame.midX, y: titleFrame.midY))
                 .gesture(.tap {
@@ -1041,7 +1041,7 @@ public final class CalendarMessageScreen: ViewController {
             self.calendarSource = calendarSource
             self.navigateToOffset = navigateToOffset
             self.previewDay = previewDay
-            
+
             self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
 
             self.contextGestureContainerNode = ContextControllerSourceNode()
@@ -1219,7 +1219,7 @@ public final class CalendarMessageScreen: ViewController {
             }
 
             self.contextGestureContainerNode.isGestureEnabled = self.selectionState == nil
-            
+
             self.updateSelectionState(transition: transition)
         }
 
@@ -1271,7 +1271,7 @@ public final class CalendarMessageScreen: ViewController {
 
             if let selectionState = self.selectionState {
                 let toolbarText: String
-                
+
                 var selectedCount = 0
                 if let dayRange = selectionState.dayRange {
                     for i in 0 ..< self.months.count {
@@ -1286,7 +1286,7 @@ public final class CalendarMessageScreen: ViewController {
                         }
                     }
                 }
-                
+
                 if selectedCount == 0 {
                     toolbarText = self.presentationData.strings.DialogList_ClearHistoryConfirmation
                 } else if selectedCount == 1 {
@@ -1294,14 +1294,19 @@ public final class CalendarMessageScreen: ViewController {
                 } else {
                     toolbarText = self.presentationData.strings.MessageCalendar_ClearHistoryForTheseDays
                 }
-                
+
                 // The bottom selection panel spans iPhone Duo's side strip; it keeps clear only of a corner block at the bottom.
                 let bottomSideInsets = layout.bottomEdgeSideInsets()
-                if let currrent = self.selectionToolbarNode {
-                    selectionToolbarNode = currrent
 
-                    transition.updateFrame(node: selectionToolbarNode, frame: tabBarFrame)
-                    selectionToolbarNode.updateLayout(size: tabBarFrame.size, leftInset: bottomSideInsets.left, rightInset: bottomSideInsets.right, additionalSideInsets: layout.additionalInsets, bottomInset: bottomInset, toolbar: Toolbar(leftAction: nil, rightAction: nil, middleAction: ToolbarAction(title: toolbarText, isEnabled: true, color: .custom(self.selectionState?.dayRange != nil ? self.presentationData.theme.list.itemDestructiveColor : self.presentationData.theme.list.itemDisabledTextColor))), transition: transition, fontSize: self.presentationData.listsFontSize.baseDisplaySize)
+                let selectionPanelView: UIView
+                let selectionPanelEdgeEffectView: EdgeEffectView
+                let selectionPanelButton: ComponentView<Empty>
+                var panelTransition = transition
+                var animateIn = false
+                if let currentView = self.selectionPanelView, let currentEdgeEffectView = self.selectionPanelEdgeEffectView, let currentButton = self.selectionPanelButton {
+                    selectionPanelView = currentView
+                    selectionPanelEdgeEffectView = currentEdgeEffectView
+                    selectionPanelButton = currentButton
                 } else {
                     selectionPanelView = UIView()
                     selectionPanelEdgeEffectView = EdgeEffectView()
@@ -1315,20 +1320,20 @@ public final class CalendarMessageScreen: ViewController {
                     panelTransition = .immediate
                     animateIn = true
                 }
-                
+
                 panelTransition.updateFrame(view: selectionPanelView, frame: panelFrame)
-                
+
                 let edgeEffectFrame = CGRect(origin: CGPoint(), size: panelFrame.size)
                 panelTransition.updateFrame(view: selectionPanelEdgeEffectView, frame: edgeEffectFrame)
                 selectionPanelEdgeEffectView.update(content: self.presentationData.theme.list.plainBackgroundColor, blur: true, alpha: 1.0, rect: edgeEffectFrame, edge: .bottom, edgeSize: edgeEffectFrame.height, transition: ComponentTransition(panelTransition))
-                
+
                 let hasSelection = selectionState.dayRange != nil
                 let buttonSideInsets = UIEdgeInsets(top: 0.0, left: 16.0 + bottomSideInsets.left, bottom: 0.0, right: 16.0 + bottomSideInsets.right)
                 let buttonSize = selectionPanelButton.update(
                     transition: ComponentTransition(panelTransition),
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: self.presentationData.theme.list.itemDestructiveColor,
                             foreground: .white,
                             pressedColor: self.presentationData.theme.list.itemDestructiveColor.withMultipliedAlpha(0.9)
@@ -1342,14 +1347,17 @@ public final class CalendarMessageScreen: ViewController {
                         action: { [weak self] in
                             self?.selectionToolbarActionSelected()
                         }
-                    )
-                    selectionToolbarNode.frame = tabBarFrame
-                    selectionToolbarNode.updateLayout(size: tabBarFrame.size, leftInset: bottomSideInsets.left, rightInset: bottomSideInsets.right, additionalSideInsets: layout.additionalInsets, bottomInset: bottomInset, toolbar: Toolbar(leftAction: nil, rightAction: nil, middleAction: ToolbarAction(title: toolbarText, isEnabled: true, color: .custom(self.selectionState?.dayRange != nil ? self.presentationData.theme.list.itemDestructiveColor : self.presentationData.theme.list.itemDisabledTextColor))), transition: .immediate, fontSize: self.presentationData.listsFontSize.baseDisplaySize)
-                    self.addSubnode(selectionToolbarNode)
-                    self.selectionToolbarNode = selectionToolbarNode
-                    transition.animatePositionAdditive(node: selectionToolbarNode, offset: CGPoint(x: 0.0, y: tabBarFrame.height))
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: panelFrame.width - buttonSideInsets.left - buttonSideInsets.right, height: panelButtonHeight)
+                )
+                if let buttonView = selectionPanelButton.view {
+                    if buttonView.superview == nil {
+                        selectionPanelView.addSubview(buttonView)
+                    }
+                    panelTransition.updateFrame(view: buttonView, frame: CGRect(origin: CGPoint(x: buttonSideInsets.left, y: panelTopInset), size: buttonSize))
                 }
-                
+
                 if animateIn {
                     transition.animatePositionAdditive(layer: selectionPanelView.layer, offset: CGPoint(x: 0.0, y: panelFrame.height))
                 }
@@ -1423,7 +1431,7 @@ public final class CalendarMessageScreen: ViewController {
                         return .dismiss(consume: false)
                     }), in: .current)
                 }
-                
+
                 return
             }
             guard let selectionState = self.selectionState, let dayRange = selectionState.dayRange else {
@@ -1485,7 +1493,7 @@ public final class CalendarMessageScreen: ViewController {
             } else {
                 return
             }
-            
+
             let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
             |> map { chatPeer -> ClearInfo? in
                 guard let chatPeer = chatPeer else {
@@ -1549,7 +1557,7 @@ public final class CalendarMessageScreen: ViewController {
                     guard let strongSelf = self else {
                         return
                     }
-                    
+
                     strongSelf.controller?.completedWithRemoveMessagesInRange?(minTimestampValue ... maxTimestampValue, type, selectedCount, strongSelf.calendarSource)
                     strongSelf.controller?.dismiss(completion: nil)
                 }
@@ -1680,7 +1688,7 @@ public final class CalendarMessageScreen: ViewController {
             guard let (width, sideInsets, _, frames) = self.scrollLayout else {
                 return
             }
-            
+
             self.dayEnvironment.selectionDelayCoordination = 0
 
             let visibleRect = self.scrollView.bounds.insetBy(dx: 0.0, dy: -200.0)
@@ -1904,7 +1912,7 @@ public final class CalendarMessageScreen: ViewController {
     private let previewDay: (Int32, EngineMessage.Index?, ASDisplayNode, CGRect, ContextGesture) -> Void
 
     private var presentationData: PresentationData
-    
+
     public var completedWithRemoveMessagesInRange: ((ClosedRange<Int32>, InteractiveHistoryClearingType, Int, SparseMessageCalendar) -> Void)?
 
     public init(
@@ -1928,9 +1936,9 @@ public final class CalendarMessageScreen: ViewController {
 
         self.presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
 
-        super.init(navigationBarPresentationData: NavigationBarPresentationData(presentationData: self.presentationData, hideBackground: true, hideBadge: false))
+        super.init(navigationBarPresentationData: NavigationBarPresentationData(presentationData: self.presentationData))
 
-        self._hasGlassStyle = true
+        self._hasGlassStyle = false
         self.navigationPresentation = .modal
 
         self.navigationItem.setLeftBarButton(UIBarButtonItem(title: "___close", style: .plain, target: self, action: #selector(dismissPressed)), animated: false)

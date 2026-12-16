@@ -29,7 +29,7 @@ final class MediaPickerPlaceholderNode: ASDisplayNode {
 
     private func activatePrimaryAction(content: Content) {
         switch content {
-        case .intro:
+        case .intro, .qrCodeIntro:
             self.settingsPressed()
         case .bannedSendMedia(_, true):
             self.boostPressed()
@@ -39,8 +39,13 @@ final class MediaPickerPlaceholderNode: ASDisplayNode {
     }
 
     private func activateCamera(content: Content, hasCamera: Bool) {
-        if case .intro = content, hasCamera {
-            self.cameraPressed()
+        switch content {
+        case .intro, .qrCodeIntro:
+            if hasCamera {
+                self.cameraPressed()
+            }
+        case .bannedSendMedia:
+            break
         }
     }
 
@@ -56,6 +61,13 @@ final class MediaPickerPlaceholderNode: ASDisplayNode {
         case let .intro(story):
             title = strings.Attachment_MediaAccessTitle
             text = story ? strings.Attachment_MediaAccessStoryText : strings.Attachment_MediaAccessText
+            actionTitle = strings.Attachment_OpenSettings
+            cameraTitle = hasCamera ? strings.Attachment_OpenCamera : nil
+            animationName = "Photos"
+            animationIsLooping = true
+        case .qrCodeIntro:
+            title = strings.Attachment_MediaAccessTitle
+            text = strings.AccessDenied_QrCode
             actionTitle = strings.Attachment_OpenSettings
             cameraTitle = hasCamera ? strings.Attachment_OpenCamera : nil
             animationName = "Photos"

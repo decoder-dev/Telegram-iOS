@@ -1,6 +1,11 @@
 name: Client regression tests
 on:
   workflow_dispatch:
+    inputs:
+      parse_only:
+        description: Scan all changed Swift files for syntax errors
+        type: boolean
+        default: false
   push:
     paths:
       - 'submodules/TelegramVLESS/**'
@@ -87,7 +92,17 @@ on:
 permissions:
   contents: read
 jobs:
+  parse:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.parse_only }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: python3 Tests/Upstream13/parse.py
   regression:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.parse_only }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:

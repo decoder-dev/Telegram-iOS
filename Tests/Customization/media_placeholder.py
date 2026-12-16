@@ -35,7 +35,7 @@ for content: Placeholder.Content in [.intro(story: false), .bannedSendMedia(text
     precondition(camera == previousCamera)
     node.activateCamera(content: content, hasCamera: true)
     switch content {
-    case .intro:
+    case .intro, .qrCodeIntro:
         precondition(settings == previousSettings + 1 && camera == previousCamera + 1 && boosts == previousBoosts)
     case let .bannedSendMedia(_, canBoost):
         precondition(settings == previousSettings && camera == previousCamera && boosts == previousBoosts + (canBoost ? 1 : 0))
