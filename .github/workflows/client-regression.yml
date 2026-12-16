@@ -127,6 +127,9 @@ jobs:
       - name: Upstream migration and fork behavior
         run: python3 Tests/Upstream13/own_features.py
         if: ${{ !cancelled() }}
+      - name: Restored integration wiring
+        run: python3 Tests/Upstream13/merge_recovery.py
+        if: ${{ !cancelled() }}
       - name: Schema and storage migration
         run: python3 Tests/Upstream13/migration.py
         if: ${{ !cancelled() }}
@@ -156,6 +159,7 @@ jobs:
       - name: Telegram 13 migration and fork compatibility
         run: |
           python3 Tests/Upstream13/parse.py
+          python3 Tests/Upstream13/merge_recovery.py
           python3 Tests/Upstream13/migration.py
           python3 Tests/Upstream13/own_features.py
           python3 Tests/Upstream13/audio_rich_text.py

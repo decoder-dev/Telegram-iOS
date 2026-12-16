@@ -8320,3 +8320,240 @@ public func chatListSideListTitleView(in view: UIView) -> ChatTitleComponent.Vie
     }
     return nil
 }
+
+public enum ChatListDownloadsState: Equatable {
+    case empty(hasDownloads: Bool)
+    case downloading(progress: Double)
+    case hasUnseen
+}
+
+/// The downloads accessory's state: the fetch manager's entries with their progress while the root has ten chats or more,
+/// else whether recent downloads exist and are unseen. Delivered on the main queue.
+public func chatListDownloadsState(context: AccountContext) -> Signal<ChatListDownloadsState, NoError> {
+    let entriesWithFetchStatuses = Signal<[(entry: FetchManagerEntrySummary, progress: Double)], NoError> { subscriber in
+        let queue = Queue()
+        final class StateHolder {
+            final class EntryContext {
+                var entry: FetchManagerEntrySummary
+                var isRemoved: Bool = false
+                var statusDisposable: Disposable?
+                var status: EngineMediaResource.FetchStatus?
+
+                init(entry: FetchManagerEntrySummary) {
+                    self.entry = entry
+                }
+
+                deinit {
+                    self.statusDisposable?.dispose()
+                }
+            }
+
+            let queue: Queue
+
+            var entryContexts: [FetchManagerLocationEntryId: EntryContext] = [:]
+
+            let state = Promise<[(entry: FetchManagerEntrySummary, progress: Double)]>()
+
+            init(queue: Queue) {
+                self.queue = queue
+            }
+
+            func update(engine: TelegramEngine, entries: [FetchManagerEntrySummary]) {
+                if entries.isEmpty {
+                    self.entryContexts.removeAll()
+                } else {
+                    for entry in entries {
+                        let context: EntryContext
+                        if let current = self.entryContexts[entry.id] {
+                            context = current
+                        } else {
+                            context = EntryContext(entry: entry)
+                            self.entryContexts[entry.id] = context
+                        }
+
+                        context.entry = entry
+
+                        if context.isRemoved {
+                            context.isRemoved = false
+                            context.status = nil
+                            context.statusDisposable?.dispose()
+                            context.statusDisposable = nil
+                        }
+                    }
+
+                    for (_, context) in self.entryContexts {
+                        if !entries.contains(where: { $0.id == context.entry.id }) {
+                            context.isRemoved = true
+                        }
+
+                        if context.statusDisposable == nil {
+                            context.statusDisposable = (engine.resources.status(resource: EngineMediaResource(context.entry.resourceReference.resource))
+                            |> deliverOn(self.queue)).startStrict(next: { [weak self, weak context] status in
+                                guard let strongSelf = self, let context = context else {
+                                    return
+                                }
+                                if context.status != status {
+                                    context.status = status
+                                    strongSelf.notifyUpdatedIfReady()
+                                }
+                            })
+                        }
+                    }
+                }
+
+                self.notifyUpdatedIfReady()
+            }
+
+            func notifyUpdatedIfReady() {
+                var result: [(entry: FetchManagerEntrySummary, progress: Double)] = []
+                loop: for (_, context) in self.entryContexts {
+                    guard let status = context.status else {
+                        return
+                    }
+                    let progress: Double
+                    switch status {
+                    case .Local:
+                        progress = 1.0
+                    case .Remote:
+                        if context.isRemoved {
+                            continue loop
+                        }
+                        progress = 0.0
+                    case let .Paused(value):
+                        progress = Double(value)
+                    case let .Fetching(_, value):
+                        progress = Double(value)
+                    }
+                    result.append((context.entry, progress))
+                }
+                self.state.set(.single(result))
+            }
+        }
+        let holder = QueueLocalObject<StateHolder>(queue: queue, generate: {
+            return StateHolder(queue: queue)
+        })
+        let entriesDisposable = ((context.fetchManager as! FetchManagerImpl).entriesSummary).start(next: { entries in
+            holder.with { holder in
+                holder.update(engine: context.engine, entries: entries)
+            }
+        })
+        let holderStateDisposable = MetaDisposable()
+        holder.with { holder in
+            holderStateDisposable.set(holder.state.get().start(next: { state in
+                subscriber.putNext(state)
+            }))
+        }
+
+        return ActionDisposable {
+            entriesDisposable.dispose()
+            holderStateDisposable.dispose()
+        }
+    }
+
+    let displayRecentDownloads = context.account.postbox.tailChatListView(groupId: .root, filterPredicate: nil, count: 11, summaryComponents: ChatListEntrySummaryComponents())
+    |> map { view -> Bool in
+        return view.0.entries.count >= 10
+    }
+    |> distinctUntilChanged
+
+    return (combineLatest(queue: .mainQueue(), entriesWithFetchStatuses, recentDownloadItems(postbox: context.account.postbox), displayRecentDownloads)
+    |> map { entries, recentDownloadItems, displayRecentDownloads -> ChatListDownloadsState in
+        if !entries.isEmpty && displayRecentDownloads {
+            var totalBytes = 0.0
+            var totalProgressInBytes = 0.0
+            for (entry, progress) in entries {
+                var size: Int64 = 1024 * 1024 * 1024
+                if let sizeValue = entry.resourceReference.resource.size {
+                    size = sizeValue
+                }
+                totalBytes += Double(size)
+                totalProgressInBytes += Double(size) * progress
+            }
+            let totalProgress: Double
+            if totalBytes.isZero {
+                totalProgress = 0.0
+            } else {
+                totalProgress = totalProgressInBytes / totalBytes
+            }
+            return .downloading(progress: totalProgress)
+        } else {
+            for item in recentDownloadItems {
+                if !item.isSeen {
+                    return .hasUnseen
+                }
+            }
+            return .empty(hasDownloads: !recentDownloadItems.isEmpty)
+        }
+    }
+    |> mapToSignal { value -> Signal<ChatListDownloadsState, NoError> in
+        return .single(value) |> delay(0.1, queue: .mainQueue())
+    }
+    |> distinctUntilChanged
+    |> deliverOnMainQueue)
+}
+
+/// The recent downloads are seen (the accessory's "downloaded" state ends).
+public func chatListMarkAllRecentDownloadsAsSeen(context: AccountContext) -> Signal<Never, NoError> {
+    return markAllRecentDownloadItemsAsSeen(postbox: context.account.postbox)
+}
+
+/// The search field's downloads accessory for a state (nil when there is nothing to show); `action` opens the search on
+/// its Downloads tab.
+public func chatListDownloadsSearchAccessory(state: ChatListDownloadsState, theme: PresentationTheme, action: @escaping () -> Void) -> AnyComponent<Empty>? {
+    let animation: LottieAnimationComponent.AnimationItem?
+    let colors: [String: UIColor]
+    let progressValue: Double?
+    switch state {
+    case let .downloading(progress):
+        animation = LottieAnimationComponent.AnimationItem(
+            name: "anim_search_downloading",
+            mode: .animating(loop: true)
+        )
+        colors = [
+            "Oval.Ellipse 1.Stroke 1": theme.list.itemAccentColor,
+            "Arrow1.Union.Fill 1": theme.list.itemAccentColor,
+            "Arrow2.Union.Fill 1": theme.list.itemAccentColor,
+        ]
+        progressValue = progress
+    case .hasUnseen:
+        animation = LottieAnimationComponent.AnimationItem(
+            name: "anim_search_downloaded",
+            mode: .animating(loop: false)
+        )
+        colors = [
+            "Fill 2.Ellipse 1.Fill 1": theme.list.itemAccentColor,
+            "Mask1.Ellipse 1.Fill 1": theme.list.itemAccentColor,
+            "Mask2.Ellipse 1.Fill 1": theme.list.itemAccentColor,
+            "Arrow3.Union.Fill 1": theme.list.itemAccentColor,
+            "Fill.Ellipse 1.Fill 1": theme.list.itemAccentColor,
+            "Oval.Ellipse 1.Stroke 1": theme.list.itemAccentColor,
+            "Arrow1.Union.Fill 1": theme.list.itemAccentColor,
+            "Arrow2.Union.Fill 1": theme.rootController.navigationSearchBar.inputFillColor.blitOver(theme.rootController.navigationBar.opaqueBackgroundColor, alpha: 1.0),
+        ]
+        progressValue = 1.0
+    case .empty:
+        animation = nil
+        colors = [:]
+        progressValue = nil
+    }
+    guard let animation, let progressValue else {
+        return nil
+    }
+    let contentComponent = AnyComponent(ZStack<Empty>([
+        AnyComponentWithIdentity(id: 0, component: AnyComponent(LottieAnimationComponent(
+            animation: animation,
+            colors: colors,
+            size: CGSize(width: 24.0, height: 24.0)
+        ))),
+        AnyComponentWithIdentity(id: 1, component: AnyComponent(ProgressIndicatorComponent(
+            diameter: 16.0,
+            backgroundColor: .clear,
+            foregroundColor: theme.list.itemAccentColor,
+            value: progressValue
+        )))
+    ]))
+    return AnyComponent(Button(
+        content: contentComponent,
+        action: action
+    ))
+}

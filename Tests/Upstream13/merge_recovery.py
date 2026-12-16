@@ -1,0 +1,49 @@
+"""Guard restored declarations and fork hooks across the upstream integration."""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+def source(path):
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+class MergeRecoveryTests(unittest.TestCase):
+    def test_chat_list_sync_has_both_paths(self):
+        fetch = source("submodules/TelegramCore/Sources/State/FetchChatList.swift")
+        holes = source("submodules/TelegramCore/Sources/State/Holes.swift")
+        for name in ("fetchedFirstLaunchPage", "chatListPageLimit", "fetchChatListAttempt", "resolvedChatListOffset"):
+            self.assertRegex(fetch, rf"\bfunc {name}\(")
+        self.assertRegex(holes, r"\bfunc writeFetchedChatListPage\(")
+        self.assertIn("bananaResetIncomingReadStates(", holes)
+        self.assertIn("bananaKeepingPinnedBannedChats(", holes)
+        self.assertIn("bananaIsPreservedBannedChat(", holes)
+
+    def test_theme_and_camera_helpers_are_defined(self):
+        files = {
+            "submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift": ["makeBubblelessPresentationTheme"],
+            "submodules/TelegramPresentationData/Sources/PresentationData.swift": ["bubblelessPresentationData"],
+            "submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraLayout.swift": [
+                "videoMessageCameraPassesTouchToInputPanel", "videoMessageCameraPreviewClaimsTouch",
+                "videoMessageCameraInterfaceOrientation",
+            ],
+            "submodules/ChatListUI/Sources/ChatListController.swift": [
+                "chatListDownloadsState", "chatListMarkAllRecentDownloadsAsSeen", "chatListDownloadsSearchAccessory",
+            ],
+        }
+        for path, names in files.items():
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertRegex(source(path), rf"\bfunc {name}\(")
+
+    def test_statistics_remain_opt_in(self):
+        logs = source("submodules/TelegramCore/Sources/State/SynchronizeAppLogEventsOperation.swift")
+        self.assertEqual(logs.count("guard ForkTelegramStatisticsSettings.enabled"), 3)
+        self.assertRegex(logs, r"\bfunc trimAppLogEvents\(")
+        self.assertIn("collectionId: collectionId", logs)
+
+
+if __name__ == "__main__":
+    unittest.main()

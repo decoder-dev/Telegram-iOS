@@ -642,6 +642,13 @@ private func forkChatListDraftState(_ draft: EngineChatList.Draft?, hideEmptyRep
     return ChatListItemContent.DraftState(draft: draft)
 }
 
+private func chatListItemIsPinned(_ item: EngineChatList.Item?) -> Bool {
+    if let item, case let .chatList(index) = item.index {
+        return index.pinningIndex != nil
+    }
+    return false
+}
+
 func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool, omitArchiveFolder: Bool = false, forceArchiveCollapsed: Bool = false, redactArchiveFolderContents: Bool = false, hideSavedMessages: Bool? = nil, individuallyLockedPeers: Set<EnginePeer.Id> = [], hideProxySponsor: Bool = false, hideEmptyReplyDrafts: Bool = false) -> (entries: [ChatListNodeEntry], loading: Bool) {
     let hideSavedMessages = hideSavedMessages ?? redactArchiveFolderContents
     let savedMessagesPeer = hideSavedMessages ? nil : savedMessagesPeer

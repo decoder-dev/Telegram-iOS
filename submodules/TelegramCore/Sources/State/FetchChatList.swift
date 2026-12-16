@@ -145,6 +145,8 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
                         peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
                 }
 
+                // Every dialog, for the chat's AI composer style (`ai_style`, layer 234): a dialog without a draft has
+                // no style, so it goes in as an empty draft. Only a non-empty draft is written as a draft.
                 if let draft = dialogData.draft {
                     inputStates.append((peerId, draft))
                 }
@@ -290,18 +292,93 @@ struct FetchedChatList {
     }
 }
 
-// A persisted pagination cursor can outlive its peer record. Never wait for a
-// missing peer: the serial hole loader would then stop loading every other page.
-func resolvedChatListOffset(upperBound: MessageIndex, peer: Peer?) -> (Int32, Int32, Api.InputPeer) {
-    if upperBound.id.peerId.namespace == Namespaces.Peer.Empty {
-        return (0, 0, .inputPeerEmpty)
+/// The first launch's page (M8b) from its batch's two answers: the root list's top page, pinned chats included, and the
+/// archive's (nil: the archive answered an error, an empty page). It is the account reset's `FetchedChatList` with no
+/// request of its own: the root's pinned chats are its dialogs flagged pinned, in the answer's order (never nil: none
+/// pinned is an empty list); every chat of the archive's page is the archive's (`peerGroupIds`); the drafts are the
+/// root's, as the reset's page has them; the forum topics are those the answers carried in full (no
+/// `resolveForumThreads`: the others are the write's follow-ups), and custom emoji are follow-ups too (no fetch).
+func fetchedFirstLaunchPage(root: Api.messages.Dialogs, archive: Api.messages.Dialogs?, accountPeerId: PeerId) -> FetchedChatList {
+    let rootData = extractDialogsData(dialogs: root)
+    let parsedRoot = parseDialogs(accountPeerId: accountPeerId, apiDialogs: rootData.apiDialogs, apiMessages: rootData.apiMessages, apiChats: rootData.apiChats, apiUsers: rootData.apiUsers, apiTopics: rootData.apiTopics, apiIsAtLowestBoundary: rootData.apiIsAtLowestBoundary)
+    var result = FetchedChatList(
+        chatPeerIds: parsedRoot.itemIds,
+        peers: parsedRoot.peers,
+        notificationSettings: parsedRoot.notificationSettings,
+        ttlPeriods: parsedRoot.ttlPeriods,
+        viewForumAsMessages: parsedRoot.viewForumAsMessages,
+        spamMarks: parsedRoot.spamMarks,
+        readStates: parsedRoot.readStates,
+        mentionTagSummaries: parsedRoot.mentionTagSummaries,
+        reactionTagSummaries: parsedRoot.reactionTagSummaries,
+        pollVoteTagSummaries: parsedRoot.pollVoteTagSummaries,
+        channelStates: parsedRoot.channelStates,
+        storeMessages: parsedRoot.storeMessages,
+        topMessageIds: parsedRoot.topMessageIds,
+        lowerNonPinnedIndex: parsedRoot.lowerNonPinnedIndex,
+        pinnedItemIds: parsedRoot.pinnedItemIds,
+        folderSummaries: parsedRoot.referencedFolders,
+        peerGroupIds: [:],
+        threadInfos: [:],
+        inputStates: parsedRoot.inputStates,
+        answerThreadInfos: parsedRoot.answerThreadInfos
+    )
+    if let archive {
+        let archiveData = extractDialogsData(dialogs: archive)
+        let parsedArchive = parseDialogs(accountPeerId: accountPeerId, apiDialogs: archiveData.apiDialogs, apiMessages: archiveData.apiMessages, apiChats: archiveData.apiChats, apiUsers: archiveData.apiUsers, apiTopics: archiveData.apiTopics, apiIsAtLowestBoundary: archiveData.apiIsAtLowestBoundary)
+        for peerId in parsedArchive.itemIds {
+            result.peerGroupIds[peerId] = Namespaces.PeerGroup.archive
+        }
+        result.peers = result.peers.union(with: parsedArchive.peers)
+        result.notificationSettings.merge(parsedArchive.notificationSettings, uniquingKeysWith: { _, updated in updated })
+        result.ttlPeriods.merge(parsedArchive.ttlPeriods, uniquingKeysWith: { _, updated in updated })
+        result.viewForumAsMessages.merge(parsedArchive.viewForumAsMessages, uniquingKeysWith: { _, updated in updated })
+        result.spamMarks.merge(parsedArchive.spamMarks, uniquingKeysWith: { _, updated in updated })
+        result.readStates.merge(parsedArchive.readStates, uniquingKeysWith: { _, updated in updated })
+        result.mentionTagSummaries.merge(parsedArchive.mentionTagSummaries, uniquingKeysWith: { _, updated in updated })
+        result.reactionTagSummaries.merge(parsedArchive.reactionTagSummaries, uniquingKeysWith: { _, updated in updated })
+        result.pollVoteTagSummaries.merge(parsedArchive.pollVoteTagSummaries, uniquingKeysWith: { _, updated in updated })
+        result.channelStates.merge(parsedArchive.channelStates, uniquingKeysWith: { _, updated in updated })
+        result.storeMessages.append(contentsOf: parsedArchive.storeMessages)
+        // The archived dialogs are listed only in `peerGroupIds`; with their tops merged, the ghost-tail rule knows the
+        // top of each.
+        result.topMessageIds.merge(parsedArchive.topMessageIds, uniquingKeysWith: { _, updated in updated })
+        result.answerThreadInfos.merge(parsedArchive.answerThreadInfos, uniquingKeysWith: { _, updated in updated })
     }
-    // Keep the original date/id boundary and the existing empty-peer fallback.
-    // Restarting at zero could loop on a page whose final peer has no access hash.
-    return (upperBound.timestamp, upperBound.id.id, peer.flatMap(apiInputPeer) ?? .inputPeerEmpty)
+    // The topics the page's messages are in that the answers carried in full, as `resolveForumThreads` takes them.
+    for threadId in result.forumThreadIds {
+        if let data = result.answerThreadInfos[threadId] {
+            result.threadInfos[threadId] = data
+        }
+    }
+    return result
 }
 
-func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, location: FetchChatListLocation, upperBound: MessageIndex, hash: Int64, limit: Int32) -> Signal<FetchedChatList?, NoError> {
+/// How many dialogs a chat-list hole's page asks for (M7a, the owner: "Make it 50 then the rest", on both paths): the
+/// root list's top hole (no offset peer: the first page, with the pinned chats) 50, so the top of the chat list is stored
+/// sooner; every later page and the archive's 100, as before.
+let chatListFirstPageLimit: Int32 = 50
+
+func chatListPageLimit(location: FetchChatListLocation, upperBound: MessageIndex) -> Int32 {
+    if case .general = location, upperBound.id.peerId.namespace == Namespaces.Peer.Empty {
+        return chatListFirstPageLimit
+    }
+    return 100
+}
+
+func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, location: FetchChatListLocation, upperBound: MessageIndex, hash: Int64, limit: Int32, resolvesEmoji: Bool = true) -> Signal<FetchedChatList?, NoError> {
+    return fetchChatListAttempt(accountPeerId: accountPeerId, postbox: postbox, network: network, location: location, upperBound: upperBound, hash: hash, limit: limit, retries: true, resolvesEmoji: resolvesEmoji)
+    |> `catch` { _ -> Signal<FetchedChatList?, NoError> in
+        // With retries no request fails: every error is retried.
+        return .complete()
+    }
+}
+
+/// `fetchChatList`'s page: with `retries`, every request retried until it answers (`retryRequest`, the pinned chats'
+/// `retryRequestIfNotFrozen`), as `fetchChatList`; without, each request is sent once and its error ends the page
+/// (the core path's chat-list machine owns the retries, M4), the pinned chats' FROZEN_METHOD_INVALID still a missing
+/// answer. `resolvesEmoji` false (the core path, M7b): the page's unknown custom emoji are follow-ups, not fetched first.
+func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Network, location: FetchChatListLocation, upperBound: MessageIndex, hash: Int64, limit: Int32, retries: Bool, resolvesEmoji: Bool = true) -> Signal<FetchedChatList?, MTRpcError> {
     return postbox.stateView()
     |> mapToSignal { view -> Signal<AuthorizedAccountState, NoError> in
         if let state = view.state as? AuthorizedAccountState {
@@ -577,4 +654,15 @@ func cachedPeerDataWithDialogSpamMark(current: CachedPeerData?, isSpam: Bool) ->
         peerStatusSettings.flags.remove(.spam)
     }
     return (currentData ?? CachedUserData()).withUpdatedPeerStatusSettings(peerStatusSettings)
+}
+
+// A persisted pagination cursor can outlive its peer record. Never wait for a
+// missing peer: the serial hole loader would then stop loading every other page.
+func resolvedChatListOffset(upperBound: MessageIndex, peer: Peer?) -> (Int32, Int32, Api.InputPeer) {
+    if upperBound.id.peerId.namespace == Namespaces.Peer.Empty {
+        return (0, 0, .inputPeerEmpty)
+    }
+    // Keep the original date/id boundary and the existing empty-peer fallback.
+    // Restarting at zero could loop on a page whose final peer has no access hash.
+    return (upperBound.timestamp, upperBound.id.id, peer.flatMap(apiInputPeer) ?? .inputPeerEmpty)
 }

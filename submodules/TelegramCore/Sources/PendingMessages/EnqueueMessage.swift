@@ -809,6 +809,14 @@ func opportunisticallyTransformMessageWithMedia(network: Network, postbox: Postb
 
 /// The message a forward of `id` sends again as a new one: a message the server does not know by an id of its own. A
 /// sending copy kept for its Cloud id is the server's message by that id, and is forwarded as it.
+func forwardSourceId(transaction: Transaction, sourceMessage: Message) -> MessageId? {
+    let id = sentMessageReferenceId(transaction: transaction, messageId: sourceMessage.id)
+    if id.namespace == Namespaces.Message.Cloud || Namespaces.Message.allEphemeral.contains(id.namespace) {
+        return id
+    }
+    return nil
+}
+
 func forwardedMessageToBeReuploaded(transaction: Transaction, id: MessageId) -> Message? {
     if let message = transaction.getMessage(id) {
         if forwardSourceId(transaction: transaction, sourceMessage: message) == nil {

@@ -48,6 +48,46 @@ extension CallControllerNodeProtocol {
     }
 }
 
+func callAudioRouteContextMenuItems(strings: PresentationStrings, availableOutputs: [AudioSessionOutput], currentOutput: AudioSessionOutput?, isMuted: Bool?, selectOutput: @escaping (AudioSessionOutput) -> Void, toggleMute: @escaping () -> Void) -> [ContextMenuItem] {
+    var items: [ContextMenuItem] = []
+    for output in availableOutputs {
+        let title: String
+        switch output {
+        case .builtin:
+            title = UIDevice.current.model
+        case .speaker:
+            title = strings.Call_AudioRouteSpeaker
+        case .headphones:
+            title = strings.Call_AudioRouteHeadphones
+        case let .port(port):
+            title = port.name
+        }
+        items.append(.action(ContextMenuActionItem(text: title, icon: { theme in
+            if output == currentOutput {
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.actionSheet.primaryTextColor)
+            } else {
+                return UIImage()
+            }
+        }, action: { _, f in
+            f(.default)
+            selectOutput(output)
+        })))
+    }
+    if let isMuted {
+        items.append(.action(ContextMenuActionItem(text: strings.Call_AudioRouteMute, icon: { theme in
+            if isMuted {
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.actionSheet.primaryTextColor)
+            } else {
+                return UIImage()
+            }
+        }, action: { _, f in
+            f(.default)
+            toggleMute()
+        })))
+    }
+    return items
+}
+
 public final class CallController: ViewController {
     private var controllerNode: CallControllerNodeProtocol {
         return self.displayNode as! CallControllerNodeProtocol

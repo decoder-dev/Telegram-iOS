@@ -288,3 +288,7 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
         }
     }
 }
+
+func galleryHostedTitleFrame(band: CGRect, titleSize: CGSize) -> CGRect {
+    return CGRect(origin: CGPoint(x: band.minX + floorToScreenPixels((band.width - titleSize.width) * 0.5), y: band.minY), size: titleSize)
+}

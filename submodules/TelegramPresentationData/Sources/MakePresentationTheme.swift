@@ -358,3 +358,49 @@ public extension PresentationTheme {
         }
     }
 }
+
+public func makeBubblelessPresentationTheme(mediaBox: MediaBox, themeSettings: PresentationThemeSettings, autoNightModeTriggered: Bool) -> PresentationTheme {
+    let reference: PresentationThemeReference
+    var preferredBaseTheme: TelegramBaseTheme?
+    if autoNightModeTriggered {
+        reference = themeSettings.currentModeAutomaticThemeSwitchSetting.theme
+        if let baseTheme = themeSettings.themePreferredBaseTheme[reference.index], [.night, .tinted].contains(baseTheme) {
+            preferredBaseTheme = baseTheme
+        } else {
+            preferredBaseTheme = .night
+        }
+    } else {
+        reference = themeSettings.currentModeTheme
+        if let baseTheme = themeSettings.themePreferredBaseTheme[reference.index], [.classic, .day].contains(baseTheme) {
+            preferredBaseTheme = baseTheme
+        }
+    }
+
+    let storedColors = themeSettings.themeSpecificAccentColors[reference.index]
+    var colors = storedColors
+    // As with bubbles, Night at night without colours of its own takes Telegram's blue.
+    if autoNightModeTriggered && reference == .builtin(.night) && colors == nil {
+        colors = PresentationThemeAccentColor(baseColor: .blue)
+    }
+    if let current = colors, current.baseColor == .theme {
+        colors = nil
+    }
+
+    // Outgoing bubbles: the theme's own bubble colours; a builtin theme without colours of its own is light green
+    // rather than the colour its wallpaper was made for; Neutral keeps its gray.
+    let bubbleColors: [UInt32]
+    var wallpaper = colors?.wallpaper
+    if let colors, !colors.customBubbleColors.isEmpty {
+        bubbleColors = colors.customBubbleColors
+    } else if case let .builtin(builtin) = reference, !builtin.isNeutral, storedColors == nil || storedColors?.baseColor == .theme {
+        bubbleColors = bubblelessDefaultOutgoingBubbleColors(dark: builtin == .night || builtin == .nightAccent)
+        wallpaper = nil
+    } else {
+        bubbleColors = []
+    }
+
+    // The recolouring replaces every service colour the plain page shows, so no service colour is derived from a
+    // wallpaper here.
+    let theme = makePresentationTheme(mediaBox: mediaBox, themeReference: reference, baseTheme: preferredBaseTheme, accentColor: colors?.colorFor(baseTheme: preferredBaseTheme ?? .day), bubbleColors: bubbleColors, wallpaper: wallpaper, baseColor: colors?.baseColor, serviceBackgroundColor: nil) ?? defaultPresentationTheme
+    return bubblelessPresentationTheme(theme)
+}

@@ -1500,7 +1500,9 @@ func fetchMessageHistoryHole(accountPeerId: PeerId, source: FetchMessageHistoryH
     }
     |> take(1)
     |> mapToSignal { _ -> Signal<FetchMessageHistoryHoleResult?, NoError> in
-        return postbox.transaction { transaction -> (Peer?, Int64, Peer?) in
+        // The newest id the space proves before the request goes out (`historyFillHolesKeptBelowNewerStore`): read before
+        // any attempt is sent, so a message stored (or an anchor raised) after it counts as in flight.
+        return postbox.transaction { transaction -> (Peer?, Int64, Peer?, MessageId.Id?) in
             let archivedPeerId: PeerId
             let archivedThreadId: Int64?
             switch peerInput {
@@ -1513,7 +1515,7 @@ func fetchMessageHistoryHole(accountPeerId: PeerId, source: FetchMessageHistoryH
             }
             if bananaIsPreservedBannedChat(transaction: transaction, peerId: archivedPeerId) {
                 transaction.removeHole(peerId: archivedPeerId, threadId: archivedThreadId, namespace: namespace, space: space, range: 1 ... (Int32.max - 1))
-                return (nil, 0, nil)
+                return (nil, 0, nil, nil)
             }
             switch peerInput {
             case let .direct(peerId, threadId):
@@ -1660,96 +1662,116 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
             }
             |> ignoreValues
         }
-        Logger.shared.log("ChatListSync", "Fetched page group=\(groupId.rawValue) dialogs=\(fetchedChats.chatPeerIds.count) messages=\(fetchedChats.storeMessages.count) hasMore=\(fetchedChats.lowerNonPinnedIndex != nil)")
-        return withResolvedAssociatedMessages(postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Void in
-            updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: fetchedChats.peers.union(with: additionalPeers))
-            _internal_applyFetchedChatInputStates(transaction: transaction, accountPeerId: accountPeerId, inputStates: fetchedChats.inputStates)
+        return withResolvedAssociatedMessages(postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages + fetchedChats.topicTopMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Bool in
+            // Answers older than the record of recent deletions keeps one may predate a deletion it has already
+            // forgotten (FetchedAnswerAge): they write nothing, the hole stays, and the fill starts again below.
+            if FetchedAnswerAge.isTooOldToStore(answeredAt: fetchStartedAt) {
+                Logger.shared.log("State", "chat list hole fill: the answers are \(Int(FetchedAnswerAge.now() - fetchStartedAt)) s old, older than the record of recent deletions keeps one; writing nothing, fetching the page again")
+                return false
+            }
+            writeFetchedChatListPage(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId, hole: hole, fetchedChats: fetchedChats, additionalPeers: additionalPeers, additionalMessages: additionalMessages, fetchStartedAt: fetchStartedAt, folderChangeMark: answer.folderChangeMark, pinnedWriteMark: answer.pinnedWriteMark, writesChannelStates: true, counterMark: answer.counterMark)
+            return true
+        })
+        |> mapToSignal { written -> Signal<Never, NoError> in
+            if written {
+                return .complete()
+            }
+            let restarts = staleRestarts + 1
+            let restartDelay = FetchedAnswerAge.staleRestartDelay(restarts)
+            Logger.shared.log("State", "chat list hole fill: restart \(restarts) in a row after answers too old to store, waiting \(restartDelay) s first")
+            let restart = fetchChatListHole(postbox: postbox, network: network, accountPeerId: accountPeerId, groupId: groupId, hole: hole, staleRestarts: restarts)
+            if restartDelay > 0.0 {
+                // Inside this fill's subscription, so whoever holds it (the chat-list hole manager) still cancels the
+                // wait.
+                return restart |> delay(restartDelay, queue: Queue.concurrentDefaultQueue())
+            }
+            return restart
+        }
+    }
+}
 
-            for (threadMessageId, data) in fetchedChats.threadInfos {
-                if let entry = StoredMessageHistoryThreadInfo(data.data) {
-                    transaction.setMessageHistoryThreadInfo(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, info: entry)
-                }
-                transaction.replaceMessageTagSummary(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadMentionCount, maxId: data.topMessageId)
-                transaction.replaceMessageTagSummary(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadReactionCount, maxId: data.topMessageId)
-                transaction.replaceMessageTagSummary(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadPollVoteCount, maxId: data.topMessageId)
-            }
-            
-            transaction.updateCurrentPeerNotificationSettings(fetchedChats.notificationSettings)
-            let _ = transaction.addMessages(fetchedChats.storeMessages, location: .UpperHistoryBlock)
-            let _ = transaction.addMessages(additionalMessages, location: .Random)
-            bananaResetIncomingReadStates(transaction: transaction, accountPeerId: accountPeerId, fetchedChats.readStates)
-            
-            for (peerId, autoremoveValue) in fetchedChats.ttlPeriods {
-                transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
-                    if peerId.namespace == Namespaces.Peer.CloudUser {
-                        let current = (current as? CachedUserData) ?? CachedUserData()
-                        return current.withUpdatedAutoremoveTimeout(autoremoveValue)
-                    } else if peerId.namespace == Namespaces.Peer.CloudChannel {
-                        let current = (current as? CachedChannelData) ?? CachedChannelData()
-                        return current.withUpdatedAutoremoveTimeout(autoremoveValue)
-                    } else if peerId.namespace == Namespaces.Peer.CloudGroup {
-                        let current = (current as? CachedGroupData) ?? CachedGroupData()
-                        return current.withUpdatedAutoremoveTimeout(autoremoveValue)
-                    } else {
-                        return current
-                    }
-                })
-            }
-            for (peerId, value) in fetchedChats.viewForumAsMessages {
-                if value {
-                    transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
-                        if peerId.namespace == Namespaces.Peer.CloudChannel {
-                            let current = (current as? CachedChannelData) ?? CachedChannelData()
-                            return current.withUpdatedViewForumAsMessages(.known(value))
-                        } else {
-                            return current
-                        }
-                    })
-                }
-            }
-            
-            transaction.replaceChatListHole(groupId: groupId, index: hole.index, hole: fetchedChats.lowerNonPinnedIndex.flatMap(ChatListHole.init))
-            
-            for peerId in fetchedChats.chatPeerIds {
-                if let peer = transaction.getPeer(peerId) {
-                    transaction.updatePeerChatListInclusion(peerId, inclusion: .ifHasMessagesOrOneOf(groupId: groupId, pinningIndex: transaction.getPeerChatListIndex(peerId)?.1.pinningIndex, minTimestamp: minTimestampForPeerInclusion(peer)))
-                } else {
-                    assertionFailure()
-                }
-            }
-            
-            for (peerId, peerGroupId) in fetchedChats.peerGroupIds {
-                if let peer = transaction.getPeer(peerId) {
-                    transaction.updatePeerChatListInclusion(peerId, inclusion: .ifHasMessagesOrOneOf(groupId: peerGroupId, pinningIndex: nil, minTimestamp: minTimestampForPeerInclusion(peer)))
-                } else {
-                    assertionFailure()
-                }
-            }
-            
-            for (peerId, pts) in fetchedChats.channelStates {
-                if let current = transaction.getPeerChatState(peerId) as? ChannelState {
-                    transaction.setPeerChatState(peerId, state: current.withUpdatedPts(pts))
-                } else {
-                    transaction.setPeerChatState(peerId, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: nil))
-                }
-            }
-            
-            if let replacePinnedItemIds = fetchedChats.pinnedItemIds {
-                transaction.setPinnedItemIds(groupId: groupId, itemIds: bananaKeepingPinnedBannedChats(transaction: transaction, currentItemIds: transaction.getPinnedItemIds(groupId: groupId), itemIds: replacePinnedItemIds.map(PinnedItemId.peer)))
-            }
-            
-            for (peerId, summary) in fetchedChats.mentionTagSummaries {
-                transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: summary.count, maxId: summary.range.maxId)
-            }
-            for (peerId, summary) in fetchedChats.reactionTagSummaries {
-                transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: summary.count, maxId: summary.range.maxId)
-            }
-            for (peerId, summary) in fetchedChats.pollVoteTagSummaries {
-                transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: summary.count, maxId: summary.range.maxId)
-            }
-            
-            for (groupId, summary) in fetchedChats.folderSummaries {
-                transaction.resetPeerGroupSummary(groupId: groupId, namespace: Namespaces.Message.Cloud, summary: summary)
+/// A chat-list page's write (`fetchChatListHole`'s, one transaction): peers, drafts, thread infos, the top messages
+/// and reply targets through the recent-deletion and recent-edit filters, a hole above a private chat's or basic group's
+/// top (invariant 14), read states, cached data, the hole replaced by the next one, inclusions, channel states (when
+/// `writesChannelStates`: the old path; on the core path a page's channel pts are the channel machine's, M4), the pinned
+/// order on a top page, summaries.
+/// The chats a queued grouped-peers (archive) entry moves (`OperationLogTags.SynchronizeGroupedPeers`, one global log).
+private func queuedGroupedPeersPeerIds(transaction: Transaction) -> Set<PeerId> {
+    var result = Set<PeerId>()
+    transaction.operationLogEnumerateEntries(peerId: PeerId(0), tag: OperationLogTags.SynchronizeGroupedPeers, { entry in
+        if let operation = entry.contents as? SynchronizeGroupedPeersOperation {
+            result.insert(operation.peerId)
+        }
+        return true
+    })
+    return result
+}
+
+/// `counterMark`: the counter changes noted before the page's request went out (a key changed since takes nothing).
+func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, groupId: PeerGroupId, hole: ChatListHole, fetchedChats: FetchedChatList, additionalPeers: AccumulatedPeers, additionalMessages: [StoreMessage], fetchStartedAt: Double, folderChangeMark: Int64, pinnedWriteMark: Int64?, writesChannelStates: Bool, counterMark: Int64? = nil) {
+    Logger.shared.log("ChatListSync", "Writing chat-list page: dialogs=\(fetchedChats.chatPeerIds.count) messages=\(fetchedChats.storeMessages.count)")
+    updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: fetchedChats.peers.union(with: additionalPeers))
+    _internal_applyFetchedChatInputStates(transaction: transaction, accountPeerId: accountPeerId, inputStates: fetchedChats.inputStates)
+    for (thread, draft) in fetchedChats.threadInputStates {
+        _internal_applyFetchedDialogDraft(transaction: transaction, accountPeerId: accountPeerId, peerId: thread.peerId, threadId: thread.threadId, draft: draft)
+    }
+
+    for (threadMessageId, data) in fetchedChats.threadInfos {
+        // A local read ahead of the server's is kept (M6's forum-topic read fixes).
+        if let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedMessageHistoryThreadData(transaction: transaction, peerId: threadMessageId.peerId, threadId: threadMessageId.threadId), server: data.data)) {
+            transaction.setMessageHistoryThreadInfo(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, info: entry)
+        }
+        // Ahead of the store by the page's pts for the channel (a topic resolved by a later request is at least as new).
+        writeServerMessageCounters(transaction: transaction, peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, topMessageId: data.topMessageId, counters: ServerMessageCounters(mentions: data.unreadMentionCount, reactions: data.unreadReactionCount, pollVotes: data.unreadPollVoteCount), kind: .page, pageMark: counterMark, aheadPts: messageCounterAheadPts(transaction: transaction, peerId: threadMessageId.peerId, answerPts: fetchedChats.channelStates[threadMessageId.peerId]))
+    }
+
+    transaction.updateCurrentPeerNotificationSettings(fetchedChats.notificationSettings)
+    // A top message or reply target deleted while the answers were in flight is not stored again (owner
+    // decision D2): its chat's holes stay as they are, from that top message up, so the chat's next history
+    // fill asks the server what is there now, and its chat-list entry keeps the newest message still
+    // stored, as after a deletion that lands once the top message is stored. One edited while the answers
+    // were in flight is stored as its edit (owner decision 2026-10-25).
+    let topMessages = fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: fetchedChats.storeMessages, logTag: "State", logPrefix: "chat list hole fill, top messages"), since: fetchStartedAt, logTag: "State", logPrefix: "chat list hole fill, top messages")
+    let _ = transaction.addMessages(topMessages, location: .UpperHistoryBlock)
+    // A forum's topic tops are not its top: stored apart, under R2's hole, they clear none (R3).
+    let topicTopMessages = fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: fetchedChats.topicTopMessages, logTag: "State", logPrefix: "chat list hole fill, topic tops"), since: fetchStartedAt, logTag: "State", logPrefix: "chat list hole fill, topic tops")
+    let _ = transaction.addMessages(topicTopMessages, location: .Random)
+    refreshStoredForumTopics(transaction: transaction, topics: fetchedChats.forumTopics, messages: topMessages + topicTopMessages)
+    let _ = transaction.addMessages(fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: additionalMessages, logTag: "State", logPrefix: "chat list hole fill, reply targets"), since: fetchStartedAt, logTag: "State", logPrefix: "chat list hole fill, reply targets"), location: .Random)
+    // The stored messages above a private chat's or basic group's top stay (this fill moves no pts, so one may
+    // have arrived while the page was in flight; owner, 2026-10-24), but under a hole from the lowest of them up
+    // (the top's `.UpperHistoryBlock` store clears none while they are stored above it): the chat's next history
+    // fill asks the server about them and deletes only those it no longer has (owner, 2026-10-25). After an
+    // account reset, a chat beyond its first page is where a message deleted during the gap waits. A channel's
+    // revalidation covers its own.
+    var lowestAboveTop: [PeerId: MessageId.Id] = [:]
+    for id in storedCloudMessagesAboveTopMessages(transaction: transaction, fetchedChats: fetchedChats) where id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup {
+        lowestAboveTop[id.peerId] = min(lowestAboveTop[id.peerId] ?? id.id, id.id)
+    }
+    for (peerId, lowestId) in lowestAboveTop where lowestId < Int32.max - 1 {
+        transaction.addHole(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: lowestId ... (Int32.max - 1))
+    }
+    if !lowestAboveTop.isEmpty {
+        Logger.shared.log("State", "chat list hole fill: stored messages above the top of \(lowestAboveTop.keys.sorted()) left under a hole for their next history fill")
+    }
+    // A private chat or basic group without an anchor takes its dialog's top (R1).
+    setFirstHistoryAnchorsFromDialogTops(transaction: transaction, tops: fetchedChats.topMessageIds.compactMapValues { $0.namespace == Namespaces.Message.Cloud ? $0.id : nil })
+    // A local read the server has not got yet is kept, and pushed (R-3).
+    bananaResetIncomingReadStates(transaction: transaction, accountPeerId: accountPeerId, fetchedChats.readStates)
+
+    for (peerId, autoremoveValue) in fetchedChats.ttlPeriods {
+        transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
+            if peerId.namespace == Namespaces.Peer.CloudUser {
+                let current = (current as? CachedUserData) ?? CachedUserData()
+                return current.withUpdatedAutoremoveTimeout(autoremoveValue)
+            } else if peerId.namespace == Namespaces.Peer.CloudChannel {
+                let current = (current as? CachedChannelData) ?? CachedChannelData()
+                return current.withUpdatedAutoremoveTimeout(autoremoveValue)
+            } else if peerId.namespace == Namespaces.Peer.CloudGroup {
+                let current = (current as? CachedGroupData) ?? CachedGroupData()
+                return current.withUpdatedAutoremoveTimeout(autoremoveValue)
+            } else {
+                return current
             }
         })
     }
@@ -1829,7 +1851,7 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
     
     if let replacePinnedItemIds = fetchedChats.pinnedItemIds {
         // A queued local pinned change is kept, its base moved to this list (M6b, "keep local, re-base").
-        setServerPinnedItemIds(transaction: transaction, groupId: groupId, server: replacePinnedItemIds.map(PinnedItemId.peer), since: pinnedWriteMark)
+        setServerPinnedItemIds(transaction: transaction, groupId: groupId, server: bananaKeepingPinnedBannedChats(transaction: transaction, currentItemIds: transaction.getPinnedItemIds(groupId: groupId), itemIds: replacePinnedItemIds.map(PinnedItemId.peer)), since: pinnedWriteMark)
     }
     
     // A channel's dialog above its stored pts (the core path leaves the pts to the channel machine) counts updates still on
