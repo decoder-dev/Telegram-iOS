@@ -11,7 +11,7 @@ on:
       scope:
         description: Simulator screenshots and interactive checks to run
         type: choice
-        options: [full, classic-navigation, interactive]
+        options: [full, classic-navigation, interactive, compile-only]
         default: full
       interaction_appearance:
         description: Run UI interactions in standard themes, BananaGram themes, or one standard theme
@@ -32,6 +32,7 @@ concurrency:
 
 jobs:
   capture:
+    if: inputs.scope != 'compile-only'
     name: First-launch and signed-in screenshots
     runs-on: ${{ inputs.toolchain == 'xcode27' && 'xcode-27' || 'macos-26' }}
     timeout-minutes: 240
@@ -591,5 +592,132 @@ jobs:
         with:
           name: telegram-ios-simulator-qa-${{ github.run_number }}
           path: qa-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  compile-intel:
+    if: inputs.scope == 'compile-only'
+    name: Device compilation on Intel Mac
+    runs-on: macos-26-intel
+    timeout-minutes: 240
+    env:
+      BAZEL_USER_ROOT: /private/var/tmp/_bazel_telegram_ios_qa
+      BAZEL_CACHE_DIR: ${{ github.workspace }}/.telegram-bazel-qa-cache
+      BAZEL_REPO_CACHE: /private/var/tmp/telegram-bazel-qa-repo-cache
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          submodules: false
+
+      - name: Fix submodule URLs for forks
+        run: |
+          git config --file=.gitmodules submodule.submodules/rlottie/rlottie.url \
+            https://github.com/TelegramMessenger/rlottie.git
+          git config --file=.gitmodules submodule.submodules/TgVoipWebrtc/tgcalls.url \
+            https://github.com/TelegramMessenger/tgcalls.git
+          git submodule sync --recursive
+
+      - name: Checkout submodules
+        run: git submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Fetch libxray framework for VLESS support
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p third-party/libxray
+          if [ ! -d third-party/libxray/LibXray.xcframework ]; then
+            # The release's download link answered 504 for hours on 2026-11-08 while the API served the same
+            # asset (id 552003020); the checksum below covers either source.
+            curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors -o /tmp/libxray-apple-cgo.zip "https://github.com/XTLS/libxray/releases/download/v26.9.9/libxray-apple-cgo.zip" || \
+              curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -H "Accept: application/octet-stream" -H "Authorization: Bearer $GH_TOKEN" \
+                -o /tmp/libxray-apple-cgo.zip "https://api.github.com/repos/XTLS/libxray/releases/assets/552003020"
+            echo "84a11f0923efb65be7631b3c4cac75bd4351fc13b9cc2394def6af5c1696e9fa  /tmp/libxray-apple-cgo.zip" | shasum -a 256 -c -
+            unzip -q -o /tmp/libxray-apple-cgo.zip -d /tmp/libxray-extract
+            XCFW="$(find /tmp/libxray-extract -name 'LibXray.xcframework' -type d -print -quit)"
+            test -n "$XCFW"
+            mkdir -p third-party/libxray/LibXray.xcframework
+            cp "$XCFW/Info.plist" third-party/libxray/LibXray.xcframework/
+            for slice in ios-arm64 ios-arm64-simulator ios-arm64_x86_64-simulator; do
+              if [ -d "$XCFW/$slice" ]; then
+                cp -R "$XCFW/$slice" third-party/libxray/LibXray.xcframework/
+              fi
+            done
+            test -d third-party/libxray/LibXray.xcframework/ios-arm64-simulator || \
+              test -d third-party/libxray/LibXray.xcframework/ios-arm64_x86_64-simulator
+          fi
+
+      - name: Apply vendored tgcalls patch (managed SOCKS5 media routing)
+        run: |
+          cd submodules/TgVoipWebrtc/tgcalls
+          git apply --check ../patches/vless-media-socks.patch
+          git apply ../patches/vless-media-socks.patch
+          python3 ../../../Tests/Upstream13/call_patch.py .
+
+      - name: Prepare Apple toolchain
+        uses: ./.github/actions/prepare-apple-toolchain
+        with:
+          toolchain: xcode26
+
+      # A cold simulator build filled the runner's disk before the app could be installed ("No space left on
+      # device", 2026-11-05). The build workflow's cleanup, plus toolchains this job never uses; the Xcode the
+      # toolchain step selected and the simulator runtimes stay.
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf \
+            /Users/runner/Library/Developer/CoreSimulator/Caches \
+            /Users/runner/.cargo \
+            /Users/runner/.rustup \
+            /Users/runner/.dotnet \
+            /usr/local/lib/android \
+            /Users/runner/Library/Android \
+            /usr/local/share/powershell || true
+          SELECTED="$(xcode-select -p | sed -E 's#(/Applications/[^/]+\.app).*#\1#')"
+          for app in /Applications/Xcode_1*.app /Applications/Xcode_2[0-5]*.app; do
+            [ -e "$app" ] && [ "$app" != "$SELECTED" ] && sudo rm -rf "$app" || true
+          done
+          df -h /
+
+      - name: Restore Bazel device cache
+        id: bazel-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.BAZEL_CACHE_DIR }}
+            ${{ env.BAZEL_REPO_CACHE }}
+          key: bazel-warm-device-intel-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-warm-device-intel-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            bazel-warm-device-intel-${{ inputs.toolchain }}-
+
+      - name: Compile Telegram for iOS device
+        env:
+          # Make.py falls back to the GitHub API when Bazel's release link fails (BazelLocation.py).
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE" qa-artifacts
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion \
+            --bazelUserRoot="$BAZEL_USER_ROOT" \
+            --cacheDir="$BAZEL_CACHE_DIR" \
+            build --continueOnError \
+            --configurationPath=build-system/sideload-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --buildNumber=10000 \
+            --configuration=debug_arm64 \
+            --disableExtensions \
+            2>&1 | tee qa-artifacts/device-build.log
+
+      - name: Upload device compilation log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-ios-device-compile-${{ github.run_number }}
+          path: qa-artifacts/device-build.log
           if-no-files-found: warn
           retention-days: 14
