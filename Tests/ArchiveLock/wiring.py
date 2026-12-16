@@ -102,12 +102,14 @@ assert "clearHiddenAccountTraces(context: hiddenAccount)" in hide_toggle, "Hidin
 for path in [
     "submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift",
     "submodules/ChatListSearchRecentPeersNode/Sources/ChatListSearchRecentPeersNode.swift",
-    "submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreenState.swift",
     "submodules/TelegramUI/Components/MessageInputPanelComponent/Sources/InputContextQueries.swift",
 ]:
     text = read(path)
     assert "archiveSearchShouldHide(transaction: transaction," in text, path
     assert "archiveNotificationShouldRedact(transaction: transaction," not in text, path + " must not hide chats of an open Archive"
+share = read("submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreenState.swift")
+assert share.count("archiveSearchFilteredPeers(context: context, peers:") == 2, "Both share search paths must filter locked chats"
+assert "peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }" in helpers, "The shared filter must use the open-archive policy"
 assert "archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)" in service, "Notifications keep the strict check"
 for path in ["submodules/ContactListUI/Sources/ContactListNode.swift", "submodules/CallListUI/Sources/CallListControllerNode.swift"]:
     assert "if !configured || unlocked {" in read(path), path + " must show an open Archive's chats"
