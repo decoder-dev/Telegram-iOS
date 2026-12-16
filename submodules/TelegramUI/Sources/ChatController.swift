@@ -1981,7 +1981,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 begun?.drop()
             }
             return opened
-        }, openPeer: { [weak self] peer, navigation, fromMessage, source in
+        }
+
+        let openPeerClosure: (EnginePeer, ChatControllerInteractionNavigateToPeer, MessageReference?, ChatControllerInteraction.OpenPeerSource) -> Void = { [weak self] peer, navigation, fromMessage, source in
             var expandAvatar = false
             if case let .groupParticipant(storyStats, avatarHeaderNode) = source {
                 if let storyStats, storyStats.totalCount != 0, let avatarHeaderNode = avatarHeaderNode as? ChatMessageAvatarHeaderNodeImpl {
