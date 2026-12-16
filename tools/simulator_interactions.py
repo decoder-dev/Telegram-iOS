@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import re
 import signal
@@ -747,13 +748,18 @@ def file_sheet(sim):
 
 
 def offline_dictation_prompt(sim):
-    open_chat(sim)
-    draft = sim.wait("message editor", INPUT).get("AXValue")
     x, y, width, height = frame(sim.wait("attachment control", ATTACHMENT))
+    sim.tap_at(x + width + 30, y + height / 2)
+    draft = "Draft for offline dictation"
+    sim.type_append(INPUT, draft)
+    x, y, width, height = frame(sim.wait("attachment control next to the draft", ATTACHMENT))
     sim.hold_at(x + width / 2, y + height / 2)
     sim.wait("offline dictation action", has_label("Start Dictation"))
+    sim.snapshot(f"{sim.appearance}-offline-dictation-dialog")
     sim.tap("cancel offline dictation", has_label("Cancel"))
     sim.wait("dictation prompt dismissed", has_label("Start Dictation"), absent=True)
+    x, y, width, height = frame(sim.wait("attachment control after dismissing dictation", ATTACHMENT))
+    sim.tap_at(x + width + 30, y + height / 2)
     assert sim.wait("message editor still available", INPUT).get("AXValue") == draft
 
 
@@ -761,10 +767,11 @@ def individual_chat_lock(sim):
     password = "QAchatLock12"
     locked_title = has_label("Locked Chat")
     set_title = has_label("Set Chat Password")
-    password_field = has_label("Password")
+    preview = has_text("Жду фотографий с поездки")
+    password_field = lambda node: node.get("type") in ("TextField", "SecureTextField") and has_text("Password")(node)
 
     def hold_chat():
-        x, y, width, height = frame(sim.wait("chat row", MARIA))
+        x, y, width, height = frame(sim.wait("chat row with the seeded preview", lambda node: MARIA(node) and preview(node), timeout=90))
         sim.hold_at(x + width / 2, y + height / 2)
 
     def enter_password(action):
@@ -774,17 +781,14 @@ def individual_chat_lock(sim):
 
     hold_chat()
     sim.tap("lock the individual chat", has_label("Lock Chat"))
-    try:
-        sim.wait("prompt to create the shared password", set_title, timeout=5)
-    except AssertionError:
-        # The fixture may already have the password from a previous theme.
-        sim.wait("chat list remains available", MARIA)
-    else:
-        enter_password("Continue")
-        sim.wait("confirm new chat password", has_label("Confirm Password"))
-        enter_password("Done")
+    sim.wait("prompt to create the shared password", set_title)
+    enter_password("Continue")
+    sim.wait("confirm new chat password", has_label("Confirm Password"))
+    enter_password("Done")
+    sim.wait("chat message preview is redacted", lambda node: MARIA(node) and not preview(node))
     sim.tap("open the locked chat", MARIA)
     sim.wait("chat password screen", locked_title)
+    sim.snapshot(f"{sim.appearance}-individual-chat-password")
     sim.wait("message protected while the lock is shown", fixture_message, absent=True)
     enter_password("Unlock")
     sim.wait("message visible after authentication", fixture_message)
@@ -899,7 +903,14 @@ def main():
                         sim.seed(news=True)
                     elif test is archive_gestures:
                         sim.seed(archive_gestures=True)
-                    elif test in (sticker_panel_reply, composer_paste, individual_chat_lock):
+                    elif test is individual_chat_lock:
+                        # This workflow boots a disposable simulator. The offline fixture keeps the same
+                        # account ID across themes, so reset its simulator keychain before first-time setup.
+                        if os.environ.get("GITHUB_ACTIONS") == "true":
+                            sim.stop()
+                            sim.simctl("keychain", "reset")
+                        sim.seed()
+                    elif test in (sticker_panel_reply, composer_paste):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
                     record_result(run_test(sim, test, appearance, screen))
