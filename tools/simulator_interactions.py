@@ -118,6 +118,10 @@ class Simulator:
         marker = self.marker("ui-test-screen.started")
         theme = {"light": "day", "dark": "night"}.get(appearance, appearance)
         extra_arguments = ["--ui-test-reactions"] if screen == "chat:user:1001:keyboard" else []
+        if screen == "chat:user:1001:keyboard":
+            # The report log shows the server forcing the rich composer for the affected account.
+            # Keep that path reproducible even when the QA fixture's server config omits the flag.
+            extra_arguments.extend(["--ui-test-rich-input-mode", "1"])
         if screen == "chat:user:1001:ai-composer":
             extra_arguments.append("--ui-test-ai-composer")
         if screen == "change-phone-payment-required":
@@ -687,7 +691,6 @@ def gallery_selection(sim):
 
 def long_message_menu_with_keyboard(sim):
     sim.wait("focused editor with the seeded draft", lambda node: INPUT(node) and has_text("A short draft")(node))
-
     def edited_message():
         return frame(sim.wait("outgoing edited fixture message",
                               lambda node: (node.get("AXUniqueId") or "").startswith("message.") and
@@ -719,6 +722,21 @@ def long_message_menu_with_keyboard(sim):
     sim.input("swipe", "--start-x", str(round(x)), "--start-y", str(round(y)),
               "--end-x", str(round(x)), "--end-y", str(round(max(95, y - 180))), "--duration", "0.5")
     sim.wait("Select remains reachable in the tall message menu", has_label("Select"))
+
+
+def keyboard_sticker_switch(sim):
+    editor = lambda node: INPUT(node) and has_text("A short draft")(node)
+    sim.wait("native composer with the seeded draft", editor)
+    sim.wait("keyboard is visible before switching panels", has_label("q"))
+    stickers = has_label("Stickers")
+    sim.tap("open stickers from the focused composer", stickers, bottom=True)
+    keyboard = has_label("Keyboard")
+    sim.wait("keyboard toggle while stickers are open", keyboard, bottom=True)
+    sim.wait("draft remains visible while stickers are open", editor)
+    sim.tap("restore the system keyboard", keyboard, bottom=True)
+    sim.wait("system keyboard returns after switching panels", has_label("q"))
+    sim.wait("draft remains visible after the keyboard returns", editor)
+    sim.snapshot(f"{sim.appearance}-keyboard-sticker-switch")
 
 
 def chat_folders(sim):
@@ -840,6 +858,7 @@ SIGNED_IN_TESTS = (
     (change_phone_payment_required, "change-phone-payment-required"),
     (composer_paste, "chats"),
     (long_message_menu_with_keyboard, "chat:user:1001:keyboard"),
+    (keyboard_sticker_switch, "chat:user:1001:keyboard"),
     (gallery_selection, "chats"),
     (attachment_picker, "chats"),
     (chat_folders, "chats-folders"),

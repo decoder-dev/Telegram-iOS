@@ -945,7 +945,19 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         // flag, below, forces always-native (enableRichTextInput + alwaysUseNativeInput) with the engine editor.
         self.enableRichTextInput = true
         self.alwaysUseNativeInput = false
-        if let data = self.context?.currentAppConfiguration.with({ $0 }).data, let mode = data["ios_rich_input_mode"] as? Double {
+        var richInputMode: Double?
+        if let data = self.context?.currentAppConfiguration.with({ $0 }).data {
+            richInputMode = data["ios_rich_input_mode"] as? Double
+        }
+        #if targetEnvironment(simulator)
+        // Keep a deterministic way to exercise the server-selected composer backend in Simulator QA.
+        // This override is available only to the signed-in UI-test launch path, never to normal app runs.
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--ui-test"), let index = arguments.firstIndex(of: "--ui-test-rich-input-mode"), index + 1 < arguments.count {
+            richInputMode = Double(arguments[index + 1]) ?? richInputMode
+        }
+        #endif
+        if let mode = richInputMode {
             if mode == 1.0 {
                 self.alwaysUseNativeInput = true
             } else if mode == 2.0 {
