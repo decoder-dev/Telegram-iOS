@@ -1571,3 +1571,10 @@ public func lockArchiveAfterUnarchive(navigationController: UINavigationControll
         dismissOpenArchiveControllers(from: navigationController, context: context)
     })
 }
+
+/// Filters share and search results using the same archive-lock state as the chat list.
+public func archiveSearchFilteredPeers(context: AccountContext, peers: [EnginePeer]) -> Signal<[EnginePeer], NoError> {
+    return context.account.postbox.transaction { transaction in
+        peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }
+    }
+}

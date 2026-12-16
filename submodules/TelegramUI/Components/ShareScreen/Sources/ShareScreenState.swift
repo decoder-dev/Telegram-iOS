@@ -318,12 +318,10 @@ final class ShareScreenState {
         }))
         self.recommendationsDisposable.set((context.engine.peers.recentPeers()
         |> mapToSignal { recent in
-            return context.account.postbox.transaction { transaction in
-                if case let .peers(peers) = recent {
-                    return peers.map(EnginePeer.init).filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }
-                } else {
-                    return [EnginePeer]()
-                }
+            if case let .peers(peers) = recent {
+                return archiveSearchFilteredPeers(context: context, peers: peers.map(EnginePeer.init))
+            } else {
+                return .single([EnginePeer]())
             }
         }
         |> deliverOnMainQueue).start(next: { [weak self] recent in
@@ -651,9 +649,8 @@ final class ShareScreenState {
         }
         return signal
         |> mapToSignal { peers, isComplete in
-            return context.account.postbox.transaction { transaction -> ([EnginePeer], Bool) in
-                return (peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }, isComplete)
-            }
+            return archiveSearchFilteredPeers(context: context, peers: peers)
+            |> map { filtered in (filtered, isComplete) }
         }
     }
 
