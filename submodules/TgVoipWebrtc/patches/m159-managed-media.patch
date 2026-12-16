@@ -1,0 +1,2952 @@
+diff --git a/tgcalls/Instance.h b/tgcalls/Instance.h
+index 4658640..ad83b11 100644
+--- a/tgcalls/Instance.h
++++ b/tgcalls/Instance.h
+@@ -40,6 +40,7 @@ struct FilePath {
+ struct Proxy {
+ 	std::string host;
+ 	uint16_t port = 0;
++	bool managed = false;
+ 	std::string login;
+ 	std::string password;
+ };
+@@ -226,6 +227,8 @@ public:
+ 
+ };
+ 
++void PostCallTeardownBarrier(std::function<void()> completion);
++
+ template <typename Implementation>
+ bool Register();
+ 
+diff --git a/tgcalls/group/GroupInstanceCustomImpl.cpp b/tgcalls/group/GroupInstanceCustomImpl.cpp
+index f179ff7..a556ab5 100644
+--- a/tgcalls/group/GroupInstanceCustomImpl.cpp
++++ b/tgcalls/group/GroupInstanceCustomImpl.cpp
+@@ -51,6 +51,7 @@
+ #include "api/neteq/default_neteq_factory.h"
+ #include "modules/audio_coding/include/audio_coding_module.h"
+ #include "common_audio/include/audio_util.h"
++#include "group/JokerAudioRecorder.h"
+ #include "modules/rtp_rtcp/source/rtp_util.h"
+ #include "api/environment/environment_factory.h"
+ #include "api/peer_connection_interface.h"
+@@ -935,9 +936,15 @@ public:
+                                const size_t bytes_per_sample,
+                                const size_t num_channels,
+                                const uint32_t samples_per_sec) override {
+-        if (_onCaptureFrame && bytes_per_sample == num_channels * sizeof(int16_t)) {
++        if (bytes_per_sample != num_channels * sizeof(int16_t)) {
++            return;
++        }
++        if (_onCaptureFrame) {
+             _onCaptureFrame(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
+         }
++        if (JokerAudioRecorder::Instance().isSet()) {
++            JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++        }
+     }
+ 
+     virtual void OnRenderData(const void* audio_samples,
+@@ -945,7 +952,13 @@ public:
+                               const size_t bytes_per_sample,
+                               const size_t num_channels,
+                               const uint32_t samples_per_sec) override {
+-        if (!_onPlayoutFrame || bytes_per_sample != num_channels * sizeof(int16_t)) {
++        if (bytes_per_sample != num_channels * sizeof(int16_t)) {
++            return;
++        }
++        if (JokerAudioRecorder::Instance().isSet()) {
++            JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++        }
++        if (!_onPlayoutFrame) {
+             return;
+         }
+         if (samples_per_sec % 100 != 0) {
+@@ -1087,6 +1100,8 @@ public:
+     _av1TestEncoderFails(descriptor.av1TestEncoderFails),
+     _videoCodecPreferences(std::move(descriptor.videoCodecPreferences)),
+     _e2eEncryptDecrypt(descriptor.e2eEncryptDecrypt),
++    _managedRoute(descriptor.proxy && descriptor.proxy->managed),
++    _proxy(std::move(descriptor.proxy)),
+     _eventLog(std::make_unique<webrtc::RtcEventLogNull>()),
+     _webrtcEnvironment(webrtc::EnvironmentFactory().Create()),
+     _netEqFactory(createNetEqFactory()),
+@@ -1171,7 +1186,8 @@ public:
+ 
+         bool takeAudioLevelFromNetwork = _e2eEncryptDecrypt == nullptr;
+ 
+-        _networkManager.reset(new ThreadLocalObject<GroupNetworkManager>(_threads->getNetworkThread(), [weak, threads = _threads, takeAudioLevelFromNetwork, env = _webrtcEnvironment] () mutable {
++        auto proxy = std::move(_proxy);
++        _networkManager.reset(new ThreadLocalObject<GroupNetworkManager>(_threads->getNetworkThread(), [weak, threads = _threads, takeAudioLevelFromNetwork, env = _webrtcEnvironment, proxy = std::move(proxy)] () mutable {
+             return std::make_shared<GroupNetworkManager>(
+                 env,
+                 [=](const GroupNetworkManager::State &state) {
+@@ -1180,7 +1196,7 @@ public:
+                         if (!strong) {
+                             return;
+                         }
+-                        strong->setIsRtcConnected(state.isReadyToSendData);
++                        strong->setIsRtcConnected(state.isReadyToSendData, state.isFailed);
+                     });
+                 },
+                 [=](uint32_t ssrc, int payloadType) {
+@@ -1221,7 +1237,7 @@ public:
+                             strong->updateSsrcActivity(ssrc);
+                         }
+                     });
+-                }, threads);
++                }, threads, std::move(proxy));
+         }));
+ 
+     #if USE_RNNOISE
+@@ -2442,11 +2458,12 @@ public:
+         });
+     }
+ 
+-    void setIsRtcConnected(bool isConnected) {
+-        if (_isRtcConnected == isConnected) {
++    void setIsRtcConnected(bool isConnected, bool isFailed) {
++        if (_isRtcConnected == isConnected && _isRtcFailed == isFailed) {
+             return;
+         }
+         _isRtcConnected = isConnected;
++        _isRtcFailed = isFailed;
+ 
+         RTC_LOG(LS_INFO) << formatTimestampMillis(webrtc::TimeMillis()) << ": " << "setIsRtcConnected: " << _isRtcConnected;
+ 
+@@ -2468,9 +2485,10 @@ public:
+ 
+         GroupNetworkState effectiveNetworkState;
+         effectiveNetworkState.isConnected = isEffectivelyConnected;
++        effectiveNetworkState.isFailed = _isRtcFailed;
+         effectiveNetworkState.connectionMode = _connectionMode;
+ 
+-        if (_effectiveNetworkState.isConnected != effectiveNetworkState.isConnected) {
++        if (_effectiveNetworkState.isConnected != effectiveNetworkState.isConnected || _effectiveNetworkState.isFailed != effectiveNetworkState.isFailed) {
+             _effectiveNetworkState = effectiveNetworkState;
+ 
+             if (_networkStateUpdated) {
+@@ -2480,7 +2498,7 @@ public:
+ 
+         NetworkStateLogRecord record;
+         record.isConnected = effectiveNetworkState.isConnected;
+-        record.isFailed = false;
++        record.isFailed = effectiveNetworkState.isFailed;
+ 
+         if (effectiveNetworkState.isConnected && !_hasBeenConnected) {
+             _hasBeenConnected = true;
+@@ -2981,6 +2999,7 @@ public:
+         auto parsedPayload = GroupJoinResponsePayload::parse(payload);
+         if (!parsedPayload) {
+             RTC_LOG(LS_ERROR) << "Could not parse json response payload";
++            if (_managedRoute) _networkManager->perform([](GroupNetworkManager *manager) { manager->failManagedRoute(); });
+             return;
+         }
+ 
+@@ -3463,9 +3482,6 @@ private:
+     webrtc::scoped_refptr<WrappedAudioDeviceModule> createAudioDeviceModule() {
+         auto onMutedSpeechActivityDetected = _onMutedSpeechActivityDetected;
+         const auto withFrameObserver = [&](webrtc::scoped_refptr<webrtc::AudioDeviceModule> module) -> webrtc::scoped_refptr<webrtc::AudioDeviceModule> {
+-            if (!_onPlayoutFrame && !_onCaptureFrame) {
+-                return module;
+-            }
+             return webrtc::CreateAudioDeviceWithDataObserver(
+                 module, std::make_unique<AudioDeviceFrameObserver>(_onPlayoutFrame, _onCaptureFrame)
+             );
+@@ -3573,6 +3589,8 @@ private:
+     std::pair<int, int> _appliedScreencastFrameSize{0, 0};
+     std::vector<VideoCodecName> _videoCodecPreferences;
+     std::function<std::vector<uint8_t>(std::vector<uint8_t> const &, int64_t, bool, int32_t)> _e2eEncryptDecrypt;
++    bool _managedRoute = false;
++    std::unique_ptr<Proxy> _proxy;
+ 
+     int _nextMediaChannelDescriptionsRequestId = 0;
+     std::map<int, RequestedMediaChannelDescriptions> _requestedMediaChannelDescriptions;
+@@ -3647,6 +3665,7 @@ private:
+     bool _usesExternalAudioRecorder = false;
+ 
+     bool _isRtcConnected = false;
++    bool _isRtcFailed = false;
+     bool _isDataChannelOpen = false;
+     GroupNetworkState _effectiveNetworkState;
+ 
+diff --git a/tgcalls/group/GroupInstanceImpl.h b/tgcalls/group/GroupInstanceImpl.h
+index f1396ec..93869a5 100644
+--- a/tgcalls/group/GroupInstanceImpl.h
++++ b/tgcalls/group/GroupInstanceImpl.h
+@@ -69,6 +69,7 @@ enum class GroupConnectionMode {
+ 
+ struct GroupNetworkState {
+     bool isConnected = false;
++    bool isFailed = false;
+     GroupConnectionMode connectionMode = GroupConnectionMode::GroupConnectionModeRtc;
+ };
+ 
+@@ -187,6 +188,7 @@ struct GroupInstanceDescriptor {
+     bool isConference{false};
+     std::function<void(int16_t *, size_t, size_t, uint32_t)> onPlayoutFrame;
+     std::function<void(const int16_t *, size_t, size_t, uint32_t)> onCaptureFrame;
++    std::unique_ptr<Proxy> proxy;
+ };
+ 
+ template <typename T>
+diff --git a/tgcalls/group/GroupInstanceReferenceImpl.cpp b/tgcalls/group/GroupInstanceReferenceImpl.cpp
+index a029315..378df19 100644
+--- a/tgcalls/group/GroupInstanceReferenceImpl.cpp
++++ b/tgcalls/group/GroupInstanceReferenceImpl.cpp
+@@ -1,3 +1,5 @@
++#include "modules/audio_device/include/audio_device_data_observer.h"
++#include "group/JokerAudioRecorder.h"
+ #include "group/GroupInstanceReferenceImpl.h"
+ 
+ #include "group/GroupAv1Decision.h"
+@@ -73,6 +75,47 @@
+ #include <set>
+ #include <sstream>
+ 
++namespace {
++
++class JokerAudioDeviceObserverImpl : public webrtc::AudioDeviceDataObserver {
++public:
++    JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual ~JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual void OnCaptureData(const void* audio_samples,
++                               const size_t num_samples,
++                               const size_t bytes_per_sample,
++                               const size_t num_channels,
++                               const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++
++    virtual void OnRenderData(const void* audio_samples,
++                              const size_t num_samples,
++                              const size_t bytes_per_sample,
++                              const size_t num_channels,
++                              const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++};
++
++}  // namespace
++
+ namespace tgcalls {
+ 
+ namespace {
+@@ -634,6 +677,11 @@ public:
+                 return nullptr;
+             }
+             if (result->Init() == 0) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto module = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (module) {
++                    return rtc::make_ref_counted<DefaultWrappedAudioDeviceModule>(module);
++                }
+                 return PlatformInterface::SharedInstance()->wrapAudioDeviceModule(result);
+             } else {
+                 return nullptr;
+@@ -642,6 +690,11 @@ public:
+         if (_createWrappedAudioDeviceModule) {
+             auto result = _createWrappedAudioDeviceModule(taskQueueFactory);
+             if (result) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (moduleWithObserver) {
++                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                }
+                 return result;
+             }
+         }
+diff --git a/tgcalls/group/GroupNetworkManager.cpp b/tgcalls/group/GroupNetworkManager.cpp
+index f405abd..4db5113 100644
+--- a/tgcalls/group/GroupNetworkManager.cpp
++++ b/tgcalls/group/GroupNetworkManager.cpp
+@@ -1,4 +1,6 @@
+ #include "group/GroupNetworkManager.h"
++#include "v2/ManagedSocketFactory.h"
++#include "Instance.h"
+ 
+ #include "p2p/base/basic_packet_socket_factory.h"
+ #include "p2p/client/basic_port_allocator.h"
+@@ -338,7 +340,7 @@ GroupNetworkManager::GroupNetworkManager(
+     std::function<void(uint32_t, uint8_t, bool)> audioActivityUpdated,
+     bool zeroAudioLevel,
+     std::function<void(uint32_t)> anyActivityUpdated,
+-    std::shared_ptr<Threads> threads) :
++    std::shared_ptr<Threads> threads, std::unique_ptr<Proxy> proxy) :
+ _env(env),
+ _threads(std::move(threads)),
+ _stateUpdated(std::move(stateUpdated)),
+@@ -350,13 +352,21 @@ _zeroAudioLevel(zeroAudioLevel),
+ _anyActivityUpdated(anyActivityUpdated) {
+     assert(_threads->getNetworkThread()->IsCurrent());
+ 
++    _managedRoute = proxy && proxy->managed;
++    _managedRouteIsValid = !_managedRoute || IsValidManagedProxy(*proxy);
++
+     _localIceParameters = PeerIceParameters(webrtc::CreateRandomString(webrtc::ICE_UFRAG_LENGTH), webrtc::CreateRandomString(webrtc::ICE_PWD_LENGTH), false);
+ 
+     _localCertificate = webrtc::RTCCertificateGenerator::GenerateCertificate(webrtc::KeyParams(webrtc::KT_ECDSA), std::nullopt);
+ 
+     _networkMonitorFactory = PlatformInterface::SharedInstance()->createNetworkMonitorFactory();
+ 
+-    _socketFactory.reset(new webrtc::BasicPacketSocketFactory(_threads->getNetworkThread()->socketserver()));
++    if (_managedRoute) {
++        _socketFactory = CreateManagedPacketSocketFactory(_threads->getNetworkThread()->socketserver(), *proxy,
++            [this](int) { setTerminalFailure(); });
++    } else {
++        _socketFactory = std::make_unique<webrtc::BasicPacketSocketFactory>(_threads->getNetworkThread()->socketserver());
++    }
+     _networkManager = std::make_unique<webrtc::BasicNetworkManager>(_env, _threads->getNetworkThread()->socketserver(), _networkMonitorFactory.get());
+     _asyncResolverFactory = std::make_unique<webrtc::BasicAsyncDnsResolverFactory>();
+ 
+@@ -395,6 +405,10 @@ void GroupNetworkManager::resetDtlsSrtpTransport() {
+     flags |=
+         webrtc::PORTALLOCATOR_ENABLE_IPV6 |
+         webrtc::PORTALLOCATOR_ENABLE_IPV6_ON_WIFI;
++    if (_managedRoute) {
++        flags |= webrtc::PORTALLOCATOR_DISABLE_TCP | webrtc::PORTALLOCATOR_DISABLE_STUN | webrtc::PORTALLOCATOR_DISABLE_RELAY;
++        if (!_managedRouteIsValid) portAllocator->SetCandidateFilter(webrtc::CF_NONE);
++    }
+     
+     portAllocator->set_flags(flags);
+     portAllocator->Initialize();
+@@ -533,6 +547,17 @@ std::unique_ptr<webrtc::SSLFingerprint> GroupNetworkManager::getLocalFingerprint
+ }
+ 
+ void GroupNetworkManager::setRemoteParams(PeerIceParameters const &remoteIceParameters, std::vector<webrtc::Candidate> const &iceCandidates, webrtc::SSLFingerprint *fingerprint) {
++    if (_managedRoute && (!_managedRouteIsValid || _terminalFailure)) {
++        setTerminalFailure();
++        return;
++    }
++    if (_managedRoute) {
++        bool accepted = false;
++        for (const auto &candidate : iceCandidates) {
++            if (candidate.component() == 1 && candidate.protocol() == "udp" && IsSafeManagedAddress(candidate.address())) accepted = true;
++        }
++        if (!accepted) { setTerminalFailure(); return; }
++    }
+     _remoteIceParameters = remoteIceParameters;
+ 
+     webrtc::IceParameters parameters(
+@@ -544,6 +569,7 @@ void GroupNetworkManager::setRemoteParams(PeerIceParameters const &remoteIcePara
+     _transportChannel->SetRemoteIceParameters(parameters);
+ 
+     for (const auto &candidate : iceCandidates) {
++        if (_managedRoute && (candidate.component() != 1 || candidate.protocol() != "udp" || !IsSafeManagedAddress(candidate.address()))) continue;
+         _transportChannel->AddRemoteCandidate(candidate);
+     }
+ 
+@@ -673,6 +699,8 @@ void GroupNetworkManager::UpdateAggregateStates_n() {
+     assert(_threads->getNetworkThread()->IsCurrent());
+ 
+     auto state = _transportChannel->GetIceTransportState();
++    if (_managedRoute && state == webrtc::IceTransportState::kFailed) { setTerminalFailure(); return; }
++    if (_terminalFailure) return;
+     bool isConnected = false;
+     switch (state) {
+         case webrtc::IceTransportState::kConnected:
+@@ -700,6 +728,20 @@ void GroupNetworkManager::UpdateAggregateStates_n() {
+     }
+ }
+ 
++void GroupNetworkManager::failManagedRoute() {
++    if (_managedRoute) setTerminalFailure();
++}
++
++void GroupNetworkManager::setTerminalFailure() {
++    if (_terminalFailure) return;
++    _terminalFailure = true;
++    _isConnected = false;
++    State state;
++    state.isFailed = true;
++    _stateUpdated(state);
++    _dataChannelStateUpdated(false);
++}
++
+ void GroupNetworkManager::sctpReadyToSendData() {
+ }
+ 
+diff --git a/tgcalls/group/GroupNetworkManager.h b/tgcalls/group/GroupNetworkManager.h
+index e9c1f37..4586c66 100644
+--- a/tgcalls/group/GroupNetworkManager.h
++++ b/tgcalls/group/GroupNetworkManager.h
+@@ -25,6 +25,7 @@
+ 
+ namespace webrtc {
+ class BasicPacketSocketFactory;
++class PacketSocketFactory;
+ class BasicNetworkManager;
+ class PacketTransportInternal;
+ struct NetworkRoute;
+@@ -47,6 +48,7 @@ class RtpTransport;
+ namespace tgcalls {
+ 
+ struct Message;
++struct Proxy;
+ class SctpDataChannelProviderInterfaceImpl;
+ class Threads;
+ 
+@@ -68,11 +70,12 @@ public:
+         std::function<void(uint32_t, uint8_t, bool)> audioActivityUpdated,
+         bool zeroAudioLevel,
+         std::function<void(uint32_t)> anyActivityUpdated,
+-        std::shared_ptr<Threads> threads);
++        std::shared_ptr<Threads> threads, std::unique_ptr<Proxy> proxy);
+     ~GroupNetworkManager();
+ 
+     void start();
+     void stop();
++    void failManagedRoute();
+ 
+     PeerIceParameters getLocalIceParameters();
+     std::unique_ptr<webrtc::SSLFingerprint> getLocalFingerprint();
+@@ -101,6 +104,7 @@ private:
+     void OnRtcpPacketReceived_n(webrtc::CopyOnWriteBuffer *packet, int64_t packet_time_us);
+ 
+     void sctpReadyToSendData();
++    void setTerminalFailure();
+ 
+     const webrtc::Environment _env;
+     std::shared_ptr<Threads> _threads;
+@@ -113,7 +117,7 @@ private:
+     std::function<void(uint32_t)> _anyActivityUpdated;
+ 
+     std::unique_ptr<webrtc::NetworkMonitorFactory> _networkMonitorFactory;
+-    std::unique_ptr<webrtc::BasicPacketSocketFactory> _socketFactory;
++    std::unique_ptr<webrtc::PacketSocketFactory> _socketFactory;
+     std::unique_ptr<webrtc::BasicNetworkManager> _networkManager;
+     std::unique_ptr<webrtc::TurnCustomizer> _turnCustomizer;
+     std::unique_ptr<webrtc::BasicPortAllocator> _portAllocator;
+@@ -131,6 +135,9 @@ private:
+     std::optional<PeerIceParameters> _remoteIceParameters;
+ 
+     bool _isConnected = false;
++    bool _managedRoute = false;
++    bool _managedRouteIsValid = true;
++    bool _terminalFailure = false;
+     int64_t _lastNetworkActivityMs = 0;
+ };
+ 
+diff --git a/tgcalls/group/JokerAudioRecorder.h b/tgcalls/group/JokerAudioRecorder.h
+new file mode 100644
+index 0000000..b7f3861
+--- /dev/null
++++ b/tgcalls/group/JokerAudioRecorder.h
+@@ -0,0 +1,62 @@
++// Joker Mod: global hook for recording the call audio locally.
++// The per-call engines call into JokerAudioRecorder from their audio capture/render paths,
++// and the app installs a single handler to receive the samples (or clears it when not recording).
++// The handler is invoked on the real-time audio thread, so it must be fast (a memcpy at most).
++#pragma once
++
++#include <functional>
++#include <mutex>
++#include <cstdint>
++#include <cstddef>
++
++namespace tgcalls {
++
++class JokerAudioRecorder {
++public:
++    static JokerAudioRecorder &Instance() {
++        static JokerAudioRecorder recorder;
++        return recorder;
++    }
++
++    using Handler = std::function<void(const int16_t *samples, size_t numFrames, uint32_t numChannels, uint32_t samplesPerSec, bool isCapture)>;
++
++    void setHandler(Handler handler) {
++        std::lock_guard<std::mutex> lock(mutex_);
++        handler_ = std::move(handler);
++    }
++
++    void clearHandler() {
++        std::lock_guard<std::mutex> lock(mutex_);
++        handler_ = nullptr;
++    }
++
++    bool isSet() const {
++        std::lock_guard<std::mutex> lock(mutex_);
++        return handler_ != nullptr;
++    }
++
++    void onCapture(const int16_t *samples, size_t numFrames, uint32_t numChannels, uint32_t samplesPerSec) {
++        callHandler(samples, numFrames, numChannels, samplesPerSec, true);
++    }
++
++    void onRender(const int16_t *samples, size_t numFrames, uint32_t numChannels, uint32_t samplesPerSec) {
++        callHandler(samples, numFrames, numChannels, samplesPerSec, false);
++    }
++
++private:
++    void callHandler(const int16_t *samples, size_t numFrames, uint32_t numChannels, uint32_t samplesPerSec, bool isCapture) {
++        Handler handler;
++        {
++            std::lock_guard<std::mutex> lock(mutex_);
++            handler = handler_;
++        }
++        if (handler) {
++            handler(samples, numFrames, numChannels, samplesPerSec, isCapture);
++        }
++    }
++
++    mutable std::mutex mutex_;
++    Handler handler_;
++};
++
++}
+diff --git a/tgcalls/platform/darwin/CustomExternalCapturer.h b/tgcalls/platform/darwin/CustomExternalCapturer.h
+index e539eb2..d51938a 100644
+--- a/tgcalls/platform/darwin/CustomExternalCapturer.h
++++ b/tgcalls/platform/darwin/CustomExternalCapturer.h
+@@ -17,6 +17,10 @@
+ 
+ + (void)passPixelBuffer:(CVPixelBufferRef)pixelBuffer sampleBufferReference:(CMSampleBufferRef)sampleBufferReference rotation:(RTCVideoRotation)rotation toSource:(webrtc::scoped_refptr<webrtc::VideoTrackSourceInterface>)source croppingBuffer:(std::vector<uint8_t> &)croppingBuffer;
+ 
++// Joker: attach the call's local outgoing view sink, like the camera capturer does.
++// The external capturer forwards its raw frames to this sink; without it the local tile never receives a frame.
++- (void)setUncroppedSink:(std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink;
++
+ @end
+ #endif // WEBRTC_IOS
+ #endif
+diff --git a/tgcalls/platform/darwin/CustomExternalCapturer.mm b/tgcalls/platform/darwin/CustomExternalCapturer.mm
+index 55682b4..a50e84a 100644
+--- a/tgcalls/platform/darwin/CustomExternalCapturer.mm
++++ b/tgcalls/platform/darwin/CustomExternalCapturer.mm
+@@ -24,7 +24,25 @@
+ 
+ #include "DarwinVideoSource.h"
+ 
++#include <mutex>
++#include <memory>
++#include "api/video/video_sink_interface.h"
++#include "api/video/video_frame.h"
++
+ static const int64_t kNanosecondsPerSecond = 1000000000;
++static const int64_t kNanosecondsPerMicrosecond = 1000;
++
++// Joker: the local outgoing view sink (set from the call screen via setUncroppedSink:).
++// passPixelBuffer: is a class method and cannot see it, so it lives in one process-global slot
++// (the app only broadcasts to one call at a time), guarded by a mutex.
++static std::mutex &uncroppedSinkMutex() {
++    static std::mutex mutex;
++    return mutex;
++}
++static std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> &uncroppedSinkStorage() {
++    static std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> storage;
++    return storage;
++}
+ 
+ static tgcalls::DarwinVideoTrackSource *getObjCVideoSource(const webrtc::scoped_refptr<webrtc::VideoTrackSourceInterface> nativeSource) {
+     webrtc::VideoTrackSourceProxy *proxy_source =
+@@ -48,6 +66,11 @@ static tgcalls::DarwinVideoTrackSource *getObjCVideoSource(const webrtc::scoped_
+     return self;
+ }
+ 
++- (void)setUncroppedSink:(std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink {
++    std::lock_guard<std::mutex> lock(uncroppedSinkMutex());
++    uncroppedSinkStorage() = sink;
++}
++
+ - (void)dealloc {
+ }
+ 
+@@ -85,6 +108,24 @@ static tgcalls::DarwinVideoTrackSource *getObjCVideoSource(const webrtc::scoped_
+     RTCVideoFrame *videoFrame = [[RTCVideoFrame alloc] initWithBuffer:(id<RTCVideoFrameBuffer>)[rtcPixelBuffer toI420] rotation:rotation timeStampNs:timeStampNs];
+ 
+     getObjCVideoSource(source)->OnCapturedFrame(videoFrame);
++
++    // Joker: mirror the frame to the local outgoing view, like the camera capturer does.
++    std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink;
++    {
++        std::lock_guard<std::mutex> lock(uncroppedSinkMutex());
++        sink = uncroppedSinkStorage();
++    }
++    if (sink) {
++        RTCVideoFrame *localFrame = [[RTCVideoFrame alloc] initWithBuffer:rtcPixelBuffer rotation:rotation timeStampNs:timeStampNs];
++        webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer;
++        buffer = new rtc::RefCountedObject<webrtc::ObjCFrameBuffer>(localFrame.buffer);
++        webrtc::VideoRotation localRotation = static_cast<webrtc::VideoRotation>(rotation);
++        sink->OnFrame(webrtc::VideoFrame::Builder()
++                .set_video_frame_buffer(buffer)
++                .set_rotation(localRotation)
++                .set_timestamp_us(timeStampNs / kNanosecondsPerMicrosecond)
++                .build());
++    }
+ }
+ 
+ @end
+diff --git a/tgcalls/platform/darwin/VideoCapturerInterfaceImpl.mm b/tgcalls/platform/darwin/VideoCapturerInterfaceImpl.mm
+index 1824f6d..aebbacc 100644
+--- a/tgcalls/platform/darwin/VideoCapturerInterfaceImpl.mm
++++ b/tgcalls/platform/darwin/VideoCapturerInterfaceImpl.mm
+@@ -297,6 +297,8 @@
+ #ifdef WEBRTC_IOS
+     if (_videoCameraCapturer) {
+         [_videoCameraCapturer setUncroppedSink:sink];
++    } else if (_customExternalCapturer) {
++        [_customExternalCapturer setUncroppedSink:sink];
+     }
+ #else
+     if (_videoCapturer) {
+diff --git a/tgcalls/v2/ContentNegotiation.cpp b/tgcalls/v2/ContentNegotiation.cpp
+index 8d2bc2f..dabaecf 100644
+--- a/tgcalls/v2/ContentNegotiation.cpp
++++ b/tgcalls/v2/ContentNegotiation.cpp
+@@ -432,6 +432,7 @@ std::unique_ptr<ContentNegotiationContext::NegotiationContents> ContentNegotiati
+             // race condition detected — call initiator wins
+             if (!_isOutgoing) {
+                 _pendingOutgoingOffer.reset();
++                _needNegotiation = true;
+                 return getAnswer(std::move(remoteNegotiationContent));
+             } else {
+                 return nullptr;
+diff --git a/tgcalls/v2/InstanceV2CompatImpl.cpp b/tgcalls/v2/InstanceV2CompatImpl.cpp
+index 1ba965f..a0c1df6 100644
+--- a/tgcalls/v2/InstanceV2CompatImpl.cpp
++++ b/tgcalls/v2/InstanceV2CompatImpl.cpp
+@@ -1,3 +1,5 @@
++#include "modules/audio_device/include/audio_device_data_observer.h"
++#include "group/JokerAudioRecorder.h"
+ #include "v2/InstanceV2CompatImpl.h"
+ 
+ #include "LogSinkImpl.h"
+@@ -72,6 +74,47 @@
+ #include "third-party/json11.hpp"
+ #include "utils/gzip.h"
+ 
++namespace {
++
++class JokerAudioDeviceObserverImpl : public webrtc::AudioDeviceDataObserver {
++public:
++    JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual ~JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual void OnCaptureData(const void* audio_samples,
++                               const size_t num_samples,
++                               const size_t bytes_per_sample,
++                               const size_t num_channels,
++                               const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++
++    virtual void OnRenderData(const void* audio_samples,
++                              const size_t num_samples,
++                              const size_t bytes_per_sample,
++                              const size_t num_channels,
++                              const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++};
++
++}  // namespace
++
+ namespace tgcalls {
+ namespace {
+ 
+@@ -2051,11 +2094,24 @@ private:
+ #endif
+         };
+         const auto check = [&](const webrtc::scoped_refptr<webrtc::AudioDeviceModule> &result) {
+-            return (result && result->Init() == 0) ? result : nullptr;
++            if (!(result && result->Init() == 0)) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)nullptr;
++            }
++            auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++            auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++            if (moduleWithObserver) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++            }
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
+         };
+-        if (_createWrappedAudioDeviceModule) {
++                if (_createWrappedAudioDeviceModule) {
+             auto result = _createWrappedAudioDeviceModule(_taskQueueFactory.get());
+             if (result) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (moduleWithObserver) {
++                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                }
+                 return result;
+             }
+         }
+diff --git a/tgcalls/v2/InstanceV2Impl.cpp b/tgcalls/v2/InstanceV2Impl.cpp
+index df6d4e9..90bd6b1 100644
+--- a/tgcalls/v2/InstanceV2Impl.cpp
++++ b/tgcalls/v2/InstanceV2Impl.cpp
+@@ -1,3 +1,5 @@
++#include "modules/audio_device/include/audio_device_data_observer.h"
++#include "group/JokerAudioRecorder.h"
+ #include "v2/InstanceV2Impl.h"
+ 
+ #include "LogSinkImpl.h"
+@@ -69,6 +71,47 @@
+ #include "utils/gzip.h"
+ #include "v2/CustomParameters.h"
+ 
++namespace {
++
++class JokerAudioDeviceObserverImpl : public webrtc::AudioDeviceDataObserver {
++public:
++    JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual ~JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual void OnCaptureData(const void* audio_samples,
++                               const size_t num_samples,
++                               const size_t bytes_per_sample,
++                               const size_t num_channels,
++                               const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++
++    virtual void OnRenderData(const void* audio_samples,
++                              const size_t num_samples,
++                              const size_t bytes_per_sample,
++                              const size_t num_channels,
++                              const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++};
++
++}  // namespace
++
+ namespace tgcalls {
+ namespace {
+ 
+@@ -2183,11 +2226,24 @@ private:
+ #endif
+         };
+         const auto check = [&](const webrtc::scoped_refptr<webrtc::AudioDeviceModule> &result) {
+-            return (result && result->Init() == 0) ? result : nullptr;
++            if (!(result && result->Init() == 0)) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)nullptr;
++            }
++            auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++            auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++            if (moduleWithObserver) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++            }
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
+         };
+-        if (_createWrappedAudioDeviceModule) {
++                if (_createWrappedAudioDeviceModule) {
+             auto result = _createWrappedAudioDeviceModule(_taskQueueFactory.get());
+             if (result) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (moduleWithObserver) {
++                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                }
+                 return result;
+             }
+         }
+diff --git a/tgcalls/v2/InstanceV2ReferenceImpl.cpp b/tgcalls/v2/InstanceV2ReferenceImpl.cpp
+index 85114ac..179a118 100644
+--- a/tgcalls/v2/InstanceV2ReferenceImpl.cpp
++++ b/tgcalls/v2/InstanceV2ReferenceImpl.cpp
+@@ -1,3 +1,5 @@
++#include "modules/audio_device/include/audio_device_data_observer.h"
++#include "group/JokerAudioRecorder.h"
+ #include "v2/InstanceV2ReferenceImpl.h"
+ 
+ #include "LogSinkImpl.h"
+@@ -79,6 +81,47 @@
+ #include "third-party/json11.hpp"
+ #include "utils/gzip.h"
+ 
++namespace {
++
++class JokerAudioDeviceObserverImpl : public webrtc::AudioDeviceDataObserver {
++public:
++    JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual ~JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual void OnCaptureData(const void* audio_samples,
++                               const size_t num_samples,
++                               const size_t bytes_per_sample,
++                               const size_t num_channels,
++                               const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++
++    virtual void OnRenderData(const void* audio_samples,
++                              const size_t num_samples,
++                              const size_t bytes_per_sample,
++                              const size_t num_channels,
++                              const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++};
++
++}  // namespace
++
+ namespace tgcalls {
+ namespace {
+ 
+@@ -2331,11 +2374,24 @@ private:
+ #endif
+         };
+         const auto check = [&](const webrtc::scoped_refptr<webrtc::AudioDeviceModule> &result) {
+-            return (result && result->Init() == 0) ? result : nullptr;
++            if (!(result && result->Init() == 0)) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)nullptr;
++            }
++            auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++            auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++            if (moduleWithObserver) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++            }
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
+         };
+-        if (_createWrappedAudioDeviceModule) {
++                if (_createWrappedAudioDeviceModule) {
+             auto result = _createWrappedAudioDeviceModule(_taskQueueFactory.get());
+             if (result) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (moduleWithObserver) {
++                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                }
+                 return result;
+             }
+         }
+diff --git a/tgcalls/v2/ManagedSocketFactory.cpp b/tgcalls/v2/ManagedSocketFactory.cpp
+new file mode 100644
+index 0000000..be01be9
+--- /dev/null
++++ b/tgcalls/v2/ManagedSocketFactory.cpp
+@@ -0,0 +1,133 @@
++#include "v2/ManagedSocketFactory.h"
++#include "v2/Socks5UdpSocketFactory.h"
++#include "Instance.h"
++#include "api/packet_socket_factory.h"
++#include "rtc_base/ip_address.h"
++#include "rtc_base/socket_address.h"
++#include "rtc_base/socket_factory.h"
++#include <cstdint>
++#include <utility>
++namespace tgcalls {
++namespace {
++[[nodiscard]] bool IsInternetFamily(int family) {
++    return family == AF_INET || family == AF_INET6;
++}
++
++[[nodiscard]] bool IsPublicIpv4(const webrtc::IPAddress &address) {
++    const auto value = address.ipv4_address();
++    const auto bytes = reinterpret_cast<const uint8_t*>(&value);
++    const auto first = bytes[0];
++    const auto second = bytes[1];
++    const auto third = bytes[2];
++    return first != 0
++        && first != 10
++        && first != 127
++        && first < 224
++        && !(first == 100 && (second & 0xC0) == 0x40)
++        && !(first == 169 && second == 254)
++        && !(first == 172 && (second & 0xF0) == 16)
++        && !(first == 192 && second == 0 && third == 0)
++        && !(first == 192 && second == 0 && third == 2)
++        && !(first == 192 && second == 88 && third == 99)
++        && !(first == 192 && second == 168)
++        && !(first == 198 && (second == 18 || second == 19))
++        && !(first == 198 && second == 51 && third == 100)
++        && !(first == 203 && second == 0 && third == 113);
++}
++
++[[nodiscard]] bool IsPublicIpv6(const webrtc::IPAddress &address) {
++    const auto value = address.ipv6_address();
++    const auto bytes = reinterpret_cast<const uint8_t*>(&value);
++    const auto globalUnicast = (bytes[0] & 0xE0) == 0x20;
++    const auto teredo = bytes[0] == 0x20
++        && bytes[1] == 0x01
++        && bytes[2] == 0
++        && bytes[3] == 0;
++    const auto benchmarking = bytes[0] == 0x20
++        && bytes[1] == 0x01
++        && bytes[2] == 0
++        && bytes[3] == 2
++        && bytes[4] == 0
++        && bytes[5] == 0;
++    const auto orchid = bytes[0] == 0x20
++        && bytes[1] == 0x01
++        && bytes[2] == 0
++        && ((bytes[3] & 0xF0) == 0x10
++            || (bytes[3] & 0xF0) == 0x20);
++    const auto documentation = bytes[0] == 0x20
++        && bytes[1] == 0x01
++        && bytes[2] == 0x0D
++        && bytes[3] == 0xB8;
++    const auto sixToFour = bytes[0] == 0x20 && bytes[1] == 0x02;
++    const auto documentationSecond = bytes[0] == 0x3F
++        && bytes[1] == 0xFF
++        && (bytes[2] & 0xF0) == 0;
++    return globalUnicast
++        && !teredo
++        && !benchmarking
++        && !orchid
++        && !documentation
++        && !sixToFour
++        && !documentationSecond;
++}
++
++[[nodiscard]] bool IsValidManagedGroupProxy(const Proxy &proxy) {
++    const auto address = webrtc::SocketAddress(proxy.host, proxy.port);
++    return !proxy.host.empty()
++        && proxy.host.find('\0') == std::string::npos
++        && address.port()
++        && !address.IsUnresolvedIP()
++        && IsInternetFamily(address.family())
++        && address.IsLoopbackIP()
++        && (address.family() != AF_INET6 || address.scope_id() == 0)
++        && !proxy.login.empty()
++        && proxy.login.size() <= 255
++        && proxy.login.find('\0') == std::string::npos
++        && !proxy.password.empty()
++        && proxy.password.size() <= 255
++        && proxy.password.find('\0') == std::string::npos;
++}
++
++
++class ManagedPacketSocketFactory final : public webrtc::PacketSocketFactory {
++public:
++    ManagedPacketSocketFactory(webrtc::SocketFactory *factory, Proxy proxy, std::function<void(int)> failure)
++    : _factory(factory), _proxy(std::move(proxy)), _failure(std::move(failure)) {}
++    std::unique_ptr<webrtc::AsyncPacketSocket> CreateUdpSocket(
++        const webrtc::Environment &, const webrtc::SocketAddress &, uint16_t, uint16_t) override {
++        return CreateSocks5UdpSocket(_factory, _proxy, _failure);
++    }
++    std::unique_ptr<webrtc::AsyncListenSocket> CreateServerTcpSocket(
++        const webrtc::Environment &, const webrtc::SocketAddress &, uint16_t, uint16_t, int) override { return nullptr; }
++    std::unique_ptr<webrtc::AsyncPacketSocket> CreateClientTcpSocket(
++        const webrtc::Environment &, const webrtc::SocketAddress &, const webrtc::SocketAddress &,
++        const webrtc::PacketSocketTcpOptions &) override { return nullptr; }
++    std::unique_ptr<webrtc::AsyncDnsResolverInterface> CreateAsyncDnsResolver() override { return nullptr; }
++private:
++    webrtc::SocketFactory *_factory;
++    Proxy _proxy;
++    std::function<void(int)> _failure;
++};
++} // namespace
++bool IsValidManagedProxy(const Proxy &proxy) { return IsValidManagedGroupProxy(proxy); }
++bool IsSafeManagedAddress(const webrtc::SocketAddress &address) {
++    if (!address.port()
++        || address.IsUnresolvedIP()
++        || !IsInternetFamily(address.family())
++        || address.IsAnyIP()
++        || address.IsLoopbackIP()
++        || webrtc::IPIsPrivate(address.ipaddr())
++        || (address.family() == AF_INET6 && address.scope_id() != 0)) {
++        return false;
++    }
++    return (address.family() == AF_INET)
++        ? IsPublicIpv4(address.ipaddr())
++        : IsPublicIpv6(address.ipaddr());
++}
++
++
++std::unique_ptr<webrtc::PacketSocketFactory> CreateManagedPacketSocketFactory(
++        webrtc::SocketFactory *factory, const Proxy &proxy, std::function<void(int)> failure) {
++    return std::make_unique<ManagedPacketSocketFactory>(factory, proxy, std::move(failure));
++}
++} // namespace tgcalls
+diff --git a/tgcalls/v2/ManagedSocketFactory.h b/tgcalls/v2/ManagedSocketFactory.h
+new file mode 100644
+index 0000000..ea08310
+--- /dev/null
++++ b/tgcalls/v2/ManagedSocketFactory.h
+@@ -0,0 +1,13 @@
++#ifndef TGCALLS_V2_MANAGED_SOCKET_FACTORY_H_
++#define TGCALLS_V2_MANAGED_SOCKET_FACTORY_H_
++#include <functional>
++#include <memory>
++namespace webrtc { class PacketSocketFactory; class SocketFactory; class SocketAddress; }
++namespace tgcalls {
++struct Proxy;
++bool IsValidManagedProxy(const Proxy &proxy);
++bool IsSafeManagedAddress(const webrtc::SocketAddress &address);
++std::unique_ptr<webrtc::PacketSocketFactory> CreateManagedPacketSocketFactory(
++    webrtc::SocketFactory *factory, const Proxy &proxy, std::function<void(int)> failure);
++}
++#endif
+diff --git a/tgcalls/v2/ManagedSocketTypes.h b/tgcalls/v2/ManagedSocketTypes.h
+new file mode 100644
+index 0000000..8e51818
+--- /dev/null
++++ b/tgcalls/v2/ManagedSocketTypes.h
+@@ -0,0 +1,57 @@
++#ifndef TGCALLS_V2_MANAGED_SOCKET_TYPES_H_
++#define TGCALLS_V2_MANAGED_SOCKET_TYPES_H_
++
++#include <cstddef>
++#include <cstring>
++#include <memory>
++#include <utility>
++
++namespace tgcalls {
++
++// Owns handshake bytes and clears them when released or replaced.
++class SecureBuffer {
++public:
++    SecureBuffer() = default;
++    explicit SecureBuffer(size_t size) { SetSize(size); }
++    SecureBuffer(const char *data, size_t size) : SecureBuffer(size) {
++        if (size) std::memcpy(_data.get(), data, size);
++    }
++    SecureBuffer(SecureBuffer const &) = delete;
++    SecureBuffer &operator=(SecureBuffer const &) = delete;
++    SecureBuffer(SecureBuffer &&other) noexcept
++    : _data(std::move(other._data)), _size(std::exchange(other._size, 0)) {}
++    SecureBuffer &operator=(SecureBuffer &&other) noexcept {
++        if (this != &other) {
++            Clear();
++            _data = std::move(other._data);
++            _size = std::exchange(other._size, 0);
++        }
++        return *this;
++    }
++    ~SecureBuffer() { Clear(); }
++    void SetSize(size_t size) {
++        Clear();
++        if (size) {
++            _data = std::make_unique<char[]>(size);
++            _size = size;
++        }
++    }
++    void Clear() noexcept {
++        auto p = static_cast<volatile char *>(_data.get());
++        for (size_t i = 0; i != _size; ++i) p[i] = 0;
++        _data.reset();
++        _size = 0;
++    }
++    char *data() { return _data.get(); }
++    const char *data() const { return _data.get(); }
++    char *begin() { return data(); }
++    char *end() { return _size ? data() + _size : data(); }
++    size_t size() const { return _size; }
++    bool empty() const { return _size == 0; }
++private:
++    std::unique_ptr<char[]> _data;
++    size_t _size = 0;
++};
++
++} // namespace tgcalls
++#endif
+diff --git a/tgcalls/v2/NativeNetworkingImpl.cpp b/tgcalls/v2/NativeNetworkingImpl.cpp
+index c91c672..c2f067e 100644
+--- a/tgcalls/v2/NativeNetworkingImpl.cpp
++++ b/tgcalls/v2/NativeNetworkingImpl.cpp
+@@ -1,4 +1,6 @@
+ #include "v2/NativeNetworkingImpl.h"
++#include "v2/ManagedSocketFactory.h"
++#include <algorithm>
+ #include "p2p/base/p2p_constants.h"
+ #include "api/environment/environment_factory.h"
+ #include "rtc_base/time_utils.h"
+@@ -237,7 +239,14 @@ _dataChannelMessageReceived(configuration.dataChannelMessageReceived) {
+     _underlyingSocketFactory = _threads->getNetworkThread()->socketserver();
+     
+     _networkMonitorFactory = PlatformInterface::SharedInstance()->createNetworkMonitorFactory();
+-    if (getCustomParameterBool(_customParameters, "network_standalone_reflectors")) {
++    if (_proxy && _proxy->managed) {
++        _managedRouteIsValid = IsValidManagedProxy(*_proxy);
++        _socketFactory = CreateManagedPacketSocketFactory(_underlyingSocketFactory, *_proxy, [this](int) {
++            _isFailed = true;
++            notifyStateUpdated();
++        });
++        _networkManager = std::make_unique<webrtc::BasicNetworkManager>(_env, _underlyingSocketFactory, _networkMonitorFactory.get());
++    } else if (getCustomParameterBool(_customParameters, "network_standalone_reflectors")) {
+         _socketFactory = std::make_unique<WrappedBasicPacketSocketFactory>(std::make_unique<webrtc::BasicPacketSocketFactory>(_threads->getNetworkThread()->socketserver()), true);
+         _networkManager = std::make_unique<WrappedNetworkManager>(_env, _networkMonitorFactory.get(), _threads->getNetworkThread()->socketserver());
+     } else {
+@@ -299,7 +308,22 @@ void NativeNetworkingImpl::resetDtlsSrtpTransport() {
+         }
+     }
+     
+-    _relayPortFactory.reset(new ReflectorRelayPortFactory(_rtcServers, standaloneReflectorMode, standaloneReflectorRoleId, _underlyingSocketFactory, getCustomParameterBoolDefaultTrue(_customParameters, "network_reflector_resolve_remote_candidate_ip")));
++    auto rtcServers = _rtcServers;
++    if (_proxy && _proxy->managed) {
++        rtcServers.erase(std::remove_if(rtcServers.begin(), rtcServers.end(), [](const RtcServer &server) {
++            const auto address = webrtc::SocketAddress(server.host, server.port);
++            if (!server.isTurn || !IsSafeManagedAddress(address)) return true;
++            if (server.login == "reflector") {
++                return !server.id || server.password.size() != 32 || !std::all_of(server.password.begin(), server.password.end(), [](char c) {
++                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
++                });
++            }
++            return server.isTcp || server.id || server.login.empty() || server.login.size() > 255 || server.password.empty() || server.password.size() > 255
++                || server.login.find('\0') != std::string::npos || server.password.find('\0') != std::string::npos;
++        }), rtcServers.end());
++        _managedRouteIsValid = _managedRouteIsValid && !rtcServers.empty();
++    }
++    _relayPortFactory.reset(new ReflectorRelayPortFactory(rtcServers, standaloneReflectorMode, standaloneReflectorRoleId, _underlyingSocketFactory, getCustomParameterBoolDefaultTrue(_customParameters, "network_reflector_resolve_remote_candidate_ip"), (_proxy && _proxy->managed) ? _proxy : std::nullopt));
+ 
+     _portAllocator.reset(new webrtc::BasicPortAllocator(_env, _networkManager.get(), _socketFactory.get(), _turnCustomizer.get(), _relayPortFactory.get()));
+ 
+@@ -317,11 +341,15 @@ void NativeNetworkingImpl::resetDtlsSrtpTransport() {
+         webrtc::PORTALLOCATOR_ENABLE_IPV6 |
+         webrtc::PORTALLOCATOR_ENABLE_IPV6_ON_WIFI;
+ 
+-    if (!_enableTCP) {
++    if (_proxy && _proxy->managed) {
++        flags |= webrtc::PORTALLOCATOR_DISABLE_TCP | webrtc::PORTALLOCATOR_DISABLE_UDP | webrtc::PORTALLOCATOR_DISABLE_STUN;
++        _portAllocator->SetCandidateFilter(_managedRouteIsValid ? webrtc::CF_RELAY : webrtc::CF_NONE);
++        if (!_managedRouteIsValid) flags |= webrtc::PORTALLOCATOR_DISABLE_RELAY;
++    } else if (!_enableTCP) {
+         flags |= webrtc::PORTALLOCATOR_DISABLE_TCP;
+     }
+     
+-    if (_proxy || !_enableP2P) {
++    if ((!_proxy || !_proxy->managed) && (_proxy || !_enableP2P)) {
+         flags |= webrtc::PORTALLOCATOR_DISABLE_UDP;
+         flags |= webrtc::PORTALLOCATOR_DISABLE_STUN;
+         uint32_t candidateFilter = _portAllocator->candidate_filter();
+@@ -337,7 +365,7 @@ void NativeNetworkingImpl::resetDtlsSrtpTransport() {
+     webrtc::ServerAddresses stunServers;
+     std::vector<webrtc::RelayServerConfig> turnServers;
+ 
+-    for (auto &server : _rtcServers) {
++    for (auto &server : rtcServers) {
+         if (server.isTurn) {
+             turnServers.push_back(webrtc::RelayServerConfig(
+                 webrtc::SocketAddress(server.host, server.port),
+@@ -424,6 +452,11 @@ void NativeNetworkingImpl::resetDtlsSrtpTransport() {
+ }
+ 
+ void NativeNetworkingImpl::start() {
++    if (!_managedRouteIsValid) {
++        _isFailed = true;
++        notifyStateUpdated();
++        return;
++    }
+     _transportChannel->MaybeStartGathering();
+ 
+     webrtc::DtlsTransportInternal *sctpPacketTransport = nullptr;
+diff --git a/tgcalls/v2/NativeNetworkingImpl.h b/tgcalls/v2/NativeNetworkingImpl.h
+index b966130..4f7b54d 100644
+--- a/tgcalls/v2/NativeNetworkingImpl.h
++++ b/tgcalls/v2/NativeNetworkingImpl.h
+@@ -103,6 +103,7 @@ private:
+     bool _enableP2P = false;
+     std::vector<RtcServer> _rtcServers;
+     std::optional<Proxy> _proxy;
++    bool _managedRouteIsValid = true;
+     std::map<std::string, json11::Json> _customParameters;
+ 
+     std::function<void(const InstanceNetworking::State &)> _stateUpdated;
+diff --git a/tgcalls/v2/ReflectorPort.cpp b/tgcalls/v2/ReflectorPort.cpp
+index 99b79f2..a5b30fb 100644
+--- a/tgcalls/v2/ReflectorPort.cpp
++++ b/tgcalls/v2/ReflectorPort.cpp
+@@ -1,4 +1,7 @@
+ #include "v2/ReflectorPort.h"
++#include "v2/Socks5ProxySocket.h"
++#include "v2/ManagedSocketFactory.h"
++#include "rtc_base/ip_address.h"
+ 
+ #include <functional>
+ #include <memory>
+@@ -61,17 +64,20 @@ int BindSocket(webrtc::Socket* socket,
+ std::unique_ptr<webrtc::AsyncPacketSocket> CreateClientRawTcpSocket(
+                                               webrtc::SocketFactory *socket_factory_,
+                                               const webrtc::SocketAddress& local_address,
+-                                              const webrtc::SocketAddress& remote_address) {
+-    std::unique_ptr<webrtc::Socket> socket(socket_factory_->CreateSocket(local_address.family(), SOCK_STREAM));
++                                              const webrtc::SocketAddress& remote_address, const std::optional<Proxy> &proxy) {
++    if (proxy && !IsValidManagedProxy(*proxy)) return nullptr;
++    const auto proxyAddress = proxy ? webrtc::SocketAddress(proxy->host, proxy->port) : webrtc::SocketAddress();
++    const auto bindAddress = proxy ? webrtc::SocketAddress(webrtc::GetLoopbackIP(proxyAddress.family()), 0) : local_address;
++    std::unique_ptr<webrtc::Socket> socket(socket_factory_->CreateSocket(bindAddress.family(), SOCK_STREAM));
+     if (!socket) {
+         return nullptr;
+     }
+     
+-    if (BindSocket(socket.get(), local_address, 0, 0) < 0) {
++    if (BindSocket(socket.get(), bindAddress, 0, 0) < 0) {
+         // Allow BindSocket to fail if we're binding to the ANY address, since this
+         // is mostly redundant in the first place. The socket will be bound when we
+         // call Connect() instead.
+-        if (local_address.IsAnyIP()) {
++        if (bindAddress.IsAnyIP()) {
+             RTC_LOG(LS_WARNING) << "TCP bind failed with error " << socket->GetError()
+             << "; ignoring since socket is using 'any' address.";
+         } else {
+@@ -90,6 +96,9 @@ std::unique_ptr<webrtc::AsyncPacketSocket> CreateClientRawTcpSocket(
+         << socket->GetError();
+     }
+     
++    if (proxy) {
++        socket = std::make_unique<Socks5ProxySocket>(socket.release(), proxyAddress, proxy->login, proxy->password);
++    }
+     if (socket->Connect(remote_address) < 0) {
+         RTC_LOG(LS_ERROR) << "TCP connect failed with error " << socket->GetError();
+         return nullptr;
+@@ -139,7 +148,7 @@ ReflectorPort::ReflectorPort(webrtc::CreateRelayPortArgs args,
+                              int server_priority,
+                              bool standaloneReflectorMode,
+                              uint32_t standaloneReflectorRoleId,
+-                             bool resolveRemoteCandidateIp)
++                             bool resolveRemoteCandidateIp, std::optional<Proxy> managedProxy)
+ : Port(ReflectorPortParameters(args), webrtc::IceCandidateType::kRelay),
+ server_address_(*args.server_address),
+ credentials_(args.config->credentials),
+@@ -151,7 +160,8 @@ state_(STATE_CONNECTING),
+ server_priority_(server_priority),
+ standaloneReflectorMode_(standaloneReflectorMode),
+ standaloneReflectorRoleId_(standaloneReflectorRoleId),
+-resolve_remote_candidate_ip_(resolveRemoteCandidateIp) {
++resolve_remote_candidate_ip_(resolveRemoteCandidateIp),
++managed_proxy_(std::move(managedProxy)) {
+     serverId_ = serverId;
+     
+     if (standaloneReflectorMode_) {
+@@ -184,7 +194,7 @@ ReflectorPort::ReflectorPort(webrtc::CreateRelayPortArgs args,
+                              int server_priority,
+                              bool standaloneReflectorMode,
+                              uint32_t standaloneReflectorRoleId,
+-                             bool resolveRemoteCandidateIp)
++                             bool resolveRemoteCandidateIp, std::optional<Proxy> managedProxy)
+ : Port(ReflectorPortParameters(args), webrtc::IceCandidateType::kRelay, min_port, max_port),
+ server_address_(*args.server_address),
+ credentials_(args.config->credentials),
+@@ -196,7 +206,8 @@ state_(STATE_CONNECTING),
+ server_priority_(server_priority),
+ standaloneReflectorMode_(standaloneReflectorMode),
+ standaloneReflectorRoleId_(standaloneReflectorRoleId),
+-resolve_remote_candidate_ip_(resolveRemoteCandidateIp) {
++resolve_remote_candidate_ip_(resolveRemoteCandidateIp),
++managed_proxy_(std::move(managedProxy)) {
+     serverId_ = serverId;
+ 
+     if (standaloneReflectorMode_) {
+@@ -381,7 +392,7 @@ bool ReflectorPort::CreateReflectorClientSocket() {
+         RTC_DCHECK(!SharedSocket());
+         owned_socket_ = CreateClientRawTcpSocket(
+             underlying_socket_factory_,
+-            webrtc::SocketAddress(Network()->GetBestIP(), 0), server_address_.address);
++            webrtc::SocketAddress(Network()->GetBestIP(), 0), server_address_.address, managed_proxy_);
+         socket_ = owned_socket_.get();
+     }
+ 
+diff --git a/tgcalls/v2/ReflectorPort.h b/tgcalls/v2/ReflectorPort.h
+index 402ab61..db672f0 100644
+--- a/tgcalls/v2/ReflectorPort.h
++++ b/tgcalls/v2/ReflectorPort.h
+@@ -7,6 +7,8 @@
+ #include <list>
+ #include <map>
+ #include <memory>
++#include <optional>
++#include "Instance.h"
+ #include <span>
+ #include <set>
+ #include <string>
+@@ -53,7 +55,8 @@ public:
+         int server_priority,
+         bool standaloneReflectorMode,
+         uint32_t standaloneReflectorRoleId,
+-        bool resolveRemoteCandidateIp
++        bool resolveRemoteCandidateIp,
++        std::optional<Proxy> managedProxy
+     ) {
+         // Do basic parameter validation.
+         if (args.config->credentials.username.size() > 32) {
+@@ -68,7 +71,7 @@ public:
+             return nullptr;
+         }
+         // Using `new` to access a non-public constructor.
+-        return absl::WrapUnique(new ReflectorPort(std::move(args), underlying_socket_factory, socket, serverId, server_priority, standaloneReflectorMode, standaloneReflectorRoleId, resolveRemoteCandidateIp));
++        return absl::WrapUnique(new ReflectorPort(std::move(args), underlying_socket_factory, socket, serverId, server_priority, standaloneReflectorMode, standaloneReflectorRoleId, resolveRemoteCandidateIp, std::move(managedProxy)));
+     }
+     
+     // Create a TURN port that will use a new socket, bound to `network` and
+@@ -82,7 +85,8 @@ public:
+         int server_priority,
+         bool standaloneReflectorMode,
+         uint32_t standaloneReflectorRoleId,
+-        bool resolveRemoteCandidateIp
++        bool resolveRemoteCandidateIp,
++        std::optional<Proxy> managedProxy
+     ) {
+         // Do basic parameter validation.
+         if (args.config->credentials.username.size() > 32) {
+@@ -97,7 +101,7 @@ public:
+             return nullptr;
+         }
+         // Using `new` to access a non-public constructor.
+-        return absl::WrapUnique(new ReflectorPort(std::move(args), underlying_socket_factory, min_port, max_port, serverId, server_priority, standaloneReflectorMode, standaloneReflectorRoleId, resolveRemoteCandidateIp));
++        return absl::WrapUnique(new ReflectorPort(std::move(args), underlying_socket_factory, min_port, max_port, serverId, server_priority, standaloneReflectorMode, standaloneReflectorRoleId, resolveRemoteCandidateIp, std::move(managedProxy)));
+     }
+     
+     ~ReflectorPort() override;
+@@ -160,7 +164,7 @@ protected:
+                   int server_priority,
+                   bool standaloneReflectorMode,
+                   uint32_t standaloneReflectorRoleId,
+-                  bool resolveRemoteCandidateIp);
++                  bool resolveRemoteCandidateIp, std::optional<Proxy> managedProxy);
+     
+     ReflectorPort(webrtc::CreateRelayPortArgs args,
+                   webrtc::SocketFactory *underlying_socket_factory,
+@@ -170,7 +174,7 @@ protected:
+                   int server_priority,
+                   bool standaloneReflectorMode,
+                   uint32_t standaloneReflectorRoleId,
+-                  bool resolveRemoteCandidateIp);
++                  bool resolveRemoteCandidateIp, std::optional<Proxy> managedProxy);
+     
+     webrtc::DiffServCodePoint StunDscpValue() const override;
+     
+@@ -216,6 +220,7 @@ private:
+     // The socket this port made itself (not a shared one); `socket_` points at it.
+     std::unique_ptr<webrtc::AsyncPacketSocket> owned_socket_;
+     webrtc::SocketFactory *underlying_socket_factory_;
++    std::optional<Proxy> managed_proxy_;
+     SocketOptionsMap socket_options_;
+     std::unique_ptr<webrtc::AsyncDnsResolverInterface> resolver_;
+     int error_;
+diff --git a/tgcalls/v2/ReflectorRelayPortFactory.cpp b/tgcalls/v2/ReflectorRelayPortFactory.cpp
+index a8b48a4..e817359 100644
+--- a/tgcalls/v2/ReflectorRelayPortFactory.cpp
++++ b/tgcalls/v2/ReflectorRelayPortFactory.cpp
+@@ -6,12 +6,13 @@
+ 
+ namespace tgcalls {
+ 
+-ReflectorRelayPortFactory::ReflectorRelayPortFactory(std::vector<RtcServer> servers, bool standaloneReflectorMode, uint32_t standaloneReflectorRoleId, webrtc::SocketFactory *underlyingSocketFactory, bool resolveRemoteCandidateIp) :
++ReflectorRelayPortFactory::ReflectorRelayPortFactory(std::vector<RtcServer> servers, bool standaloneReflectorMode, uint32_t standaloneReflectorRoleId, webrtc::SocketFactory *underlyingSocketFactory, bool resolveRemoteCandidateIp, std::optional<Proxy> managedProxy) :
+ _servers(servers),
+ _standaloneReflectorMode(standaloneReflectorMode),
+ _standaloneReflectorRoleId(standaloneReflectorRoleId),
+ _underlyingSocketFactory(underlyingSocketFactory),
+-_resolveRemoteCandidateIp(resolveRemoteCandidateIp) {
++_resolveRemoteCandidateIp(resolveRemoteCandidateIp),
++_managedProxy(std::move(managedProxy)) {
+ }
+ 
+ ReflectorRelayPortFactory::~ReflectorRelayPortFactory() {
+@@ -34,7 +35,7 @@ std::unique_ptr<webrtc::Port> ReflectorRelayPortFactory::Create(webrtc::CreateRe
+         // Read before `args` is moved into the port.
+         const int relativePriority = args.relative_priority;
+ 
+-        auto port = ReflectorPort::Create(std::move(args), _underlyingSocketFactory, udp_socket, id, relativePriority, _standaloneReflectorMode, _standaloneReflectorRoleId, _resolveRemoteCandidateIp);
++        auto port = ReflectorPort::Create(std::move(args), _underlyingSocketFactory, udp_socket, id, relativePriority, _standaloneReflectorMode, _standaloneReflectorRoleId, _resolveRemoteCandidateIp, _managedProxy);
+         if (!port) {
+             return nullptr;
+         }
+@@ -62,7 +63,7 @@ std::unique_ptr<webrtc::Port> ReflectorRelayPortFactory::Create(webrtc::CreateRe
+         // Read before `args` is moved into the port.
+         const int relativePriority = args.relative_priority;
+ 
+-        auto port = ReflectorPort::Create(std::move(args), _underlyingSocketFactory, min_port, max_port, id, relativePriority, _standaloneReflectorMode, _standaloneReflectorRoleId, _resolveRemoteCandidateIp);
++        auto port = ReflectorPort::Create(std::move(args), _underlyingSocketFactory, min_port, max_port, id, relativePriority, _standaloneReflectorMode, _standaloneReflectorRoleId, _resolveRemoteCandidateIp, _managedProxy);
+         if (!port) {
+             return nullptr;
+         }
+diff --git a/tgcalls/v2/ReflectorRelayPortFactory.h b/tgcalls/v2/ReflectorRelayPortFactory.h
+index 381dd95..0abcc39 100644
+--- a/tgcalls/v2/ReflectorRelayPortFactory.h
++++ b/tgcalls/v2/ReflectorRelayPortFactory.h
+@@ -2,6 +2,7 @@
+ #define TGCALLS_REFLECTOR_RELAY_PORT_FACTORY_H
+ 
+ #include <cstdint>
++#include <optional>
+ #include "p2p/client/relay_port_factory_interface.h"
+ 
+ #include "Instance.h"
+@@ -16,7 +17,7 @@ namespace tgcalls {
+ 
+ class ReflectorRelayPortFactory : public webrtc::RelayPortFactoryInterface {
+ public:
+-    ReflectorRelayPortFactory(std::vector<RtcServer> servers, bool standaloneReflectorMode, uint32_t standaloneReflectorRoleId, webrtc::SocketFactory *underlyingSocketFactory, bool resolveRemoteCandidateIp);
++    ReflectorRelayPortFactory(std::vector<RtcServer> servers, bool standaloneReflectorMode, uint32_t standaloneReflectorRoleId, webrtc::SocketFactory *underlyingSocketFactory, bool resolveRemoteCandidateIp, std::optional<Proxy> managedProxy);
+     ~ReflectorRelayPortFactory() override;
+     
+     // This variant is used for UDP connection to the relay server
+@@ -32,6 +33,7 @@ private:
+     uint32_t _standaloneReflectorRoleId = 0;
+     webrtc::SocketFactory *_underlyingSocketFactory = nullptr;
+     bool _resolveRemoteCandidateIp = false;
++    std::optional<Proxy> _managedProxy;
+ };
+ 
+ } // namespace tgcalls
+diff --git a/tgcalls/v2/Socks5ProxySocket.cpp b/tgcalls/v2/Socks5ProxySocket.cpp
+new file mode 100644
+index 0000000..4a107bb
+--- /dev/null
++++ b/tgcalls/v2/Socks5ProxySocket.cpp
+@@ -0,0 +1,363 @@
++/*
++ *  Copyright 2004 The WebRTC Project Authors. All rights reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#include "v2/Socks5ProxySocket.h"
++
++#include <cstring>
++#include <string>
++
++#include "rtc_base/byte_buffer.h"
++#include "rtc_base/checks.h"
++#include "rtc_base/socket.h"
++
++namespace tgcalls {
++namespace {
++
++constexpr auto kSocksVersion = uint8_t(5);
++constexpr auto kPasswordAuthentication = uint8_t(2);
++constexpr auto kAuthenticationVersion = uint8_t(1);
++constexpr auto kConnectCommand = uint8_t(1);
++constexpr auto kAddressIpv4 = uint8_t(1);
++constexpr auto kAddressDomain = uint8_t(3);
++constexpr auto kAddressIpv6 = uint8_t(4);
++constexpr auto kHandshakeBufferSize = size_t(1024);
++
++[[nodiscard]] bool IsInternetFamily(int family) {
++    return family == AF_INET || family == AF_INET6;
++}
++
++[[nodiscard]] bool IsValidProxyAddress(
++        const webrtc::SocketAddress &address) {
++    return address.port()
++        && !address.IsUnresolvedIP()
++        && IsInternetFamily(address.family())
++        && !address.IsAnyIP();
++}
++
++[[nodiscard]] bool IsValidDestination(
++        const webrtc::SocketAddress &address) {
++    if (!address.port()) {
++        return false;
++    } else if (address.IsUnresolvedIP()) {
++        const auto hostname = address.hostname();
++        return !hostname.empty()
++            && hostname.size() <= 255
++            && hostname.find('\0') == std::string::npos;
++    }
++    return IsInternetFamily(address.family())
++        && !address.IsAnyIP()
++        && (address.family() != AF_INET6 || address.scope_id() == 0);
++}
++
++} // namespace
++
++Socks5ProxySocket::Socks5ProxySocket(
++    webrtc::Socket *socket,
++    const webrtc::SocketAddress &proxy,
++    absl::string_view username,
++    absl::string_view password)
++: webrtc::BufferedReadAdapter(socket, kHandshakeBufferSize)
++, _proxy(proxy)
++, _username(username.data(), username.size())
++, _password(password.size()) {
++    if (!password.empty()) std::memcpy(_password.data(), password.data(), password.size());
++}
++
++Socks5ProxySocket::~Socks5ProxySocket() {
++    clearSensitiveState();
++}
++
++int Socks5ProxySocket::Connect(const webrtc::SocketAddress &destination) {
++    if (_state != State::Idle
++        || !IsValidProxyAddress(_proxy)
++        || _username.empty()
++        || _username.size() > 255
++        || _password.empty()
++        || _password.size() > 255
++        || !IsValidDestination(destination)) {
++        if (_state == State::Idle) {
++            enterTerminal(SOCKET_EACCES);
++        } else {
++            SetError(SOCKET_EACCES);
++        }
++        return -1;
++    }
++    _destination = destination;
++    _state = State::Initial;
++    BufferInput(true);
++    const auto result = webrtc::BufferedReadAdapter::Connect(_proxy);
++    if (result < 0) {
++        enterTerminal(GetError());
++    }
++    return result;
++}
++
++webrtc::SocketAddress Socks5ProxySocket::GetRemoteAddress() const {
++    return _destination;
++}
++
++int Socks5ProxySocket::Close() {
++    enterTerminal(0);
++    return webrtc::BufferedReadAdapter::Close();
++}
++
++webrtc::Socket::ConnState Socks5ProxySocket::GetState() const {
++    if (_state == State::Tunnel) {
++        return webrtc::Socket::CS_CONNECTED;
++    } else if (_state == State::Idle || _state == State::Error) {
++        return webrtc::Socket::CS_CLOSED;
++    }
++    return webrtc::Socket::CS_CONNECTING;
++}
++
++void Socks5ProxySocket::OnConnectEvent(webrtc::Socket *) {
++    if (_state != State::Initial) {
++        fail(SOCKET_EACCES);
++        return;
++    }
++    sendGreeting();
++}
++
++void Socks5ProxySocket::OnWriteEvent(webrtc::Socket *socket) {
++    if (_state == State::Tunnel) {
++        webrtc::BufferedReadAdapter::OnWriteEvent(socket);
++    } else if (_state != State::Error) {
++        flushHandshake();
++    }
++}
++
++void Socks5ProxySocket::OnCloseEvent(webrtc::Socket *, int error) {
++    if (!enterTerminal(error)) {
++        return;
++    }
++    NotifyCloseEvent(this, error);
++}
++
++void Socks5ProxySocket::ProcessInput(char *data, size_t *length) {
++    RTC_DCHECK(_state != State::Tunnel);
++    RTC_DCHECK(_state != State::Error);
++    if (!_pendingOutput.empty()) {
++        fail(SOCKET_EACCES);
++        return;
++    }
++
++    auto response = webrtc::ByteBufferReader(std::span<const uint8_t>(
++        reinterpret_cast<const uint8_t*>(data),
++        *length));
++    if (_state == State::Greeting) {
++        auto version = uint8_t();
++        auto method = uint8_t();
++        if (!response.ReadUInt8(&version) || !response.ReadUInt8(&method)) {
++            return;
++        }
++        if (version != kSocksVersion || method != kPasswordAuthentication) {
++            fail(SOCKET_EACCES);
++            return;
++        }
++        if (!sendAuthentication()) {
++            return;
++        }
++    } else if (_state == State::Authentication) {
++        auto version = uint8_t();
++        auto status = uint8_t();
++        if (!response.ReadUInt8(&version) || !response.ReadUInt8(&status)) {
++            return;
++        }
++        if (version != kAuthenticationVersion || status != 0) {
++            fail(SOCKET_EACCES);
++            return;
++        }
++        if (!sendConnect()) {
++            return;
++        }
++    } else if (_state == State::Connect) {
++        auto version = uint8_t();
++        auto reply = uint8_t();
++        auto reserved = uint8_t();
++        auto addressType = uint8_t();
++        if (!response.ReadUInt8(&version)
++            || !response.ReadUInt8(&reply)
++            || !response.ReadUInt8(&reserved)
++            || !response.ReadUInt8(&addressType)) {
++            return;
++        }
++        if (version != kSocksVersion || reply != 0 || reserved != 0) {
++            fail(SOCKET_EACCES);
++            return;
++        }
++
++        if (addressType == kAddressIpv4) {
++            if (!response.Consume(4 + 2)) {
++                return;
++            }
++        } else if (addressType == kAddressDomain) {
++            auto addressLength = uint8_t();
++            if (!response.ReadUInt8(&addressLength)) {
++                return;
++            }
++            if (!addressLength) {
++                fail(SOCKET_EACCES);
++                return;
++            }
++            if (!response.Consume(size_t(addressLength) + 2)) {
++                return;
++            }
++        } else if (addressType == kAddressIpv6) {
++            if (!response.Consume(16 + 2)) {
++                return;
++            }
++        } else {
++            fail(SOCKET_EACCES);
++            return;
++        }
++        _state = State::Tunnel;
++    } else {
++        fail(SOCKET_EACCES);
++        return;
++    }
++
++    *length = response.Length();
++    if (*length) {
++        std::memmove(data, response.Data(), *length);
++    }
++    if (_state != State::Tunnel) {
++        return;
++    } else if (*length != 0) {
++        // Reflectors do not send application data before the client hello.
++        // Reject ambiguous bytes rather than exposing them across the state
++        // transition or risking a use-after-free after SignalConnectEvent.
++        *length = 0;
++        fail(SOCKET_EACCES);
++        return;
++    }
++    BufferInput(false);
++    NotifyConnectEvent(this);
++}
++
++bool Socks5ProxySocket::sendGreeting() {
++    auto request = webrtc::ByteBufferWriter();
++    request.WriteUInt8(kSocksVersion);
++    request.WriteUInt8(1);
++    request.WriteUInt8(kPasswordAuthentication);
++    _state = State::Greeting;
++    return queueHandshake(request.Data(), request.Length());
++}
++
++bool Socks5ProxySocket::sendAuthentication() {
++    auto request = SecureBuffer();
++    request.SetSize(3 + _username.size() + _password.size());
++    size_t offset = 0;
++    request.data()[offset++] = char(kAuthenticationVersion);
++    request.data()[offset++] = char(_username.size());
++    std::memcpy(request.data() + offset, _username.data(), _username.size());
++    offset += _username.size();
++    request.data()[offset++] = char(_password.size());
++    std::memcpy(request.data() + offset, _password.data(), _password.size());
++    _state = State::Authentication;
++    return queueHandshake(request.data(), request.size());
++}
++
++bool Socks5ProxySocket::sendConnect() {
++    auto request = webrtc::ByteBufferWriter();
++    request.WriteUInt8(kSocksVersion);
++    request.WriteUInt8(kConnectCommand);
++    request.WriteUInt8(0);
++    if (_destination.IsUnresolvedIP()) {
++        const auto hostname = _destination.hostname();
++        request.WriteUInt8(kAddressDomain);
++        request.WriteUInt8(static_cast<uint8_t>(hostname.size()));
++        request.WriteString(hostname);
++    } else if (_destination.family() == AF_INET) {
++        const auto address = _destination.ipaddr().ipv4_address();
++        request.WriteUInt8(kAddressIpv4);
++        request.Write(std::span<const uint8_t>(
++            reinterpret_cast<const uint8_t*>(&address),
++            sizeof(address)));
++    } else if (_destination.family() == AF_INET6) {
++        const auto address = _destination.ipaddr().ipv6_address();
++        request.WriteUInt8(kAddressIpv6);
++        request.Write(std::span<const uint8_t>(
++            reinterpret_cast<const uint8_t*>(&address),
++            sizeof(address)));
++    } else {
++        fail(SOCKET_EACCES);
++        return false;
++    }
++    request.WriteUInt16(_destination.port());
++    _state = State::Connect;
++    return queueHandshake(request.Data(), request.Length());
++}
++
++bool Socks5ProxySocket::queueHandshake(const void *data, size_t length) {
++    if (!_pendingOutput.empty() || _pendingOffset != 0 || !length) {
++        fail(SOCKET_EACCES);
++        return false;
++    }
++    _pendingOutput = SecureBuffer(
++        static_cast<const char*>(data),
++        length);
++    return flushHandshake();
++}
++
++bool Socks5ProxySocket::flushHandshake() {
++    while (_pendingOffset < _pendingOutput.size()) {
++        const auto sent = DirectSend(
++            _pendingOutput.data() + _pendingOffset,
++            _pendingOutput.size() - _pendingOffset);
++        if (sent > 0) {
++            _pendingOffset += size_t(sent);
++            continue;
++        } else if (sent < 0 && webrtc::IsBlockingError(GetError())) {
++            return true;
++        }
++        fail((sent < 0) ? GetError() : SOCKET_EACCES);
++        return false;
++    }
++    _pendingOutput.Clear();
++    _pendingOffset = 0;
++    if (_state == State::Authentication) {
++        clearCredentials();
++    }
++    return true;
++}
++
++void Socks5ProxySocket::clearCredentials() {
++    _username.Clear();
++    _password.Clear();
++}
++
++void Socks5ProxySocket::clearSensitiveState() {
++    clearCredentials();
++    _pendingOutput.Clear();
++    _pendingOffset = 0;
++}
++
++bool Socks5ProxySocket::enterTerminal(int error) {
++    if (_state == State::Error) {
++        return false;
++    }
++    _state = State::Error;
++    BufferInput(false);
++    _destination.Clear();
++    clearSensitiveState();
++    SetError(error);
++    return true;
++}
++
++void Socks5ProxySocket::fail(int error) {
++    const auto terminalError = error ? error : SOCKET_EACCES;
++    if (!enterTerminal(terminalError)) {
++        return;
++    }
++    webrtc::BufferedReadAdapter::Close();
++    NotifyCloseEvent(this, terminalError);
++}
++
++} // namespace tgcalls
+diff --git a/tgcalls/v2/Socks5ProxySocket.h b/tgcalls/v2/Socks5ProxySocket.h
+new file mode 100644
+index 0000000..bf70340
+--- /dev/null
++++ b/tgcalls/v2/Socks5ProxySocket.h
+@@ -0,0 +1,84 @@
++/*
++ *  Copyright 2004 The WebRTC Project Authors. All rights reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#ifndef TGCALLS_V2_SOCKS5_PROXY_SOCKET_H_
++#define TGCALLS_V2_SOCKS5_PROXY_SOCKET_H_
++
++#include <cstddef>
++#include <cstdint>
++
++#include "absl/strings/string_view.h"
++#include "rtc_base/buffer.h"
++#include "v2/ManagedSocketTypes.h"
++#include "rtc_base/socket_adapters.h"
++#include "rtc_base/socket_address.h"
++
++namespace tgcalls {
++
++// A SOCKS5 CONNECT adapter which requires RFC 1929 username/password
++// authentication. The wrapped socket connects only to `proxy`; `destination`
++// is sent inside the SOCKS tunnel.
++class Socks5ProxySocket final : public webrtc::BufferedReadAdapter {
++public:
++    Socks5ProxySocket(
++        webrtc::Socket *socket,
++        const webrtc::SocketAddress &proxy,
++        absl::string_view username,
++        absl::string_view password);
++    ~Socks5ProxySocket() override;
++
++    Socks5ProxySocket(const Socks5ProxySocket &) = delete;
++    Socks5ProxySocket &operator=(const Socks5ProxySocket &) = delete;
++
++    int Connect(const webrtc::SocketAddress &destination) override;
++    webrtc::SocketAddress GetRemoteAddress() const override;
++    int Close() override;
++    ConnState GetState() const override;
++
++protected:
++    void OnConnectEvent(webrtc::Socket *socket) override;
++    void OnWriteEvent(webrtc::Socket *socket) override;
++    void OnCloseEvent(webrtc::Socket *socket, int error) override;
++    void ProcessInput(char *data, size_t *length) override;
++
++private:
++    enum class State {
++        Idle,
++        Initial,
++        Greeting,
++        Authentication,
++        Connect,
++        Tunnel,
++        Error,
++    };
++
++    bool sendGreeting();
++    bool sendAuthentication();
++    bool sendConnect();
++    bool queueHandshake(const void *data, size_t length);
++    bool flushHandshake();
++    void clearCredentials();
++    void clearSensitiveState();
++    bool enterTerminal(int error);
++    void fail(int error);
++
++    State _state = State::Idle;
++    webrtc::SocketAddress _proxy;
++    webrtc::SocketAddress _destination;
++    SecureBuffer _username;
++    SecureBuffer _password;
++    SecureBuffer _pendingOutput;
++    size_t _pendingOffset = 0;
++
++};
++
++} // namespace tgcalls
++
++#endif // TGCALLS_V2_SOCKS5_PROXY_SOCKET_H_
+diff --git a/tgcalls/v2/Socks5UdpSocketFactory.cpp b/tgcalls/v2/Socks5UdpSocketFactory.cpp
+new file mode 100644
+index 0000000..a7ae24e
+--- /dev/null
++++ b/tgcalls/v2/Socks5UdpSocketFactory.cpp
+@@ -0,0 +1,919 @@
++/*
++ *  Copyright 2004 The WebRTC Project Authors. All rights reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#include "v2/Socks5UdpSocketFactory.h"
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <cstring>
++#include <deque>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "rtc_base/network/received_packet.h"
++#include "rtc_base/network/sent_packet.h"
++#include "rtc_base/async_packet_socket.h"
++#include "rtc_base/buffer.h"
++#include "rtc_base/ip_address.h"
++#include "rtc_base/logging.h"
++#include "v2/ManagedSocketTypes.h"
++#include "Instance.h"
++#include "rtc_base/socket.h"
++#include "rtc_base/socket_factory.h"
++#include "rtc_base/time_utils.h"
++
++namespace tgcalls {
++namespace {
++
++constexpr auto kSocksVersion = uint8_t(5);
++constexpr auto kPasswordAuthentication = uint8_t(2);
++constexpr auto kAuthenticationVersion = uint8_t(1);
++constexpr auto kUdpAssociateCommand = uint8_t(3);
++constexpr auto kAddressIpv4 = uint8_t(1);
++constexpr auto kAddressIpv6 = uint8_t(4);
++constexpr auto kMaxHandshakeInput = size_t(64);
++constexpr auto kMaxQueuedPackets = size_t(16);
++constexpr auto kMaxQueuedBytes = size_t(64 * 1024);
++constexpr auto kMaxUdpPayload = size_t(65507 - 22);
++constexpr auto kReceiveBufferSize = size_t(65536);
++
++#ifdef TDESKTOP_VLESS_DEBUG_LOGS
++void DebugStage(const char *stage) {
++    RTC_LOG(LS_INFO) << "VLESS_CALL_UDP stage=" << stage;
++}
++
++void DebugFailure(const char *stage, int error) {
++    RTC_LOG(LS_INFO)
++        << "VLESS_CALL_UDP failure_stage=" << stage
++        << " error=" << error;
++}
++#else
++void DebugStage(const char *) {
++}
++
++void DebugFailure(const char *, int) {
++}
++#endif // TDESKTOP_VLESS_DEBUG_LOGS
++
++[[nodiscard]] bool IsInternetFamily(int family) {
++    return family == AF_INET || family == AF_INET6;
++}
++
++[[nodiscard]] bool IsValidProxyAddress(
++        const webrtc::SocketAddress &address) {
++    return address.port()
++        && !address.IsUnresolvedIP()
++        && IsInternetFamily(address.family())
++        && address.IsLoopbackIP()
++        && (address.family() != AF_INET6 || address.scope_id() == 0);
++}
++
++[[nodiscard]] bool IsValidLogicalAddress(
++        const webrtc::SocketAddress &address) {
++    return address.port()
++        && !address.IsUnresolvedIP()
++        && IsInternetFamily(address.family())
++        && !address.IsAnyIP()
++        && !address.IsLoopbackIP()
++        && (address.family() != AF_INET6 || address.scope_id() == 0);
++}
++
++struct Credentials {
++    SecureBuffer username;
++    SecureBuffer password;
++};
++
++[[nodiscard]] std::unique_ptr<Credentials> CopyCredentials(
++        const Proxy &proxy) {
++    const auto usernameSize = proxy.login.size();
++    const auto passwordSize = proxy.password.size();
++    if (usernameSize == 0
++        || usernameSize > 255
++        || passwordSize == 0
++        || passwordSize > 255) {
++        return nullptr;
++    }
++    auto result = std::make_unique<Credentials>();
++    result->username = SecureBuffer(
++        proxy.login.data(),
++        usernameSize);
++    result->password.SetSize(passwordSize);
++    std::memcpy(result->password.data(), proxy.password.data(), passwordSize);
++    if (std::find(
++            result->username.begin(),
++            result->username.end(),
++            '\0') != result->username.end()
++        || std::find(
++            result->password.begin(),
++            result->password.end(),
++            '\0') != result->password.end()) {
++        return nullptr;
++    }
++    return result;
++}
++
++void AppendAddress(
++        std::vector<uint8_t> &result,
++        const webrtc::SocketAddress &address) {
++    if (address.family() == AF_INET) {
++        const auto value = address.ipaddr().ipv4_address();
++        result.push_back(kAddressIpv4);
++        const auto bytes = reinterpret_cast<const uint8_t*>(&value);
++        result.insert(result.end(), bytes, bytes + sizeof(value));
++    } else {
++        const auto value = address.ipaddr().ipv6_address();
++        result.push_back(kAddressIpv6);
++        const auto bytes = reinterpret_cast<const uint8_t*>(&value);
++        result.insert(result.end(), bytes, bytes + sizeof(value));
++    }
++    result.push_back(uint8_t(address.port() >> 8));
++    result.push_back(uint8_t(address.port()));
++}
++
++[[nodiscard]] bool ReadAddress(
++        const uint8_t *data,
++        size_t size,
++        webrtc::SocketAddress &address,
++        size_t &consumed) {
++    if (size < 1) {
++        return false;
++    }
++    const auto type = data[0];
++    const auto addressSize = (type == kAddressIpv4)
++        ? size_t(4)
++        : (type == kAddressIpv6)
++        ? size_t(16)
++        : size_t();
++    if (!addressSize || size < 1 + addressSize + 2) {
++        return false;
++    }
++    auto ip = webrtc::IPAddress();
++    if (type == kAddressIpv4) {
++        auto value = in_addr();
++        std::memcpy(&value, data + 1, sizeof(value));
++        ip = webrtc::IPAddress(value);
++    } else {
++        auto value = in6_addr();
++        std::memcpy(&value, data + 1, sizeof(value));
++        ip = webrtc::IPAddress(value);
++    }
++    const auto portOffset = 1 + addressSize;
++    const auto port = (uint16_t(data[portOffset]) << 8)
++        | uint16_t(data[portOffset + 1]);
++    address = webrtc::SocketAddress(ip, port);
++    consumed = portOffset + 2;
++    return true;
++}
++
++class Socks5UdpSocket final : public webrtc::AsyncPacketSocket {
++public:
++    Socks5UdpSocket(
++        std::unique_ptr<webrtc::Socket> tcp,
++        std::unique_ptr<webrtc::Socket> udp,
++        const webrtc::SocketAddress &proxy,
++        std::unique_ptr<Credentials> credentials,
++        std::function<void(int)> terminalFailure);
++    ~Socks5UdpSocket() override;
++
++    bool Start();
++
++    webrtc::SocketAddress GetLocalAddress() const override;
++    webrtc::SocketAddress GetRemoteAddress() const override;
++    int Send(
++        const void *data,
++        size_t size,
++        const webrtc::AsyncSocketPacketOptions &options) override;
++    int SendTo(
++        const void *data,
++        size_t size,
++        const webrtc::SocketAddress &address,
++        const webrtc::AsyncSocketPacketOptions &options) override;
++    int Close() override;
++    State GetState() const override;
++    int GetOption(webrtc::Socket::Option option, int *value) override;
++    int SetOption(webrtc::Socket::Option option, int value) override;
++    int GetError() const override;
++    void SetError(int error) override;
++
++private:
++    enum class Stage {
++        Initial,
++        Greeting,
++        Authentication,
++        Association,
++        RelayConnecting,
++        Ready,
++        Closed,
++    };
++
++    struct PendingPacket {
++        std::vector<uint8_t> payload;
++        webrtc::SocketAddress address;
++        webrtc::AsyncSocketPacketOptions options;
++    };
++
++    void OnTcpConnect(webrtc::Socket *socket);
++    void OnTcpRead(webrtc::Socket *socket);
++    void OnTcpWrite(webrtc::Socket *socket);
++    void OnTcpClose(webrtc::Socket *socket, int error);
++    void OnUdpConnect(webrtc::Socket *socket);
++    void OnUdpRead(webrtc::Socket *socket);
++    void OnUdpWrite(webrtc::Socket *socket);
++    void OnUdpClose(webrtc::Socket *socket, int error);
++
++    bool SendGreeting();
++    bool SendAuthentication();
++    bool SendAssociation();
++    bool QueueControl(const void *data, size_t size);
++    bool FlushControl();
++    void ProcessControlInput();
++    bool ConnectRelay(const webrtc::SocketAddress &reported);
++    void RelayConnected();
++    bool FlushPackets();
++    bool SendPacket(const PendingPacket &packet);
++    void ReadRelayDatagram();
++    void EmitSent(
++        size_t payloadSize,
++        const webrtc::AsyncSocketPacketOptions &options);
++    void ClearCredentials();
++    void ClearSensitiveState();
++    bool EnterTerminal(int error);
++    void Fail(int error, const char *stage);
++
++    std::unique_ptr<webrtc::Socket> _tcp;
++    std::unique_ptr<webrtc::Socket> _udp;
++    webrtc::SocketAddress _proxy;
++    webrtc::SocketAddress _relay;
++    SecureBuffer _username;
++    SecureBuffer _password;
++    SecureBuffer _controlOutput;
++    size_t _controlOffset = 0;
++    std::vector<uint8_t> _controlInput;
++    std::deque<PendingPacket> _pendingPackets;
++    size_t _pendingBytes = 0;
++    std::array<uint8_t, kReceiveBufferSize> _receiveBuffer = {};
++    Stage _stage = Stage::Initial;
++    int _error = 0;
++    std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
++    std::function<void(int)> _terminalFailure;
++
++};
++
++Socks5UdpSocket::Socks5UdpSocket(
++    std::unique_ptr<webrtc::Socket> tcp,
++    std::unique_ptr<webrtc::Socket> udp,
++    const webrtc::SocketAddress &proxy,
++    std::unique_ptr<Credentials> credentials,
++    std::function<void(int)> terminalFailure)
++: _tcp(std::move(tcp))
++, _udp(std::move(udp))
++, _proxy(proxy)
++, _username(std::move(credentials->username))
++, _password(std::move(credentials->password))
++, _terminalFailure(std::move(terminalFailure)) {
++}
++
++Socks5UdpSocket::~Socks5UdpSocket() {
++    *_alive = false;
++    EnterTerminal(0);
++    if (_tcp) {
++        _tcp->Close();
++    }
++    if (_udp) {
++        _udp->Close();
++    }
++}
++
++bool Socks5UdpSocket::Start() {
++    _tcp->SubscribeConnectEvent(this, [this](webrtc::Socket *s) { OnTcpConnect(s); });
++    _tcp->SubscribeReadEvent(this, [this](webrtc::Socket *s) { OnTcpRead(s); });
++    _tcp->SubscribeWriteEvent(this, [this](webrtc::Socket *s) { OnTcpWrite(s); });
++    _tcp->SubscribeCloseEvent(this, [this](webrtc::Socket *s, int error) { OnTcpClose(s, error); });
++    _udp->SubscribeConnectEvent(this, [this](webrtc::Socket *s) { OnUdpConnect(s); });
++    _udp->SubscribeReadEvent(this, [this](webrtc::Socket *s) { OnUdpRead(s); });
++    _udp->SubscribeWriteEvent(this, [this](webrtc::Socket *s) { OnUdpWrite(s); });
++    _udp->SubscribeCloseEvent(this, [this](webrtc::Socket *s, int error) { OnUdpClose(s, error); });
++    DebugStage("proxy_connecting");
++    const auto connected = _tcp->Connect(_proxy);
++    if (connected < 0 && !webrtc::IsBlockingError(_tcp->GetError())) {
++        _error = _tcp->GetError();
++        Fail(_error, "proxy_connect_failed");
++        return false;
++    }
++    if (_stage == Stage::Initial
++        && _tcp->GetState() == webrtc::Socket::CS_CONNECTED) {
++        OnTcpConnect(_tcp.get());
++    }
++    return _stage != Stage::Closed;
++}
++
++webrtc::SocketAddress Socks5UdpSocket::GetLocalAddress() const {
++    return _udp ? _udp->GetLocalAddress() : webrtc::SocketAddress();
++}
++
++webrtc::SocketAddress Socks5UdpSocket::GetRemoteAddress() const {
++    return webrtc::SocketAddress();
++}
++
++int Socks5UdpSocket::Send(
++        const void *,
++        size_t,
++        const webrtc::AsyncSocketPacketOptions &) {
++    SetError(SOCKET_EACCES);
++    return -1;
++}
++
++int Socks5UdpSocket::SendTo(
++        const void *data,
++        size_t size,
++        const webrtc::SocketAddress &address,
++        const webrtc::AsyncSocketPacketOptions &options) {
++    if (_stage == Stage::Closed
++        || !data
++        || !size
++        || size > kMaxUdpPayload
++        || !IsValidLogicalAddress(address)
++        || _pendingPackets.size() >= kMaxQueuedPackets
++        || size > kMaxQueuedBytes - _pendingBytes) {
++        SetError((_stage == Stage::Closed) ? ENOTCONN : SOCKET_EACCES);
++        return -1;
++    }
++    auto packet = PendingPacket();
++    const auto bytes = static_cast<const uint8_t*>(data);
++    packet.payload.assign(bytes, bytes + size);
++    packet.address = address;
++    packet.options = options;
++    _pendingBytes += size;
++    _pendingPackets.push_back(std::move(packet));
++    if (_stage == Stage::Ready && !FlushPackets()) {
++        return -1;
++    }
++    return static_cast<int>(size);
++}
++
++int Socks5UdpSocket::Close() {
++    if (_stage == Stage::Closed) {
++        return 0;
++    }
++    EnterTerminal(0);
++    const auto tcpResult = _tcp ? _tcp->Close() : 0;
++    const auto udpResult = _udp ? _udp->Close() : 0;
++    return (tcpResult < 0) ? tcpResult : udpResult;
++}
++
++webrtc::AsyncPacketSocket::State Socks5UdpSocket::GetState() const {
++    if (_stage == Stage::Closed) {
++        return STATE_CLOSED;
++    } else if (_stage == Stage::Ready) {
++        return STATE_BOUND;
++    }
++    return STATE_BINDING;
++}
++
++int Socks5UdpSocket::GetOption(webrtc::Socket::Option option, int *value) {
++    return _udp->GetOption(option, value);
++}
++
++int Socks5UdpSocket::SetOption(webrtc::Socket::Option option, int value) {
++    return _udp->SetOption(option, value);
++}
++
++int Socks5UdpSocket::GetError() const {
++    return _error;
++}
++
++void Socks5UdpSocket::SetError(int error) {
++    _error = error;
++    if (_udp) {
++        _udp->SetError(error);
++    }
++}
++
++void Socks5UdpSocket::OnTcpConnect(webrtc::Socket *socket) {
++    if (socket != _tcp.get() || _stage != Stage::Initial) {
++        Fail(SOCKET_EACCES, "unexpected_tcp_connect");
++        return;
++    }
++    DebugStage("proxy_connected");
++    SendGreeting();
++}
++
++void Socks5UdpSocket::OnTcpRead(webrtc::Socket *socket) {
++    if (socket != _tcp.get()
++        || _stage == Stage::Closed
++        || _stage == Stage::Ready
++        || _stage == Stage::RelayConnecting) {
++        Fail(SOCKET_EACCES, "unexpected_control_read");
++        return;
++    }
++    auto buffer = std::array<uint8_t, kMaxHandshakeInput>();
++    while (_stage != Stage::Closed) {
++        auto timestamp = int64_t();
++        const auto received = _tcp->Recv(
++            buffer.data(),
++            buffer.size(),
++            &timestamp);
++        if (received > 0) {
++            if (_controlInput.size() + size_t(received)
++                    > kMaxHandshakeInput) {
++                Fail(SOCKET_EACCES, "control_reply_oversize");
++                return;
++            }
++            _controlInput.insert(
++                _controlInput.end(),
++                buffer.begin(),
++                buffer.begin() + received);
++        } else if (received == 0) {
++            Fail(ECONNRESET, "control_eof");
++            return;
++        } else if (webrtc::IsBlockingError(_tcp->GetError())) {
++            break;
++        } else {
++            Fail(_tcp->GetError(), "control_read_failed");
++            return;
++        }
++    }
++    ProcessControlInput();
++}
++
++void Socks5UdpSocket::OnTcpWrite(webrtc::Socket *socket) {
++    if (socket != _tcp.get() || _stage == Stage::Closed) {
++        return;
++    }
++    FlushControl();
++}
++
++void Socks5UdpSocket::OnTcpClose(webrtc::Socket *socket, int error) {
++    if (socket == _tcp.get() && _stage != Stage::Closed) {
++        Fail(error ? error : ECONNRESET, "control_closed");
++    }
++}
++
++void Socks5UdpSocket::OnUdpConnect(webrtc::Socket *socket) {
++    if (socket != _udp.get() || _stage != Stage::RelayConnecting) {
++        Fail(SOCKET_EACCES, "unexpected_relay_connect");
++        return;
++    }
++    RelayConnected();
++}
++
++void Socks5UdpSocket::OnUdpRead(webrtc::Socket *socket) {
++    if (socket != _udp.get() || _stage != Stage::Ready) {
++        Fail(SOCKET_EACCES, "unexpected_relay_read");
++        return;
++    }
++    ReadRelayDatagram();
++}
++
++void Socks5UdpSocket::OnUdpWrite(webrtc::Socket *socket) {
++    if (socket != _udp.get() || _stage != Stage::Ready) {
++        return;
++    }
++    if (FlushPackets()
++        && _stage == Stage::Ready
++        && _pendingPackets.empty()) {
++        NotifyReadyToSend(this);
++    }
++}
++
++void Socks5UdpSocket::OnUdpClose(webrtc::Socket *socket, int error) {
++    if (socket == _udp.get() && _stage != Stage::Closed) {
++        Fail(error ? error : ECONNRESET, "relay_closed");
++    }
++}
++
++bool Socks5UdpSocket::SendGreeting() {
++    const auto request = std::array<uint8_t, 3>{
++        kSocksVersion,
++        1,
++        kPasswordAuthentication,
++    };
++    _stage = Stage::Greeting;
++    DebugStage("greeting_sent");
++    return QueueControl(request.data(), request.size());
++}
++
++bool Socks5UdpSocket::SendAuthentication() {
++    auto request = SecureBuffer();
++    request.SetSize(3 + _username.size() + _password.size());
++    auto offset = size_t();
++    request[offset++] = char(kAuthenticationVersion);
++    request[offset++] = char(_username.size());
++    std::memcpy(request.data() + offset, _username.data(), _username.size());
++    offset += _username.size();
++    request[offset++] = char(_password.size());
++    std::memcpy(request.data() + offset, _password.data(), _password.size());
++    _stage = Stage::Authentication;
++    DebugStage("authentication_sent");
++    return QueueControl(request.data(), request.size());
++}
++
++bool Socks5UdpSocket::SendAssociation() {
++    auto request = std::vector<uint8_t>{
++        kSocksVersion,
++        kUdpAssociateCommand,
++        0,
++    };
++    const auto wildcard = webrtc::SocketAddress(
++        webrtc::GetAnyIP(_proxy.family()),
++        0);
++    AppendAddress(request, wildcard);
++    _stage = Stage::Association;
++    DebugStage("association_sent");
++    return QueueControl(request.data(), request.size());
++}
++
++bool Socks5UdpSocket::QueueControl(const void *data, size_t size) {
++    if (_stage == Stage::Closed
++        || !data
++        || !size
++        || !_controlOutput.empty()
++        || _controlOffset != 0) {
++        Fail(SOCKET_EACCES, "control_queue_failed");
++        return false;
++    }
++    _controlOutput = SecureBuffer(
++        static_cast<const char*>(data),
++        size);
++    return FlushControl();
++}
++
++bool Socks5UdpSocket::FlushControl() {
++    while (_stage != Stage::Closed
++        && _controlOffset < _controlOutput.size()) {
++        const auto sent = _tcp->Send(
++            _controlOutput.data() + _controlOffset,
++            _controlOutput.size() - _controlOffset);
++        if (sent > 0) {
++            _controlOffset += size_t(sent);
++        } else if (sent < 0 && webrtc::IsBlockingError(_tcp->GetError())) {
++            return true;
++        } else {
++            Fail(
++                (sent < 0) ? _tcp->GetError() : SOCKET_EACCES,
++                "control_write_failed");
++            return false;
++        }
++    }
++    if (_stage == Stage::Closed) {
++        return false;
++    }
++    _controlOutput.Clear();
++    _controlOffset = 0;
++    if (_stage == Stage::Authentication) {
++        ClearCredentials();
++    }
++    return true;
++}
++
++void Socks5UdpSocket::ProcessControlInput() {
++    if (_stage == Stage::Closed || !_controlOutput.empty()) {
++        if (_stage != Stage::Closed && !_controlInput.empty()) {
++            Fail(SOCKET_EACCES, "premature_control_reply");
++        }
++        return;
++    }
++    if (_stage == Stage::Greeting) {
++        if (_controlInput.size() < 2) {
++            return;
++        } else if (_controlInput.size() != 2
++            || _controlInput[0] != kSocksVersion
++            || _controlInput[1] != kPasswordAuthentication) {
++            Fail(SOCKET_EACCES, "greeting_rejected");
++            return;
++        }
++        _controlInput.clear();
++        SendAuthentication();
++    } else if (_stage == Stage::Authentication) {
++        if (_controlInput.size() < 2) {
++            return;
++        } else if (_controlInput.size() != 2
++            || _controlInput[0] != kAuthenticationVersion
++            || _controlInput[1] != 0) {
++            Fail(SOCKET_EACCES, "authentication_rejected");
++            return;
++        }
++        _controlInput.clear();
++        DebugStage("authentication_ok");
++        SendAssociation();
++    } else if (_stage == Stage::Association) {
++        if (_controlInput.size() < 4) {
++            return;
++        } else if (_controlInput[0] != kSocksVersion
++            || _controlInput[1] != 0
++            || _controlInput[2] != 0
++            || (_controlInput[3] != kAddressIpv4
++                && _controlInput[3] != kAddressIpv6)) {
++            Fail(SOCKET_EACCES, "association_rejected");
++            return;
++        }
++        const auto expected = (_controlInput[3] == kAddressIpv4)
++            ? size_t(10)
++            : size_t(22);
++        if (_controlInput.size() < expected) {
++            return;
++        } else if (_controlInput.size() != expected) {
++            Fail(SOCKET_EACCES, "association_reply_ambiguous");
++            return;
++        }
++        auto relay = webrtc::SocketAddress();
++        auto consumed = size_t();
++        if (!ReadAddress(
++                _controlInput.data() + 3,
++                _controlInput.size() - 3,
++                relay,
++                consumed)
++            || consumed + 3 != _controlInput.size()) {
++            Fail(SOCKET_EACCES, "association_address_invalid");
++            return;
++        }
++        _controlInput.clear();
++        ConnectRelay(relay);
++    } else if (!_controlInput.empty()) {
++        Fail(SOCKET_EACCES, "unexpected_control_data");
++    }
++}
++
++bool Socks5UdpSocket::ConnectRelay(
++        const webrtc::SocketAddress &reported) {
++    if (!reported.port()
++        || reported.family() != _proxy.family()
++        || (reported.family() == AF_INET6 && reported.scope_id() != 0)) {
++        Fail(SOCKET_EACCES, "relay_address_rejected");
++        return false;
++    }
++    auto relay = reported;
++    if (relay.IsAnyIP()) {
++        relay.SetIP(_proxy.ipaddr());
++    }
++    if (!relay.IsLoopbackIP()) {
++        Fail(SOCKET_EACCES, "relay_not_loopback");
++        return false;
++    }
++    _relay = relay;
++    _stage = Stage::RelayConnecting;
++    DebugStage("relay_connecting");
++    const auto alive = _alive;
++    const auto connected = _udp->Connect(_relay);
++    if (!*alive) {
++        return false;
++    }
++    if (connected < 0 && !webrtc::IsBlockingError(_udp->GetError())) {
++        Fail(_udp->GetError(), "relay_connect_failed");
++        return false;
++    }
++    if (_stage == Stage::RelayConnecting
++        && _udp->GetState() == webrtc::Socket::CS_CONNECTED) {
++        RelayConnected();
++    }
++    if (!*alive) {
++        return false;
++    }
++    return _stage != Stage::Closed;
++}
++
++void Socks5UdpSocket::RelayConnected() {
++    if (_stage != Stage::RelayConnecting
++        || _udp->GetRemoteAddress() != _relay) {
++        Fail(SOCKET_EACCES, "relay_connection_mismatch");
++        return;
++    }
++    _stage = Stage::Ready;
++    DebugStage("ready");
++    const auto local = GetLocalAddress();
++    const auto alive = _alive;
++    NotifyAddressReady(this, local);
++    if (!*alive) {
++        return;
++    }
++    if (!FlushPackets() || _stage != Stage::Ready) {
++        return;
++    }
++    NotifyReadyToSend(this);
++}
++
++bool Socks5UdpSocket::FlushPackets() {
++    while (_stage == Stage::Ready && !_pendingPackets.empty()) {
++        auto &packet = _pendingPackets.front();
++        const auto alive = _alive;
++        const auto sent = SendPacket(packet);
++        if (!*alive) {
++            return false;
++        } else if (!sent) {
++            return _stage != Stage::Closed;
++        }
++        const auto payloadSize = packet.payload.size();
++        const auto options = packet.options;
++        _pendingBytes -= payloadSize;
++        std::fill(packet.payload.begin(), packet.payload.end(), uint8_t());
++        _pendingPackets.pop_front();
++        EmitSent(payloadSize, options);
++        if (!*alive) {
++            return false;
++        }
++    }
++    return _stage != Stage::Closed;
++}
++
++bool Socks5UdpSocket::SendPacket(const PendingPacket &packet) {
++    auto framed = std::vector<uint8_t>{ 0, 0, 0 };
++    framed.reserve(packet.payload.size() + 22);
++    AppendAddress(framed, packet.address);
++    framed.insert(
++        framed.end(),
++        packet.payload.begin(),
++        packet.payload.end());
++    const auto sent = _udp->Send(framed.data(), framed.size());
++    if (sent == int(framed.size())) {
++        return true;
++    } else if (sent < 0 && webrtc::IsBlockingError(_udp->GetError())) {
++        return false;
++    }
++    Fail(
++        (sent < 0) ? _udp->GetError() : SOCKET_EACCES,
++        "relay_write_failed");
++    return false;
++}
++
++void Socks5UdpSocket::ReadRelayDatagram() {
++    while (_stage == Stage::Ready) {
++        auto timestamp = int64_t();
++        const auto received = _udp->Recv(
++            _receiveBuffer.data(),
++            _receiveBuffer.size(),
++            &timestamp);
++        if (received < 0 && webrtc::IsBlockingError(_udp->GetError())) {
++            return;
++        } else if (received <= 0) {
++            Fail(
++                (received < 0) ? _udp->GetError() : ECONNRESET,
++                "relay_read_failed");
++            return;
++        }
++        const auto size = size_t(received);
++        if (size < 4
++            || _receiveBuffer[0] != 0
++            || _receiveBuffer[1] != 0
++            || _receiveBuffer[2] != 0) {
++            Fail(SOCKET_EACCES, "relay_frame_rejected");
++            return;
++        }
++        auto source = webrtc::SocketAddress();
++        auto headerSize = size_t();
++        if (!ReadAddress(
++                _receiveBuffer.data() + 3,
++                size - 3,
++                source,
++                headerSize)
++            || !IsValidLogicalAddress(source)
++            || 3 + headerSize > size) {
++            Fail(SOCKET_EACCES, "relay_source_rejected");
++            return;
++        }
++        const auto payloadOffset = 3 + headerSize;
++        NotifyPacketReceived(webrtc::ReceivedIpPacket::CreateFromLegacy(
++            _receiveBuffer.data() + payloadOffset,
++            size - payloadOffset,
++            webrtc::TimeMicros(),
++            source));
++        return;
++    }
++}
++
++void Socks5UdpSocket::EmitSent(
++        size_t payloadSize,
++        const webrtc::AsyncSocketPacketOptions &options) {
++    auto sent = webrtc::SentPacketInfo(
++        options.packet_id,
++        webrtc::TimeMillis(),
++        options.info_signaled_after_sent);
++    sent.info.packet_size_bytes = payloadSize;
++    sent.info.protocol = webrtc::PacketInfoProtocolType::kUdp;
++    NotifySentPacket(this, sent);
++}
++
++void Socks5UdpSocket::ClearCredentials() {
++    _username.Clear();
++    _password.Clear();
++}
++
++void Socks5UdpSocket::ClearSensitiveState() {
++    ClearCredentials();
++    _controlOutput.Clear();
++    _controlOffset = 0;
++    std::fill(_controlInput.begin(), _controlInput.end(), uint8_t());
++    _controlInput.clear();
++    for (auto &packet : _pendingPackets) {
++        std::fill(packet.payload.begin(), packet.payload.end(), uint8_t());
++    }
++    _pendingPackets.clear();
++    _pendingBytes = 0;
++    std::fill(_receiveBuffer.begin(), _receiveBuffer.end(), uint8_t());
++}
++
++bool Socks5UdpSocket::EnterTerminal(int error) {
++    if (_stage == Stage::Closed) {
++        return false;
++    }
++    _stage = Stage::Closed;
++    _proxy.Clear();
++    _relay.Clear();
++    ClearSensitiveState();
++    SetError(error);
++    return true;
++}
++
++void Socks5UdpSocket::Fail(int error, const char *stage) {
++    const auto terminalError = error ? error : SOCKET_EACCES;
++    if (!EnterTerminal(terminalError)) {
++        return;
++    }
++    const auto alive = _alive;
++    const auto terminalFailure = _terminalFailure;
++    DebugFailure(stage, terminalError);
++    if (_tcp) {
++        _tcp->Close();
++    }
++    if (_udp) {
++        _udp->Close();
++    }
++    if (terminalFailure) {
++        terminalFailure(terminalError);
++    }
++    if (!*alive) {
++        return;
++    }
++    NotifyClosed(terminalError);
++}
++
++} // namespace
++
++std::unique_ptr<webrtc::AsyncPacketSocket> CreateSocks5UdpSocket(
++        webrtc::SocketFactory *socketFactory,
++        const Proxy &proxy,
++        std::function<void(int)> terminalFailure) {
++    if (!socketFactory
++        || !proxy.managed
++        || !IsValidProxyAddress(webrtc::SocketAddress(proxy.host, proxy.port))) {
++        RTC_LOG(LS_ERROR) << "Invalid managed SOCKS5 UDP proxy.";
++        if (terminalFailure) {
++            terminalFailure(SOCKET_EACCES);
++        }
++        return nullptr;
++    }
++    auto credentials = CopyCredentials(proxy);
++    if (!credentials) {
++        RTC_LOG(LS_ERROR) << "Invalid managed SOCKS5 UDP credentials.";
++        if (terminalFailure) {
++            terminalFailure(SOCKET_EACCES);
++        }
++        return nullptr;
++    }
++
++    const auto family = webrtc::SocketAddress(proxy.host, proxy.port).family();
++    const auto local = webrtc::SocketAddress(webrtc::GetLoopbackIP(family), 0);
++    auto udp = std::unique_ptr<webrtc::Socket>(
++        socketFactory->CreateSocket(family, SOCK_DGRAM));
++    if (!udp || udp->Bind(local) < 0) {
++        RTC_LOG(LS_ERROR) << "Managed SOCKS5 UDP bind failed.";
++        if (terminalFailure) {
++            terminalFailure(udp ? udp->GetError() : SOCKET_EACCES);
++        }
++        return nullptr;
++    }
++    auto tcp = std::unique_ptr<webrtc::Socket>(
++        socketFactory->CreateSocket(family, SOCK_STREAM));
++    if (!tcp || tcp->Bind(local) < 0) {
++        RTC_LOG(LS_ERROR) << "Managed SOCKS5 control bind failed.";
++        if (terminalFailure) {
++            terminalFailure(tcp ? tcp->GetError() : SOCKET_EACCES);
++        }
++        return nullptr;
++    }
++    if (tcp->SetOption(webrtc::Socket::OPT_NODELAY, 1) != 0) {
++        RTC_LOG(LS_WARNING) << "Managed SOCKS5 TCP_NODELAY failed.";
++    }
++
++    auto result = std::make_unique<Socks5UdpSocket>(
++        std::move(tcp),
++        std::move(udp),
++        webrtc::SocketAddress(proxy.host, proxy.port),
++        std::move(credentials),
++        std::move(terminalFailure));
++    if (!result->Start()) {
++        return nullptr;
++    }
++    return result;
++}
++
++} // namespace tgcalls
+diff --git a/tgcalls/v2/Socks5UdpSocketFactory.h b/tgcalls/v2/Socks5UdpSocketFactory.h
+new file mode 100644
+index 0000000..abb2c85
+--- /dev/null
++++ b/tgcalls/v2/Socks5UdpSocketFactory.h
+@@ -0,0 +1,33 @@
++/*
++ *  Copyright 2004 The WebRTC Project Authors. All rights reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#ifndef TGCALLS_V2_SOCKS5_UDP_SOCKET_FACTORY_H_
++#define TGCALLS_V2_SOCKS5_UDP_SOCKET_FACTORY_H_
++
++#include <functional>
++#include <memory>
++
++namespace webrtc {
++class AsyncPacketSocket;
++class SocketFactory;
++} // namespace webrtc
++
++namespace tgcalls {
++
++struct Proxy;
++
++[[nodiscard]] std::unique_ptr<webrtc::AsyncPacketSocket> CreateSocks5UdpSocket(
++    webrtc::SocketFactory *socketFactory,
++    const Proxy &proxy,
++    std::function<void(int)> terminalFailure = {});
++
++} // namespace tgcalls
++
++#endif // TGCALLS_V2_SOCKS5_UDP_SOCKET_FACTORY_H_
+diff --git a/tgcalls/v2wasm/CallCoreHost.cpp b/tgcalls/v2wasm/CallCoreHost.cpp
+index 4c3fd33..08e6098 100644
+--- a/tgcalls/v2wasm/CallCoreHost.cpp
++++ b/tgcalls/v2wasm/CallCoreHost.cpp
+@@ -1,3 +1,5 @@
++#include "modules/audio_device/include/audio_device_data_observer.h"
++#include "group/JokerAudioRecorder.h"
+ #include "v2wasm/CallCoreHost.h"
+ 
+ #include <fstream>
+@@ -42,6 +44,47 @@
+ #include "platform/darwin/iOS/tgcalls_audio_device_module_ios.h"
+ #endif
+ 
++namespace {
++
++class JokerAudioDeviceObserverImpl : public webrtc::AudioDeviceDataObserver {
++public:
++    JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual ~JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual void OnCaptureData(const void* audio_samples,
++                               const size_t num_samples,
++                               const size_t bytes_per_sample,
++                               const size_t num_channels,
++                               const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++
++    virtual void OnRenderData(const void* audio_samples,
++                              const size_t num_samples,
++                              const size_t bytes_per_sample,
++                              const size_t num_channels,
++                              const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++};
++
++}  // namespace
++
+ namespace tgcalls {
+ 
+ namespace v2wasm_detail {
+@@ -1812,14 +1855,27 @@ webrtc::scoped_refptr<webrtc::AudioDeviceModule> CallCoreHost::createAudioDevice
+ #endif
+     };
+     const auto check = [&](const webrtc::scoped_refptr<webrtc::AudioDeviceModule> &result) {
+-        return (result && result->Init() == 0) ? result : nullptr;
++        if (!(result && result->Init() == 0)) {
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)nullptr;
++        }
++        auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++        auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++        if (moduleWithObserver) {
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++        }
++        return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
+     };
+-    if (_createWrappedAudioDeviceModule) {
+-        auto result = _createWrappedAudioDeviceModule(_taskQueueFactory.get());
+-        if (result) {
+-            return result;
++            if (_createWrappedAudioDeviceModule) {
++            auto result = _createWrappedAudioDeviceModule(_taskQueueFactory.get());
++            if (result) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (moduleWithObserver) {
++                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                }
++                return result;
++            }
+         }
+-    }
+     if (_createAudioDeviceModule) {
+         if (const auto result = check(_createAudioDeviceModule(_taskQueueFactory.get()))) {
+             return result;

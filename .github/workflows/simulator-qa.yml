@@ -92,15 +92,11 @@ jobs:
 
       - name: Apply vendored tgcalls patch (managed SOCKS5 media routing)
         run: |
-          if [ "${{ inputs.scope }}" != "compile-only" ]; then
-            echo "M159 managed media routing is not ported. Simulator and release validation are blocked."
-            exit 1
-          fi
           python3 Tests/Upstream13/webrtc_compat.py
           cd submodules/TgVoipWebrtc/tgcalls
-          git apply --check ../patches/m159-local-hooks.patch
-          git apply ../patches/m159-local-hooks.patch
-          python3 ../../../Tests/Upstream13/m159_hooks.py .
+          git apply --check ../patches/m159-managed-media.patch
+          git apply ../patches/m159-managed-media.patch
+          python3 ../../../Tests/Upstream13/m159_media.py .
 
       - name: Prepare Apple toolchain
         uses: ./.github/actions/prepare-apple-toolchain
@@ -661,15 +657,11 @@ jobs:
 
       - name: Apply vendored tgcalls patch (managed SOCKS5 media routing)
         run: |
-          if [ "${{ inputs.scope }}" != "compile-only" ]; then
-            echo "M159 managed media routing is not ported. Simulator and release validation are blocked."
-            exit 1
-          fi
           python3 Tests/Upstream13/webrtc_compat.py
           cd submodules/TgVoipWebrtc/tgcalls
-          git apply --check ../patches/m159-local-hooks.patch
-          git apply ../patches/m159-local-hooks.patch
-          python3 ../../../Tests/Upstream13/m159_hooks.py .
+          git apply --check ../patches/m159-managed-media.patch
+          git apply ../patches/m159-managed-media.patch
+          python3 ../../../Tests/Upstream13/m159_media.py .
 
       - name: Prepare Apple toolchain
         uses: ./.github/actions/prepare-apple-toolchain
