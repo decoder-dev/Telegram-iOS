@@ -25,9 +25,9 @@ for command in commands:
         if result.returncode:
             failures.append(command)
             lines = result.stdout.decode('utf-8', errors='replace').splitlines()
-            for line in lines:
-                if line.startswith(('FAIL:', 'ERROR:', 'AssertionError:', 'ModuleNotFoundError:', 'FileNotFoundError:', 'UnicodeDecodeError:', 'subprocess.CalledProcessError:')):
-                    print(line[:450], flush=True)
+            relevant = [line for line in lines if any(token in line for token in ('error:', 'Fatal error:', 'Precondition failed', 'Assertion failed', 'FAIL:', 'ERROR:', 'AssertionError:', 'ModuleNotFoundError:', 'FileNotFoundError:', 'UnicodeDecodeError:', 'subprocess.CalledProcessError:'))]
+            for line in relevant[:25]:
+                print(line[:450], flush=True)
             print('Failed with exit code', result.returncode, flush=True)
     except subprocess.TimeoutExpired:
         failures.append(command)
