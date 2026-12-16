@@ -441,7 +441,7 @@ public final class CallRecording {
             let bindings = context.sharedContext.applicationBindings
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             let strings = presentationData.strings
-            let overlay = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: strings.CallVideoRecording_Saved, timeout: 15.0, customUndoText: strings.Common_Share), action: { action in
+            let overlay = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: strings.CallVideoRecording_Saved, timeout: 15.0, customUndoText: strings.Conversation_ContextMenuShare), action: { action in
                 guard case .undo = action else {
                     return true
                 }
