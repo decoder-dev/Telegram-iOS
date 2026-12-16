@@ -13,6 +13,11 @@ on:
         type: choice
         options: [full, classic-navigation, interactive, compile-only]
         default: full
+      intel_runner:
+        description: Intel Mac for device compilation fallback
+        type: choice
+        options: [macos-26-intel, macos-15-intel]
+        default: macos-26-intel
       interaction_appearance:
         description: Run UI interactions in standard themes, BananaGram themes, or one standard theme
         type: choice
@@ -27,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain }}-${{ inputs.scope == 'interactive' && inputs.interaction_appearance || 'screens' }}
+  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain }}-${{ inputs.scope == 'interactive' && inputs.interaction_appearance || 'screens' }}-${{ inputs.scope == 'compile-only' && inputs.intel_runner || 'default' }}
   cancel-in-progress: false
 
 jobs:
@@ -598,7 +603,7 @@ jobs:
   compile-intel:
     if: inputs.scope == 'compile-only'
     name: Device compilation on Intel Mac
-    runs-on: macos-26-intel
+    runs-on: ${{ inputs.intel_runner }}
     timeout-minutes: 240
     env:
       BAZEL_USER_ROOT: /private/var/tmp/_bazel_telegram_ios_qa
@@ -608,7 +613,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           submodules: false
 
       - name: Fix submodule URLs for forks
