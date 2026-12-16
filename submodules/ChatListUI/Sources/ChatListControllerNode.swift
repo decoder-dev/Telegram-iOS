@@ -1917,6 +1917,23 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
         }
         
+        var searchAccessory: AnyComponent<Empty>?
+        defer {
+            (self.searchDisplayController?.contentNode as? ChatListSearchContainerNode)?.additionalTopInset = searchAccessory == nil ? 0.0 : ChatListTopicIconTagsComponent.slotHeight
+        }
+        if let controller = self.controller, controller.isSideList, case .forum = controller.location, !controller.sideListTopicIconFileIds.isEmpty, self.isSearchDisplayControllerActive?.isExternal != true {
+            searchAccessory = AnyComponent(ChatListTopicIconTagsComponent(
+                context: self.context,
+                theme: self.presentationData.theme,
+                fileIds: controller.sideListTopicIconFileIds,
+                selectedFileId: self.isSearchDisplayControllerActive != nil ? controller.sideListSelectedTopicIconFileId : nil,
+                sideInset: 0.0,
+                action: { [weak controller] fileId in
+                    controller?.sideListTopicIconTagTapped(fileId)
+                }
+            ))
+        }
+
         let effectiveStorySubscriptions: EngineStorySubscriptions?
         if let controller = self.controller, let stories = controller.orderedStorySubscriptions,
            shouldDisplayStoriesInChatListHeader(storySubscriptions: stories, isHidden: controller.location == .chatList(groupId: .archive)) {
