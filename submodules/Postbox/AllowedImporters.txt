@@ -54,8 +54,6 @@ submodules/PhotoResources/Sources/PhotoResources.swift
 submodules/PremiumUI/Sources/PremiumIntroScreen.swift
 submodules/SettingsUI/Sources/BananaGramTheme.swift
 submodules/SettingsUI/Sources/ForkExtrasController.swift
-submodules/ShareController/Sources/ShareController.swift
-submodules/ShareController/Sources/ShareControllerNode.swift
 submodules/ShareItems/Sources/ShareItems.swift
 submodules/StatisticsUI/Sources/ChannelStatsController.swift
 submodules/StickerResources/Sources/StickerResources.swift
