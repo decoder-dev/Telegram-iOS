@@ -17,6 +17,7 @@ import ImageBlur
 import TelegramVoip
 import MetalEngine
 import DeviceAccess
+import AlertUI
 import PresentationDataUtils
 
 final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
@@ -175,7 +176,11 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 CallRecording.shared.stop(accountContext: self.call.context, call: self.call)
             } else if #available(iOS 15.0, *), let presenter = self.present, self.call is PresentationCallImpl {
                 let strings = self.presentationData.strings
-                presenter(textAlertController(context: self.call.context, title: strings.CallVideoRecording_Title, text: strings.CallVideoRecording_Consent, actions: [
+                let alertContext = AlertControllerContext(
+                    theme: AlertControllerTheme(presentationData: self.presentationData),
+                    themeSignal: self.call.context.sharedContext.presentationData |> map { AlertControllerTheme(presentationData: $0) }
+                )
+                presenter(textAlertController(alertContext: alertContext, title: strings.CallVideoRecording_Title, text: strings.CallVideoRecording_Consent, actions: [
                     TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
                     TextAlertAction(type: .genericAction, title: strings.CallVideoRecording_AudioOnly, action: { [weak self] in
                         guard let self else { return }
