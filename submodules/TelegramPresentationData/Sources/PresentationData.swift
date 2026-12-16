@@ -78,6 +78,96 @@ public struct PresentationChatBubbleCorners: Equatable, Hashable {
     }
 }
 
+/// Message-style tails with the user's selected corner geometry.
+public func higChatBubbleCorners(from settings: PresentationChatBubbleSettings) -> PresentationChatBubbleCorners {
+    let mainRadius = CGFloat(max(4, min(30, settings.mainRadius)))
+    // Smooth auxiliary curve: starts equal to mainRadius at 4pt, grows at 40% rate.
+    // Result: r=4→4, r=8→5, r=12→7, r=20→10, r=24→12, r=30→14
+    let auxiliaryRadius = floor(4.0 + (mainRadius - 4.0) * 0.4)
+    return PresentationChatBubbleCorners(
+        mainRadius: mainRadius,
+        auxiliaryRadius: min(mainRadius, max(0, auxiliaryRadius)),
+        mergeBubbleCorners: settings.mergeBubbleCorners,
+        hasTails: true
+    )
+}
+
+public func forkNormalizedThemeSettings(_ settings: PresentationThemeSettings) -> PresentationThemeSettings {
+    var updated = settings
+    updated.automaticThemeSwitchSetting.force = false
+    updated.automaticThemeSwitchSetting.trigger = .explicitNone
+    return updated
+}
+
+public func forkSavedMessagesMenuTitle(_ strings: PresentationStrings) -> String {
+    switch String(strings.primaryComponent.languageCode.prefix(2)).lowercased() {
+    case "ru", "uk", "be": return "В Избранное"
+    default: return "Save to Saved Messages"
+    }
+}
+
+/// Title for the message context-menu entry that opens a message's saved edit history.
+public func forkEditHistoryMenuTitle(_ strings: PresentationStrings) -> String {
+    switch String(strings.primaryComponent.languageCode.prefix(2)).lowercased() {
+    case "ru", "uk", "be":
+        return "История изменений"
+    default:
+        return "Edit History"
+    }
+}
+
+/// Customization row: whether recently-used emoji feed the reaction picker.
+public func forkUseRecentEmojiInReactionsTitle(_ strings: PresentationStrings) -> String {
+    switch String(strings.primaryComponent.languageCode.prefix(2)).lowercased() {
+    case "ru", "uk", "be":
+        return "Недавние эмодзи в реакциях"
+    default:
+        return "Recent Emoji in Reactions"
+    }
+}
+
+public func forkUseRecentEmojiInReactionsInfo(_ strings: PresentationStrings) -> String {
+    switch String(strings.primaryComponent.languageCode.prefix(2)).lowercased() {
+    case "ru", "uk", "be":
+        return "Показывать недавно использованные эмодзи при выборе реакции. Если выключено, доступны только стандартные реакции и те, что разрешены в канале."
+    default:
+        return "Offer recently used emoji when picking a reaction. When off, only the standard reactions — and whichever ones a channel allows — are available."
+    }
+}
+
+/// Title for the Settings row that opens the fork's Extras screen. It used to sit inside Privacy
+/// and Security, which is not where anyone looks for it — it now lives in the main Settings list
+/// next to Developer Mode, and shares the same bilingual pattern.
+public func forkExtrasSettingsTitle(_ strings: PresentationStrings) -> String {
+    switch String(strings.primaryComponent.languageCode.prefix(2)).lowercased() {
+    case "ru", "uk", "be":
+        return "Дополнительно"
+    default:
+        return "Extras"
+    }
+}
+
+/// Title for the Settings row that opens the debug screen. No entry exists for this in the
+/// localisation catalogue, so it follows the same bilingual pattern as the fork's other custom
+/// Settings strings.
+public func forkDeveloperModeSettingsTitle(_ strings: PresentationStrings) -> String {
+    switch String(strings.primaryComponent.languageCode.prefix(2)).lowercased() {
+    case "ru", "uk", "be":
+        return "Режим разработчика"
+    default:
+        return "Developer Mode"
+    }
+}
+
+public func forkCustomizationSettingsTitle(_ strings: PresentationStrings) -> String {
+    switch String(strings.primaryComponent.languageCode.prefix(2)).lowercased() {
+    case "ru", "uk", "be":
+        return "Кастомизация"
+    default:
+        return "Customization"
+    }
+}
+
 public final class PresentationData: Equatable {
     public let strings: PresentationStrings
     public let theme: PresentationTheme
@@ -105,6 +195,15 @@ public final class PresentationData: Equatable {
         self.nameSortOrder = nameSortOrder
         self.reduceMotion = reduceMotion
         self.largeEmoji = largeEmoji
+        
+        if !theme.preview {
+            // Settings icons follow the theme: BananaGram themes paint them in their accent, the others keep the stock colours.
+            if theme.name.string.hasPrefix("BananaGram") {
+                forkUpdateSettingsIconTint(ForkSettingsIconTint(fill: theme.list.itemCheckColors.fillColor, glyph: theme.list.itemCheckColors.foregroundColor))
+            } else {
+                forkUpdateSettingsIconTint(nil)
+            }
+        }
     }
     
     public func withUpdated(theme: PresentationTheme) -> PresentationData {
@@ -316,12 +415,13 @@ public func currentPresentationDataAndSettings(accountManager: AccountManager<Te
             localizationSettings = nil
         }
         
-        let themeSettings: PresentationThemeSettings
+        var themeSettings: PresentationThemeSettings
         if let current = internalData.presentationThemeSettings?.get(PresentationThemeSettings.self) {
             themeSettings = current
         } else {
             themeSettings = PresentationThemeSettings.defaultSettings
         }
+        themeSettings = forkNormalizedThemeSettings(themeSettings)
         
         let automaticMediaDownloadSettings: MediaAutoDownloadSettings
         if let value = internalData.automaticMediaDownloadSettings?.get(MediaAutoDownloadSettings.self) {
@@ -425,9 +525,9 @@ public func currentPresentationDataAndSettings(accountManager: AccountManager<Te
         
         let (chatFontSize, listsFontSize) = resolveFontSize(settings: themeSettings)
         
-        let chatBubbleCorners = PresentationChatBubbleCorners(mainRadius: CGFloat(themeSettings.chatBubbleSettings.mainRadius), auxiliaryRadius: CGFloat(themeSettings.chatBubbleSettings.auxiliaryRadius), mergeBubbleCorners: themeSettings.chatBubbleSettings.mergeBubbleCorners)
+        let chatBubbleCorners = higChatBubbleCorners(from: themeSettings.chatBubbleSettings)
         
-        return InitialPresentationDataAndSettings(presentationData: PresentationData(strings: stringsValue, theme: theme, autoNightModeTriggered: autoNightModeTriggered, chatWallpaper: effectiveChatWallpaper, chatFontSize: chatFontSize, chatBubbleCorners: chatBubbleCorners, listsFontSize: listsFontSize, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, nameSortOrder: nameSortOrder, reduceMotion: themeSettings.reduceMotion, largeEmoji: themeSettings.largeEmoji), automaticMediaDownloadSettings: automaticMediaDownloadSettings, autodownloadSettings: autodownloadSettings, callListSettings: callListSettings, inAppNotificationSettings: inAppNotificationSettings, mediaInputSettings: mediaInputSettings, mediaDisplaySettings: mediaDisplaySettings, stickerSettings: stickerSettings, chatSettings: chatSettings, experimentalUISettings: experimentalUISettings)
+        return InitialPresentationDataAndSettings(presentationData: PresentationData(strings: stringsValue, theme: theme, autoNightModeTriggered: autoNightModeTriggered, chatWallpaper: effectiveChatWallpaper, chatFontSize: chatFontSize, chatBubbleCorners: chatBubbleCorners, listsFontSize: listsFontSize, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, nameSortOrder: nameSortOrder, reduceMotion: themeSettings.reduceMotion || UIAccessibility.isReduceMotionEnabled, largeEmoji: themeSettings.largeEmoji), automaticMediaDownloadSettings: automaticMediaDownloadSettings, autodownloadSettings: autodownloadSettings, callListSettings: callListSettings, inAppNotificationSettings: inAppNotificationSettings, mediaInputSettings: mediaInputSettings, mediaDisplaySettings: mediaDisplaySettings, stickerSettings: stickerSettings, chatSettings: chatSettings, experimentalUISettings: experimentalUISettings)
     }
 }
 
@@ -723,14 +823,15 @@ public func chatServiceBackgroundColor(wallpaper: TelegramWallpaper, mediaBox: M
 }
 
 public func updatedPresentationData(accountManager: AccountManager<TelegramAccountManagerTypes>, applicationInForeground: Signal<Bool, NoError>, systemUserInterfaceStyle: Signal<WindowUserInterfaceStyle, NoError>) -> Signal<PresentationData, NoError> {
-    return combineLatest(accountManager.sharedData(keys: [SharedDataKeys.localizationSettings, ApplicationSpecificSharedDataKeys.presentationThemeSettings, ApplicationSpecificSharedDataKeys.contactSynchronizationSettings]), systemUserInterfaceStyle)
-    |> mapToSignal { sharedData, systemUserInterfaceStyle -> Signal<PresentationData, NoError> in
-        let themeSettings: PresentationThemeSettings
+    return combineLatest(accountManager.sharedData(keys: [SharedDataKeys.localizationSettings, ApplicationSpecificSharedDataKeys.presentationThemeSettings, ApplicationSpecificSharedDataKeys.contactSynchronizationSettings]), systemUserInterfaceStyle, systemBodyFontSize(), isReduceMotionEnabled())
+    |> mapToSignal { sharedData, systemUserInterfaceStyle, systemFontSize, systemReduceMotion -> Signal<PresentationData, NoError> in
+        var themeSettings: PresentationThemeSettings
         if let current = sharedData.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) {
             themeSettings = current
         } else {
             themeSettings = PresentationThemeSettings.defaultSettings
         }
+        themeSettings = forkNormalizedThemeSettings(themeSettings)
         
         let contactSettings: ContactSynchronizationSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.contactSynchronizationSettings]?.get(ContactSynchronizationSettings.self) ?? ContactSynchronizationSettings.defaultSettings
         
@@ -830,11 +931,11 @@ public func updatedPresentationData(accountManager: AccountManager<TelegramAccou
                         let nameDisplayOrder = contactSettings.nameDisplayOrder
                         let nameSortOrder = currentPersonNameSortOrder()
                         
-                        let (chatFontSize, listsFontSize) = resolveFontSize(settings: themeSettings)
+                        let (chatFontSize, listsFontSize) = resolveFontSize(settings: themeSettings, systemFontSize: systemFontSize)
                         
-                        let chatBubbleCorners = PresentationChatBubbleCorners(mainRadius: CGFloat(themeSettings.chatBubbleSettings.mainRadius), auxiliaryRadius: CGFloat(themeSettings.chatBubbleSettings.auxiliaryRadius), mergeBubbleCorners: themeSettings.chatBubbleSettings.mergeBubbleCorners)
+                        let chatBubbleCorners = higChatBubbleCorners(from: themeSettings.chatBubbleSettings)
                         
-                        return PresentationData(strings: stringsValue, theme: themeValue, autoNightModeTriggered: autoNightModeTriggered, chatWallpaper: effectiveChatWallpaper, chatFontSize: chatFontSize, chatBubbleCorners: chatBubbleCorners, listsFontSize: listsFontSize, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, nameSortOrder: nameSortOrder, reduceMotion: themeSettings.reduceMotion, largeEmoji: themeSettings.largeEmoji)
+                        return PresentationData(strings: stringsValue, theme: themeValue, autoNightModeTriggered: autoNightModeTriggered, chatWallpaper: effectiveChatWallpaper, chatFontSize: chatFontSize, chatBubbleCorners: chatBubbleCorners, listsFontSize: listsFontSize, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, nameSortOrder: nameSortOrder, reduceMotion: themeSettings.reduceMotion || systemReduceMotion, largeEmoji: themeSettings.largeEmoji)
                     }
                 } else {
                     return .complete()
@@ -844,11 +945,11 @@ public func updatedPresentationData(accountManager: AccountManager<TelegramAccou
     }
 }
 
-private func resolveFontSize(settings: PresentationThemeSettings) -> (chat: PresentationFontSize, lists: PresentationFontSize) {
+private func resolveFontSize(settings: PresentationThemeSettings, systemFontSize: CGFloat? = nil) -> (chat: PresentationFontSize, lists: PresentationFontSize) {
     let fontSize: PresentationFontSize
     let listsFontSize: PresentationFontSize
     if settings.useSystemFont {
-        let pointSize = UIFont.preferredFont(forTextStyle: .body).pointSize
+        let pointSize = systemFontSize ?? UIFont.preferredFont(forTextStyle: .body).pointSize
         fontSize = PresentationFontSize(systemFontSize: pointSize)
         listsFontSize = fontSize
     } else {
@@ -867,9 +968,9 @@ public func defaultPresentationData() -> PresentationData {
     
     let (chatFontSize, listsFontSize) = resolveFontSize(settings: themeSettings)
     
-    let chatBubbleCorners = PresentationChatBubbleCorners(mainRadius: CGFloat(themeSettings.chatBubbleSettings.mainRadius), auxiliaryRadius: CGFloat(themeSettings.chatBubbleSettings.auxiliaryRadius), mergeBubbleCorners: themeSettings.chatBubbleSettings.mergeBubbleCorners)
+    let chatBubbleCorners = higChatBubbleCorners(from: themeSettings.chatBubbleSettings)
     
-    return PresentationData(strings: defaultPresentationStrings, theme: defaultPresentationTheme, autoNightModeTriggered: false, chatWallpaper: defaultPresentationTheme.chat.defaultWallpaper, chatFontSize: chatFontSize, chatBubbleCorners: chatBubbleCorners, listsFontSize: listsFontSize, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, nameSortOrder: nameSortOrder, reduceMotion: themeSettings.reduceMotion, largeEmoji: themeSettings.largeEmoji)
+    return PresentationData(strings: defaultPresentationStrings, theme: defaultPresentationTheme, autoNightModeTriggered: false, chatWallpaper: defaultPresentationTheme.chat.defaultWallpaper, chatFontSize: chatFontSize, chatBubbleCorners: chatBubbleCorners, listsFontSize: listsFontSize, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, nameSortOrder: nameSortOrder, reduceMotion: themeSettings.reduceMotion || UIAccessibility.isReduceMotionEnabled, largeEmoji: themeSettings.largeEmoji)
 }
 
 public extension PresentationData {
@@ -899,6 +1000,12 @@ public func themeDisplayName(strings: PresentationStrings, reference: Presentati
             name = strings.Appearance_ThemeCarouselNewNight
         case .nightAccent:
             name = strings.Appearance_ThemeCarouselTintedNight
+        case .bananaGramCream:
+            name = "BananaGram Cream"
+        case .bananaGramGraphite:
+            name = "BananaGram Graphite"
+        case .bananaGramHalloween:
+            name = "BananaGram Halloween"
         }
     case let .local(theme):
         name = theme.title
@@ -910,4 +1017,23 @@ public func themeDisplayName(strings: PresentationStrings, reference: Presentati
         }
     }
     return name
+}
+
+// Shared strings for the local shadow-ban UI. Other languages use English until translated.
+public func arenaShadowBanString(_ text: String, strings: PresentationStrings) -> String {
+    if strings.primaryComponent.languageCode.lowercased().hasPrefix("ru") {
+        return text
+    }
+    let english: [String: String] = [
+        "Теневой бан": "Shadow ban",
+        "Убрать из теневого бана": "Remove shadow ban",
+        "Добавлен в теневой бан": "Added to shadow ban",
+        "Удален из теневого бана": "Removed from shadow ban",
+        "Спрятать скрытые сообщения": "Hide shadow-banned messages",
+        "Показать скрытые сообщения": "Show shadow-banned messages",
+        "Скрытое сообщение": "Hidden message",
+        "Автор в теневом бане": "Author is shadow-banned",
+        "Сообщение скрыто теневым баном": "Message hidden by shadow ban"
+    ]
+    return english[text] ?? text
 }

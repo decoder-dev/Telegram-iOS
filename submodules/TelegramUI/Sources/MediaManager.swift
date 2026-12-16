@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import SwiftSignalKit
 import AVFoundation
 import MobileCoreServices
@@ -188,6 +189,7 @@ public final class MediaManagerImpl: NSObject, MediaManager {
     private let globalAudioSessionForegroundDisposable = MetaDisposable()
 
     private var musicListenTracker: MusicListenTracker?
+    private var backgroundPauseObservers: [NSObjectProtocol] = []
     private let musicListenTrackingDisposable = MetaDisposable()
 
     public let universalVideoManager: UniversalVideoManager = UniversalVideoManagerImpl()
@@ -202,6 +204,14 @@ public final class MediaManagerImpl: NSObject, MediaManager {
         self.audioSession = sharedAudioSession
         
         super.init()
+
+        // Fork (Donutgram autoPause): pause playing media when the app leaves the foreground or the device locks.
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification, UIApplication.protectedDataWillBecomeUnavailableNotification] {
+            let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: { [weak self] _ in
+                self?.pauseMediaOnInterruption()
+            })
+            self.backgroundPauseObservers.append(observer)
+        }
        
         let combinedPlayersSignal: Signal<(Account, SharedMediaPlayerItemPlaybackStateOrLoading, MediaManagerPlayerType)?, NoError> = combineLatest(queue: Queue.mainQueue(), self.voiceMediaPlayerState, self.musicMediaPlayerState)
         |> map { voice, music -> (Account, SharedMediaPlayerItemPlaybackStateOrLoading, MediaManagerPlayerType)? in
@@ -404,9 +414,14 @@ public final class MediaManagerImpl: NSObject, MediaManager {
             }
         }
         
+        // The only consumer of this signal is the resume-position write below, and that is a
+        // full Postbox write transaction. At two seconds a long podcast wrote the database
+        // eighteen hundred times; in a six-day log this was the third-busiest transaction site
+        // in the app. A resume position that can be up to fifteen seconds stale after a hard
+        // kill is a fair trade for a fifteenth of the writes.
         let throttledSignal = self.globalMediaPlayerState
         |> mapToThrottled { next -> Signal<(Account, SharedMediaPlayerItemPlaybackStateOrLoading, MediaManagerPlayerType)?, NoError> in
-            return .single(next) |> then(.complete() |> delay(2.0, queue: Queue.concurrentDefaultQueue()))
+            return .single(next) |> then(.complete() |> delay(15.0, queue: Queue.concurrentDefaultQueue()))
         }
         
         self.mediaPlaybackStateDisposable.set(throttledSignal.startStrict(next: { accountStateAndType in
@@ -449,6 +464,9 @@ public final class MediaManagerImpl: NSObject, MediaManager {
     }
     
     deinit {
+        for observer in self.backgroundPauseObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
         self.globalControlsDisposable.dispose()
         self.globalControlsArtworkDisposable.dispose()
         self.globalControlsStatusDisposable.dispose()
@@ -457,6 +475,29 @@ public final class MediaManagerImpl: NSObject, MediaManager {
         self.musicListenTrackingDisposable.dispose()
         self.globalAudioSessionForegroundDisposable.dispose()
         self.voiceMediaPlayerStateDisposable.dispose()
+    }
+
+    private func pauseMediaOnInterruption() {
+        guard BananaMediaTweaks.autoPauseMediaInBackground else {
+            return
+        }
+        (self.universalVideoManager as? UniversalVideoManagerImpl)?.pauseForBackground(video: true, instantVideo: true)
+        guard self.voiceMediaPlayer != nil else {
+            return
+        }
+        let _ = (self.voiceMediaPlayerState
+        |> take(1)
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] value in
+            guard let self, let value, case let .state(state) = value.1, let displayData = state.item.displayData else {
+                return
+            }
+            switch displayData {
+            case .voice, .instantVideo:
+                self.voiceMediaPlayer?.control(.playback(.pause))
+            default:
+                break
+            }
+        })
     }
     
     public func audioRecorder(
@@ -511,7 +552,9 @@ public final class MediaManagerImpl: NSObject, MediaManager {
                 strongSelf.nextPlayerIndex += 1
                 switch type {
                     case .voice:
-                        strongSelf.musicMediaPlayer?.control(.playback(.pause))
+                        if BananaAudioPolicy.current.pauseMusicOnVoicePlayback {
+                            strongSelf.musicMediaPlayer?.control(.playback(.pause))
+                        }
                         if let (context, playlist, settings, storedState) = inputData {
                             if areSharedMediaPlaylistsEqual(playlist, strongSelf.voiceMediaPlayer?.playlist), case .seek = control {
                                 strongSelf.voiceMediaPlayer?.control(control)
@@ -552,6 +595,9 @@ public final class MediaManagerImpl: NSObject, MediaManager {
                             strongSelf.voiceMediaPlayer = nil
                         }
                     case .music, .file:
+                        // A new playlist asked to open paused ("Don't autoplay profile music") stays paused; the stored
+                        // position below still replaces the control with a seek.
+                        let initialControl = control
                         strongSelf.voiceMediaPlayer?.control(.playback(.pause))
                         if let (context, playlist, settings, storedState) = inputData {
                             if areSharedMediaPlaylistsEqual(playlist, strongSelf.musicMediaPlayer?.playlist), case .seek = control {
@@ -574,7 +620,11 @@ public final class MediaManagerImpl: NSObject, MediaManager {
                                     control = .seek(timestamp)
                                 }
                                 strongSelf.musicMediaPlayer?.control(control)
-                                strongSelf.musicMediaPlayer?.control(.playback(.play))
+                                if case .playback(.pause) = initialControl {
+                                    strongSelf.musicMediaPlayer?.control(.playback(.pause))
+                                } else {
+                                    strongSelf.musicMediaPlayer?.control(.playback(.play))
+                                }
                             }
                         } else {
                             strongSelf.musicMediaPlayer?.stop()

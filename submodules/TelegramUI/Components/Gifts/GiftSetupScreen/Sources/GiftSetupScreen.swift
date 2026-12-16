@@ -1265,10 +1265,11 @@ private final class GiftSetupScreenComponent: Component {
                         
             let giftConfiguration = GiftConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 })
                     
+            let footerFontSize = floor(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)
             let footerAttributes = MarkdownAttributes(
-                body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor),
-                bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.freeTextColor),
-                link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemAccentColor),
+                body: MarkdownAttributeSet(font: Font.regular(footerFontSize), textColor: environment.theme.list.freeTextColor),
+                bold: MarkdownAttributeSet(font: Font.semibold(footerFontSize), textColor: environment.theme.list.freeTextColor),
+                link: MarkdownAttributeSet(font: Font.regular(footerFontSize), textColor: environment.theme.list.itemAccentColor),
                 linkAttribute: { contents in
                     return (TelegramTextAttributes.URL, contents)
                 }
@@ -1503,13 +1504,13 @@ private final class GiftSetupScreenComponent: Component {
                         transition: transition,
                         component: AnyComponent(ListSectionComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             header: nil,
                             footer: nil,
                             items: [
                                 AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                     theme: theme,
-                                    style: .glass,
+                                    style: .legacy,
                                     title: AnyComponent(VStack([
                                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(
                                             MultilineTextComponent(
@@ -1586,7 +1587,7 @@ private final class GiftSetupScreenComponent: Component {
                         transition: transition,
                         component: AnyComponent(ListSectionComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             header: nil,
                             footer: AnyComponent(MultilineTextWithEntitiesComponent(
                                 context: component.context,
@@ -1622,7 +1623,7 @@ private final class GiftSetupScreenComponent: Component {
                             items: [
                                 AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                     theme: theme,
-                                    style: .glass,
+                                    style: .legacy,
                                     title: AnyComponent(VStack([
                                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(
                                             MultilineTextWithEntitiesComponent(
@@ -1692,7 +1693,7 @@ private final class GiftSetupScreenComponent: Component {
                         transition: transition,
                         component: AnyComponent(ListSectionComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             header: nil,
                             footer: AnyComponent(MultilineTextComponent(
                                 text: .plain(upgradeFooterText),
@@ -1724,7 +1725,7 @@ private final class GiftSetupScreenComponent: Component {
                             items: [
                                 AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                     theme: theme,
-                                    style: .glass,
+                                    style: .legacy,
                                     title: AnyComponent(VStack([
                                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(
                                             MultilineTextWithEntitiesComponent(
@@ -1773,12 +1774,12 @@ private final class GiftSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: hideSectionFooterString,
-                                font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                                font: Font.regular(13.0),
                                 textColor: theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -1786,7 +1787,7 @@ private final class GiftSetupScreenComponent: Component {
                         items: [
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -2004,7 +2005,7 @@ private final class GiftSetupScreenComponent: Component {
                         }
                         
                         buttonTitleItems.append(AnyComponentWithIdentity(id: "timer", component: AnyComponent(AnimatedTextComponent(
-                            font: Font.with(size: 12.0, weight: .medium, traits: .monospacedNumbers),
+                            font: Font.with(size: floor(presentationData.listsFontSize.baseDisplaySize * 12.0 / 17.0), weight: .medium, traits: .monospacedNumbers),
                             color: environment.theme.list.itemCheckColors.foregroundColor.withAlphaComponent(0.7),
                             items: buttonAnimatedTitleItems,
                             noDelay: true
@@ -2013,12 +2014,12 @@ private final class GiftSetupScreenComponent: Component {
                         buttonIsEnabled = false
                     }
                 }
-                let buttonAttributedString = NSMutableAttributedString(string: isUpcoming ? environment.strings.Gift_Auction_EarlyBid : environment.strings.Gift_Setup_PlaceBid, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+                let buttonAttributedString = NSMutableAttributedString(string: isUpcoming ? environment.strings.Gift_Auction_EarlyBid : environment.strings.Gift_Setup_PlaceBid, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
                 buttonTitleItems.insert(AnyComponentWithIdentity(id: "bid", component: AnyComponent(
                     MultilineTextComponent(text: .plain(buttonAttributedString))
                 )), at: 0)
             } else {
-                let buttonAttributedString = NSMutableAttributedString(string: buttonString, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+                let buttonAttributedString = NSMutableAttributedString(string: buttonString, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
                 if let range = buttonAttributedString.string.range(of: "#"), let starImage = self.cachedStarImage?.0 {
                     buttonAttributedString.addAttribute(.attachment, value: starImage, range: NSRange(range, in: buttonAttributedString.string))
                     buttonAttributedString.addAttribute(.foregroundColor, value: theme.list.itemCheckColors.foregroundColor, range: NSRange(range, in: buttonAttributedString.string))
@@ -2037,7 +2038,7 @@ private final class GiftSetupScreenComponent: Component {
                 transition: .spring(duration: 0.2),
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),

@@ -40,6 +40,7 @@ final class StorageCategoriesComponent: Component {
     let categories: [CategoryData]
     let isOtherExpanded: Bool
     let displayAction: Bool
+    let fontSize: CGFloat
     let toggleCategorySelection: (StorageUsageScreenComponent.Category) -> Void
     let toggleOtherExpanded: () -> Void
     let clearAction: () -> Void
@@ -50,6 +51,7 @@ final class StorageCategoriesComponent: Component {
         categories: [CategoryData],
         isOtherExpanded: Bool,
         displayAction: Bool,
+        fontSize: CGFloat,
         toggleCategorySelection: @escaping (StorageUsageScreenComponent.Category) -> Void,
         toggleOtherExpanded: @escaping () -> Void,
         clearAction: @escaping () -> Void
@@ -59,6 +61,7 @@ final class StorageCategoriesComponent: Component {
         self.categories = categories
         self.isOtherExpanded = isOtherExpanded
         self.displayAction = displayAction
+        self.fontSize = fontSize
         self.toggleCategorySelection = toggleCategorySelection
         self.toggleOtherExpanded = toggleOtherExpanded
         self.clearAction = clearAction
@@ -78,6 +81,9 @@ final class StorageCategoriesComponent: Component {
             return false
         }
         if lhs.displayAction != rhs.displayAction {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -154,6 +160,7 @@ final class StorageCategoriesComponent: Component {
                         isExpandedLevel: false,
                         isExpanded: expandedCategory == category.key,
                         hasNext: i != component.categories.count - 1,
+                        fontSize: component.fontSize,
                         action: { [weak self] key, actionType in
                             guard let self, let component = self.component else {
                                 return
@@ -214,15 +221,16 @@ final class StorageCategoriesComponent: Component {
                     label = dataSizeString(totalSelectedSize, formatting: DataSizeStringFormatting(strings: component.strings, decimalSeparator: "."))
                 }
                 
+                let clearButtonFontSize = component.fontSize
                 var buttonContents: [AnyComponentWithIdentity<Empty>] = [
                     AnyComponentWithIdentity(id: "title", component: AnyComponent(
-                        MultilineTextComponent(text: .plain(NSMutableAttributedString(string: clearTitle, font: Font.semibold(17.0), textColor: component.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)))
+                        MultilineTextComponent(text: .plain(NSMutableAttributedString(string: clearTitle, font: Font.semibold(clearButtonFontSize), textColor: component.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)))
                     ))
                 ]
                 if let label {
                     buttonContents.append(
                         AnyComponentWithIdentity(id: "label", component: AnyComponent(
-                            MultilineTextComponent(text: .plain(NSMutableAttributedString(string: label, font: Font.semibold(17.0), textColor: component.theme.list.itemCheckColors.foregroundColor.withMultipliedAlpha(0.6), paragraphAlignment: .center)))
+                            MultilineTextComponent(text: .plain(NSMutableAttributedString(string: label, font: Font.semibold(clearButtonFontSize), textColor: component.theme.list.itemCheckColors.foregroundColor.withMultipliedAlpha(0.6), paragraphAlignment: .center)))
                         ))
                     )
                 }
@@ -233,7 +241,7 @@ final class StorageCategoriesComponent: Component {
                     component: AnyComponent(
                         ButtonComponent(
                             background: ButtonComponent.Background(
-                                style: .glass,
+                                style: .legacy,
                                 color: component.theme.list.itemCheckColors.fillColor,
                                 foreground: component.theme.list.itemCheckColors.foregroundColor,
                                 pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -255,9 +263,9 @@ final class StorageCategoriesComponent: Component {
                         )
                     ),
                     environment: {},
-                    containerSize: CGSize(width: availableSize.width - 16.0 * 2.0, height: 52.0)
+                    containerSize: CGSize(width: availableSize.width - PresentationLayoutMetrics.listHorizontalInset * 2.0, height: max(52.0, PresentationLayoutMetrics.minimumInteractiveSize))
                 )
-                let buttonFrame = CGRect(origin: CGPoint(x: 16.0, y: contentHeight), size: buttonSize)
+                let buttonFrame = CGRect(origin: CGPoint(x: PresentationLayoutMetrics.listHorizontalInset, y: contentHeight), size: buttonSize)
                 if let buttonView = self.button.view {
                     if buttonView.superview == nil {
                         self.addSubview(buttonView)

@@ -9,6 +9,7 @@
 #import "v2/InstanceV2ReferenceImpl.h"
 #import "v2/InstanceV2CompatImpl.h"
 #import "v2wasm/InstanceV2PumpImpl.h"
+#include "group/JokerAudioRecorder.h"
 #include "StaticThreads.h"
 
 #import "VideoCaptureInterface.h"
@@ -28,6 +29,9 @@
 #import "platform/darwin/CustomExternalCapturer.h"
 
 #include "platform/darwin/iOS/tgcalls_audio_device_module_ios.h"
+#include <ForkVoiceDSP/ForkVoiceDSP.h>
+#include <array>
+#include <cstring>
 
 #include "platform/darwin/iOS/RTCAudioSession.h"
 #include "platform/darwin/iOS/RTCAudioSessionConfiguration.h"
@@ -97,7 +101,7 @@
 - (std::shared_ptr<tgcalls::CallAudioTone>)asTone {
     std::vector<int16_t> data;
     data.resize(_samples.length / 2);
-    memcpy(data.data(), _samples.bytes, _samples.length);
+    memcpy(data.data(), _samples.bytes, data.size() * sizeof(int16_t));
     
     return std::make_shared<tgcalls::CallAudioTone>(std::move(data), (int)_sampleRate, (int)_loopCount);
 }
@@ -142,6 +146,125 @@ public:
     virtual void stop() = 0;
 };
 
+}
+
+struct CallCaptureVoiceSettings {
+    ForkVoiceParams params{};
+    bool enabled = false;
+
+    static CallCaptureVoiceSettings current(bool disableAudioInput) {
+        CallCaptureVoiceSettings settings;
+        settings.enabled = !disableAudioInput && ForkVoiceCaptureGetCallParams(&settings.params);
+        return settings;
+    }
+};
+
+// WebRTC's AudioDeviceBuffer supplies signed interleaved PCM16 in 10 ms blocks. This adapter
+// owns everything before the device starts and forwards all playout calls without processing.
+class CallCaptureVoiceTransport final : public webrtc::AudioTransport {
+public:
+    explicit CallCaptureVoiceTransport(const ForkVoiceParams &params) :
+        _chain(ForkVoiceChainCreate(&params, kMaxSampleRate)) {
+        if (_chain) {
+            ForkVoiceChainPrepare(_chain, 48000);
+        }
+    }
+
+    ~CallCaptureVoiceTransport() override {
+        ForkVoiceChainDestroy(_chain);
+    }
+
+    void setTarget(webrtc::AudioTransport *target) {
+        _target = target;
+    }
+
+    int32_t RecordedDataIsAvailable(const void *audioSamples, size_t frames, size_t bytesPerFrame,
+        size_t channels, uint32_t sampleRate, uint32_t totalDelayMS, int32_t clockDrift,
+        uint32_t currentMicLevel, bool keyPressed, uint32_t &newMicLevel) override {
+        if (auto samples = process(audioSamples, frames, bytesPerFrame, channels, sampleRate)) {
+            return _target->RecordedDataIsAvailable(samples, frames, bytesPerFrame, channels, sampleRate,
+                totalDelayMS, clockDrift, currentMicLevel, keyPressed, newMicLevel);
+        }
+        return 0;
+    }
+
+    int32_t RecordedDataIsAvailable(const void *audioSamples, size_t frames, size_t bytesPerFrame,
+        size_t channels, uint32_t sampleRate, uint32_t totalDelayMS, int32_t clockDrift,
+        uint32_t currentMicLevel, bool keyPressed, uint32_t &newMicLevel,
+        absl::optional<int64_t> estimatedCaptureTimeNS) override {
+        if (auto samples = process(audioSamples, frames, bytesPerFrame, channels, sampleRate)) {
+            return _target->RecordedDataIsAvailable(samples, frames, bytesPerFrame, channels, sampleRate,
+                totalDelayMS, clockDrift, currentMicLevel, keyPressed, newMicLevel, estimatedCaptureTimeNS);
+        }
+        return 0;
+    }
+
+    int32_t NeedMorePlayData(size_t frames, size_t bytesPerFrame, size_t channels, uint32_t sampleRate,
+        void *audioSamples, size_t &framesOut, int64_t *elapsedTimeMS, int64_t *ntpTimeMS) override {
+        return _target->NeedMorePlayData(frames, bytesPerFrame, channels, sampleRate, audioSamples,
+            framesOut, elapsedTimeMS, ntpTimeMS);
+    }
+
+    void PullRenderData(int bitsPerSample, int sampleRate, size_t channels, size_t frames,
+        void *audioSamples, int64_t *elapsedTimeMS, int64_t *ntpTimeMS) override {
+        _target->PullRenderData(bitsPerSample, sampleRate, channels, frames, audioSamples,
+            elapsedTimeMS, ntpTimeMS);
+    }
+
+private:
+    static constexpr uint32_t kMaxSampleRate = 96000;
+    static constexpr size_t kMaxChannels = 2;
+
+    const int16_t *process(const void *input, size_t frames, size_t bytesPerFrame, size_t channels, uint32_t sampleRate) {
+        if (channels == 0 || channels > kMaxChannels || bytesPerFrame != channels * sizeof(int16_t) ||
+            frames == 0 || frames > _samples.size() / channels || sampleRate < 8000 || sampleRate > kMaxSampleRate) {
+            return nullptr;
+        }
+        if (_chain && input) {
+            std::memcpy(_samples.data(), input, frames * bytesPerFrame);
+            ForkVoiceChainProcessInt16(_chain, _samples.data(), frames, channels, sampleRate);
+        } else {
+            // Keep the stream clock moving even if the effect could not be created.
+            std::memset(_samples.data(), 0, frames * bytesPerFrame);
+        }
+        return _samples.data();
+    }
+
+    ForkVoiceChain *_chain;
+    webrtc::AudioTransport *_target = nullptr;
+    std::array<int16_t, kMaxSampleRate / 100 * kMaxChannels> _samples{};
+};
+
+class CallCaptureVoiceAudioDeviceIOS : public webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS {
+public:
+    CallCaptureVoiceAudioDeviceIOS(bool enableSystemMute, const ForkVoiceParams &params) :
+        AudioDeviceModuleIOS(false, false, enableSystemMute, 1), _transport(params) {
+    }
+
+    ~CallCaptureVoiceAudioDeviceIOS() override {
+        Terminate();
+    }
+
+    int32_t RegisterAudioCallback(webrtc::AudioTransport *audioCallback) override {
+        // Registration only succeeds while neither playout nor recording is active.
+        auto result = AudioDeviceModuleIOS::RegisterAudioCallback(audioCallback ? &_transport : nullptr);
+        if (result == 0) {
+            _transport.setTarget(audioCallback);
+        }
+        return result;
+    }
+
+private:
+    CallCaptureVoiceTransport _transport;
+};
+
+static rtc::scoped_refptr<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS> makeCallAudioDeviceIOS(
+    bool disableAudioInput, bool enableSystemMute, const CallCaptureVoiceSettings &voiceSettings) {
+    if (voiceSettings.enabled) {
+        return rtc::make_ref_counted<CallCaptureVoiceAudioDeviceIOS>(enableSystemMute, voiceSettings.params);
+    }
+    return rtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, disableAudioInput,
+        enableSystemMute, disableAudioInput ? 2 : 1);
 }
 
 class WrappedAudioDeviceModuleIOS : public tgcalls::DefaultWrappedAudioDeviceModule, public webrtc::AudioTransport {
@@ -814,12 +937,12 @@ public:
     static constexpr int kMaxConsecutiveStartAttempts = 6;
     static constexpr int kStartRetryIntervalMs = 500;
     
-    SharedAudioDeviceModuleImpl(bool disableAudioInput, bool enableSystemMute, bool legacyBehavior, std::function<void(bool started, std::string const &failure, int failedAttempts)> onStartResult) :
+    SharedAudioDeviceModuleImpl(bool disableAudioInput, bool enableSystemMute, bool legacyBehavior, const CallCaptureVoiceSettings &voiceSettings, std::function<void(bool started, std::string const &failure, int failedAttempts)> onStartResult) :
     _legacyBehavior(legacyBehavior),
     _onStartResult(std::move(onStartResult)) {
         RTC_DCHECK(tgcalls::StaticThreads::getThreads()->getWorkerThread()->IsCurrent());
         _safety = webrtc::PendingTaskSafetyFlag::Create();
-        auto sourceDeviceModule = rtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, disableAudioInput, enableSystemMute, disableAudioInput ? 2 : 1);
+        auto sourceDeviceModule = makeCallAudioDeviceIOS(disableAudioInput, enableSystemMute, voiceSettings);
         _audioDeviceModule = rtc::make_ref_counted<WrappedAudioDeviceModuleIOS>(sourceDeviceModule);
     }
     
@@ -917,6 +1040,7 @@ static std::atomic<bool> sharedCallAudioDeviceLegacyBehavior{false};
 
 @implementation SharedCallAudioDevice {
     std::shared_ptr<tgcalls::ThreadLocalObject<tgcalls::SharedAudioDeviceModule>> _audioDeviceModule;
+    CallCaptureVoiceSettings _voiceSettings;
     bool _legacyBehavior;
     bool _didReceiveAudioSessionState;
     bool _isAudioSessionActive;
@@ -937,6 +1061,8 @@ static std::atomic<bool> sharedCallAudioDeviceLegacyBehavior{false};
     if (self != nil) {
         _legacyBehavior = sharedCallAudioDeviceLegacyBehavior.load();
         bool legacyBehavior = _legacyBehavior;
+        _voiceSettings = CallCaptureVoiceSettings::current(disableRecording);
+        auto voiceSettings = _voiceSettings;
         __weak SharedCallAudioDevice *weakSelf = self;
         std::function<void(bool, std::string const &, int)> onStartResult = [weakSelf](bool started, std::string const &failure, int failedAttempts) {
             __strong SharedCallAudioDevice *strongSelf = weakSelf;
@@ -948,11 +1074,15 @@ static std::atomic<bool> sharedCallAudioDeviceLegacyBehavior{false};
                 handler(started, failure.empty() ? nil : [NSString stringWithUTF8String:failure.c_str()], failedAttempts);
             }
         };
-        _audioDeviceModule.reset(new tgcalls::ThreadLocalObject<tgcalls::SharedAudioDeviceModule>(tgcalls::StaticThreads::getThreads()->getWorkerThread(), [disableRecording, enableSystemMute, legacyBehavior, onStartResult]() mutable {
-            return std::static_pointer_cast<tgcalls::SharedAudioDeviceModule>(std::make_shared<SharedAudioDeviceModuleImpl>(disableRecording, enableSystemMute, legacyBehavior, onStartResult));
+        _audioDeviceModule.reset(new tgcalls::ThreadLocalObject<tgcalls::SharedAudioDeviceModule>(tgcalls::StaticThreads::getThreads()->getWorkerThread(), [disableRecording, enableSystemMute, legacyBehavior, voiceSettings, onStartResult]() mutable {
+            return std::static_pointer_cast<tgcalls::SharedAudioDeviceModule>(std::make_shared<SharedAudioDeviceModuleImpl>(disableRecording, enableSystemMute, legacyBehavior, voiceSettings, onStartResult));
         }));
     }
     return self;
+}
+
+- (bool)canReuseCompletedVoiceCaptureWithDisableRecording:(bool)disableRecording {
+    return !_voiceSettings.enabled && !CallCaptureVoiceSettings::current(disableRecording).enabled;
 }
 
 - (void)dealloc {
@@ -1962,6 +2092,7 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
             proxyObject->port = (uint16_t)proxy.port;
             proxyObject->login = proxy.username.UTF8String ?: "";
             proxyObject->password = proxy.password.UTF8String ?: "";
+            proxyObject->managed = proxy.managed;
             proxyValue = std::unique_ptr<tgcalls::Proxy>(proxyObject);
         }
         
@@ -2169,7 +2300,7 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
                     return audioDeviceModule->getSyncAssumingSameThread()->audioDeviceModule();
                 } else {
                     rtc::Thread *audioDeviceModuleThread = rtc::Thread::Current();
-                    auto resultModule = rtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, false, false, 1);
+                    auto resultModule = makeCallAudioDeviceIOS(false, false, CallCaptureVoiceSettings::current(false));
                     [queue dispatch:^{
                         __strong OngoingCallThreadLocalContextWebrtc *strongSelf = weakSelf;
                         if (strongSelf) {
@@ -2513,6 +2644,18 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
     }
 }
 
+- (void)setJokerAudioRecordingHandler:(JokerAudioRecordingHandler _Nullable)handler {
+    if (handler) {
+        tgcalls::JokerAudioRecorder::Instance().setHandler([handler](const int16_t *samples, size_t numFrames, uint32_t numChannels, uint32_t samplesPerSec, bool isCapture) {
+            if (samples) {
+                handler(samples, numFrames, numChannels, samplesPerSec, isCapture);
+            }
+        });
+    } else {
+        tgcalls::JokerAudioRecorder::Instance().clearHandler();
+    }
+}
+
 - (void)deactivateIncomingAudio {
     if (_currentAudioDeviceModuleThread) {
         auto currentAudioDeviceModule = _currentAudioDeviceModule;
@@ -2590,6 +2733,7 @@ private:
 @implementation GroupCallThreadLocalContext
 
 - (instancetype _Nonnull)initWithQueue:(id<OngoingCallThreadLocalContextQueueWebrtc> _Nonnull)queue
+    proxy:(VoipProxyServerWebrtc * _Nullable)proxy
     networkStateUpdated:(void (^ _Nonnull)(GroupCallNetworkState))networkStateUpdated
     audioLevelsUpdated:(void (^ _Nonnull)(NSArray<NSNumber *> * _Nonnull))audioLevelsUpdated
     activityUpdated:(void (^ _Nonnull)(NSArray<NSNumber *> * _Nonnull))activityUpdated
@@ -2695,6 +2839,17 @@ useReferenceImpl:(bool)useReferenceImpl {
             };
         }
 
+        std::unique_ptr<tgcalls::Proxy> proxyValue = nullptr;
+        if (proxy != nil) {
+            tgcalls::Proxy *proxyObject = new tgcalls::Proxy();
+            proxyObject->host = proxy.host.UTF8String;
+            proxyObject->port = (uint16_t)proxy.port;
+            proxyObject->login = proxy.username.UTF8String ?: "";
+            proxyObject->password = proxy.password.UTF8String ?: "";
+            proxyObject->managed = proxy.managed;
+            proxyValue = std::unique_ptr<tgcalls::Proxy>(proxyObject);
+        }
+        
         __weak GroupCallThreadLocalContext *weakSelf = self;
         tgcalls::GroupInstanceDescriptor descriptor = (tgcalls::GroupInstanceDescriptor){
             .threads = tgcalls::StaticThreads::getThreads(),
@@ -2888,7 +3043,8 @@ useReferenceImpl:(bool)useReferenceImpl {
                     return audioDeviceModule->getSyncAssumingSameThread()->audioDeviceModule();
                 } else {
                     rtc::Thread *audioDeviceModuleThread = rtc::Thread::Current();
-                    auto resultModule = rtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, disableAudioInput, enableSystemMute, disableAudioInput ? 2 : 1);
+                    auto resultModule = makeCallAudioDeviceIOS(disableAudioInput, enableSystemMute,
+                        CallCaptureVoiceSettings::current(disableAudioInput));
                     if (resultModule) {
                         resultModule->mutedSpeechDetectionChanged = ^(bool value) {
                             if (onMutedSpeechActivityDetected) {
@@ -2923,7 +3079,8 @@ useReferenceImpl:(bool)useReferenceImpl {
                 }];
             },
             .e2eEncryptDecrypt = mappedEncryptDecrypt,
-            .isConference = isConference
+            .isConference = isConference,
+            .proxy = std::move(proxyValue)
         };
         if (_videoContentType == tgcalls::VideoContentType::Screencast && !useReferenceImpl) {
             // The screencast context has no microphone. Its audio is the app-audio stream
@@ -3203,7 +3360,10 @@ useReferenceImpl:(bool)useReferenceImpl {
                 }
                 
                 std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
-                std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> cloneSink = [cloneRenderer getSink];
+                std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> cloneSink;
+                if (cloneRenderer) {
+                    cloneSink = [cloneRenderer getSink];
+                }
                 
                 [queue dispatch:^{
                     __strong GroupCallThreadLocalContext *strongSelf = weakSelf;
@@ -3252,6 +3412,18 @@ useReferenceImpl:(bool)useReferenceImpl {
         samples.resize(data.length);
         [data getBytes:samples.data() length:data.length];
         _instance->addExternalAudioSamples(std::move(samples));
+    }
+}
+
+- (void)setJokerAudioRecordingHandler:(JokerAudioRecordingHandler _Nullable)handler {
+    if (handler) {
+        tgcalls::JokerAudioRecorder::Instance().setHandler([handler](const int16_t *samples, size_t numFrames, uint32_t numChannels, uint32_t samplesPerSec, bool isCapture) {
+            if (samples) {
+                handler(samples, numFrames, numChannels, samplesPerSec, isCapture);
+            }
+        });
+    } else {
+        tgcalls::JokerAudioRecorder::Instance().clearHandler();
     }
 }
 

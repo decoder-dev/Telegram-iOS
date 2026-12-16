@@ -148,7 +148,7 @@ private enum StorageUsageExceptionsEntry: ItemListNodeEntry {
         switch self {
         case let .addException(text):
             let icon: UIImage? = PresentationResourcesItemList.createGroupIcon(presentationData.theme)
-            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: text, alwaysPlain: false, sectionId: self.section, editing: false, action: {
+            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .legacy, icon: icon, title: text, alwaysPlain: false, sectionId: self.section, editing: false, action: {
                 arguments.openAddException()
             })
         case let .exceptionsHeader(text):
@@ -172,7 +172,7 @@ private enum StorageUsageExceptionsEntry: ItemListNodeEntry {
                 title = peer.peer.displayTitle(strings: presentationData.strings, displayOrder: .firstLast)
             }
             
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: nil, context: arguments.context, iconPeer: peer.peer, title: title, enabled: true, titleFont: .bold, label: optionText, labelStyle: .text, additionalDetailLabel: additionalDetailLabel, sectionId: self.section, style: .blocks, disclosureStyle: .optionArrows, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: nil, context: arguments.context, iconPeer: peer.peer, title: title, enabled: true, titleFont: .bold, label: optionText, labelStyle: .text, additionalDetailLabel: additionalDetailLabel, sectionId: self.section, style: .blocks, disclosureStyle: .optionArrows, action: {
                 arguments.openPeerMenu(peer.peer.id, value)
             }, tag: StorageUsageExceptionsEntryTag.peer(peer.peer.id))
         }

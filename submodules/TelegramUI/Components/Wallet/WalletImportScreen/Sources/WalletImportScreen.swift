@@ -178,7 +178,7 @@ private final class WalletImportScreenComponent: Component {
             var emptyBackspace: ((Int) -> Void)?
             var pastePressed: (() -> Void)?
 
-            init(index: Int, displayNumber: Int, wordCount: Int) {
+            init(index: Int, displayNumber: Int, wordCount: Int, fontSize: CGFloat) {
                 self.index = index
                 self.displayNumber = displayNumber
 
@@ -190,7 +190,7 @@ private final class WalletImportScreenComponent: Component {
                 self.layer.addSublayer(self.backgroundLayer)
 
                 self.textField.delegate = self
-                self.textField.font = Font.regular(17.0)
+                self.textField.font = Font.regular(fontSize)
                 self.textField.borderStyle = .none
                 self.textField.backgroundColor = .clear
                 self.textField.keyboardType = .asciiCapable
@@ -244,6 +244,7 @@ private final class WalletImportScreenComponent: Component {
             func update(
                 theme: PresentationTheme,
                 strings: PresentationStrings,
+                fontSize: CGFloat,
                 isInvalid: Bool,
                 displaysPasteButton: Bool,
                 size: CGSize
@@ -281,7 +282,7 @@ private final class WalletImportScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(Text(
                         text: "\(self.displayNumber).",
-                        font: Font.with(size: 17.0, traits: .monospacedNumbers),
+                        font: Font.with(size: fontSize, traits: .monospacedNumbers),
                         color: .white,
                         tintColor: numberColor
                     )),
@@ -319,7 +320,7 @@ private final class WalletImportScreenComponent: Component {
                                 id: AnyHashable("paste"),
                                 component: AnyComponent(Text(
                                     text: strings.Common_Paste,
-                                    font: Font.semibold(15.0),
+                                    font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
                                     color: theme.list.itemAccentColor
                                 ))
                             ),
@@ -496,13 +497,17 @@ private final class WalletImportScreenComponent: Component {
                 object: nil
             )
 
-            self.setupWordInputFields(displayNumbers: Array(1 ... 12), preserving: [])
+        }
+
+        private func listsFontSizeBase() -> CGFloat? {
+            return self.component?.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
         }
 
         private func setupWordInputFields(
             displayNumbers: [Int],
             preserving existingWords: [String],
-            preservingFocus: Bool = false
+            preservingFocus: Bool = false,
+            fontSize: CGFloat
         ) {
             guard !displayNumbers.isEmpty else {
                 return
@@ -538,7 +543,8 @@ private final class WalletImportScreenComponent: Component {
                 let field = WordFieldView(
                     index: index,
                     displayNumber: displayNumbers[index],
-                    wordCount: count
+                    wordCount: count,
+                    fontSize: fontSize
                 )
                 field.textChanged = { [weak self] index, text in
                     self?.wordTextChanged(index: index, text: text)
@@ -586,10 +592,14 @@ private final class WalletImportScreenComponent: Component {
             guard (count == 12 || count == 24), count != self.words.count else {
                 return
             }
+            guard let fontSize = self.listsFontSizeBase() else {
+                return
+            }
             self.setupWordInputFields(
                 displayNumbers: Array(1 ... count),
                 preserving: self.words,
-                preservingFocus: true
+                preservingFocus: true,
+                fontSize: fontSize
             )
             self.componentState?.updated(transition: .easeInOut(duration: 0.25))
         }
@@ -908,10 +918,11 @@ private final class WalletImportScreenComponent: Component {
                         self.presentInvalidPhraseLength(count: normalizedWords.count)
                         return true
                     }
-                    if normalizedWords.count != self.words.count {
+                    if normalizedWords.count != self.words.count, let fontSize = self.listsFontSizeBase() {
                         self.setupWordInputFields(
                             displayNumbers: Array(1 ... normalizedWords.count),
-                            preserving: []
+                            preserving: [],
+                            fontSize: fontSize
                         )
                     }
                 }
@@ -976,9 +987,13 @@ private final class WalletImportScreenComponent: Component {
             for field in self.wordFields where field.textField.isFirstResponder {
                 field.textField.resignFirstResponder()
             }
+            guard let fontSize = self.listsFontSizeBase() else {
+                return
+            }
             self.setupWordInputFields(
                 displayNumbers: Array(1 ... words.count),
-                preserving: words
+                preserving: words,
+                fontSize: fontSize
             )
             self.scrollToBottomAfterPaste = true
             self.componentState?.updated(transition: .easeInOut(duration: 0.25))
@@ -1179,7 +1194,9 @@ private final class WalletImportScreenComponent: Component {
                 guard let self else { return }
                 self.isImporting = false
                 self.endWalletFlow()
-                self.setupWordInputFields(displayNumbers: Array(1 ... self.words.count), preserving: [])
+                if let fontSize = self.listsFontSizeBase() {
+                    self.setupWordInputFields(displayNumbers: Array(1 ... self.words.count), preserving: [], fontSize: fontSize)
+                }
                 if let completion = component.completion { completion() } else { self.dismiss() }
             }, error: { [weak self] error in
                 self?.finishBackupEnableWithError(error, expectedAddress: expectedAddress)
@@ -1207,8 +1224,8 @@ private final class WalletImportScreenComponent: Component {
             switch error {
             case .walletKeyMismatch, .storage(.identityMismatch), .proofInvalid, .invalidMnemonic, .rotationNotFound:
                 actions.append(TextAlertAction(type: .defaultAction, title: strings.Wallet_Backup_EnterCurrentPhrase, action: { [weak self] in
-                    guard let self else { return }
-                    self.setupWordInputFields(displayNumbers: Array(1 ... self.words.count), preserving: [])
+                    guard let self, let fontSize = self.listsFontSizeBase() else { return }
+                    self.setupWordInputFields(displayNumbers: Array(1 ... self.words.count), preserving: [], fontSize: fontSize)
                     self.componentState?.updated(transition: .immediate)
                     let _ = self.wordFields.first?.textField.becomeFirstResponder()
                 }))
@@ -1246,8 +1263,8 @@ private final class WalletImportScreenComponent: Component {
                         return
                     }
                     self.scrollToBottomAfterPaste = false
-                    if clearWordsOnDismiss {
-                        self.setupWordInputFields(displayNumbers: Array(1 ... self.words.count), preserving: [])
+                    if clearWordsOnDismiss, let fontSize = self.listsFontSizeBase() {
+                        self.setupWordInputFields(displayNumbers: Array(1 ... self.words.count), preserving: [], fontSize: fontSize)
                         self.componentState?.updated(transition: .immediate)
                     }
                     let index = self.words.firstIndex(where: { $0.isEmpty }) ?? (self.words.count - 1)
@@ -1285,7 +1302,7 @@ private final class WalletImportScreenComponent: Component {
             let strings = component.context.sharedContext.currentPresentationData.with { $0 }.strings
             HapticFeedback().error()
             let theme = component.context.sharedContext.currentPresentationData.with { $0.theme }
-            let addressFont = Font.with(size: 14.0, design: .monospace)
+            let addressFont = Font.with(size: floor((component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize) * 14.0 / 17.0), design: .monospace)
             let addressText = NSMutableAttributedString(string: "")
             var addressIndex = info.address.startIndex
             var groupIndex = 0
@@ -1408,7 +1425,9 @@ private final class WalletImportScreenComponent: Component {
                             return
                         }
                         self.scrollToBottomAfterPaste = false
-                        self.setupWordInputFields(displayNumbers: Array(1 ... 24), preserving: [])
+                        if let fontSize = self.listsFontSizeBase() {
+                            self.setupWordInputFields(displayNumbers: Array(1 ... 24), preserving: [], fontSize: fontSize)
+                        }
                         self.componentState?.updated(transition: .immediate)
                         let _ = self.wordFields.first?.textField.becomeFirstResponder()
                         self.scrollToTop()
@@ -1549,7 +1568,13 @@ private final class WalletImportScreenComponent: Component {
             let previousMode = self.component?.mode
             self.environment = environment
             self.component = component
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.componentState = state
+            
+            let listFontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            for field in self.wordFields {
+                field.textField.font = Font.regular(listFontSize)
+            }
 
             if previousMode != component.mode {
                 self.didPlayAnimation = false
@@ -1558,11 +1583,12 @@ private final class WalletImportScreenComponent: Component {
                 self.isVerificationInProgress = false
                 switch component.mode {
                 case .importWallet, .enterRecoveryPhrase, .enableBackup:
-                    self.setupWordInputFields(displayNumbers: Array(1 ... 12), preserving: [])
+                    self.setupWordInputFields(displayNumbers: Array(1 ... 12), preserving: [], fontSize: fontSize)
                 case .verify:
                     self.setupWordInputFields(
                         displayNumbers: component.verificationIndices.map { $0 + 1 },
-                        preserving: []
+                        preserving: [],
+                        fontSize: fontSize
                     )
                 }
             }
@@ -1582,7 +1608,7 @@ private final class WalletImportScreenComponent: Component {
                 titleText = environment.strings.Wallet_Import_Title
                 bodyContent = .plain(NSAttributedString(
                     string: environment.strings.Wallet_Import_Text,
-                    font: Font.regular(16.0),
+                    font: Font.regular(floor(fontSize * 16.0 / 17.0)),
                     textColor: theme.list.itemPrimaryTextColor
                 ))
                 buttonTitle = environment.strings.Wallet_Import_Action
@@ -1593,9 +1619,9 @@ private final class WalletImportScreenComponent: Component {
                 bodyContent = .markdown(
                     text: environment.strings.Wallet_Import_EnterPhraseText,
                     attributes: MarkdownAttributes(
-                        body: MarkdownAttributeSet(font: Font.regular(16.0), textColor: theme.list.itemPrimaryTextColor),
-                        bold: MarkdownAttributeSet(font: Font.semibold(16.0), textColor: theme.list.itemPrimaryTextColor),
-                        link: MarkdownAttributeSet(font: Font.regular(16.0), textColor: theme.list.itemAccentColor),
+                        body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 16.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor),
+                        bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 16.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor),
+                        link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 16.0 / 17.0)), textColor: theme.list.itemAccentColor),
                         linkAttribute: { _ in ("WalletRecoveryPhraseExplanation", true) }
                     )
                 )
@@ -1606,7 +1632,7 @@ private final class WalletImportScreenComponent: Component {
                 titleText = environment.strings.Wallet_Settings_EnableBackup
                 bodyContent = .plain(NSAttributedString(
                     string: environment.strings.Wallet_Import_EnableBackupText,
-                    font: Font.regular(16.0), textColor: theme.list.itemPrimaryTextColor
+                    font: Font.regular(floor(fontSize * 16.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor
                 ))
                 buttonTitle = environment.strings.Wallet_Settings_EnableBackup
             case .verify:
@@ -1624,15 +1650,15 @@ private final class WalletImportScreenComponent: Component {
                     text: formattedBodyText,
                     attributes: MarkdownAttributes(
                         body: MarkdownAttributeSet(
-                            font: Font.regular(16.0),
+                            font: Font.regular(floor(fontSize * 16.0 / 17.0)),
                             textColor: theme.list.itemPrimaryTextColor
                         ),
                         bold: MarkdownAttributeSet(
-                            font: Font.semibold(16.0),
+                            font: Font.semibold(floor(fontSize * 16.0 / 17.0)),
                             textColor: theme.list.itemPrimaryTextColor
                         ),
                         link: MarkdownAttributeSet(
-                            font: Font.regular(16.0),
+                            font: Font.regular(floor(fontSize * 16.0 / 17.0)),
                             textColor: theme.list.itemPrimaryTextColor
                         ),
                         linkAttribute: { _ in nil }
@@ -1697,7 +1723,7 @@ private final class WalletImportScreenComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: titleText,
-                        font: Font.bold(28.0),
+                        font: Font.bold(floor(fontSize * 28.0 / 17.0)),
                         textColor: theme.rootController.navigationBar.primaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -1829,6 +1855,7 @@ private final class WalletImportScreenComponent: Component {
                         ],
                         selectedId: AnyHashable(self.words.count),
                         fillWidth: false,
+                        fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                         action: { [weak self] id in
                             guard let count = id.base as? Int else {
                                 return
@@ -1878,6 +1905,7 @@ private final class WalletImportScreenComponent: Component {
                 field.update(
                     theme: theme,
                     strings: environment.strings,
+                    fontSize: fontSize,
                     isInvalid: self.mismatchedWordIndices.contains(index),
                     displaysPasteButton: index == 0 && displaysPasteButton,
                     size: fieldFrame.size
@@ -1901,7 +1929,7 @@ private final class WalletImportScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -1911,7 +1939,7 @@ private final class WalletImportScreenComponent: Component {
                         id: AnyHashable(0),
                         component: AnyComponent(Text(
                             text: buttonTitle,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                             color: theme.list.itemCheckColors.foregroundColor
                         ))
                     ),

@@ -266,6 +266,10 @@ public final class MediaEditorVideoExport {
     private var startTimestamp = CACurrentMediaTime()
     
     private let composerSemaphore = DispatchSemaphore(value: 0)
+
+    private var foregroundObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
+
     
     /// Upper bound on producing one frame. No frame legitimately comes close to this; the bound is
     /// there so that a producer which fails to call its completion fails the export instead of
@@ -291,7 +295,7 @@ public final class MediaEditorVideoExport {
         }
         self.setup()
         
-        let _ = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil, using: { [weak self] _ in
+        self.foregroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil, using: { [weak self] _ in
             guard let self else {
                 return
             }
@@ -304,7 +308,7 @@ public final class MediaEditorVideoExport {
             }*/
             self.resume()
         })
-        let _ = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil, using: { [weak self] _ in
+        self.backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil, using: { [weak self] _ in
             guard let self else {
                 return
             }
@@ -317,6 +321,15 @@ public final class MediaEditorVideoExport {
             }*/
             self.pause()
         })
+    }
+
+    deinit {
+        if let foregroundObserver = self.foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
+        }
+        if let backgroundObserver = self.backgroundObserver {
+            NotificationCenter.default.removeObserver(backgroundObserver)
+        }
     }
     
     enum Input {

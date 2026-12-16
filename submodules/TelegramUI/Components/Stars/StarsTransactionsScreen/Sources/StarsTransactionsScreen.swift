@@ -363,6 +363,7 @@ final class StarsTransactionsScreenComponent: Component {
             
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let fontSize = presentationData.listsFontSize.baseDisplaySize
             
             if self.stateDisposable == nil {
                 self.stateDisposable = (component.starsContext.state
@@ -544,7 +545,7 @@ final class StarsTransactionsScreenComponent: Component {
                 transition: .immediate,
                 component: AnyComponent(
                     MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: titleString, font: Font.bold(28.0), textColor: environment.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: titleString, font: Font.bold(floor(fontSize * 28.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor)),
                         horizontalAlignment: .center,
                         truncationType: .end,
                         maximumNumberOfLines: 1
@@ -567,7 +568,7 @@ final class StarsTransactionsScreenComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Stars_Intro_Balance,
-                        font: Font.regular(14.0),
+                        font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                         textColor: environment.theme.actionSheet.primaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -582,8 +583,8 @@ final class StarsTransactionsScreenComponent: Component {
             } else {
                 formattedBalance = formatStarsAmountText(self.starsState?.balance ?? StarsAmount.zero, dateTimeFormat: environment.dateTimeFormat)
             }
-            let smallLabelFont = Font.regular(11.0)
-            let labelFont = Font.semibold(14.0)
+            let smallLabelFont = Font.regular(floor(fontSize * 11.0 / 17.0))
+            let labelFont = Font.semibold(floor(fontSize * 14.0 / 17.0))
             let balanceText = tonAmountAttributedString(formattedBalance, integralFont: labelFont, fractionalFont: smallLabelFont, color: environment.theme.actionSheet.primaryTextColor, decimalSeparator: environment.dateTimeFormat.decimalSeparator)
             
             let topBalanceValueSize = self.topBalanceValueView.update(
@@ -663,7 +664,7 @@ final class StarsTransactionsScreenComponent: Component {
                 transition: .immediate,
                 component: AnyComponent(
                     BalancedTextComponent(
-                        text: .plain(NSAttributedString(string: descriptionString, font: Font.regular(15.0), textColor: environment.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: descriptionString, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor)),
                         horizontalAlignment: .center,
                         maximumNumberOfLines: 0,
                         lineSpacing: 0.2
@@ -692,7 +693,7 @@ final class StarsTransactionsScreenComponent: Component {
                     transition: .immediate,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.Ton_ProceedsOverview.uppercased(),
@@ -708,14 +709,16 @@ final class StarsTransactionsScreenComponent: Component {
                                 dateTimeFormat: environment.dateTimeFormat,
                                 title: environment.strings.Ton_AvailableBalance,
                                 value: self.revenueState?.balances.availableBalance ?? CurrencyAmount(amount: .zero, currency: .ton),
-                                rate: self.revenueState?.usdRate ?? 0.0
+                                rate: self.revenueState?.usdRate ?? 0.0,
+                                valueFontSize: fontSize
                             ))),
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(StarsOverviewItemComponent(
                                 theme: environment.theme,
                                 dateTimeFormat: environment.dateTimeFormat,
                                 title: environment.strings.Ton_LifetimeProceeds,
                                 value: self.revenueState?.balances.overallRevenue ?? CurrencyAmount(amount: .zero, currency: .ton),
-                                rate: self.revenueState?.usdRate ?? 0.0
+                                rate: self.revenueState?.usdRate ?? 0.0,
+                                valueFontSize: fontSize
                             )))
                         ],
                         displaySeparators: false
@@ -734,7 +737,7 @@ final class StarsTransactionsScreenComponent: Component {
                 contentHeight += 31.0
             }
             
-            let termsFont = Font.regular(13.0)
+            let termsFont = Font.regular(floor(fontSize * 13.0 / 17.0))
             let termsTextColor = environment.theme.list.freeTextColor
             let termsMarkdownAttributes = MarkdownAttributes(body: MarkdownAttributeSet(font: termsFont, textColor: termsTextColor), bold: MarkdownAttributeSet(font: termsFont, textColor: termsTextColor), link: MarkdownAttributeSet(font: termsFont, textColor: environment.theme.list.itemAccentColor), linkAttribute: { contents in
                 return (TelegramTextAttributes.URL, contents)
@@ -754,7 +757,7 @@ final class StarsTransactionsScreenComponent: Component {
                 transition: .immediate,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: component.starsContext.ton ? AnyComponent(MultilineTextComponent(
                         text: .plain(balanceInfoString),
@@ -814,7 +817,7 @@ final class StarsTransactionsScreenComponent: Component {
                                             ),
                                             AnyComponentWithIdentity(
                                                 id: "label",
-                                                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: environment.strings.Stars_Intro_GiftStars, font: Font.regular(17.0), textColor: environment.theme.list.itemAccentColor))))
+                                                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: environment.strings.Stars_Intro_GiftStars, font: Font.regular(fontSize), textColor: environment.theme.list.itemAccentColor))))
                                             )
                                         ],
                                         spacing: 6.0)
@@ -855,7 +858,7 @@ final class StarsTransactionsScreenComponent: Component {
                     transition: .immediate,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: [
@@ -986,7 +989,7 @@ final class StarsTransactionsScreenComponent: Component {
                         component: AnyComponent(
                             ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack(titleComponents, alignment: .left, spacing: 2.0)),
                                 contentInsets: UIEdgeInsets(top: 9.0, left: 0.0, bottom: 8.0, right: 0.0),
                                 leftIcon: .custom(AnyComponentWithIdentity(id: "avatar", component: AnyComponent(StarsAvatarComponent(context: component.context, theme: environment.theme, peer: .transactionPeer(.peer(subscription.peer)), photo: nil, media: [], gift: nil, backgroundColor: environment.theme.list.plainBackgroundColor))), false),
@@ -1008,10 +1011,10 @@ final class StarsTransactionsScreenComponent: Component {
                         component: AnyComponent(
                             ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(Text(
                                     text: environment.strings.Stars_Intro_Subscriptions_ShowMore,
-                                    font: Font.regular(17.0),
+                                    font: Font.regular(fontSize),
                                     color: environment.theme.list.itemAccentColor
                                 )),
                                 leftIcon: .custom(
@@ -1051,7 +1054,7 @@ final class StarsTransactionsScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.Stars_Intro_Subscriptions_Title.uppercased(),
@@ -1161,6 +1164,7 @@ final class StarsTransactionsScreenComponent: Component {
                         theme: environment.theme,
                         strings: environment.strings,
                         dateTimeFormat: environment.dateTimeFormat,
+                        listsFontSizeBase: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                         insets: UIEdgeInsets(top: 0.0, left: environment.safeInsets.left + panelContainerInset, bottom: bottomInset, right: environment.safeInsets.right + panelContainerInset),
                         items: panelItems,
                         currentPanelUpdated: { [weak self] id, transition in
@@ -1557,6 +1561,7 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
     
     deinit {
         self.navigateDisposable.dispose()
+        self.timer?.invalidate()
     }
     
     public func update() {

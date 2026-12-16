@@ -281,9 +281,13 @@ public final class WindowHostView {
     /// Multi-display devices only: the fold while the system reports it active, in `eventView`
     /// coordinates. Nil before iOS 27.1.
     fileprivate var activeDivision: CGRect? {
+        // `reservedRegions` exists only in the iOS 27.1 SDK, which the compiler version does not tell
+        // apart from 27.0 (Swift 6.4 ships with both), so the build defines IOS_SDK_27_1 when it has it.
+        #if IOS_SDK_27_1
         if #available(iOS 27.1, *) {
             return self.eventView.reservedRegions(kind: .division).first(where: \.isActive)?.frame
         }
+        #endif
         return nil
     }
     
@@ -371,6 +375,7 @@ public final class WindowKeyboardGestureRecognizerDelegate: NSObject, UIGestureR
 
 public class Window1 {
     public let hostView: WindowHostView
+    private var appBadgeEnabled = true
     public let badgeView: UIImageView
     
     private var deviceMetrics: DeviceMetrics
@@ -924,11 +929,26 @@ public class Window1 {
         }
     }
     
+    public func configureAppBadge(image: UIImage?, enabled: Bool) {
+        self.appBadgeEnabled = enabled
+        self.badgeView.image = image
+        if let image {
+            self.badgeView.frame = self.badgeFrame(for: image)
+        }
+        self.updateBadgeVisibility()
+    }
+
+    /// The badge goes where the hardware cutout is (see `DeviceMetrics.appBadgeBaseOffset`): screenshots and screen
+    /// recordings do not draw the notch or the island, so it reads as the cutout's own label.
+    private func badgeFrame(for image: UIImage) -> CGRect {
+        return CGRect(origin: CGPoint(x: floorToScreenPixels((self.windowLayout.size.width - image.size.width) / 2.0), y: self.deviceMetrics.appBadgeOffset), size: image.size)
+    }
+
     private func updateBadgeVisibility() {
-        let badgeIsHidden = !self.deviceMetrics.showAppBadge || self.forceBadgeHidden || self.windowLayout.size.width > self.windowLayout.size.height
+        let badgeIsHidden = !self.appBadgeEnabled || !self.deviceMetrics.showAppBadge || self.forceBadgeHidden || self.windowLayout.size.width > self.windowLayout.size.height
         if badgeIsHidden != self.badgeView.isHidden && !badgeIsHidden {
             Queue.mainQueue().after(0.4) {
-                let badgeShouldBeHidden = !self.deviceMetrics.showAppBadge || self.forceBadgeHidden || self.windowLayout.size.width > self.windowLayout.size.height
+                let badgeShouldBeHidden = !self.appBadgeEnabled || !self.deviceMetrics.showAppBadge || self.forceBadgeHidden || self.windowLayout.size.width > self.windowLayout.size.height
                 if badgeShouldBeHidden == badgeIsHidden {
                     self.badgeView.isHidden = badgeIsHidden
                 }
@@ -1212,10 +1232,11 @@ public class Window1 {
         didSet {
             if self.coveringView !== oldValue {
                 if let oldValue = oldValue {
-                    oldValue.layer.allowsGroupOpacity = true
-                    oldValue.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak oldValue] _ in
-                        oldValue?.removeFromSuperview()
-                    })
+                    // Instant removal: a 0.2s fade would reveal the UI under an
+                    // App Lock / Instant Passcode / Archive privacy cover.
+                    oldValue.layer.removeAnimation(forKey: "opacity")
+                    oldValue.alpha = 0.0
+                    oldValue.removeFromSuperview()
                 }
                 if let coveringView = self.coveringView {
                     coveringView.layer.removeAnimation(forKey: "opacity")
@@ -1477,7 +1498,7 @@ public class Window1 {
                 
                 if let image = self.badgeView.image {
                     self.updateBadgeVisibility()
-                    self.badgeView.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((self.windowLayout.size.width - image.size.width) / 2.0), y: 5.0), size: image.size)
+                    self.badgeView.frame = self.badgeFrame(for: image)
                 }
             }
         }

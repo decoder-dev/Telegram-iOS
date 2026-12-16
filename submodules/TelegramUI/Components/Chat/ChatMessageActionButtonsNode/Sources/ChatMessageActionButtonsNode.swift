@@ -13,7 +13,9 @@ import ComponentFlow
 import ComponentDisplayAdapters
 import EmojiStatusComponent
 
-private let titleFont = Font.medium(16.0)
+private func actionButtonTitleFont(fontSize: CGFloat) -> UIFont {
+    return Font.medium(floor(fontSize * 16.0 / 17.0))
+}
 
 private extension UIBezierPath {
     convenience init(roundRect rect: CGRect, topLeftRadius: CGFloat = 0.0, topRightRadius: CGFloat = 0.0, bottomLeftRadius: CGFloat = 0.0, bottomRightRadius: CGFloat = 0.0) {
@@ -226,6 +228,7 @@ private final class ChatMessageActionButtonNode: ASDisplayNode {
         let titleLayout = TextNode.asyncLayout(maybeNode?.titleNode)
         
         return { context, theme, bubbleCorners, strings, backgroundNode, message, button, customInfo, constrainedWidth, position in
+            let titleFont = actionButtonTitleFont(fontSize: context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
             let incoming = message.effectivelyIncoming(context.account.peerId)
             let graphics = PresentationResourcesChat.additionalGraphics(theme.theme, wallpaper: theme.wallpaper, bubbleCorners: bubbleCorners)
             
@@ -357,10 +360,17 @@ private final class ChatMessageActionButtonNode: ASDisplayNode {
                     node.wallpaperBackgroundNode = backgroundNode
                     node.button = button
                     
-                    switch button.action {
-                    case .url:
+                    // Every regular bot button can be long-pressed: links open the link menu,
+                    // the others offer to copy the button title (and callback data).
+                    // Link buttons keep the quick 0.3 s press; for the others the press is longer, so a slow
+                    // deliberate tap on a callback button is not taken for a long press.
+                    if case .url = button.action {
+                        node.longTapRecognizer?.minimumPressDuration = 0.3
                         node.longTapRecognizer?.isEnabled = true
-                    default:
+                    } else if customInfo == nil {
+                        node.longTapRecognizer?.minimumPressDuration = 0.55
+                        node.longTapRecognizer?.isEnabled = true
+                    } else {
                         node.longTapRecognizer?.isEnabled = false
                     }
                     
@@ -599,7 +609,9 @@ private final class ChatMessageActionButtonNode: ASDisplayNode {
                     node.accessibilityArea.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: 42.0))
                     
                     if let buttonView = node.buttonView {
-                        let isEnabled = customInfo?.isEnabled ?? true
+                        let protocolEnabled: Bool
+                        if case .disabled = button.action { protocolEnabled = false } else { protocolEnabled = true }
+                        let isEnabled = protocolEnabled && (customInfo?.isEnabled ?? true)
                         if buttonView.isEnabled != isEnabled {
                             buttonView.isEnabled = isEnabled
                             

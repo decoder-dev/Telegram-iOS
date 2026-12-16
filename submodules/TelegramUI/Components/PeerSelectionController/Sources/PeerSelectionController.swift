@@ -150,7 +150,7 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
         }
         
         if let maxCount = params.multipleSelectionLimit {
-            self.titleView = CounterControllerTitleView(theme: self.presentationData.theme)
+            self.titleView = CounterControllerTitleView(theme: self.presentationData.theme, titleFontSize: self.presentationData.listsFontSize.baseDisplaySize)
             self.titleView?.title = CounterControllerTitle(title: self.customTitle ?? self.presentationData.strings.Conversation_ForwardTitle, counter: "0/\(maxCount)")
             self.navigationItem.titleView = self.titleView
         } else {
@@ -551,7 +551,9 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
                 if let tabContainerData = strongSelf.tabContainerData {
                     var found = false
                     if let index = tabContainerData.0.firstIndex(where: { $0.id == selectedEntryId }) {
-                        for i in (0 ..< index - 1).reversed() {
+                        // The tabs before the removed one, nearest first. `0 ..< index - 1` skipped the nearest and,
+                        // for the first tab, was a reversed range that trapped (build 4374, 30 Oct).
+                        for i in (0 ..< index).reversed() {
                             if resolvedItems.contains(where: { $0.id == tabContainerData.0[i].id }) {
                                 selectedEntryId = tabContainerData.0[i].id
                                 found = true
@@ -593,8 +595,10 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
                     strongSelf.ready.set(mainContainerNode.currentItemNode.ready)
                 } else if !strongSelf.initializedFilters {
                     if selectedEntryId != mainContainerNode.currentItemFilter {
-                        mainContainerNode.switchToFilter(id: selectedEntryId, animated: false, completion: { [weak self] in
-                            if let strongSelf = self {
+                        // Weak: the completion is held by the container's pending item until that item is
+                        // ready, so a strong capture of the container is a cycle if it never becomes ready.
+                        mainContainerNode.switchToFilter(id: selectedEntryId, animated: false, completion: { [weak self, weak mainContainerNode] in
+                            if let strongSelf = self, let mainContainerNode {
                                 strongSelf.ready.set(mainContainerNode.currentItemNode.ready)
                             }
                         })

@@ -25,6 +25,7 @@ public class GiftRemainingCountComponent: Component {
     private let invertProgress: Bool
     private let leftString: String
     private let groupingSeparator: String
+    private let listFontSize: CGFloat
     
     public init(
         inactiveColor: UIColor,
@@ -40,7 +41,8 @@ public class GiftRemainingCountComponent: Component {
         badgeGraphPosition: CGFloat,
         invertProgress: Bool = false,
         leftString: String,
-        groupingSeparator: String
+        groupingSeparator: String,
+        listFontSize: CGFloat = 17.0
     ) {
         self.inactiveColor = inactiveColor
         self.activeColors = activeColors
@@ -56,6 +58,7 @@ public class GiftRemainingCountComponent: Component {
         self.invertProgress = invertProgress
         self.leftString = leftString
         self.groupingSeparator = groupingSeparator
+        self.listFontSize = listFontSize
     }
     
     public static func ==(lhs: GiftRemainingCountComponent, rhs: GiftRemainingCountComponent) -> Bool {
@@ -101,6 +104,9 @@ public class GiftRemainingCountComponent: Component {
         if lhs.groupingSeparator != rhs.groupingSeparator {
             return false
         }
+        if lhs.listFontSize != rhs.listFontSize {
+            return false
+        }
         return true
     }
     
@@ -122,7 +128,6 @@ public class GiftRemainingCountComponent: Component {
         private let activeTitleLabel = ComponentView<Empty>()
         private let activeValueLabel = ComponentView<Empty>()
         
-        private let activeChromeView = UIImageView()
                         
         override init(frame: CGRect) {
             self.container = UIView()
@@ -144,11 +149,7 @@ public class GiftRemainingCountComponent: Component {
             self.container.layer.addSublayer(self.inactiveBackground)
             self.container.addSubview(self.activeContainer)
             self.activeContainer.layer.addSublayer(self.activeBackground)
-            //self.activeContainer.addSubview(self.activeChromeView)
             
-            self.activeChromeView.layer.compositingFilter = "overlayBlendMode"
-            self.activeChromeView.alpha = 0.8
-            self.activeChromeView.image = GlassBackgroundView.generateForegroundImage(size: CGSize(width: 30.0, height: 30.0), isDark: false, fillColor: .clear)
             
             self.isUserInteractionEnabled = false
         }
@@ -160,6 +161,7 @@ public class GiftRemainingCountComponent: Component {
         var previousAvailableSize: CGSize?
         func update(component: GiftRemainingCountComponent, availableSize: CGSize, transition: ComponentTransition) -> CGSize {
             self.component = component
+            let fontSize = component.listFontSize
             self.inactiveBackground.backgroundColor = component.inactiveColor.cgColor
             self.activeBackground.backgroundColor = component.activeColors.last?.cgColor
             
@@ -190,7 +192,7 @@ public class GiftRemainingCountComponent: Component {
                             text: .plain(
                                 NSAttributedString(
                                     string: component.inactiveTitle,
-                                    font: Font.semibold(15.0),
+                                    font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
                                     textColor: component.activeTitleColor
                                 )
                             )
@@ -213,7 +215,7 @@ public class GiftRemainingCountComponent: Component {
                             text: .plain(
                                 NSAttributedString(
                                     string: component.activeValue,
-                                    font: Font.semibold(15.0),
+                                    font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
                                     textColor: component.activeTitleColor
                                 )
                             )
@@ -237,7 +239,7 @@ public class GiftRemainingCountComponent: Component {
                         text: .plain(
                             NSAttributedString(
                                 string: component.inactiveTitle,
-                                font: Font.semibold(15.0),
+                                font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
                                 textColor: leftTextColor
                             )
                         )
@@ -260,7 +262,7 @@ public class GiftRemainingCountComponent: Component {
                         text: .plain(
                             NSAttributedString(
                                 string: component.inactiveValue,
-                                font: Font.semibold(15.0),
+                                font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
                                 textColor: leftTextColor
                             )
                         )
@@ -283,7 +285,7 @@ public class GiftRemainingCountComponent: Component {
                         text: .plain(
                             NSAttributedString(
                                 string: component.activeTitle,
-                                font: Font.semibold(15.0),
+                                font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
                                 textColor: rightTextColor
                             )
                         )
@@ -306,7 +308,7 @@ public class GiftRemainingCountComponent: Component {
                         text: .plain(
                             NSAttributedString(
                                 string: component.activeValue,
-                                font: Font.semibold(15.0),
+                                font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
                                 textColor: rightTextColor
                             )
                         )
@@ -341,7 +343,6 @@ public class GiftRemainingCountComponent: Component {
                     progressTransition.setFrame(layer: self.activeBackground, frame: CGRect(origin: CGPoint(x: -activityPosition, y: 0.0), size: CGSize(width: containerFrame.width * 1.35, height: lineHeight)))
                 }
                 
-                progressTransition.setFrame(view: self.activeChromeView, frame: CGRect(origin: CGPoint(x: -activityPosition, y: 0.0), size: CGSize(width: activeWidth, height: lineHeight)))
                 
                 if self.activeBackground.animation(forKey: "movement") == nil {
                     self.activeBackground.position = CGPoint(x: -self.activeContainer.frame.width * 0.35, y: lineHeight / 2.0)

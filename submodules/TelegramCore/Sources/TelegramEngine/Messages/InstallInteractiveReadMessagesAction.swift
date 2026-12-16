@@ -5,6 +5,12 @@ import SwiftSignalKit
 
 func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, threadId: Int64?) -> Disposable {
     return postbox.installStoreMessageAction(peerId: peerId, { messages, transaction in
+        // The action stays installed for as long as the chat is open at the bottom, so the Ghost Mode check made when it was
+        // installed goes stale (the read-on-interact window closes, or the flags change): mentions, reactions, poll votes
+        // and the read position of newly arriving messages would be consumed on the server despite "don't read".
+        if ForkGhostModeSettings.shouldSuppressMessageReads(accountPeerId: stateManager.accountPeerId, peerId: peerId) {
+            return
+        }
         var consumeMessageIds: [MessageId] = []
         var readReactionOrPollVotesIds: [MessageId] = []
         
@@ -179,12 +185,20 @@ private final class StoreOrUpdateMessageActionImpl: StoreOrUpdateMessageAction {
     private let getVisibleRange: () -> VisibleMessageRange?
     private let didReadReactionsInMessages: ([MessageId: [ReactionsMessageAttribute.RecentPeer]]) -> Void
     
-    init(getVisibleRange: @escaping () -> VisibleMessageRange?, didReadReactionsInMessages: @escaping ([MessageId: [ReactionsMessageAttribute.RecentPeer]]) -> Void) {
+    private let peerId: PeerId
+    private let accountPeerId: PeerId
+    
+    init(accountPeerId: PeerId, peerId: PeerId, getVisibleRange: @escaping () -> VisibleMessageRange?, didReadReactionsInMessages: @escaping ([MessageId: [ReactionsMessageAttribute.RecentPeer]]) -> Void) {
+        self.peerId = peerId
+        self.accountPeerId = accountPeerId
         self.getVisibleRange = getVisibleRange
         self.didReadReactionsInMessages = didReadReactionsInMessages
     }
     
     func addOrUpdate(messages: [StoreMessage], transaction: Transaction) {
+        // No Don't Read check here: reactions and poll votes are only ever unseen on the account's own messages,
+        // and marking them seen (readMessageContents on that message) tells nobody anything. Suppressing it kept
+        // the chat's reactions counter up after every reaction had been looked at.
         var readReactionIds: [MessageId: [ReactionsMessageAttribute.RecentPeer]] = [:]
         var readPollVoteIds = Set<MessageId>()
         
@@ -245,5 +259,5 @@ private final class StoreOrUpdateMessageActionImpl: StoreOrUpdateMessageAction {
 }
 
 func _internal_installInteractiveReadReactionsAction(postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, getVisibleRange: @escaping () -> VisibleMessageRange?, didReadReactionsInMessages: @escaping ([MessageId: [ReactionsMessageAttribute.RecentPeer]]) -> Void) -> Disposable {
-    return postbox.installStoreOrUpdateMessageAction(peerId: peerId, action: StoreOrUpdateMessageActionImpl(getVisibleRange: getVisibleRange, didReadReactionsInMessages: didReadReactionsInMessages))
+    return postbox.installStoreOrUpdateMessageAction(peerId: peerId, action: StoreOrUpdateMessageActionImpl(accountPeerId: stateManager.accountPeerId, peerId: peerId, getVisibleRange: getVisibleRange, didReadReactionsInMessages: didReadReactionsInMessages))
 }

@@ -6,6 +6,7 @@ import Display
 import AsyncDisplayKit
 import SwiftSignalKit
 import TelegramCore
+import ItemListUI
 import TelegramPresentationData
 import TelegramUIPreferences
 import PresentationDataUtils
@@ -695,11 +696,12 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
             }
             
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let fontSize = presentationData.listsFontSize.baseDisplaySize
             
             let navigationTitleSize = self.navigationTitle.update(
                 transition: transition,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.mode == .greeting ? environment.strings.BusinessMessageSetup_TitleGreetingMessage : environment.strings.BusinessMessageSetup_TitleAwayMessage, font: Font.semibold(17.0), textColor: environment.theme.rootController.navigationBar.primaryTextColor)),
+                    text: .plain(NSAttributedString(string: component.mode == .greeting ? environment.strings.BusinessMessageSetup_TitleGreetingMessage : environment.strings.BusinessMessageSetup_TitleAwayMessage, font: Font.semibold(fontSize), textColor: environment.theme.rootController.navigationBar.primaryTextColor)),
                     horizontalAlignment: .center
                 )),
                 environment: {},
@@ -750,9 +752,9 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
             contentHeight += 124.0
             
             let subtitleString = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString(component.mode == .greeting ? environment.strings.BusinessMessageSetup_TextGreetingMessage : environment.strings.BusinessMessageSetup_TextAwayMessage, attributes: MarkdownAttributes(
-                body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.freeTextColor),
-                bold: MarkdownAttributeSet(font: Font.semibold(15.0), textColor: environment.theme.list.freeTextColor),
-                link: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.itemAccentColor),
+                body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.freeTextColor),
+                bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.freeTextColor),
+                link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemAccentColor),
                 linkAttribute: { attributes in
                     return ("URL", "")
                 }), textAlignment: .center
@@ -797,7 +799,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
             var generalSectionItems: [AnyComponentWithIdentity<Empty>] = []
             generalSectionItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                 theme: environment.theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -822,7 +824,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: generalSectionItems
@@ -863,7 +865,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
             } else {
                 messagesSectionItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -891,7 +893,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: component.mode == .greeting ? environment.strings.BusinessMessageSetup_GreetingMessageSectionHeader : environment.strings.BusinessMessageSetup_AwayMessageSectionHeader,
@@ -941,7 +943,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                     let isSelected = self.schedule == schedule
                     scheduleSectionItems.append(AnyComponentWithIdentity(id: scheduleSectionItems.count, component: AnyComponent(ListActionItemComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -974,7 +976,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.BusinessMessageSetup_ScheduleSectionHeader,
@@ -1037,7 +1039,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                         icon = ListActionItemComponent.Icon(component: AnyComponentWithIdentity(id: 0, component: AnyComponent(HStack([
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(PlainButtonComponent(
                                 content: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: dateText, font: Font.regular(17.0), textColor: environment.theme.list.itemPrimaryTextColor))
+                                text: .plain(NSAttributedString(string: dateText, font: Font.regular(fontSize), textColor: environment.theme.list.itemPrimaryTextColor))
                                 )),
                                 background: AnyComponent(RoundedRectangle(color: environment.theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.1), cornerRadius: 6.0)),
                                 effectAlignment: .center,
@@ -1054,7 +1056,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                             ))),
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(PlainButtonComponent(
                                 content: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: timeText, font: Font.regular(17.0), textColor: environment.theme.list.itemPrimaryTextColor))
+                                text: .plain(NSAttributedString(string: timeText, font: Font.regular(fontSize), textColor: environment.theme.list.itemPrimaryTextColor))
                                 )),
                                 background: AnyComponent(RoundedRectangle(color: environment.theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.1), cornerRadius: 6.0)),
                                 effectAlignment: .center,
@@ -1084,7 +1086,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                     
                     customScheduleSectionItems.append(AnyComponentWithIdentity(id: customScheduleSectionItems.count, component: AnyComponent(ListActionItemComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -1109,7 +1111,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: customScheduleSectionItems
@@ -1139,7 +1141,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .markdown(
@@ -1158,7 +1160,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                         items: [
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -1205,7 +1207,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.BusinessMessageSetup_RecipientsSectionHeader,
@@ -1218,7 +1220,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                     items: [
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                             theme: environment.theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(VStack([
                                 AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
@@ -1249,7 +1251,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                         ))),
                         AnyComponentWithIdentity(id: 1, component: AnyComponent(ListActionItemComponent(
                             theme: environment.theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(VStack([
                                 AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
@@ -1298,7 +1300,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
             var excludedSectionItems: [AnyComponentWithIdentity<Empty>] = []
             excludedSectionItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                 theme: environment.theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -1416,7 +1418,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: self.hasAccessToAllChatsByDefault ? environment.strings.BusinessMessageSetup_Recipients_ExcludedSectionHeader : environment.strings.BusinessMessageSetup_Recipients_IncludedSectionHeader,
@@ -1474,7 +1476,7 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.BusinessMessageSetup_InactivitySectionHeader,
@@ -1510,7 +1512,8 @@ final class AutomaticBusinessMessageSetupScreenComponent: Component {
                                         self.state?.updated(transition: .immediate)
                                     }
                                 )),
-                                preferNative: true
+                                preferNative: true,
+                                fontSize: fontSize
                             )))
                         ]
                     )),

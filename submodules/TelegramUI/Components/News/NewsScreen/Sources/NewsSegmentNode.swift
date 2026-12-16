@@ -51,7 +51,9 @@ final class NewsSegmentNode: ASDisplayNode {
             selectedTab: AnyHashable(selectedIndex),
             isEditing: false,
             layout: layout,
-            liftWhileSwitching: liftWhileSwitching
+            liftWhileSwitching: liftWhileSwitching,
+            listsFontSizeBase: context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
+            selectionColor: theme.list.itemAccentColor.withMultipliedAlpha(0.18)
         )
     }
 
@@ -86,7 +88,7 @@ final class NewsSegmentNode: ASDisplayNode {
         transition.setFrame(view: self.backgroundContainer, frame: containerFrame)
         self.backgroundContainer.update(size: containerFrame.size, isDark: theme.overallDarkAppearance, transition: transition)
         transition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: frame.size))
-        self.backgroundView.update(size: frame.size, cornerRadius: frame.height * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: .panel), transition: transition)
+        self.backgroundView.update(size: frame.size, cornerRadius: frame.height * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: .custom(style: .default, color: theme.list.itemBlocksBackgroundColor.withAlphaComponent(1.0))), transition: transition)
 
         if let tabsView = self.tabs.view as? HorizontalTabsComponent.View {
             if tabsView.superview == nil {

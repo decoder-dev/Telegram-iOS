@@ -13,21 +13,60 @@ import PremiumUI
 import ReactionSelectionNode
 import TopMessageReactions
 import ChatMessagePaymentAlertController
+import ChatListUI
 
 extension ChatControllerImpl {
     func forwardMessages(messageIds: [EngineMessage.Id], options: ChatInterfaceForwardOptionsState? = nil, resetCurrent: Bool = false) {
-        let _ = (self.context.engine.data.get(EngineDataMap(
-            messageIds.map(TelegramEngine.EngineData.Item.Messages.Message.init)
-        ))
+        guard !messageIds.isEmpty else {
+            return
+        }
+        // Hydrate from the cloud when Postbox is missing the source (search hits, history holes).
+        // The previous EngineData-only path silently compactMap'd nils — Forward appeared to do
+        // nothing until a second tap after the messages finished loading.
+        let _ = (self.context.engine.messages.getMessagesLoadIfNecessary(messageIds, strategy: .cloud(skipLocal: false))
+        |> mapToSignal { result -> Signal<[EngineRawMessage], GetMessagesError> in
+            switch result {
+            case .progress:
+                return .never()
+            case let .result(messages):
+                return .single(messages)
+            }
+        }
+        |> `catch` { _ -> Signal<[EngineRawMessage], NoError> in
+            return .single([])
+        }
+        |> mapToSignal { loaded -> Signal<[EngineRawMessage], NoError> in
+            if !loaded.isEmpty {
+                return .single(loaded)
+            }
+            // Cloud miss / private channel: fall back to whatever is already in Postbox.
+            return self.context.engine.data.get(EngineDataMap(
+                messageIds.map(TelegramEngine.EngineData.Item.Messages.Message.init)
+            ))
+            |> map { map in
+                map.values.compactMap { $0?._asMessage() }
+            }
+        }
+        |> take(1)
         |> deliverOnMainQueue).startStandalone(next: { [weak self] messages in
-            let sortedMessages = messages.values.compactMap { $0?._asMessage() }.sorted { lhs, rhs in
+            guard let self else {
+                return
+            }
+            let sortedMessages = messages.sorted { lhs, rhs in
                 return lhs.id < rhs.id
             }
-            self?.forwardMessages(messages: sortedMessages, options: options, resetCurrent: resetCurrent)
+            if !sortedMessages.isEmpty {
+                self.context.engine.messages.ensureMessagesAreLocallyAvailable(messages: sortedMessages.map(EngineMessage.init))
+            }
+            self.forwardMessages(messages: sortedMessages, options: options, resetCurrent: resetCurrent)
         })
     }
 
     func forwardMessages(messages: [EngineRawMessage], options: ChatInterfaceForwardOptionsState? = nil, resetCurrent: Bool) {
+        if ForkAyuForwardSettings.enabled, !messages.isEmpty, messages.allSatisfy({ $0.id.peerId.namespace == Namespaces.Peer.SecretChat }) {
+            self.forwardSecretChatMessagesAsCopy(messages: messages)
+            return
+        }
         let _ = self.presentVoiceMessageDiscardAlert(action: { [weak self] in
             guard let self else {
                 return
@@ -503,14 +542,28 @@ extension ChatControllerImpl {
                                     }))
                                 }
                             }
-                            if let threadId = threadId {
-                                let _ = (strongSelf.context.sharedContext.chatControllerForForumThread(context: strongSelf.context, peerId: peerId, threadId: threadId)
-                                |> deliverOnMainQueue).startStandalone(next: { chatController in
-                                    proceed(chatController)
-                                })
-                            } else {
-                                proceed(ChatControllerImpl(context: strongSelf.context, chatLocation: .peer(id: peerId)))
-                            }
+                            // The forward target peer can live in a password-locked archive —
+                            // gate the post-forward jump like the shared navigateToChatController
+                            // funnel does, so forwarding into a locked chat can't be used to
+                            // open it without the password.
+                            ensureArchivedPeerAccessible(context: strongSelf.context, peerId: peerId, present: { [weak strongSelf] controller in
+                                strongSelf?.present(controller, in: .window(.root))
+                            }, completion: { result in
+                                switch result {
+                                case .cancelled:
+                                    return
+                                case .unlocked, .notProtected:
+                                    break
+                                }
+                                if let threadId = threadId {
+                                    let _ = (strongSelf.context.sharedContext.chatControllerForForumThread(context: strongSelf.context, peerId: peerId, threadId: threadId)
+                                    |> deliverOnMainQueue).startStandalone(next: { chatController in
+                                        proceed(chatController)
+                                    })
+                                } else {
+                                    proceed(ChatControllerImpl(context: strongSelf.context, chatLocation: .peer(id: peerId)))
+                                }
+                            })
                         }
                     })
                 }

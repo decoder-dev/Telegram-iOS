@@ -177,7 +177,7 @@ final class CameraCodeResultComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(
-                    MultilineTextComponent(text: .plain(NSAttributedString(string: component.peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder), font: Font.regular(17.0), textColor: .white)))
+                    MultilineTextComponent(text: .plain(NSAttributedString(string: component.peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder), font: Font.regular(presentationData.listsFontSize.baseDisplaySize), textColor: .white)))
                 ),
                 environment: {},
                 containerSize: CGSize(width: 140.0, height: availableSize.height)
@@ -189,7 +189,7 @@ final class CameraCodeResultComponent: Component {
                 view.frame = CGRect(origin: CGPoint(x: 54.0, y: 9.0), size: titleSize)
             }
             
-            let subtitleString = NSMutableAttributedString(string: "\(presentationData.strings.Camera_OpenChat) >", font: Font.regular(15.0), textColor: UIColor(rgb: 0xffffff, alpha: 0.7))
+            let subtitleString = NSMutableAttributedString(string: "\(presentationData.strings.Camera_OpenChat) >", font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 15.0 / 17.0)), textColor: UIColor(rgb: 0xffffff, alpha: 0.7))
             if let range = subtitleString.string.range(of: ">"), let arrowImage = UIImage(bundleImageName: "Item List/InlineTextRightArrow") {
                 subtitleString.addAttribute(.attachment, value: arrowImage, range: NSRange(range, in: subtitleString.string))
                 subtitleString.addAttribute(.baselineOffset, value: 1.0, range: NSRange(range, in: subtitleString.string))

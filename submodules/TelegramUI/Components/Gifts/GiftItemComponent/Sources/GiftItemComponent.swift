@@ -490,8 +490,105 @@ public final class GiftItemComponent: Component {
         @objc private func buttonPressed() {
             self.component?.action?()
         }
+
+        override public func accessibilityActivate() -> Bool {
+            guard let action = self.component?.action else {
+                return false
+            }
+            action()
+            return true
+        }
+
+        @objc private func accessibilityOpenContextMenu(_ action: UIAccessibilityCustomAction) -> Bool {
+            guard self.isGestureEnabled, let contextGesture = self.contextGesture, let activated = self.activated else {
+                return false
+            }
+            activated(contextGesture, CGPoint(x: self.bounds.midX, y: self.bounds.midY))
+            return true
+        }
+
+        private func updateAccessibility(component: GiftItemComponent) {
+            let exposesCard = component.mode == .generic || component.mode == .profile || component.mode == .select || component.mode == .thumbnail || component.mode == .grid
+            self.isAccessibilityElement = exposesCard && !component.isPlaceholder
+            self.containerButton.isAccessibilityElement = false
+
+            guard self.isAccessibilityElement else {
+                self.accessibilityLabel = nil
+                self.accessibilityValue = nil
+                self.accessibilityHint = nil
+                self.accessibilityTraits = []
+                self.accessibilityCustomActions = nil
+                return
+            }
+
+            var label: String
+            switch component.subject {
+            case let .uniqueGift(gift, _):
+                label = "\(gift.title) #\(gift.number)"
+            default:
+                label = component.title ?? component.strings.SharedMedia_GiftCount(1)
+            }
+
+            var values: [String] = []
+            if let title = component.title, title != label {
+                values.append(title)
+            }
+            if let subtitle = component.subtitle {
+                values.append(subtitle)
+            }
+            if let ribbon = component.ribbon {
+                values.append(ribbon.text)
+            }
+            switch component.subject {
+            case let .premium(_, price), let .starGift(_, price):
+                values.append(price)
+            case let .uniqueGift(_, price):
+                if let price {
+                    values.append(price)
+                }
+            case .auction, .preview:
+                break
+            }
+            if component.isPinned {
+                values.append(component.strings.PeerInfo_Gifts_Context_Unpin)
+            }
+            if component.isHidden {
+                values.append(component.strings.PeerInfo_Gifts_Hidden)
+            }
+            if component.isSelected {
+                values.append(component.strings.VoiceOver_Chat_Selected)
+            }
+
+            self.accessibilityLabel = label
+            self.accessibilityValue = values.isEmpty ? nil : values.joined(separator: ", ")
+            self.accessibilityHint = nil
+            self.accessibilityTraits = [.image]
+            if component.action != nil {
+                self.accessibilityTraits.insert(.button)
+            }
+            if component.isSelected {
+                self.accessibilityTraits.insert(.selected)
+            }
+            if component.contextAction != nil {
+                self.accessibilityCustomActions = [
+                    UIAccessibilityCustomAction(
+                        name: component.strings.VoiceOver_MessageContextOpenMessageMenu,
+                        target: self,
+                        selector: #selector(self.accessibilityOpenContextMenu(_:))
+                    )
+                ]
+            } else {
+                self.accessibilityCustomActions = nil
+            }
+        }
         
         func update(component: GiftItemComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            let titleFont13 = Font.medium(floor(fontSize * 13.0 / 17.0))
+            let titleFont14 = Font.semibold(floor(fontSize * 14.0 / 17.0))
+            let subtitleFont14 = Font.regular(floor(fontSize * 14.0 / 17.0))
+            let titleFont15 = Font.semibold(floor(fontSize * 15.0 / 17.0))
+            let subtitleFont13 = Font.regular(floor(fontSize * 13.0 / 17.0))
             let isFirstTime = self.component == nil
             let previousComponent = self.component
             self.component = component
@@ -913,7 +1010,7 @@ public final class GiftItemComponent: Component {
                         transition: transition,
                         component: AnyComponent(
                             MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: title, font: Font.medium(13.0), textColor: isColored ? .white : component.theme.list.itemPrimaryTextColor)),
+                                text: .plain(NSAttributedString(string: title, font: titleFont13, textColor: isColored ? .white : component.theme.list.itemPrimaryTextColor)),
                                 horizontalAlignment: .center
                             )
                         ),
@@ -969,7 +1066,7 @@ public final class GiftItemComponent: Component {
                 let badgeTextSize = self.badgeText.update(
                     transition: .spring(duration: 0.2),
                     component: AnyComponent(
-                        MultilineTextComponent(text: .plain(NSAttributedString(string: badgeString, font: Font.with(size: 11.0, weight: .medium, traits: .monospacedNumbers), textColor: badgeTextColor)))
+                        MultilineTextComponent(text: .plain(NSAttributedString(string: badgeString, font: Font.with(size: floor(fontSize * 11.0 / 17.0), weight: .medium, traits: .monospacedNumbers), textColor: badgeTextColor)))
                     ),
                     environment: {},
                     containerSize: availableSize
@@ -999,7 +1096,7 @@ public final class GiftItemComponent: Component {
                         transition: transition,
                         component: AnyComponent(
                             MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: title, font: Font.semibold(14.0), textColor: .white)),
+                                text: .plain(NSAttributedString(string: title, font: titleFont14, textColor: .white)),
                                 horizontalAlignment: .center
                             )
                         ),
@@ -1020,7 +1117,7 @@ public final class GiftItemComponent: Component {
                         transition: transition,
                         component: AnyComponent(
                             MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: subtitle, font: Font.regular(14.0), textColor: .white.withAlphaComponent(0.5))),
+                                text: .plain(NSAttributedString(string: subtitle, font: subtitleFont14, textColor: .white.withAlphaComponent(0.5))),
                                 horizontalAlignment: .center
                             )
                         ),
@@ -1041,7 +1138,7 @@ public final class GiftItemComponent: Component {
                         transition: .spring(duration: 0.2),
                         component: AnyComponent(
                             AnimatedTextComponent(
-                                font: Font.with(size: 11.0, weight: .regular, traits: .monospacedNumbers),
+                                font: Font.with(size: floor(fontSize * 11.0 / 17.0), weight: .regular, traits: .monospacedNumbers),
                                 color: .white,
                                 items: animatedBadgeItems,
                                 noDelay: true
@@ -1076,7 +1173,7 @@ public final class GiftItemComponent: Component {
                         transition: transition,
                         component: AnyComponent(
                             MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: title, font: Font.semibold(15.0), textColor: component.theme.list.itemPrimaryTextColor)),
+                                text: .plain(NSAttributedString(string: title, font: titleFont15, textColor: component.theme.list.itemPrimaryTextColor)),
                                 horizontalAlignment: .center
                             )
                         ),
@@ -1097,7 +1194,7 @@ public final class GiftItemComponent: Component {
                         transition: transition,
                         component: AnyComponent(
                             MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: subtitle, font: Font.regular(13.0), textColor: component.theme.list.itemPrimaryTextColor)),
+                                text: .plain(NSAttributedString(string: subtitle, font: subtitleFont13, textColor: component.theme.list.itemPrimaryTextColor)),
                                 horizontalAlignment: .center
                             )
                         ),
@@ -1159,7 +1256,8 @@ public final class GiftItemComponent: Component {
                             text: price,
                             color: buttonColor,
                             tinted: tinted,
-                            starsColor: starsColor
+                            starsColor: starsColor,
+                            font: Font.semibold(floor(fontSize * 11.0 / 17.0))
                         )
                     ),
                     environment: {},
@@ -1179,10 +1277,12 @@ public final class GiftItemComponent: Component {
                 
                 if let label = component.label {
                     let labelColor = component.theme.overallDarkAppearance ? UIColor(rgb: 0xffc337) : UIColor(rgb: 0xd3720a)
+                    let labelFont = Font.regular(floor(fontSize * 11.0 / 17.0))
+                    let labelBoldFont = Font.semibold(floor(fontSize * 11.0 / 17.0))
                     let attributes = MarkdownAttributes(
-                        body: MarkdownAttributeSet(font: Font.regular(11.0), textColor: labelColor),
-                        bold: MarkdownAttributeSet(font: Font.semibold(11.0), textColor: labelColor),
-                        link: MarkdownAttributeSet(font: Font.regular(11.0), textColor: labelColor),
+                        body: MarkdownAttributeSet(font: labelFont, textColor: labelColor),
+                        bold: MarkdownAttributeSet(font: labelBoldFont, textColor: labelColor),
+                        link: MarkdownAttributeSet(font: labelFont, textColor: labelColor),
                         linkAttribute: { contents in
                             return (TelegramTextAttributes.URL, contents)
                         }
@@ -1251,7 +1351,7 @@ public final class GiftItemComponent: Component {
                 let badgeTextSize = self.badgeText.update(
                     transition: .spring(duration: 0.2),
                     component: AnyComponent(
-                        MultilineTextComponent(text: .plain(NSAttributedString(string: badgeString, font: Font.with(size: 11.0, weight: .medium, traits: .monospacedNumbers), textColor: .white)))
+                        MultilineTextComponent(text: .plain(NSAttributedString(string: badgeString, font: Font.with(size: floor(fontSize * 11.0 / 17.0), weight: .medium, traits: .monospacedNumbers), textColor: .white)))
                     ),
                     environment: {},
                     containerSize: availableSize
@@ -1280,18 +1380,18 @@ public final class GiftItemComponent: Component {
             if let ribbon = component.ribbon {
                 let ribbonFontSize: CGFloat
                 if case .profile = component.mode {
-                    ribbonFontSize = 9.0
+                    ribbonFontSize = floor(fontSize * 9.0 / 17.0)
                 } else {
-                    ribbonFontSize = 10.0
+                    ribbonFontSize = floor(fontSize * 10.0 / 17.0)
                 }
                 let ribbonFont: UIFont
                 switch ribbon.font {
                 case .generic:
                     ribbonFont = Font.semibold(ribbonFontSize)
                 case .larger:
-                    ribbonFont = Font.semibold(10.0)
+                    ribbonFont = Font.semibold(floor(fontSize * 10.0 / 17.0))
                 case .monospaced:
-                    ribbonFont = Font.with(size: 10.0, design: .monospace, weight: .semibold)
+                    ribbonFont = Font.with(size: floor(fontSize * 10.0 / 17.0), design: .monospace, weight: .semibold)
                 }
                 
                 let ribbonTextSize = self.ribbonText.update(
@@ -1516,10 +1616,12 @@ public final class GiftItemComponent: Component {
 
             if let resellPrice = component.resellPrice {
                 let labelColor = UIColor.white
+                let resellFont = Font.semibold(floor(fontSize * 11.0 / 17.0))
+                let resellLinkFont = Font.regular(floor(fontSize * 11.0 / 17.0))
                 let attributes = MarkdownAttributes(
-                    body: MarkdownAttributeSet(font: Font.semibold(11.0), textColor: labelColor),
-                    bold: MarkdownAttributeSet(font: Font.semibold(11.0), textColor: labelColor),
-                    link: MarkdownAttributeSet(font: Font.regular(11.0), textColor: labelColor),
+                    body: MarkdownAttributeSet(font: resellFont, textColor: labelColor),
+                    bold: MarkdownAttributeSet(font: resellFont, textColor: labelColor),
+                    link: MarkdownAttributeSet(font: resellLinkFont, textColor: labelColor),
                     linkAttribute: { contents in
                         return (TelegramTextAttributes.URL, contents)
                     }
@@ -1528,7 +1630,7 @@ public final class GiftItemComponent: Component {
                 let labelText = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString("# \(presentationStringsFormattedNumber(Int32(resellPrice), dateTimeFormat.groupingSeparator))", attributes: attributes))
                 let range = (labelText.string as NSString).range(of: "#")
                 if range.location != NSNotFound {
-                    labelText.addAttribute(NSAttributedString.Key.font, value: Font.semibold(10.0), range: range)
+                    labelText.addAttribute(NSAttributedString.Key.font, value: Font.semibold(floor(fontSize * 10.0 / 17.0)), range: range)
                     labelText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .stars(tinted: true)), range: range)
                     labelText.addAttribute(.kern, value: -1.5, range: NSRange(location: range.upperBound, length: 1))
                 }
@@ -1766,6 +1868,8 @@ public final class GiftItemComponent: Component {
             } else {
                 self.containerButton.isUserInteractionEnabled = false
             }
+
+            self.updateAccessibility(component: component)
                         
             return size
         }
@@ -1795,15 +1899,16 @@ public final class StarsButtonContentComponent: Component {
         color: UIColor,
         tinted: Bool = false,
         starsColor: UIColor? = nil,
-        font: UIFont = Font.semibold(11.0),
+        font: UIFont? = nil,
         height: CGFloat = 30.0
     ) {
+        let resolvedFontSize = context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
         self.context = context
         self.text = text
         self.color = color
         self.tinted = tinted
         self.starsColor = starsColor
-        self.font = font
+        self.font = font ?? Font.semibold(floor(resolvedFontSize * 11.0 / 17.0))
         self.height = height
     }
 
@@ -1861,11 +1966,12 @@ public final class StarsButtonContentComponent: Component {
                 textColor = .white
             }
                         
+            let starFontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let attributedText = NSMutableAttributedString(string: component.text, font: component.font, textColor: textColor)
             let range = (attributedText.string as NSString).range(of: "#")
             if range.location != NSNotFound {
                 attributedText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .stars(tinted: component.tinted)), range: range)
-                attributedText.addAttribute(.font, value: Font.semibold(component.tinted ? 14.0 : 15.0), range: range)
+                attributedText.addAttribute(.font, value: Font.semibold(floor(starFontSize * (component.tinted ? 14.0 : 15.0) / 17.0)), range: range)
                 attributedText.addAttribute(.baselineOffset, value: -3.0, range: range)
                 attributedText.addAttribute(.baselineOffset, value: 1.5, range: NSRange(location: range.upperBound + 1, length: attributedText.length - range.upperBound - 1))
                 attributedText.addAttribute(.kern, value: -1.5, range: NSRange(location: range.upperBound, length: 1))

@@ -96,6 +96,8 @@ extension RichText {
 
     func apiRichText() -> Api.RichText {
         switch self {
+        case let .button(text, _, data):
+            return (Api.parse(Buffer(data: data)) as? Api.RichText) ?? text.apiRichText()
         case .empty:
             return .textPlain(Api.RichText.Cons_textPlain(text: ""))
         case let .plain(value):

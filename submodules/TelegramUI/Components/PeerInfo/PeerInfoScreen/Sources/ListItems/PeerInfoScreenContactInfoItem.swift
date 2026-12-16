@@ -8,6 +8,15 @@ import AppBundle
 import TelegramStringFormatting
 import ContextUI
 
+private final class PeerInfoContactAccessibilityAction: UIAccessibilityCustomAction {
+    let perform: () -> Void
+
+    init(name: String, target: Any?, selector: Selector, perform: @escaping () -> Void) {
+        self.perform = perform
+        super.init(name: name, target: target, selector: selector)
+    }
+}
+
 final class PeerInfoScreenContactInfoItem: PeerInfoScreenItem {
     let id: AnyHashable
     let username: String
@@ -244,6 +253,34 @@ private final class PeerInfoScreenContactInfoItemNode: PeerInfoScreenItemNode {
         
         self.item = item
         self.theme = presentationData.theme
+
+        var accessibilityActions: [UIAccessibilityCustomAction] = []
+        if let usernameAction = item.usernameAction, !item.username.isEmpty {
+            accessibilityActions.append(PeerInfoContactAccessibilityAction(name: item.username, target: self, selector: #selector(self.performAccessibilityAction(_:)), perform: { [weak self] in
+                guard let self else {
+                    return
+                }
+                usernameAction(self.contextSourceNode)
+            }))
+        }
+        if let phoneAction = item.phoneAction, !item.phoneNumber.isEmpty {
+            accessibilityActions.append(PeerInfoContactAccessibilityAction(name: item.phoneNumber, target: self, selector: #selector(self.performAccessibilityAction(_:)), perform: { [weak self] in
+                guard let self else {
+                    return
+                }
+                phoneAction(self.contextSourceNode)
+            }))
+        }
+        self.activateArea.accessibilityCustomActions = accessibilityActions.isEmpty ? nil : accessibilityActions
+        self.activateArea.accessibilityTraits = accessibilityActions.isEmpty ? [.staticText] : [.button]
+        if let primaryAction = accessibilityActions.first as? PeerInfoContactAccessibilityAction {
+            self.activateArea.activate = {
+                primaryAction.perform()
+                return true
+            }
+        } else {
+            self.activateArea.activate = nil
+        }
         
 //        if let action = item.action {
 //            self.selectionNode.pressed = { [weak self] in
@@ -255,18 +292,22 @@ private final class PeerInfoScreenContactInfoItemNode: PeerInfoScreenItemNode {
 //            self.selectionNode.pressed = nil
 //        }
                 
-        let sideInset: CGFloat = 16.0 + safeInsets.left
-        let sideInsetRight: CGFloat = 16.0 + safeInsets.right
+        let sideInset: CGFloat = PresentationLayoutMetrics.listHorizontalInset + safeInsets.left
+        let sideInsetRight: CGFloat = PresentationLayoutMetrics.listHorizontalInset + safeInsets.right
         
         self.bottomSeparatorNode.backgroundColor = presentationData.theme.list.itemBlocksSeparatorColor
-           
-        self.usernameNode.attributedText = NSAttributedString(string: item.username, font: Font.regular(15.0), textColor: presentationData.theme.list.itemPrimaryTextColor)
-                
-        self.phoneNumberNode.maximumNumberOfLines = 1
-        self.phoneNumberNode.cutout = nil
-        self.phoneNumberNode.attributedText = NSAttributedString(string: item.phoneNumber, font: Font.regular(15.0), textColor: presentationData.theme.list.itemAccentColor)
         
-        let fontSize: CGFloat = 15.0
+        let bodyFontSize = presentationData.listsFontSize.baseDisplaySize
+        let detailFontSize = floor(bodyFontSize * 15.0 / 17.0)
+        let usesLargeTextLayout = bodyFontSize >= PresentationLayoutMetrics.multilineTextThreshold
+           
+        self.usernameNode.attributedText = NSAttributedString(string: item.username, font: Font.regular(detailFontSize), textColor: presentationData.theme.list.itemPrimaryTextColor)
+                
+        self.phoneNumberNode.maximumNumberOfLines = usesLargeTextLayout ? 0 : 1
+        self.phoneNumberNode.cutout = nil
+        self.phoneNumberNode.attributedText = NSAttributedString(string: item.phoneNumber, font: Font.regular(detailFontSize), textColor: presentationData.theme.list.itemAccentColor)
+        
+        let fontSize = detailFontSize
         
         let baseFont = Font.regular(fontSize)
         let linkFont = baseFont
@@ -293,10 +334,21 @@ private final class PeerInfoScreenContactInfoItemNode: PeerInfoScreenItemNode {
         
         let topOffset = 12.0
         var height = topOffset * 2.0
-        let usernameFrame = CGRect(origin: CGPoint(x: sideInset, y: topOffset), size: usernameSize)
-        let phoneFrame = CGRect(origin: CGPoint(x: usernameSize.width > 0.0 ? width - sideInsetRight - phoneSize.width : sideInset, y: topOffset), size: phoneSize)
-        let textHeight = max(usernameSize.height, phoneSize.height)
+        let stacksPhone = usesLargeTextLayout && usernameSize.width > 0.0 && phoneSize.width > 0.0 && (usernameSize.width + phoneSize.width + 12.0 > width - sideInset - sideInsetRight)
+        let textHeight: CGFloat
+        let usernameFrame: CGRect
+        let phoneFrame: CGRect
+        if stacksPhone {
+            textHeight = usernameSize.height + 3.0 + phoneSize.height
+            usernameFrame = CGRect(origin: CGPoint(x: sideInset, y: topOffset), size: usernameSize)
+            phoneFrame = CGRect(origin: CGPoint(x: sideInset, y: topOffset + usernameSize.height + 3.0), size: phoneSize)
+        } else {
+            textHeight = max(usernameSize.height, phoneSize.height)
+            usernameFrame = CGRect(origin: CGPoint(x: sideInset, y: topOffset), size: usernameSize)
+            phoneFrame = CGRect(origin: CGPoint(x: usernameSize.width > 0.0 ? width - sideInsetRight - phoneSize.width : sideInset, y: topOffset), size: phoneSize)
+        }
         height += textHeight
+        height = max(height, PresentationLayoutMetrics.minimumInteractiveSize)
                 
         let additionalTextFrame = CGRect(origin: CGPoint(x: sideInset, y: topOffset + textHeight + 3.0), size: additionalTextSize)
         transition.updateFrame(node: self.usernameNode, frame: usernameFrame)
@@ -325,8 +377,15 @@ private final class PeerInfoScreenContactInfoItemNode: PeerInfoScreenItemNode {
         self.bottomSeparatorNode.isHidden = hasBottomCorners
         
         self.activateArea.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: height))
-        self.activateArea.accessibilityLabel = item.username
-        self.activateArea.accessibilityValue = item.phoneNumber
+        self.activateArea.accessibilityLabel = item.username.isEmpty ? item.phoneNumber : item.username
+        var accessibilityValues: [String] = []
+        if !item.username.isEmpty && !item.phoneNumber.isEmpty {
+            accessibilityValues.append(item.phoneNumber)
+        }
+        if let additionalText = item.additionalText, !additionalText.isEmpty {
+            accessibilityValues.append(additionalText)
+        }
+        self.activateArea.accessibilityValue = accessibilityValues.isEmpty ? nil : accessibilityValues.joined(separator: ". ")
         
         let contentSize = CGSize(width: width, height: height)
         self.containerNode.frame = CGRect(origin: CGPoint(), size: contentSize)
@@ -347,6 +406,14 @@ private final class PeerInfoScreenContactInfoItemNode: PeerInfoScreenItemNode {
         self.contextSourceNode.contentRect = extractedRect
         
         return height
+    }
+
+    @objc private func performAccessibilityAction(_ action: UIAccessibilityCustomAction) -> Bool {
+        guard let action = action as? PeerInfoContactAccessibilityAction else {
+            return false
+        }
+        action.perform()
+        return true
     }
     
     private func updateTouchesAtPoint(_ point: CGPoint?) {

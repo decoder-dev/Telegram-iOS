@@ -428,7 +428,7 @@ private final class GiftAuctionActiveBidsScreenComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: titleText, font: Font.semibold(17.0), textColor: theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: titleText, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 100.0)
@@ -695,10 +695,11 @@ private final class ActiveAuctionComponent: Component {
                 endTime = nextRoundDate
             }
             
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: titleText, font: Font.semibold(17.0), textColor: component.theme.list.itemPrimaryTextColor)),
+                    text: .plain(NSAttributedString(string: titleText, font: Font.semibold(fontSize), textColor: component.theme.list.itemPrimaryTextColor)),
                     maximumNumberOfLines: 2
                 )),
                 environment: {},
@@ -714,8 +715,8 @@ private final class ActiveAuctionComponent: Component {
             size.height += titleSize.height
             size.height += 2.0
             
-            let textFont = Font.regular(15.0)
-            let boldTextFont = Font.semibold(15.0)
+            let textFont = Font.regular(floor(fontSize * 15.0 / 17.0))
+            let boldTextFont = Font.semibold(floor(fontSize * 15.0 / 17.0))
             let textColor = subtitleTextColor
             let markdownAttributes = MarkdownAttributes(body: MarkdownAttributeSet(font: textFont, textColor: textColor), bold: MarkdownAttributeSet(font: boldTextFont, textColor: textColor), link: MarkdownAttributeSet(font: textFont, textColor: textColor), linkAttribute: { contents in
                 return (TelegramTextAttributes.URL, contents)
@@ -766,7 +767,7 @@ private final class ActiveAuctionComponent: Component {
                 component: AnyComponent(
                     ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: component.theme.list.itemCheckColors.fillColor,
                             foreground: component.theme.list.itemCheckColors.foregroundColor,
                             pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -777,11 +778,11 @@ private final class ActiveAuctionComponent: Component {
                                     BundleIconComponent(name: "Premium/Auction/BidSmall", tintColor: component.theme.list.itemCheckColors.foregroundColor)
                                 )),
                                 AnyComponentWithIdentity(id: "label", component: AnyComponent(
-                                    MultilineTextComponent(text: .plain(NSAttributedString(string: component.strings.Gift_ActiveAuctions_RaiseBid, font: Font.semibold(17.0), textColor: component.theme.list.itemCheckColors.foregroundColor)))
+                                    MultilineTextComponent(text: .plain(NSAttributedString(string: component.strings.Gift_ActiveAuctions_RaiseBid, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: component.theme.list.itemCheckColors.foregroundColor)))
                                 )),
                                 AnyComponentWithIdentity(id: "timer", component: AnyComponent(
                                     AnimatedTextComponent(
-                                        font: Font.with(size: 17.0, weight: .medium, traits: .monospacedNumbers),
+                                        font: Font.with(size: fontSize, weight: .medium, traits: .monospacedNumbers),
                                         color: component.theme.list.itemCheckColors.foregroundColor.withAlphaComponent(0.7),
                                         items: buttonAnimatedTitleItems,
                                         noDelay: true

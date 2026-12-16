@@ -414,9 +414,10 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                 )
             }
             
-            let titleFont = Font.bold(24.0)
-            let textFont = Font.regular(15.0)
-            let boldTextFont = Font.semibold(15.0)
+            let listFontSize = presentationData.listsFontSize.baseDisplaySize
+            let titleFont = Font.bold(floor(listFontSize * 24.0 / 17.0))
+            let textFont = Font.regular(floor(listFontSize * 15.0 / 17.0))
+            let boldTextFont = Font.semibold(floor(listFontSize * 15.0 / 17.0))
         
             var contentHeight: CGFloat = 32.0
             
@@ -502,7 +503,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                     } else {
                         items.append(
                             AnyComponentWithIdentity(id: "staticIcon", component: AnyComponent(
-                                Text(text: code, font: Font.regular(32.0), color: .black)
+                                Text(text: code, font: Font.regular(floor(listFontSize * 32.0 / 17.0)), color: .black)
                             ))
                         )
                     }
@@ -617,11 +618,11 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                     AnyComponentWithIdentity(id: "device", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.AuthConfirmation_Device,
-                                    font: Font.regular(17.0),
+                                    font: Font.regular(listFontSize),
                                     textColor: theme.list.itemPrimaryTextColor
                                 )),
                                 maximumNumberOfLines: 1
@@ -635,7 +636,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                                 text: .plain(NSAttributedString(
                                                     string: clientData?.platform ?? "",
-                                                    font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize),
+                                                    font: Font.regular(17.0),
                                                     textColor: theme.list.itemPrimaryTextColor
                                                 )),
                                                 maximumNumberOfLines: 1
@@ -643,7 +644,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                                             AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
                                                 text: .plain(NSAttributedString(
                                                     string: clientData?.browser ?? "",
-                                                    font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize / 17.0 * 15.0),
+                                                    font: Font.regular(15.0),
                                                     textColor: theme.list.itemSecondaryTextColor
                                                 )),
                                                 horizontalAlignment: .left,
@@ -665,11 +666,11 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                     AnyComponentWithIdentity(id: "region", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.AuthConfirmation_IpAddress,
-                                    font: Font.regular(17.0),
+                                    font: Font.regular(listFontSize),
                                     textColor: theme.list.itemPrimaryTextColor
                                 )),
                                 maximumNumberOfLines: 1
@@ -683,7 +684,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                                 text: .plain(NSAttributedString(
                                                     string: clientData?.ip ?? "",
-                                                    font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize),
+                                                    font: Font.regular(17.0),
                                                     textColor: theme.list.itemPrimaryTextColor
                                                 )),
                                                 maximumNumberOfLines: 1
@@ -691,7 +692,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                                             AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
                                                 text: .plain(NSAttributedString(
                                                     string: clientData?.region ?? "",
-                                                    font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize / 17.0 * 15.0),
+                                                    font: Font.regular(15.0),
                                                     textColor: theme.list.itemSecondaryTextColor
                                                 )),
                                                 horizontalAlignment: .left,
@@ -712,12 +713,12 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                 let clientSection = clientSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.AuthConfirmation_Info,
-                                font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                                font: Font.regular(13.0),
                                 textColor: environment.theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -740,12 +741,12 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                     var optionsSectionItems: [AnyComponentWithIdentity<Empty>] = []
                     optionsSectionItems.append(AnyComponentWithIdentity(id: "allowWrite", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.AuthConfirmation_AllowMessages,
-                                    font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize),
+                                    font: Font.regular(17.0),
                                     textColor: theme.list.itemPrimaryTextColor
                                 )),
                                 maximumNumberOfLines: 1
@@ -763,12 +764,12 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                     let optionsSection = optionsSection.update(
                         component: ListSectionComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             header: nil,
                             footer: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.AuthConfirmation_AllowMessagesInfo(EnginePeer(bot).compactDisplayTitle).string,
-                                    font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                                    font: Font.regular(13.0),
                                     textColor: environment.theme.list.freeTextColor
                                 )),
                                 maximumNumberOfLines: 0
@@ -798,14 +799,14 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
             let cancelButton = cancelButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.1),
                         foreground: theme.list.itemPrimaryTextColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
                     ),
                     content: AnyComponentWithIdentity(
                         id: AnyHashable(0),
-                        component: AnyComponent(MultilineTextComponent(text: .plain(NSMutableAttributedString(string: strings.AuthConfirmation_Cancel, font: Font.semibold(17.0), textColor: theme.list.itemPrimaryTextColor, paragraphAlignment: .center))))
+                        component: AnyComponent(MultilineTextComponent(text: .plain(NSMutableAttributedString(string: strings.AuthConfirmation_Cancel, font: Font.semibold(listFontSize), textColor: theme.list.itemPrimaryTextColor, paragraphAlignment: .center))))
                     ),
                     action: { [weak state] in
                         guard let state else {
@@ -829,7 +830,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
             let doneButton = doneButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -837,7 +838,7 @@ private final class AuthConfirmationSheetContent: CombinedComponent {
                     ),
                     content: AnyComponentWithIdentity(
                         id: AnyHashable(0),
-                        component: AnyComponent(MultilineTextComponent(text: .plain(NSMutableAttributedString(string: strings.AuthConfirmation_LogIn, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                        component: AnyComponent(MultilineTextComponent(text: .plain(NSMutableAttributedString(string: strings.AuthConfirmation_LogIn, font: Font.semibold(listFontSize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                     ),
                     displaysProgress: state.inProgress,
                     action: { [weak state] in
@@ -924,7 +925,7 @@ private final class AuthConfirmationSheetComponent: CombinedComponent {
                             }
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

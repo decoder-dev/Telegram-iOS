@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Display
+import TelegramPresentationData
 import ComponentFlow
 import GlassBackgroundComponent
 import SideColumnLayout
@@ -50,6 +51,7 @@ public final class NavigationBarComponent: Component {
     /// replaces the row, and the row's buttons go with it).
     public let hidesSideColumnButtons: Bool
     public let openSideColumnOverflow: ((UIView, [OverflowItem]) -> Void)?
+    public let titleFontSize: CGFloat
 
     public init(
         theme: NavigationBarTheme,
@@ -62,7 +64,8 @@ public final class NavigationBarComponent: Component {
         secondaryTransition: CGFloat,
         sideColumnLength: CGFloat? = nil,
         hidesSideColumnButtons: Bool = false,
-        openSideColumnOverflow: ((UIView, [OverflowItem]) -> Void)? = nil
+        openSideColumnOverflow: ((UIView, [OverflowItem]) -> Void)? = nil,
+        titleFontSize: CGFloat = 17.0
     ) {
         self.theme = theme
         self.strings = strings
@@ -75,6 +78,7 @@ public final class NavigationBarComponent: Component {
         self.sideColumnLength = sideColumnLength
         self.hidesSideColumnButtons = hidesSideColumnButtons
         self.openSideColumnOverflow = openSideColumnOverflow
+        self.titleFontSize = titleFontSize
     }
 
     public static func ==(lhs: NavigationBarComponent, rhs: NavigationBarComponent) -> Bool {
@@ -106,6 +110,9 @@ public final class NavigationBarComponent: Component {
             return false
         }
         if lhs.hidesSideColumnButtons != rhs.hidesSideColumnButtons {
+            return false
+        }
+        if lhs.titleFontSize != rhs.titleFontSize {
             return false
         }
         return true
@@ -608,7 +615,7 @@ public final class NavigationBarComponent: Component {
             var inPlaceRight = Set<Int>()
             // Whether a right pill comes or goes in place, merging with its neighbour.
             var inPlaceRightPillCountChanges = false
-            if let previousPrimary = previousComponent?.primaryContent, let primary = component.primaryContent, component.secondaryContent == nil, previousComponent?.secondaryContent == nil, component.sideColumnLength == nil, previousComponent?.sideColumnLength == nil, !self.plattersDetached {
+            if !component.theme.usesClassicAppearance, let previousPrimary = previousComponent?.primaryContent, let primary = component.primaryContent, component.secondaryContent == nil, previousComponent?.secondaryContent == nil, component.sideColumnLength == nil, previousComponent?.sideColumnLength == nil, !self.plattersDetached {
                 if !transition.animation.isImmediate {
                     inPlaceLeft = previousPrimary.back != primary.back || navigationBarCapsuleItemsDiffer(previousPrimary.leftButton.map { [$0] } ?? [], primary.leftButton.map { [$0] } ?? [])
                     // UIKit's sections change apart, compared by index from the edge.
@@ -682,7 +689,7 @@ public final class NavigationBarComponent: Component {
                     self.columnTrailingContainer.addSubview(primaryContentView.columnTrailingContainer)
                 }
 
-                primaryContentView.update(theme: component.theme, strings: component.strings, content: primaryContent, leftInset: symmetricInset, rightInset: symmetricInset + component.trailingButtonsInset, size: centeredContentFrame.size, columnLength: component.sideColumnLength, openOverflow: component.openSideColumnOverflow, transition: primaryContentTransition, itemsTransition: primaryContentTransition.animation.isImmediate ? nil : itemsTransition)
+                primaryContentView.update(theme: component.theme, strings: component.strings, content: primaryContent, leftInset: symmetricInset, rightInset: symmetricInset + component.trailingButtonsInset, size: centeredContentFrame.size, columnLength: component.sideColumnLength, openOverflow: component.openSideColumnOverflow, titleFontSize: component.titleFontSize, transition: primaryContentTransition, itemsTransition: primaryContentTransition.animation.isImmediate ? nil : itemsTransition)
                 primaryContentTransition.setFrame(view: primaryContentView, frame: centeredContentFrame)
             } else if let primaryContentView = self.primaryContentView {
                 self.primaryContentView = nil
@@ -723,7 +730,7 @@ public final class NavigationBarComponent: Component {
                     self.columnButtonsContainer.addSubview(secondaryContentView.columnButtonsContainer)
                     self.columnTrailingContainer.addSubview(secondaryContentView.columnTrailingContainer)
                 }
-                secondaryContentView.update(theme: component.theme, strings: component.strings, content: secondaryContent, leftInset: symmetricInset, rightInset: symmetricInset + component.trailingButtonsInset, size: centeredContentFrame.size, columnLength: component.sideColumnLength, openOverflow: component.openSideColumnOverflow, transition: secondaryContentTransition)
+                secondaryContentView.update(theme: component.theme, strings: component.strings, content: secondaryContent, leftInset: symmetricInset, rightInset: symmetricInset + component.trailingButtonsInset, size: centeredContentFrame.size, columnLength: component.sideColumnLength, openOverflow: component.openSideColumnOverflow, titleFontSize: component.titleFontSize, transition: secondaryContentTransition)
                 secondaryContentTransition.setFrame(view: secondaryContentView, frame: centeredContentFrame)
 
                 if let primaryContentView = self.primaryContentView {
@@ -770,14 +777,14 @@ public final class NavigationBarComponent: Component {
 
                 leftButtonsEffectiveWidth = primaryContentView.leftButtonsWidth * (1.0 - component.secondaryTransition) + secondaryContentView.leftButtonsWidth * component.secondaryTransition
 
-                primaryContentTransition.setFrame(view: primaryContentView.leftButtonsContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: max(44.0, primaryContentView.leftButtonsWidth), height: 44.0)))
-                secondaryContentTransition.setFrame(view: secondaryContentView.leftButtonsContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: max(44.0, secondaryContentView.leftButtonsWidth), height: 44.0)))
+                primaryContentTransition.setFrame(view: primaryContentView.leftButtonsContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, primaryContentView.leftButtonsWidth), height: PresentationLayoutMetrics.minimumInteractiveSize)))
+                secondaryContentTransition.setFrame(view: secondaryContentView.leftButtonsContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, secondaryContentView.leftButtonsWidth), height: PresentationLayoutMetrics.minimumInteractiveSize)))
 
             } else if let primaryContentView = self.primaryContentView {
                 leftButtonsEffectiveWidth = primaryContentView.leftButtonsWidth
 
                 let primaryItemsTransition = primaryContentTransition.animation.isImmediate ? primaryContentTransition : itemsTransition
-                primaryItemsTransition.setFrame(view: primaryContentView.leftButtonsContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: max(44.0, primaryContentView.leftButtonsWidth), height: 44.0)))
+                primaryItemsTransition.setFrame(view: primaryContentView.leftButtonsContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, primaryContentView.leftButtonsWidth), height: PresentationLayoutMetrics.minimumInteractiveSize)))
             }
 
             var visibleContentViews: [NavigationBarContentView] = []
@@ -805,17 +812,17 @@ public final class NavigationBarComponent: Component {
                     self.addSubview(leftButtonsBackgroundContainer)
                     leftButtonsBackgroundContainer.contentView.addSubview(self.leftButtonsContainer)
                     if inPlaceLeft {
-                        leftButtonsBackgroundContainer.update(size: CGSize(width: max(44.0, leftButtonsEffectiveWidth), height: 44.0), cornerRadius: 22.0, isDark: component.theme.overallDarkAppearance, tintColor: leftCapsuleTintColor, isInteractive: true, isVisible: false, transition: .immediate)
+                        leftButtonsBackgroundContainer.update(size: CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, leftButtonsEffectiveWidth), height: PresentationLayoutMetrics.minimumInteractiveSize), cornerRadius: PresentationLayoutMetrics.minimumInteractiveSize * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: leftCapsuleTintColor, isInteractive: true, isVisible: false, transition: .immediate)
                     }
                 }
-                let leftButtonsContainerFrame = CGRect(origin: CGPoint(x: component.leftInset, y: 0.0), size: CGSize(width: max(44.0, leftButtonsEffectiveWidth), height: 44.0))
+                let leftButtonsContainerFrame = CGRect(origin: CGPoint(x: component.leftInset, y: 0.0), size: CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, leftButtonsEffectiveWidth), height: PresentationLayoutMetrics.minimumInteractiveSize))
                 if inPlaceLeft {
                     self.startInPlaceChange(container: leftButtonsBackgroundContainer, slot: .left, isNew: isNewCapsule, frame: leftButtonsContainerFrame, tintColor: leftCapsuleTintColor, isDark: component.theme.overallDarkAppearance, leaving: leavingLeft)
                 } else if let inPlace = self.inPlaceCapsule(for: leftButtonsBackgroundContainer) {
                     self.retargetInPlace(inPlace, frame: leftButtonsContainerFrame, tintColor: leftCapsuleTintColor, isDark: component.theme.overallDarkAppearance, transition: transition)
                 } else {
                     leftButtonsBackgroundContainerTransition.setFrame(view: leftButtonsBackgroundContainer, frame: leftButtonsContainerFrame)
-                    leftButtonsBackgroundContainer.update(size: leftButtonsContainerFrame.size, cornerRadius: leftButtonsContainerFrame.height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: leftCapsuleTintColor, isInteractive: true, transition: leftButtonsBackgroundContainerTransition)
+                    leftButtonsBackgroundContainer.update(size: leftButtonsContainerFrame.size, cornerRadius: leftButtonsContainerFrame.height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: leftCapsuleTintColor, isInteractive: !component.theme.usesClassicAppearance, isVisible: !component.theme.usesClassicAppearance, transition: leftButtonsBackgroundContainerTransition)
                     leftButtonsBackgroundContainerTransition.setFrame(view: self.leftButtonsContainer, frame: CGRect(origin: CGPoint(), size: leftButtonsContainerFrame.size))
                 }
                 // A menu from any of its buttons morphs the whole capsule, as UIKit's does with a section of several items.
@@ -852,7 +859,7 @@ public final class NavigationBarComponent: Component {
             var rightPillTargets: [(slot: Int, frame: CGRect, tint: NavigationBarComponent.Button.Tint)] = []
             for (slot, metrics) in rightPillMetrics.enumerated() {
                 let pill = self.rightPill(at: slot)
-                let frame = CGRect(x: rightEdge - outerExtent - metrics.width, y: 0.0, width: metrics.width, height: 44.0)
+                let frame = CGRect(x: rightEdge - outerExtent - metrics.width, y: 0.0, width: metrics.width, height: PresentationLayoutMetrics.minimumInteractiveSize)
                 outerExtent += metrics.extent
                 let owners = rightPillSlots[slot]
 
@@ -868,7 +875,7 @@ public final class NavigationBarComponent: Component {
                         pill.itemsContainer.addSubview(container)
                     }
                     let width = contentView.rightPillWidths[index]
-                    let itemsFrame = CGRect(x: metrics.width - width, y: 0.0, width: width, height: 44.0)
+                    let itemsFrame = CGRect(x: metrics.width - width, y: 0.0, width: width, height: PresentationLayoutMetrics.minimumInteractiveSize)
                     if secondaryPills == nil {
                         (primaryContentTransition.animation.isImmediate ? primaryContentTransition : itemsTransition).setFrame(view: container, frame: itemsFrame)
                     } else {
@@ -883,13 +890,13 @@ public final class NavigationBarComponent: Component {
                 if let index = owners.secondary, let contentView = self.secondaryContentView {
                     let container = contentView.rightPillContainer(at: index)
                     let width = contentView.rightPillWidths[index]
-                    let itemsFrame = CGRect(x: metrics.width - width, y: 0.0, width: width, height: 44.0)
+                    let itemsFrame = CGRect(x: metrics.width - width, y: 0.0, width: width, height: PresentationLayoutMetrics.minimumInteractiveSize)
                     if container.superview !== pill.itemsContainer {
                         pill.itemsContainer.addSubview(container)
                         container.frame = itemsFrame
                     }
                     if secondaryContentIsAnimatingIn {
-                        container.frame = CGRect(x: pill.itemsContainer.bounds.width - width, y: 0.0, width: width, height: 44.0)
+                        container.frame = CGRect(x: pill.itemsContainer.bounds.width - width, y: 0.0, width: width, height: PresentationLayoutMetrics.minimumInteractiveSize)
                     }
                     transition.setFrame(view: container, frame: itemsFrame)
                     if component.secondaryTransition > 0.0 {
@@ -956,7 +963,7 @@ public final class NavigationBarComponent: Component {
                     self.retargetInPlace(inPlace, frame: frame, tintColor: tintColor, isDark: isDark, transition: transition)
                 } else {
                     backgroundTransition.setFrame(view: background, frame: frame)
-                    background.update(size: frame.size, cornerRadius: frame.height * 0.5, isDark: isDark, tintColor: tintColor, isInteractive: true, transition: transition)
+                    background.update(size: frame.size, cornerRadius: frame.height * 0.5, isDark: isDark, tintColor: tintColor, isInteractive: !component.theme.usesClassicAppearance, isVisible: !component.theme.usesClassicAppearance, transition: transition)
                     backgroundTransition.setFrame(view: pill.itemsContainer, frame: CGRect(origin: CGPoint(), size: frame.size))
                 }
                 // A menu from any of its buttons morphs the whole pill, its other buttons with it, and closes back into it:
@@ -984,7 +991,7 @@ public final class NavigationBarComponent: Component {
                 for (index, container) in removedSecondaryContentView.rightPillContainers.enumerated() where index < removedSecondaryContentView.rightPillWidths.count {
                     if let slot = self.rightPills.firstIndex(where: { $0.itemsContainer === container.superview }), slot < rightPillMetrics.count {
                         let width = removedSecondaryContentView.rightPillWidths[index]
-                        transition.setFrame(view: container, frame: CGRect(x: rightPillMetrics[slot].width - width, y: 0.0, width: width, height: 44.0))
+                        transition.setFrame(view: container, frame: CGRect(x: rightPillMetrics[slot].width - width, y: 0.0, width: width, height: PresentationLayoutMetrics.minimumInteractiveSize))
                     }
                 }
             }
@@ -1072,7 +1079,7 @@ public final class NavigationBarComponent: Component {
                     backBackgroundContainer.update(size: backFrame.size, cornerRadius: backFrame.height * 0.5, isDark: isDark, tintColor: genericTintColor, isInteractive: true, isVisible: false, transition: .immediate)
                 }
                 backTransition.setFrame(view: backBackgroundContainer, frame: backFrame)
-                backBackgroundContainer.update(size: backFrame.size, cornerRadius: backFrame.height * 0.5, isDark: isDark, tintColor: genericTintColor, isInteractive: true, transition: transition)
+                backBackgroundContainer.update(size: backFrame.size, cornerRadius: backFrame.height * 0.5, isDark: isDark, tintColor: genericTintColor, isInteractive: !component.theme.usesClassicAppearance, isVisible: !component.theme.usesClassicAppearance, transition: transition)
                 backTransition.setFrame(view: self.columnBackContainer, frame: backFrame)
                 for (contentView, _) in contents {
                     backTransition.setFrame(view: contentView.columnBackContainer, frame: backFrame)
@@ -1095,12 +1102,13 @@ public final class NavigationBarComponent: Component {
                     badgeNode = current
                 } else {
                     badgeTransition = badgeTransition.withAnimation(.none)
-                    badgeNode = NavigationBarBadgeNode(fillColor: component.theme.buttonColor, strokeColor: component.theme.buttonColor, textColor: component.theme.badgeTextColor)
+                    badgeNode = NavigationBarBadgeNode(fillColor: component.theme.badgeBackgroundColor, strokeColor: component.theme.badgeBackgroundColor, textColor: component.theme.badgeTextColor, fontSize: component.titleFontSize)
                     badgeNode.isUserInteractionEnabled = false
                     self.columnBadgeNode = badgeNode
                     self.sideColumnView.addSubnode(badgeNode)
                 }
-                badgeNode.updateTheme(fillColor: component.theme.buttonColor, strokeColor: component.theme.buttonColor, textColor: component.theme.badgeTextColor)
+                badgeNode.updateTheme(fillColor: component.theme.badgeBackgroundColor, strokeColor: component.theme.badgeBackgroundColor, textColor: component.theme.badgeTextColor)
+                badgeNode.updateFontSize(component.titleFontSize)
                 badgeNode.text = badge
                 let badgeSize = badgeNode.measure(CGSize(width: 200.0, height: 100.0))
                 badgeTransition.setFrame(view: badgeNode.view, frame: CGRect(origin: CGPoint(x: backFrame.maxX - badgeSize.width + 4.0, y: backFrame.minY - 4.0), size: badgeSize))
@@ -1126,7 +1134,7 @@ public final class NavigationBarComponent: Component {
                     capsuleBackgroundContainer.update(size: capsuleFrame.size, cornerRadius: capsuleFrame.width * 0.5, isDark: isDark, tintColor: genericTintColor, isInteractive: true, isVisible: false, transition: .immediate)
                 }
                 capsuleTransition.setFrame(view: capsuleBackgroundContainer, frame: capsuleFrame)
-                capsuleBackgroundContainer.update(size: capsuleFrame.size, cornerRadius: capsuleFrame.width * 0.5, isDark: isDark, tintColor: genericTintColor, isInteractive: true, isVisible: !component.hidesSideColumnButtons, transition: transition)
+                capsuleBackgroundContainer.update(size: capsuleFrame.size, cornerRadius: capsuleFrame.width * 0.5, isDark: isDark, tintColor: genericTintColor, isInteractive: !component.theme.usesClassicAppearance, isVisible: !component.theme.usesClassicAppearance && !component.hidesSideColumnButtons, transition: transition)
                 capsuleBackgroundContainer.morphsIntoContextMenu = self.effectiveContentView?.columnLayout?.cellFrames.count == 1
                 capsuleTransition.setFrame(view: self.columnButtonsContainer, frame: CGRect(origin: CGPoint(), size: capsuleFrame.size))
                 for (contentView, _) in contents {
@@ -1171,7 +1179,7 @@ public final class NavigationBarComponent: Component {
                     trailingBackgroundContainer.update(size: trailingFrame.size, cornerRadius: trailingFrame.height * 0.5, isDark: isDark, tintColor: navigationBarGlassTintColor(trailingTint, theme: component.theme), isInteractive: true, isVisible: false, transition: .immediate)
                 }
                 trailingTransition.setFrame(view: trailingBackgroundContainer, frame: trailingFrame)
-                trailingBackgroundContainer.update(size: trailingFrame.size, cornerRadius: trailingFrame.height * 0.5, isDark: isDark, tintColor: navigationBarGlassTintColor(trailingTint, theme: component.theme), isInteractive: true, isVisible: !component.hidesSideColumnButtons, transition: transition)
+                trailingBackgroundContainer.update(size: trailingFrame.size, cornerRadius: trailingFrame.height * 0.5, isDark: isDark, tintColor: navigationBarGlassTintColor(trailingTint, theme: component.theme), isInteractive: !component.theme.usesClassicAppearance, isVisible: !component.theme.usesClassicAppearance && !component.hidesSideColumnButtons, transition: transition)
                 trailingBackgroundContainer.morphsIntoContextMenu = true
                 trailingTransition.setFrame(view: self.columnTrailingContainer, frame: CGRect(origin: CGPoint(), size: trailingFrame.size))
                 for (contentView, _) in contents {

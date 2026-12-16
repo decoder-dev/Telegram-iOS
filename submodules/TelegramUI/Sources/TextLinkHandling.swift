@@ -16,6 +16,7 @@ import PresentationDataUtils
 import UrlWhitelist
 import UndoUI
 import BrowserUI
+import ChatListUI
 
 func handleTextLinkActionImpl(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem) {
     let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
@@ -42,9 +43,16 @@ func handleTextLinkActionImpl(context: AccountContext, peerId: EnginePeer.Id?, n
                     )
                     navigateDisposable.set((peerSignal |> take(1) |> deliverOnMainQueue).start(next: { peer in
                         if let controller = controller, let peer = peer {
-                            if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                (controller.navigationController as? NavigationController)?.pushViewController(infoController)
-                            }
+                            presentPeerInfoEnsuringArchiveAccess(
+                                context: context,
+                                peer: peer,
+                                presentUnlock: { unlockController in
+                                    controller.present(unlockController, in: .window(.root))
+                                },
+                                push: { infoController in
+                                    (controller.navigationController as? NavigationController)?.pushViewController(infoController)
+                                }
+                            )
                         }
                     }))
                 case let .withBotStartPayload(botStart):
@@ -110,7 +118,7 @@ func handleTextLinkActionImpl(context: AccountContext, peerId: EnginePeer.Id?, n
                         let sourceLocation = InstantPageSourceLocation(userLocation: peerId.flatMap(MediaResourceUserLocation.peer) ?? .other, peerType: .group)
                         let browserController = context.sharedContext.makeInstantPageController(context: context, webPage: webPage, anchor: anchor, sourceLocation: sourceLocation)
                         (controller.navigationController as? NavigationController)?.pushViewController(browserController, animated: true)
-                    case .boost, .chatFolder, .join, .invoice, .proxy, .sendGrams, .noPaidMessagesToken:
+                    case .boost, .chatFolder, .join, .invoice, .proxy, .webProxy, .sendGrams, .noPaidMessagesToken:
                         if let navigationController = controller.navigationController as? NavigationController {
                             openResolvedUrlImpl(result, context: context, urlContext: peerId.flatMap { .chat(peerId: $0, message: nil, updatedPresentationData: nil) } ?? .generic, navigationController: navigationController, forceExternal: false, forceUpdate: false, openPeer: { peer, navigateToPeer in
                                 openResolvedPeerImpl(peer, navigateToPeer)
@@ -146,6 +154,11 @@ func handleTextLinkActionImpl(context: AccountContext, peerId: EnginePeer.Id?, n
                     // A login part hides the host the link opens (see `externalUrlWithLoginPart`).
                     let loginPartUrl = externalUrlWithLoginPart(url)
                     if parsedConcealed || loginPartUrl != nil {
+                        concealed = true
+                    }
+                    // "Confirm Telegram link opens". Only text that belongs to a chat (a bio, a description) has a peer:
+                    // the app's own screens open their t.me links here too, with no peer, and are not asked about.
+                    if peerId != nil && context.sharedContext.immediateForkExtrasSettings.confirmTelegramLinks && isTelegramLinkUrl(url) {
                         concealed = true
                     }
                     

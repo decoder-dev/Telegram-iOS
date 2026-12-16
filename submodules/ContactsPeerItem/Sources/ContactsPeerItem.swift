@@ -812,17 +812,27 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
             let statusFont = Font.regular(floor(item.presentationData.fontSize.itemListBaseFontSize * statusFontSize / 17.0))
             
             let badgeFont = Font.regular(14.0)
-            let avatarDiameter = min(40.0, floor(item.presentationData.fontSize.itemListBaseFontSize * 40.0 / 17.0))
+            // 44 pt, not the chat list's 52. This item backs search results, Contacts and Calls,
+            // and Messages draws those rows smaller than conversation rows — at 52 the row floor
+            // below forced 68 pt and search results looked padded out. Text lands at 16 + 44 + 12
+            // = 72 pt, within 2 pt of the chat list's 74, so the two lists still line up.
+            let avatarReferenceSize = PresentationLayoutMetrics.minimumInteractiveSize
+            let avatarDiameter = min(avatarReferenceSize, floor(item.presentationData.fontSize.itemListBaseFontSize * avatarReferenceSize / 17.0))
+            // Matches the chat list, which dropped this inset: a 16 pt card here left white
+            // stripes down both sides of Calls and Contacts while chats ran full width.
+            let higCardInset: CGFloat = 0.0
+            // Rows are full width, so there is no card to round.
+            let higCardRadius: CGFloat = 0.0
             
             if currentItem?.presentationData.theme !== item.presentationData.theme {
                 updatedTheme = item.presentationData.theme
             }
-            var leftInset: CGFloat = 65.0 + params.leftInset
-            var rightInset: CGFloat = 10.0 + params.rightInset
+            var leftInset: CGFloat = PresentationLayoutMetrics.listHorizontalInset + avatarDiameter + 12.0 + params.leftInset + higCardInset
+            var rightInset: CGFloat = 10.0 + params.rightInset + higCardInset
             
-            if case .thread = item.peer {
-                leftInset -= 13.0
-            }
+            // Thread rows keep the same left column as peer rows: the 32 pt topic glyph is
+            // centred in the 44 pt avatar frame. Shrinking leftInset by 13 pulled the whole
+            // column (and the icon) left of neighbouring Contacts rows.
             
             let updatedSelectionNode: CheckNode?
             var isSelected = false
@@ -1221,7 +1231,11 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                 statusHeightComponent = -1.0 + statusLayout.size.height
             }
             
-            let nodeLayout = ListViewItemNodeLayout(contentSize: CGSize(width: params.width, height: verticalInset * 2.0 + titleLayout.size.height + statusHeightComponent), insets: UIEdgeInsets(top: firstWithHeader ? 29.0 : 0.0, left: 0.0, bottom: 0.0, right: 0.0))
+            // 6 pt of clearance above and below the avatar rather than 8: the avatar is what sets
+            // the row height here (text alone needs less), so this term is the row's padding, and
+            // 8 pt on a 52 pt avatar was what made search results read as oversized. 44 + 12 = 56,
+            // the standard two-line iOS row.
+            let nodeLayout = ListViewItemNodeLayout(contentSize: CGSize(width: params.width, height: max(PresentationLayoutMetrics.minimumInteractiveSize, avatarDiameter + 12.0, verticalInset * 2.0 + titleLayout.size.height + statusHeightComponent)), insets: UIEdgeInsets(top: firstWithHeader ? 29.0 : 0.0, left: 0.0, bottom: 0.0, right: 0.0))
             
             let titleFrame: CGRect
             if statusAttributedString != nil {
@@ -1292,7 +1306,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                             strongSelf.containerNode.isGestureEnabled = item.contextAction != nil
                             
                             let nonExtractedRect = CGRect(origin: CGPoint(), size: CGSize(width: nodeLayout.contentSize.width - 16.0, height: nodeLayout.contentSize.height))
-                            let extractedRect = CGRect(origin: CGPoint(), size: nodeLayout.contentSize).inset(by: UIEdgeInsets(top: 0.0, left: 16.0 + params.leftInset, bottom: 0.0, right: 16.0 + params.rightInset))
+                            let extractedRect = CGRect(origin: CGPoint(), size: nodeLayout.contentSize).inset(by: UIEdgeInsets(top: 0.0, left: PresentationLayoutMetrics.listHorizontalInset + params.leftInset, bottom: 0.0, right: PresentationLayoutMetrics.listHorizontalInset + params.rightInset))
                             strongSelf.extractedRect = extractedRect
                             strongSelf.nonExtractedRect = nonExtractedRect
                             
@@ -1321,7 +1335,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                             overrideImage = .deletedIcon
                                         }
                                         
-                                        var displayDimensions = CGSize(width: 60.0, height: 60.0)
+                                        var displayDimensions = CGSize(width: avatarDiameter, height: avatarDiameter)
                                         let clipStyle: AvatarNodeClipStyle
                                         if case .app(true) = item.peerMode {
                                             clipStyle = .roundedRect
@@ -1399,7 +1413,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                     strongSelf.topSeparatorNode.backgroundColor = item.presentationData.theme.list.itemPlainSeparatorColor
                                     strongSelf.separatorNode.backgroundColor = item.presentationData.theme.list.itemPlainSeparatorColor
                                     if !item.hideBackground {
-                                        strongSelf.backgroundNode.backgroundColor = item.presentationData.theme.list.plainBackgroundColor
+                                        strongSelf.backgroundNode.backgroundColor = item.presentationData.theme.chatList.itemBackgroundColor
                                     }
                                 case .blocks:
                                     if !item.hideBackground {
@@ -1441,7 +1455,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                 avatarSize = CGSize(width: avatarDiameter, height: avatarDiameter)
                             }
                             
-                            let avatarFrame = CGRect(origin: CGPoint(x: revealOffset + leftInset - 50.0, y: floor((nodeLayout.contentSize.height - avatarSize.height) / 2.0)), size: avatarSize)
+                            let avatarFrame = CGRect(origin: CGPoint(x: revealOffset + leftInset - avatarSize.width - 12.0, y: floor((nodeLayout.contentSize.height - avatarSize.height) / 2.0)), size: avatarSize)
                             
                             strongSelf.avatarNode.frame = CGRect(origin: CGPoint(), size: avatarFrame.size)
                             
@@ -1537,7 +1551,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                     environment: {},
                                     containerSize: CGSize(width: 32.0, height: 32.0)
                                 )
-                                transition.updateFrame(view: avatarIconView, frame: CGRect(origin: CGPoint(x: revealOffset + leftInset - 43.0, y: floor((nodeLayout.contentSize.height - iconSize.height) / 2.0)), size: iconSize))
+                                transition.updateFrame(view: avatarIconView, frame: CGRect(origin: CGPoint(x: avatarFrame.minX + floor((avatarFrame.width - iconSize.width) / 2.0), y: floor((nodeLayout.contentSize.height - iconSize.height) / 2.0)), size: iconSize))
 
                                 strongSelf.avatarNodeContainer.isHidden = true
                             } else if let avatarIconView = strongSelf.avatarIconView {
@@ -1788,7 +1802,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                 }
                                 
                                 let actionButtonSize = CGSize(width: titleLayout.size.width + 13.0 * 2.0, height: 28.0)
-                                let actionButtonFrame = CGRect(origin: CGPoint(x: params.width - params.rightInset - 12.0 - actionButtonSize.width, y: floorToScreenPixels((nodeLayout.contentSize.height - actionButtonSize.height) / 2.0)), size: actionButtonSize)
+                                let actionButtonFrame = CGRect(origin: CGPoint(x: params.width - params.rightInset - higCardInset - 12.0 - actionButtonSize.width, y: floorToScreenPixels((nodeLayout.contentSize.height - actionButtonSize.height) / 2.0)), size: actionButtonSize)
                                 actionButtonBackgroundNode.frame = actionButtonFrame
                                 actionButtonNode.frame = actionButtonFrame
                                 
@@ -1850,7 +1864,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                             continue
                                         }
                                         actionButtonNode.setImage(actionButton.image, for: .normal)
-                                        transition.updateFrame(node: actionButtonNode, frame: CGRect(origin: CGPoint(x: revealOffset + params.width - params.rightInset - 12.0 - actionButtonImage.size.width - offset, y: floor((nodeLayout.contentSize.height - actionButtonImage.size.height) / 2.0)), size: actionButtonImage.size))
+                                        transition.updateFrame(node: actionButtonNode, frame: CGRect(origin: CGPoint(x: revealOffset + params.width - params.rightInset - higCardInset - 12.0 - actionButtonImage.size.width - offset, y: floor((nodeLayout.contentSize.height - actionButtonImage.size.height) / 2.0)), size: actionButtonImage.size))
                                         
                                         actionButtonNode.isEnabled = item.enabled
                                         actionButtonNode.alpha = item.enabled ? 1.0 : 0.4
@@ -1873,7 +1887,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                 if let arrowButtonNode = strongSelf.arrowButtonNode {
                                     arrowButtonNode.setImage(arrowButtonImage, for: .normal)
                                     
-                                    transition.updateFrame(node: arrowButtonNode, frame: CGRect(origin: CGPoint(x: params.width - params.rightInset - 12.0 - arrowButtonImage.size.width, y: floor((nodeLayout.contentSize.height - arrowButtonImage.size.height) / 2.0)), size: arrowButtonImage.size))
+                                    transition.updateFrame(node: arrowButtonNode, frame: CGRect(origin: CGPoint(x: params.width - params.rightInset - higCardInset - 12.0 - arrowButtonImage.size.width, y: floor((nodeLayout.contentSize.height - arrowButtonImage.size.height) / 2.0)), size: arrowButtonImage.size))
                                 }
                             } else if let arrowButtonNode = strongSelf.arrowButtonNode {
                                 strongSelf.arrowButtonNode = nil
@@ -1900,7 +1914,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                 badgeBackgroundNode.image = currentBadgeBackgroundImage
                                 
                                 badgeBackgroundWidth = max(badgeTextLayout.size.width + 10.0, currentBadgeBackgroundImage.size.width)
-                                var badgeBackgroundFrame = CGRect(x: revealOffset + params.width - params.rightInset - badgeBackgroundWidth - additionalRightInset - 6.0, y: floor((nodeLayout.contentSize.height - currentBadgeBackgroundImage.size.height) / 2.0), width: badgeBackgroundWidth, height: currentBadgeBackgroundImage.size.height)
+                                var badgeBackgroundFrame = CGRect(x: revealOffset + params.width - params.rightInset - higCardInset - badgeBackgroundWidth - additionalRightInset - 6.0, y: floor((nodeLayout.contentSize.height - currentBadgeBackgroundImage.size.height) / 2.0), width: badgeBackgroundWidth, height: currentBadgeBackgroundImage.size.height)
                                 
                                 if let arrowButtonImage = arrowButtonImage {
                                     badgeBackgroundFrame.origin.x -= arrowButtonImage.size.width + 6.0
@@ -1962,7 +1976,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                     rightInset = 8.0
                                 }
                                 
-                                var rightLabelTextFrame = CGRect(x: revealOffset + params.width - params.rightInset - rightInset - rightLabelTextLayout.size.width, y: floor((nodeLayout.contentSize.height - rightLabelTextLayout.size.height) / 2.0), width: rightLabelTextLayout.size.width, height: rightLabelTextLayout.size.height)
+                                var rightLabelTextFrame = CGRect(x: revealOffset + params.width - params.rightInset - higCardInset - rightInset - rightLabelTextLayout.size.width, y: floor((nodeLayout.contentSize.height - rightLabelTextLayout.size.height) / 2.0), width: rightLabelTextLayout.size.width, height: rightLabelTextLayout.size.height)
                                 if strongSelf.labelBadgeNode.image != nil {
                                     rightLabelTextFrame.origin.x -= 6.0
                                 }
@@ -1991,9 +2005,9 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                 
                                 switch item.selectionPosition {
                                     case .left:
-                                        updatedSelectionNode.frame = CGRect(origin: CGPoint(x: params.leftInset + 17.0, y: floor((nodeLayout.contentSize.height - 22.0) / 2.0)), size: CGSize(width: 22.0, height: 22.0))
+                                        updatedSelectionNode.frame = CGRect(origin: CGPoint(x: params.leftInset + 17.0 + higCardInset, y: floor((nodeLayout.contentSize.height - 22.0) / 2.0)), size: CGSize(width: 22.0, height: 22.0))
                                     case .right:
-                                        updatedSelectionNode.frame = CGRect(origin: CGPoint(x: params.width - params.rightInset - 22.0 - 17.0, y: floor((nodeLayout.contentSize.height - 22.0) / 2.0)), size: CGSize(width: 22.0, height: 22.0))
+                                        updatedSelectionNode.frame = CGRect(origin: CGPoint(x: params.width - params.rightInset - 22.0 - 17.0 - higCardInset, y: floor((nodeLayout.contentSize.height - 22.0) / 2.0)), size: CGSize(width: 22.0, height: 22.0))
                                 }
                                 
                                 if !hadSelectionNode {
@@ -2015,17 +2029,22 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                             // today's frames.
                             let stripExcessLeft = max(0.0, params.leftInset - params.rightInset)
                             let stripExcessRight = max(0.0, params.rightInset - params.leftInset)
-                            let separatorRightInset: CGFloat = (item.systemStyle == .glass ? 16.0 : 0.0) + stripExcessRight
+                            // Trailing edge, not inset (fork): matches the chat list; only the Duo strip is excluded.
+                            let separatorRightInset: CGFloat = stripExcessRight
 
                             strongSelf.maskNode.image = hasCorners ? PresentationResourcesItemList.cornersImage(item.presentationData.theme, top: hasTopCorners, bottom: hasBottomCorners, glass: item.systemStyle == .glass) : nil
 
                             var topHighlightInset: CGFloat = (first || !nodeLayout.insets.top.isZero) ? 0.0 : separatorHeight
                             topHighlightInset -= nodeLayout.insets.top
-                            strongSelf.backgroundNode.frame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: nodeLayout.contentSize.width, height: nodeLayout.contentSize.height))
+                            let maskedCorners: CACornerMask = []
+                            strongSelf.backgroundNode.cornerRadius = higCardRadius
+                            strongSelf.backgroundNode.layer.maskedCorners = maskedCorners
+                            strongSelf.backgroundNode.clipsToBounds = higCardRadius > 0.0
+                            strongSelf.backgroundNode.frame = CGRect(origin: CGPoint(x: higCardInset, y: 0.0), size: CGSize(width: nodeLayout.contentSize.width - higCardInset * 2.0, height: nodeLayout.contentSize.height))
                             strongSelf.maskNode.frame = strongSelf.backgroundNode.frame.inset(by: UIEdgeInsets(top: 0.0, left: params.leftInset, bottom: 0.0, right: params.rightInset))
-                            strongSelf.updateRevealOptionsHighlightedBackgroundFrame(strongSelf.highlightedBackgroundNode, frame: CGRect(origin: CGPoint(x: stripExcessLeft, y: -nodeLayout.insets.top - topHighlightInset), size: CGSize(width: nodeLayout.size.width - stripExcessLeft - stripExcessRight, height: nodeLayout.size.height + topHighlightInset)), aboveNodes: [strongSelf.separatorNode, strongSelf.backgroundNode])
+                            strongSelf.updateRevealOptionsHighlightedBackgroundFrame(strongSelf.highlightedBackgroundNode, frame: CGRect(origin: CGPoint(x: higCardInset + stripExcessLeft, y: -nodeLayout.insets.top - topHighlightInset), size: CGSize(width: nodeLayout.size.width - higCardInset * 2.0 - stripExcessLeft - stripExcessRight, height: nodeLayout.size.height + topHighlightInset)), activeCornerRadius: higCardRadius, aboveNodes: [strongSelf.separatorNode, strongSelf.backgroundNode])
                             strongSelf.topSeparatorNode.frame = CGRect(origin: CGPoint(x: 0.0, y: -min(nodeLayout.insets.top, separatorHeight)), size: CGSize(width: nodeLayout.contentSize.width, height: separatorHeight))
-                            strongSelf.separatorNode.frame = CGRect(origin: CGPoint(x: leftInset, y: nodeLayout.contentSize.height - separatorHeight), size: CGSize(width: max(0.0, nodeLayout.size.width - leftInset - separatorRightInset), height: separatorHeight))
+                            strongSelf.separatorNode.frame = CGRect(origin: CGPoint(x: leftInset, y: nodeLayout.contentSize.height - separatorHeight), size: CGSize(width: max(0.0, nodeLayout.size.width - leftInset - separatorRightInset - higCardInset), height: separatorHeight))
                             if !item.alwaysShowLastSeparator && item.style != .blocks {
                                 revealBottomSeparatorIsHidden = last
                             }

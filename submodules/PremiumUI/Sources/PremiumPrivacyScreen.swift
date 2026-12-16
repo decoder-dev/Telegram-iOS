@@ -354,7 +354,7 @@ private final class SheetContent: CombinedComponent {
             let premiumButton = premiumButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: premiumGradientColors[0],
                         foreground: .white,
                         pressedColor: premiumGradientColors[0],
@@ -455,7 +455,7 @@ private final class SheetContainerComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     externalState: sheetExternalState,

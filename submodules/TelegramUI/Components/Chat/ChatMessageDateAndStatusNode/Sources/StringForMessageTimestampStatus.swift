@@ -107,7 +107,7 @@ public func stringForMessageTimestampStatus(
         timestamp = orignalDate
     }
     
-    var dateText = stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)
+    var dateText = stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat, withSeconds: ForkExtrasHotFlags.showMessageSeconds)
     if timestamp == scheduleWhenOnlineTimestamp {
         dateText = "         "
     }
@@ -251,5 +251,27 @@ public func stringForMessageTimestampStatus(
         }
     }
     
+    let showForwardCount: Bool
+    if case .minimal = format { showForwardCount = false } else { showForwardCount = BananaForwardCountSettings.enabled }
+    if showForwardCount,
+       let channel = message.peers[message.id.peerId] as? TelegramChannel, case .broadcast = channel.info,
+       let count = message.attributes.compactMap({ ($0 as? ForwardCountMessageAttribute)?.count }).first, count > 0 {
+        dateText = "↗ " + compactNumericCountString(count, decimalSeparator: dateTimeFormat.decimalSeparator) + " " + dateText
+    }
+    
+    // Regram port: the server id of a message in a group, supergroup or channel.
+    if ForkExtrasHotFlags.showMessageId, message.id.namespace == Namespaces.Message.Cloud {
+        var isGroupOrChannel = false
+        if message.peers[message.id.peerId] is TelegramChannel || message.peers[message.id.peerId] is TelegramGroup {
+            isGroupOrChannel = true
+        }
+        if isGroupOrChannel {
+            if case .minimal = format {
+            } else {
+                dateText = "#\(message.id.id) " + dateText
+            }
+        }
+    }
+
     return dateText
 }

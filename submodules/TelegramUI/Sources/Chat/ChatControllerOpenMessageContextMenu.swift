@@ -21,7 +21,31 @@ import ChatPresentationInterfaceState
 
 extension ChatControllerImpl {
     func openMessageContextMenu(message: EngineMessage, selectAll: Bool, node: ASDisplayNode, frame: CGRect, anyRecognizer: UIGestureRecognizer?, location: CGPoint?) -> Void {
-        if self.presentationInterfaceState.interfaceState.selectionState != nil {
+        if let selectionState = self.presentationInterfaceState.interfaceState.selectionState {
+            // A long press while selecting used to do nothing. It now selects every message between this one and the
+            // nearest message that is already selected, so a run of messages is two touches instead of one tap each.
+            if !selectionState.selectedIds.contains(message.id) {
+                var orderedIds: [EngineMessage.Id] = []
+                self.chatDisplayNode.historyNode.forEachMessageInCurrentHistoryView { historyMessage in
+                    orderedIds.append(historyMessage.id)
+                    return true
+                }
+                if let targetIndex = orderedIds.firstIndex(of: message.id) {
+                    var anchorIndex: Int?
+                    var anchorDistance = Int.max
+                    for (index, id) in orderedIds.enumerated() where selectionState.selectedIds.contains(id) {
+                        let distance = abs(index - targetIndex)
+                        if distance < anchorDistance {
+                            anchorDistance = distance
+                            anchorIndex = index
+                        }
+                    }
+                    if let anchorIndex {
+                        let rangeIds = Array(orderedIds[min(anchorIndex, targetIndex) ... max(anchorIndex, targetIndex)])
+                        self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withToggledSelectedMessages(rangeIds, value: true) } })
+                    }
+                }
+            }
             return
         }
         let presentationData = self.presentationData
@@ -127,6 +151,11 @@ extension ChatControllerImpl {
                 
                 actions.context = self.context
                 actions.animationCache = self.controllerInteraction?.presentationContext.animationCache
+                #if DEBUG
+                if CommandLine.arguments.contains("--ui-test"), CommandLine.arguments.contains("--ui-test-reactions") {
+                    actions.reactionItems = ["❤️", "👍", "🔥", "🎉", "😢", "👎"].map(ReactionContextItem.staticEmoji)
+                }
+                #endif
                                                          
                 if canAddMessageReactions(message: EngineMessage(topMessage)), let allowedReactions = allowedReactions, !topReactions.isEmpty {
                     actions.reactionItems = topReactions.map { ReactionContextItem.reaction(item: $0, icon: .none) }
@@ -314,28 +343,22 @@ extension ChatControllerImpl {
                 
                 let source: ContextContentSource
                 if let location = location {
-                    source = .location(ChatMessageContextLocationContentSource(controller: self, location: node.view.convert(node.bounds, to: nil).origin.offsetBy(dx: location.x, dy: location.y)))
+                    source = .location(ChatMessageContextLocationContentSource(controller: self, location: node.view.convert(location, to: nil)))
                 } else {
                     source = .extracted(ChatMessageContextExtractedContentSource(chatController: self, chatNode: self.chatDisplayNode, engine: self.context.engine, message: message, selectAll: selectAll, keepDefaultContentTouches: keepDefaultContentTouches))
                 }
                 
                 self.canReadHistory.set(false)
                 
-                var hideReactionPanelTail = false
-                for media in message.media {
-                    if let action = media as? TelegramMediaAction {
-                        switch action.action {
-                        case .phoneCall:
-                            break
-                        case .conferenceCall:
-                            break
-                        default:
-                            hideReactionPanelTail = true
-                        }
-                    }
-                }
+                // Always hide the reaction bubble-tail for chat long-press (iMessage Tapbacks look).
+                let hideReactionPanelTail = true
                 
-                let isSecret = self.presentationInterfaceState.copyProtectionEnabled || self.presentationInterfaceState.myCopyProtectionEnabled || self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
+                let copyProtectionBlocksCapture = (self.presentationInterfaceState.copyProtectionEnabled || self.presentationInterfaceState.myCopyProtectionEnabled) && !ForkProtectedScreenshotSettings.allow
+                var isSecret = copyProtectionBlocksCapture || self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
+                if ForkSecretScreenshotSettings.allow,
+                   self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat {
+                    isSecret = copyProtectionBlocksCapture
+                }
                 let controller = makeContextController(presentationData: self.presentationData, source: source, items: actionsSignal, recognizer: recognizer, gesture: gesture, disableScreenshots: isSecret, hideReactionPanelTail: hideReactionPanelTail)
                 controller.dismissed = { [weak self] in
                     self?.canReadHistory.set(true)
@@ -548,6 +571,37 @@ extension ChatControllerImpl {
                             }
                         }
                         
+                        if removedReaction == nil && self.forkReactionNeedsConfirmation(chosenReaction) {
+                            let account = self.context.account
+                            let messageId = message.id
+                            let confirmedReactions = updatedReactions.map { reaction -> UpdateMessageReaction in
+                                switch reaction {
+                                case let .builtin(value):
+                                    return .builtin(value)
+                                case let .custom(fileId):
+                                    var customFile: TelegramMediaFile?
+                                    if case let .custom(customFileId, file) = chosenUpdatedReaction, fileId == customFileId {
+                                        customFile = file
+                                    }
+                                    return .custom(fileId: fileId, file: customFile)
+                                case .stars:
+                                    return .stars
+                                }
+                            }
+                            let apply: () -> Void = { [weak self] in
+                                self?.beginGhostReadOnInteractIfEnabled()
+                                let _ = updateMessageReactionsInteractively(account: account, messageIds: [messageId], reactions: confirmedReactions, isLarge: isLarge, storeAsRecentlyUsed: true).startStandalone()
+                            }
+                            if let controller {
+                                controller.dismiss(completion: { [weak self] in
+                                    self?.forkPresentReactionConfirmation(apply: apply)
+                                })
+                            } else {
+                                self.forkPresentReactionConfirmation(apply: apply)
+                            }
+                            return
+                        }
+                        
                         self.chatDisplayNode.historyNode.forEachItemNode { itemNode in
                             if let itemNode = itemNode as? ChatMessageItemView, let item = itemNode.item {
                                 if item.message.id == message.id {
@@ -627,6 +681,7 @@ extension ChatControllerImpl {
                             }
                         }
                         
+                        self.beginGhostReadOnInteractIfEnabled()
                         let _ = updateMessageReactionsInteractively(account: self.context.account, messageIds: [message.id], reactions: mappedUpdatedReactions, isLarge: isLarge, storeAsRecentlyUsed: true).startStandalone()
                     }
                 }

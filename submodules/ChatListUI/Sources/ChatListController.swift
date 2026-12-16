@@ -94,6 +94,28 @@ private final class ContextControllerContentSourceImpl: ContextControllerContent
 }
 
 public class ChatListControllerImpl: TelegramBaseController, ChatListController {
+    private let forkLiveToken = ForkLiveToken(kind: "chat list controller")
+
+    private var bananaSnowView: BananaSnowView?
+    
+    /// Snow over the whole list, header included. Installed on the first layout, on top of what exists by then;
+    /// `BananaSnowView` follows the Extras toggle itself and stops while the list is off screen.
+    private func updateBananaSnow(size: CGSize) {
+        if self.previewing {
+            return
+        }
+        let snowView: BananaSnowView
+        if let current = self.bananaSnowView {
+            snowView = current
+        } else {
+            snowView = BananaSnowView()
+            self.view.addSubview(snowView)
+            self.bananaSnowView = snowView
+        }
+        snowView.frame = CGRect(origin: CGPoint(), size: size)
+        snowView.update(isDark: self.presentationData.theme.overallDarkAppearance)
+    }
+    
     /// iPhone Duo: this screen lays out its own side column, back button included.
     override public var placesNavigationButtonInSideColumn: Bool {
         return false
@@ -157,6 +179,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     
     private let suggestAutoarchiveDisposable = MetaDisposable()
     private let dismissAutoarchiveDisposable = MetaDisposable()
+    private let archiveLockDisposable = MetaDisposable()
     private var didSuggestAutoarchive = false
     private var didSuggestLoginEmailSetup = false
     private var didSuggestLoginPasskeySetup = false
@@ -296,6 +319,21 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         )
                 
         super.init(context: context, navigationBarPresentationData: nil)
+
+        if case .chatList(groupId: .root) = location {
+            self.updateTabBarSearchState(TabBarSearchState(isActive: false), transition: .immediate)
+        }
+        
+        if case .chatList(groupId: .archive) = location {
+            // Close an open Archive list (and anything pushed over it) the moment the lock is re-applied.
+            self.archiveLockDisposable.set((ArchiveLockSession.shared.relockedSignal
+            |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+                guard let self else {
+                    return
+                }
+                dismissOpenArchiveControllers(from: self.navigationController, context: self.context)
+            }))
+        }
         
         self.accessoryPanelContainer = ASDisplayNode()
         
@@ -328,6 +366,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             containerNode: self.chatListDisplayNode.mainContainerNode,
             isReorderingTabs: self.isReorderingTabsValue.get(),
             storyPostingAvailable: self.storyPostingAvailabilityValue.get() |> map { availability -> Bool in
+                if ForkStoryCreationSettings.disabled {
+                    return false
+                }
                 switch availability {
                 case .enabled, .premium:
                     return true
@@ -366,9 +407,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                         }
                     )
                     
+                    // Not accent: a tinted button takes a glass pill of its own (`navigationBarRightSections`), and the
+                    // fork keeps the Chats buttons in one capsule.
                     self.primaryContext?.rightButton = NavigationBarComponent.Button(id: "compose",
                         content: .icon(imageName: "Chat List/ComposeIcon"),
-                        tint: .accent,
                         action: { [weak self] _ in
                             self?.composePressed()
                         }
@@ -422,12 +464,21 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     strongSelf.chatListDisplayNode.willScrollToTop()
                     strongSelf.chatListDisplayNode.effectiveContainerNode.currentItemNode.scrollToPosition(.top(adjustForTempInset: false))
                 case let .known(offset):
-                    let isFirstFilter = strongSelf.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter == strongSelf.chatListDisplayNode.mainContainerNode.availableFilters.first?.filter
+                    // With the All Chats tab hidden the first folder is the first filter, not the hidden All page.
+                    var visibleFilters = strongSelf.chatListDisplayNode.mainContainerNode.availableFilters
+                    if ForkExtrasHotFlags.hideAllChats && visibleFilters.count > 1 {
+                        visibleFilters.removeAll { $0 == .all }
+                    }
+                    let isFirstFilter = strongSelf.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter == visibleFilters.first?.filter
                     
-                    if offset <= ChatListNavigationBar.searchScrollHeight + 1.0 && strongSelf.chatListDisplayNode.inlineStackContainerNode != nil {
+                    if offset <= strongSelf.chatListDisplayNode.navigationHeaderScrollHeight + 1.0 && strongSelf.chatListDisplayNode.inlineStackContainerNode != nil {
                         strongSelf.setInlineChatList(location: nil)
-                    } else if offset <= ChatListNavigationBar.searchScrollHeight + 1.0 && !isFirstFilter {
-                        let firstFilter = strongSelf.chatListDisplayNode.effectiveContainerNode.availableFilters.first ?? .all
+                    } else if offset <= strongSelf.chatListDisplayNode.navigationHeaderScrollHeight + 1.0 && !isFirstFilter {
+                        var firstFilters = strongSelf.chatListDisplayNode.effectiveContainerNode.availableFilters
+                        if ForkExtrasHotFlags.hideAllChats && firstFilters.count > 1 {
+                            firstFilters.removeAll { $0 == .all }
+                        }
+                        let firstFilter = firstFilters.first ?? .all
                         let targetTab: ChatListFilterTabEntryId
                         switch firstFilter {
                             case .all:
@@ -467,11 +518,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             if let strongSelf = self {
                 let previousTheme = strongSelf.presentationData.theme
                 let previousStrings = strongSelf.presentationData.strings
+                let previousFontSize = strongSelf.presentationData.listsFontSize
+                let previousReduceMotion = strongSelf.presentationData.reduceMotion
                 
                 strongSelf.presentationData = presentationData
                 strongSelf.presentationDataValue.set(.single(presentationData))
                 
-                if previousTheme !== presentationData.theme || previousStrings !== presentationData.strings {
+                if previousTheme !== presentationData.theme || previousStrings !== presentationData.strings || previousFontSize != presentationData.listsFontSize || previousReduceMotion != presentationData.reduceMotion {
                     strongSelf.updateThemeAndStrings()
                 }
             }
@@ -749,23 +802,34 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             })
         }
         
-        if enableDebugActions {
-            self.tabBarItemDebugTapAction = {
-                preconditionFailure("debug tap")
-            }
-        }
-        
+        // Upstream's internal builds crash on purpose after ten quick taps on Chats ("debug tap"). Every build of the
+        // fork outside the App Store counts as internal, and the ten-tap counter is shared with the Settings tab's
+        // hidden-account reveal, so that gesture could end in a crash. There is no crash action here.
+
         if case .chatList(.root) = self.location {
             self.chatListDisplayNode.mainContainerNode.currentItemFilterUpdated = { [weak self] filter, fraction, transition, force in
                 guard let strongSelf = self else {
                     return
                 }
                 
-                if let navigationBarView = strongSelf.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View, let headerPanelsView = navigationBarView.headerPanels as? HeaderPanelContainerComponent.View, let tabsView = headerPanelsView.tabs as? HorizontalTabsComponent.View {
+                if let tabsView = strongSelf.chatListDisplayNode.folderTabsView {
                     tabsView.updateTabSwitchFraction(fraction: fraction, isDragging: strongSelf.chatListDisplayNode.mainContainerNode.isSwitchingCurrentItemFilterByDragging, transition: ComponentTransition(transition))
+                }
+                
+                // "Remember last folder": keep the folder the list settled on.
+                if ForkExtrasHotFlags.rememberLastFolder, !strongSelf.chatListDisplayNode.mainContainerNode.isSwitchingCurrentItemFilterByDragging {
+                    let storedId: Int32
+                    switch strongSelf.chatListDisplayNode.mainContainerNode.currentItemFilter {
+                    case .all:
+                        storedId = 0
+                    case let .filter(id):
+                        storedId = id
+                    }
+                    ForkLastChatListFilter.setStoredId(storedId, accountPeerId: strongSelf.context.account.peerId)
                 }
             }
             self.reloadFilters()
+            self.observeCompactFolderNames()
         }
         
         self.storiesPostingAvailabilityDisposable = (self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.appConfiguration))
@@ -803,6 +867,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
     
     deinit {
+        if let compactFolderNamesObserver = self.compactFolderNamesObserver {
+            NotificationCenter.default.removeObserver(compactFolderNamesObserver)
+        }
         self.openMessageFromSearchDisposable.dispose()
         self.badgeDisposable?.dispose()
         self.badgeIconDisposable?.dispose()
@@ -810,6 +877,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         self.suggestLocalizationDisposable.dispose()
         self.suggestAutoarchiveDisposable.dispose()
         self.dismissAutoarchiveDisposable.dispose()
+        self.archiveLockDisposable.dispose()
         self.presentationDataDisposable?.dispose()
         self.stateDisposable.dispose()
         self.filterDisposable.dispose()
@@ -1275,6 +1343,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                         self.openFilterSettings()
                     })
                 })))
+                items.append(.action(ContextMenuActionItem(text: ForkPresentationLanguage.prefersRussianStrings ? "Прочитать все чаты" : "Read All Chats", icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadAll"), color: theme.contextMenu.primaryColor)
+                }, action: { [weak self] c, _ in
+                    c?.dismiss(completion: {
+                        self?.presentReadAllChats()
+                    })
+                })))
             }
             
             if filters.count > 1 {
@@ -1575,36 +1650,58 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 return
             }
             
-            let _ = self.context.engine.privacy.updateGlobalPrivacySettings().startStandalone()
-            let _ = (combineLatest(
-                ApplicationSpecificNotice.displayChatListArchiveTooltip(accountManager: self.context.sharedContext.accountManager),
-                self.context.engine.data.get(
-                    TelegramEngine.EngineData.Item.Configuration.GlobalPrivacy()
-                ),
-                self.context.engine.messages.chatList(group: .archive, count: 20) |> take(1)
-            )
-            |> deliverOnMainQueue).startStandalone(next: { [weak self] didDisplayTip, settings, chatListHead in
+            let openArchive: () -> Void = { [weak self] in
                 guard let self else {
                     return
                 }
+                let _ = self.context.engine.privacy.updateGlobalPrivacySettings().startStandalone()
+                let _ = (combineLatest(
+                    ApplicationSpecificNotice.displayChatListArchiveTooltip(accountManager: self.context.sharedContext.accountManager),
+                    self.context.engine.data.get(
+                        TelegramEngine.EngineData.Item.Configuration.GlobalPrivacy()
+                    ),
+                    self.context.engine.messages.chatList(group: .archive, count: 20) |> take(1)
+                )
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] didDisplayTip, settings, chatListHead in
+                    guard let self else {
+                        return
+                    }
                 
-                self.chatListDisplayNode.mainContainerNode.currentItemNode.clearHighlightAnimated(true)
+                    self.chatListDisplayNode.mainContainerNode.currentItemNode.clearHighlightAnimated(true)
                 
-                if let navigationController = self.navigationController as? NavigationController {
-                    let chatListController = ChatListControllerImpl(context: self.context, location: .chatList(groupId: groupId), controlsHistoryPreload: false, enableDebugActions: false)
-                    chatListController.navigationPresentation = .master
-                    navigationController.pushViewController(chatListController)
-                }
+                    if let navigationController = self.navigationController as? NavigationController {
+                        let chatListController = ChatListControllerImpl(context: self.context, location: .chatList(groupId: groupId), controlsHistoryPreload: false, enableDebugActions: false)
+                        chatListController.navigationPresentation = .master
+                        navigationController.pushViewController(chatListController)
+                    }
                 
-                if !didDisplayTip, chatListHead.items.count < 10 {
-                    #if DEBUG
-                    #else
-                    let _ = ApplicationSpecificNotice.setDisplayChatListArchiveTooltip(accountManager: self.context.sharedContext.accountManager).startStandalone()
-                    #endif
+                    if !didDisplayTip, chatListHead.items.count < 10 {
+                        #if DEBUG
+                        #else
+                        let _ = ApplicationSpecificNotice.setDisplayChatListArchiveTooltip(accountManager: self.context.sharedContext.accountManager).startStandalone()
+                        #endif
                     
-                    self.push(ArchiveInfoScreen(context: self.context, settings: settings))
-                }
-            })
+                        self.push(ArchiveInfoScreen(context: self.context, settings: settings))
+                    }
+                })
+            }
+            
+            // A password-protected Archive must ask before its list opens. The folder row can be visible while
+            // locked (Settings × 10), so tapping it is the main way in and has to be gated here.
+            if case .archive = groupId {
+                ensureArchiveUnlocked(context: self.context, present: { [weak self] controller in
+                    self?.present(controller, in: .window(.root))
+                }, completion: { [weak self] result in
+                    switch result {
+                    case .unlocked, .notProtected:
+                        openArchive()
+                    case .cancelled:
+                        self?.chatListDisplayNode.mainContainerNode.currentItemNode.clearHighlightAnimated(true)
+                    }
+                })
+            } else {
+                openArchive()
+            }
         }
         
         self.chatListDisplayNode.mainContainerNode.updatePeerGrouping = { [weak self] peerId, group in
@@ -1916,15 +2013,46 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             case .loading:
                 break
             case let .groupReference(groupReference):
-                let chatListController = ChatListControllerImpl(context: strongSelf.context, location: .chatList(groupId: groupReference.groupId), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false)
-                chatListController.navigationPresentation = .master
-                let contextController = makeContextController(presentationData: strongSelf.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatListController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: archiveContextMenuItems(context: strongSelf.context, group: groupReference.groupId, chatListController: strongSelf) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
-                strongSelf.presentInGlobalOverlay(contextController)
+                let presentPreview: () -> Void = {
+                    let chatListController = ChatListControllerImpl(context: strongSelf.context, location: .chatList(groupId: groupReference.groupId), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: true, enableDebugActions: false)
+                    chatListController.navigationPresentation = .master
+                    let contextController = makeContextController(presentationData: strongSelf.presentationData, source: .controller(ContextControllerContentSourceImpl(controller: chatListController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)), items: archiveContextMenuItems(context: strongSelf.context, group: groupReference.groupId, chatListController: strongSelf) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+                    if case .archive = groupReference.groupId {
+                        let navigationController = strongSelf.navigationController
+                        let context = strongSelf.context
+                        contextController.dismissed = {
+                            relockArchiveSessionAfterPreview(context: context, navigationController: navigationController)
+                        }
+                    }
+                    strongSelf.presentInGlobalOverlay(contextController)
+                }
+                // The long-press preview shows the same list, so it needs the same password.
+                if case .archive = groupReference.groupId {
+                    ensureArchiveUnlocked(context: strongSelf.context, present: { controller in
+                        strongSelf.present(controller, in: .window(.root))
+                    }, completion: { result in
+                        switch result {
+                        case .unlocked, .notProtected:
+                            presentPreview()
+                        case .cancelled:
+                            gesture?.cancel()
+                        }
+                    })
+                } else {
+                    presentPreview()
+                }
             case let .peer(peerData):
                 let peer = peerData.peer
                 let threadInfo = peerData.threadInfo
                 let promoInfo = peerData.promoInfo
-                
+
+                // A locked chat (Saved Messages under its own lock, or an archived chat) gets no long-press preview: the
+                // preview is the chat itself, and a tap already asks for the password.
+                if ArchiveLockSession.shared.isLockedArchivedPeer(peer.peerId) {
+                    gesture?.cancel()
+                    return
+                }
+
                 switch item.index {
                 case .chatList:
                     if case let .channel(channel) = peer.peer, (channel.isForum || (channel.isMonoForum && threadId != nil)) {
@@ -2051,18 +2179,23 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 strongSelf.presentInGlobalOverlay(contextController)
             } else {
                 var dismissPreviewingImpl: ((Bool) -> (() -> Void))?
-                var subject: ChatControllerSubject?
-                if case let .search(messageId) = source, let id = messageId {
-                    subject = .message(id: .id(id), highlight: nil, timecode: nil, setupReply: false)
+                let contextContentSource: ContextContentSource
+                if peer.id.namespace == Namespaces.Peer.SecretChat, let node = node.subnodes?.first as? ContextExtractedContentContainingNode {
+                    contextContentSource = .extracted(ChatListHeaderBarContextExtractedContentSource(controller: strongSelf, sourceNode: node, sourceView: nil, keepInPlace: false))
+                } else {
+                    var subject: ChatControllerSubject?
+                    if case let .search(messageId) = source, let id = messageId {
+                        subject = .message(id: .id(id), highlight: nil, timecode: nil, setupReply: false)
+                    }
+                    let chatController = strongSelf.context.sharedContext.makeChatController(context: strongSelf.context, chatLocation: .peer(id: peer.id), subject: subject, botStart: nil, mode: .standard(.previewing), params: nil)
+                    chatController.customNavigationController = strongSelf.navigationController as? NavigationController
+                    chatController.canReadHistory.set(false)
+                    chatController.dismissPreviewing = { animateIn in
+                        return dismissPreviewingImpl?(animateIn) ?? {}
+                    }
+                    contextContentSource = .controller(ContextControllerContentSourceImpl(controller: chatController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController))
                 }
-                let chatController = strongSelf.context.sharedContext.makeChatController(context: strongSelf.context, chatLocation: .peer(id: peer.id), subject: subject, botStart: nil, mode: .standard(.previewing), params: nil)
-                chatController.customNavigationController = strongSelf.navigationController as? NavigationController
-                chatController.canReadHistory.set(false)
-                chatController.dismissPreviewing = { animateIn in
-                    return dismissPreviewingImpl?(animateIn) ?? {}
-                }
-                let contextContentSource: ContextContentSource = .controller(ContextControllerContentSourceImpl(controller: chatController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController))
-                
+
                 let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: contextContentSource, items: chatContextMenuItems(context: strongSelf.context, peerId: peer.id, promoInfo: nil, source: .search(source), chatListController: strongSelf, joined: false) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
                 strongSelf.presentInGlobalOverlay(contextController)
                 
@@ -2477,7 +2610,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             return
         }
         
-        #if true && DEBUG
+        #if DEBUG
         DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 1.0, execute: { [weak self] in
             guard let strongSelf = self else {
                 return
@@ -2882,6 +3015,30 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         if let storyPeerListView = self.chatListHeaderView()?.storyPeerListView() {
             storyPeerListView.cancelLoadingItem()
         }
+        
+        if self.relocksArchiveOnLeave {
+            relockArchiveSessionIfLeavingArchivedSurface(leavingController: self, isLeavingNavigation: false, context: self.context)
+        }
+    }
+    
+    /// The Archive locks again when the folder itself leaves the stack. Leaving a chat inside it already relocked only
+    /// when no Archive surface remained, and nothing ran when the folder was popped, so after one unlock the Archive
+    /// stayed open (row previews, search, re-entry without a password) until the app went to the background.
+    private var relocksArchiveOnLeave: Bool {
+        if self.previewing {
+            return false
+        }
+        if case .chatList(groupId: .archive) = self.location {
+            return true
+        }
+        return false
+    }
+    
+    override public func viewWillLeaveNavigation() {
+        super.viewWillLeaveNavigation()
+        if self.relocksArchiveOnLeave {
+            relockArchiveSessionIfLeavingArchivedSurface(leavingController: self, isLeavingNavigation: true, context: self.context)
+        }
     }
     
     func updateHeaderContent() -> (primaryContent: ChatListHeaderComponent.Content?, secondaryContent: ChatListHeaderComponent.Content?) {
@@ -2970,6 +3127,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     
     private weak var storyCameraTooltip: TooltipScreen?
     fileprivate func openStoryCamera(fromList: Bool, gesturePullOffset: CGFloat? = nil, sourceView: UIView? = nil) {
+        if ForkStoryCreationSettings.disabled {
+            return
+        }
         guard !self.context.isFrozen else {
             let controller = self.context.sharedContext.makeAccountFreezeInfoScreen(context: self.context)
             self.push(controller)
@@ -3172,7 +3332,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         self.validLayout = layout
         
         self.updateLayout(layout: layout, transition: transition)
-        
+        self.updateBananaSnow(size: layout.size)
         if layout.inVoiceOver != wasInVoiceOver {
             self.chatListDisplayNode.scrollToTop()
         }
@@ -3236,18 +3396,20 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     var items: [ContextMenuItem] = []
                                     
                     if peer.id == self.context.account.peerId {
-                        items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextAddStory, icon: { theme in
-                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
-                        }, action: { [weak self] c, _ in
-                            c?.dismiss(completion: {
-                                guard let self else {
-                                    return
-                                }
-                                
-                                self.openStoryCamera(fromList: true)
-                            })
-                        })))
-                        
+                        if !ForkStoryCreationSettings.disabled {
+                            items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextAddStory, icon: { theme in
+                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
+                            }, action: { [weak self] c, _ in
+                                c?.dismiss(completion: {
+                                    guard let self else {
+                                        return
+                                    }
+
+                                    self.openStoryCamera(fromList: true)
+                                })
+                            })))
+                        }
+
                         items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextSavedStories, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Stories"), color: theme.contextMenu.primaryColor)
                         }, action: { [weak self] c, _ in
@@ -3272,7 +3434,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                             })
                         })))
                     } else if case let .channel(channel) = peer {
-                        if channel.hasPermission(.postStories) {
+                        if channel.hasPermission(.postStories) && !ForkStoryCreationSettings.disabled {
                             items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextAddStory, icon: { theme in
                                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
                             }, action: { [weak self] c, _ in
@@ -3457,6 +3619,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                                     guard let self else {
                                         return
                                     }
+                                    // No ghost question before opening: the viewer
+                                    // lets receipts through while stealth mode lasts
+                                    // and asks once it lapses.
                                     self.openStories(peerId: peer.id, completion: { storyController in
                                         presentTooltip(storyController)
                                     })
@@ -3659,7 +3824,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         let _ = defaultFilterIds
         
         var reorderedFilterIdsValue: [Int32]?
-        if let navigationBarView = self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View, let headerPanelsView = navigationBarView.headerPanels as? HeaderPanelContainerComponent.View, let tabsView = headerPanelsView.tabs as? HorizontalTabsComponent.View, let reorderedItemIds = tabsView.reorderedItemIds {
+        if let tabsView = self.chatListDisplayNode.folderTabsView, let reorderedItemIds = tabsView.reorderedItemIds {
             reorderedFilterIdsValue = reorderedItemIds.compactMap { item -> Int32? in
                 guard let value = item.base as? Int32 else {
                     return nil
@@ -3972,7 +4137,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 guard let self else {
                     return
                 }
-                self.push(self.context.sharedContext.makeArchiveSettingsController(context: self.context))
+                let archiveSettings = self.context.sharedContext.makeArchiveSettingsController(context: self.context)
+                markArchiveLockProtected(archiveSettings)
+                self.push(archiveSettings)
             })))
             
             if !archiveChatList.items.isEmpty {
@@ -4031,6 +4198,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
     
     private var initializedFilters = false
+    private var compactFolderNamesObserver: NSObjectProtocol?
+    private func observeCompactFolderNames() {
+        self.compactFolderNamesObserver = NotificationCenter.default.addObserver(forName: ForkExtrasHotFlags.compactLayoutDidChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
+            self?.reloadFilters()
+        })
+    }
+    
     private func reloadFilters(firstUpdate: (() -> Void)? = nil) {
         let filterItems = chatListFilterItems(context: self.context)
         var notifiedFirstUpdate = false
@@ -4078,14 +4252,19 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     firstItemEntryId = .filter(id)
             }
             
-            var selectedEntryId = !strongSelf.initializedFilters ? firstItemEntryId : strongSelf.chatListDisplayNode.mainContainerNode.currentItemFilter
+            var rememberedEntryId: ChatListFilterTabEntryId?
+            if ForkExtrasHotFlags.rememberLastFolder {
+                let storedId = ForkLastChatListFilter.storedId(accountPeerId: strongSelf.context.account.peerId)
+                rememberedEntryId = storedId == 0 ? .all : .filter(storedId)
+            }
+            var selectedEntryId = !strongSelf.initializedFilters ? (rememberedEntryId ?? firstItemEntryId) : strongSelf.chatListDisplayNode.mainContainerNode.currentItemFilter
             var resetCurrentEntry = false
             if !resolvedItems.contains(where: { $0.id == selectedEntryId }) {
                 resetCurrentEntry = true
                 if let tabContainerData = strongSelf.tabContainerData {
                     var found = false
                     if let index = tabContainerData.0.firstIndex(where: { $0.id == selectedEntryId }) {
-                        for i in (0 ..< index - 1).reversed() {
+                        for i in (0 ..< index).reversed() {
                             if resolvedItems.contains(where: { $0.id == tabContainerData.0[i].id }) {
                                 selectedEntryId = tabContainerData.0[i].id
                                 found = true
@@ -4501,55 +4680,67 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 return
             }
             
-            var transitionIn: StoryContainerScreen.TransitionIn?
-            if let navigationBarView = self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
-                if navigationBarView.storiesUnlocked {
-                    if let componentView = self.chatListHeaderView() {
-                        if let (transitionView, _) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
-                            transitionIn = StoryContainerScreen.TransitionIn(
-                                sourceView: transitionView,
-                                sourceRect: transitionView.bounds,
-                                sourceCornerRadius: transitionView.bounds.height * 0.5,
-                                sourceIsAvatar: true
-                            )
-                        }
-                    }
+            let open: () -> Void = { [weak self] in
+                guard let self else {
+                    return
                 }
-            }
-            
-            let storyContainerScreen = StoryContainerScreen(
-                context: self.context,
-                content: storyContent,
-                transitionIn: transitionIn,
-                transitionOut: { [weak self] peerId, _ in
-                    guard let self else {
-                        return nil
-                    }
-                    
-                    if let navigationBarView = self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
-                        if navigationBarView.storiesUnlocked {
-                            if let componentView = self.chatListHeaderView() {
-                                if let (transitionView, transitionContentView) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
-                                    return StoryContainerScreen.TransitionOut(
-                                        destinationView: transitionView,
-                                        transitionView: transitionContentView,
-                                        destinationRect: transitionView.bounds,
-                                        destinationCornerRadius: transitionView.bounds.height * 0.5,
-                                        destinationIsAvatar: true,
-                                        completed: {}
-                                    )
-                                }
+                
+                var transitionIn: StoryContainerScreen.TransitionIn?
+                if let navigationBarView = self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
+                    if navigationBarView.storiesUnlocked {
+                        if let componentView = self.chatListHeaderView() {
+                            if let (transitionView, _) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
+                                transitionIn = StoryContainerScreen.TransitionIn(
+                                    sourceView: transitionView,
+                                    sourceRect: transitionView.bounds,
+                                    sourceCornerRadius: transitionView.bounds.height * 0.5,
+                                    sourceIsAvatar: true
+                                )
                             }
                         }
                     }
-                    
-                    return nil
                 }
-            )
-            if let componentView = self.chatListHeaderView() {
-                componentView.storyPeerListView()?.setPreviewedItem(signal: storyContainerScreen.focusedItem)
+                
+                let storyContainerScreen = StoryContainerScreen(
+                    context: self.context,
+                    content: storyContent,
+                    transitionIn: transitionIn,
+                    transitionOut: { [weak self] peerId, _ in
+                        guard let self else {
+                            return nil
+                        }
+                        
+                        if let navigationBarView = self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View {
+                            if navigationBarView.storiesUnlocked {
+                                if let componentView = self.chatListHeaderView() {
+                                    if let (transitionView, transitionContentView) = componentView.storyPeerListView()?.transitionViewForItem(peerId: peerId) {
+                                        return StoryContainerScreen.TransitionOut(
+                                            destinationView: transitionView,
+                                            transitionView: transitionContentView,
+                                            destinationRect: transitionView.bounds,
+                                            destinationCornerRadius: transitionView.bounds.height * 0.5,
+                                            destinationIsAvatar: true,
+                                            completed: {}
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        
+                        return nil
+                    }
+                )
+                StoryContainerScreen.confirmGhostStoryOpenIfNeeded(context: self.context, controller: self, proceed: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    if let componentView = self.chatListHeaderView() {
+                        componentView.storyPeerListView()?.setPreviewedItem(signal: storyContainerScreen.focusedItem)
+                    }
+                    self.push(storyContainerScreen)
+                })
             }
-            self.push(storyContainerScreen)
+            open()
         })
     }
     
@@ -4752,6 +4943,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     (self.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: transition)
 
                     self.isSearchActive = true
+                    if case .chatList(groupId: .root) = self.location {
+                        self.updateTabBarSearchState(TabBarSearchState(isActive: true), transition: transition)
+                    }
                     if let navigationController = self.navigationController as? NavigationController {
                         for controller in navigationController.globalOverlayControllers {
                             if let controller = controller as? VoiceChatOverlayController {
@@ -4806,9 +5000,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         
         completion?()
         
-        (self.parent as? TabBarController)?.updateIsTabBarHidden(false, transition: transition)
+        // Closing search used to bring the tab bar back even with "Hide tab bar" on.
+        (self.parent as? TabBarController)?.updateIsTabBarHidden(ForkExtrasHotFlags.hidesTabBar(isPad: UIDevice.current.userInterfaceIdiom == .pad), transition: transition)
         
         self.isSearchActive = false
+        if case .chatList(groupId: .root) = self.location {
+            self.updateTabBarSearchState(TabBarSearchState(isActive: false), transition: transition)
+        }
         if let navigationController = self.navigationController as? NavigationController {
             for controller in navigationController.globalOverlayControllers {
                 if let controller = controller as? VoiceChatOverlayController {
@@ -5297,6 +5495,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     switch result {
                     case .joined:
                         didJoin = true
+                        forkOfferFolderAfterJoin(context: self.context, peerId: peerId)
                     case let .webView(webView):
                         let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
                         |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
@@ -6349,6 +6548,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     strongSelf.openFilterSettings()
                 })
             })))
+            items.append(.action(ContextMenuActionItem(text: ForkPresentationLanguage.prefersRussianStrings ? "Прочитать все чаты" : "Read All Chats", icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadAll"), color: theme.contextMenu.primaryColor)
+            }, action: { c, _ in
+                c?.dismiss(completion: {
+                    self?.presentReadAllChats()
+                })
+            })))
             
             if strongSelf.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter != nil {
                 items.append(.separator)
@@ -6744,7 +6950,7 @@ private final class ChatListHeaderBarContextReferenceContentSource: ContextRefer
         return ContextControllerReferenceViewInfo(
             referenceView: self.sourceView.contentView,
             contentAreaInScreenSpace: mainWindowScreenBounds,
-            actionsPosition: .bottom
+            actionsPosition: true ? .top : .bottom
         )
     }
 }
@@ -6806,10 +7012,16 @@ private final class HeaderContextReferenceContentSource: ContextReferenceContent
     }
 }
 
+/// The settings gear shown in the header while the tab bar is hidden. One instance, so that the button and its
+/// overflow info stay equal between updates.
+private let chatListHeaderSettingsImage: UIImage = UIImage(systemName: "gearshape", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20.0, weight: .regular))?.withRenderingMode(.alwaysTemplate) ?? UIImage()
+
 /// iPhone Duo: titles, menu icons and overflow priorities of the chat list's header buttons in the
-/// side column (spec 2026-10-06): compose stays longest, then proxy (it shows status), then story.
+/// side column (spec 2026-10-06): compose stays longest, then proxy (it shows status), then story. The title
+/// also labels the button for VoiceOver, so the settings gear (shown while the tab bar is hidden) needs its entry too.
 private func chatListHeaderOverflowInfo(strings: PresentationStrings) -> [AnyHashable: NavigationBarComponent.OverflowInfo] {
     return [
+        "settings": NavigationBarComponent.OverflowInfo(title: strings.Settings_Title, iconName: nil, priority: 0, image: chatListHeaderSettingsImage),
         "compose": NavigationBarComponent.OverflowInfo(title: strings.Compose_NewMessage, iconName: "Chat List/ComposeIcon", priority: 3),
         "proxy": NavigationBarComponent.OverflowInfo(title: strings.SocksProxySetup_Title, iconName: "Chat List/ProxyShieldIcon", priority: 2),
         "story": NavigationBarComponent.OverflowInfo(title: strings.StoryFeed_AddStory, iconName: "Chat List/AddStoryIcon", priority: 1),
@@ -6823,6 +7035,7 @@ private final class ChatListLocationContext {
     weak var parentController: ChatListControllerImpl?
     
     private var proxyUnavailableTooltipController: TooltipController?
+    private weak var presentedProxySettingsController: ViewController?
     private var didShowProxyUnavailableTooltipController = false
     
     private var titleDisposable: Disposable?
@@ -6835,9 +7048,13 @@ private final class ChatListLocationContext {
     var rightButton: NavigationBarComponent.Button?
     var proxyButton: NavigationBarComponent.Button?
     var storyButton: NavigationBarComponent.Button?
+    var settingsButton: NavigationBarComponent.Button?
     
     var rightButtons: [NavigationBarComponent.Button] {
         var result: [NavigationBarComponent.Button] = []
+        if let settingsButton = self.settingsButton {
+            result.append(settingsButton)
+        }
         if let rightButton = self.rightButton {
             result.append(rightButton)
         }
@@ -6899,9 +7116,12 @@ private final class ChatListLocationContext {
         }
         
         let peerStatus: Signal<NetworkStatusTitle.Status?, NoError>
+        let accountPeer: Signal<EnginePeer?, NoError>
         switch self.location {
         case .chatList(.root):
-            peerStatus = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+            let accountPeerValue = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+            accountPeer = accountPeerValue
+            peerStatus = accountPeerValue
             |> map { peer -> NetworkStatusTitle.Status? in
                 guard case let .user(user) = peer else {
                     return nil
@@ -6917,7 +7137,23 @@ private final class ChatListLocationContext {
             |> distinctUntilChanged
         default:
             peerStatus = .single(nil)
+            accountPeer = .single(nil)
         }
+
+        // The header options change the title without any status changing, so they re-run the title.
+        let appearanceChanges: Signal<Int, NoError> = Signal { subscriber in
+            subscriber.putNext(0)
+            let observer = NotificationCenter.default.addObserver(forName: BananaChatListHeader.didChangeNotification, object: nil, queue: .main, using: { _ in
+                subscriber.putNext(0)
+            })
+            return ActionDisposable {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+        let hiddenTabBar = forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+        |> map { ForkExtrasHotFlags.hidesTabBar($0.hideTabBar, isPad: UIDevice.current.userInterfaceIdiom == .pad) }
+        |> distinctUntilChanged
+        let appearanceState = combineLatest(peerStatus, accountPeer, appearanceChanges, hiddenTabBar)
         
         let networkState: Signal<AccountNetworkState, NoError>
         #if DEBUG && false
@@ -6965,10 +7201,10 @@ private final class ChatListLocationContext {
                     passcode,
                     containerNode.currentItemState,
                     isReorderingTabs,
-                    peerStatus,
+                    appearanceState,
                     parentController.updatedPresentationData.1,
                     storyPostingAvailable
-                ).startStrict(next: { [weak self] networkState, proxy, passcode, stateAndFilterId, isReorderingTabs, peerStatus, presentationData, storyPostingAvailable in
+                ).startStrict(next: { [weak self] networkState, proxy, passcode, stateAndFilterId, isReorderingTabs, appearanceState, presentationData, storyPostingAvailable in
                     guard let self else {
                         return
                     }
@@ -6979,9 +7215,11 @@ private final class ChatListLocationContext {
                         passcode: passcode,
                         stateAndFilterId: stateAndFilterId,
                         isReorderingTabs: isReorderingTabs,
-                        peerStatus: peerStatus,
+                        peerStatus: appearanceState.0,
+                        accountPeer: appearanceState.1,
                         presentationData: presentationData,
-                        storyPostingAvailable: storyPostingAvailable
+                        storyPostingAvailable: storyPostingAvailable,
+                        tabBarHidden: appearanceState.3
                     )
                 })
             } else {
@@ -7207,14 +7445,39 @@ private final class ChatListLocationContext {
         stateAndFilterId: (state: ChatListNodeState, filterId: Int32?),
         isReorderingTabs: Bool,
         peerStatus: NetworkStatusTitle.Status?,
+        accountPeer: EnginePeer?,
         presentationData: PresentationData,
-        storyPostingAvailable: Bool
+        storyPostingAvailable: Bool,
+        tabBarHidden: Bool
     ) {
+        self.settingsButton = nil
+        if case .chatList(.root) = self.location, tabBarHidden, !stateAndFilterId.state.editing, !isReorderingTabs {
+            self.settingsButton = NavigationBarComponent.Button(id: "settings",
+                content: .image(chatListHeaderSettingsImage),
+                action: { [weak self] _ in
+                    guard let self, let root = self.context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface else { return }
+                    root.openSettings(edit: false)
+                }
+            )
+        }
+        // Scene 12: an open protected Archive offers Lock Now in its bar. Relocking closes the Archive list through
+        // `relockedSignal`, as Lock Now in Archive settings does.
+        if case .chatList(.archive) = self.location, !stateAndFilterId.state.editing, ArchiveLockSession.shared.isUnlocked(accountPeerId: self.context.account.peerId), let lockImage = UIImage(systemName: "lock.fill")?.withRenderingMode(.alwaysTemplate) {
+            let lockNow: (UIView) -> Void = { _ in
+                ArchiveLockSession.shared.relock()
+                HiddenAccountsSession.shared.relock()
+            }
+            self.settingsButton = NavigationBarComponent.Button(id: "lockArchive",
+                content: .image(lockImage),
+                overflow: NavigationBarComponent.OverflowInfo(title: ArchiveLockLocalizedString.lockNow, iconName: nil, priority: nil, image: lockImage),
+                action: lockNow
+            )
+        }
         let defaultTitle: String
         switch location {
         case let .chatList(groupId):
             if groupId == .root {
-                defaultTitle = presentationData.strings.DialogList_Title
+                defaultTitle = "BananaGram"
             } else {
                 defaultTitle = presentationData.strings.ChatList_ArchivedChatsTitle
             }
@@ -7286,9 +7549,9 @@ private final class ChatListLocationContext {
                         }
                     )
                 } else {
+                    // Not accent, see the other "compose" button: one capsule for the right buttons.
                     self.rightButton = NavigationBarComponent.Button(id: "compose",
                         content: .icon(imageName: "Chat List/ComposeIcon"),
-                        tint: .accent,
                         action: { [weak self] _ in
                             self?.parentController?.composePressed()
                         }
@@ -7385,10 +7648,17 @@ private final class ChatListLocationContext {
                 self.proxyButton = NavigationBarComponent.Button(id: "proxy",
                     content: .custom(AnyComponent(ChatListProxyButtonComponent(theme: presentationData.theme, status: proxyStatus))),
                     action: { [weak self] _ in
-                        guard let self, let parentController = self.parentController else {
+                        guard let self, let parentController = self.parentController, let navigationController = parentController.navigationController as? NavigationController else {
                             return
                         }
-                        (parentController.navigationController as? NavigationController)?.pushViewController(self.context.sharedContext.makeProxySettingsController(context: self.context))
+                        // While the app is connecting the title re-renders and taps queue up, so a second press used
+                        // to stack another proxy list on top of the first.
+                        if let presented = self.presentedProxySettingsController, navigationController.viewControllers.contains(where: { $0 === presented }) {
+                            return
+                        }
+                        let controller = self.context.sharedContext.makeProxySettingsController(context: self.context)
+                        self.presentedProxySettingsController = controller
+                        navigationController.pushViewController(controller)
                     }
                 )
                 
@@ -7398,6 +7668,13 @@ private final class ChatListLocationContext {
                 self.proxyButton = nil
             }
             
+            if isRoot && BananaChatListHeader.current.hidesConnectionStatus {
+                titleContent.text = defaultTitle
+                titleContent.activity = false
+            }
+            if isRoot && BananaChatListHeader.current.hidesEmojiStatus {
+                titleContent.peerStatus = nil
+            }
             self.chatListTitle = titleContent
             
             if case .chatList(.root) = self.location, checkProxy {

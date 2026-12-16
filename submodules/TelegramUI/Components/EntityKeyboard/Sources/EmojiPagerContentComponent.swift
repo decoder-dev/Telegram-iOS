@@ -766,6 +766,39 @@ public final class EmojiPagerContentComponent: Component {
         )
     }
     
+    /// Overrides the two flags that decide how the grid draws itself into its host: the curved
+    /// top/bottom rows of the round reaction panel, and the panel's own blurred backdrop. A grid
+    /// hosted in a flat bottom sheet wants neither.
+    public func withUpdatedBackdrop(warpContentsOnEdges: Bool, hideBackground: Bool) -> EmojiPagerContentComponent {
+        return EmojiPagerContentComponent(
+            id: self.id,
+            context: self.context,
+            avatarPeer: self.avatarPeer,
+            animationCache: self.animationCache,
+            animationRenderer: self.animationRenderer,
+            inputInteractionHolder: self.inputInteractionHolder,
+            panelItemGroups: self.panelItemGroups,
+            contentItemGroups: self.contentItemGroups,
+            itemLayoutType: self.itemLayoutType,
+            itemContentUniqueId: self.itemContentUniqueId,
+            canLoadMore: self.canLoadMore,
+            searchState: self.searchState,
+            warpContentsOnEdges: warpContentsOnEdges,
+            hideBackground: hideBackground,
+            maskEdge: self.maskEdge,
+            displaySearchWithPlaceholder: self.displaySearchWithPlaceholder,
+            searchCategories: self.searchCategories,
+            searchInitiallyHidden: self.searchInitiallyHidden,
+            searchAlwaysActive: self.searchAlwaysActive,
+            searchIsPlaceholderOnly: self.searchIsPlaceholderOnly,
+            searchUnicodeEmojiOnly: self.searchUnicodeEmojiOnly,
+            emptySearchResults: self.emptySearchResults,
+            enableLongPress: self.enableLongPress,
+            selectedItems: self.selectedItems,
+            customTintColor: self.customTintColor
+        )
+    }
+    
     public func withCustomTintColor(_ customTintColor: UIColor?) -> EmojiPagerContentComponent {
         return EmojiPagerContentComponent(
             id: self.id,
@@ -3513,7 +3546,7 @@ public final class EmojiPagerContentComponent: Component {
                             transition: groupPremiumButtonTransition,
                             component: AnyComponent(ButtonComponent(
                                 background: ButtonComponent.Background(
-                                    style: .glass,
+                                    style: .legacy,
                                     color: backgroundColor,
                                     foreground: foregroundColor,
                                     pressedColor: backgroundColor.withMultipliedAlpha(0.8),
@@ -3588,7 +3621,7 @@ public final class EmojiPagerContentComponent: Component {
                     }
                     
                     let baseItemFrame = itemLayout.frame(groupIndex: groupItems.groupIndex, itemIndex: collapsedItemIndex)
-                    let buttonSize = groupExpandActionButton.update(theme: keyboardChildEnvironment.theme, title: collapsedItemText, useOpaqueTheme: useOpaqueTheme)
+                    let buttonSize = groupExpandActionButton.update(theme: keyboardChildEnvironment.theme, title: collapsedItemText, useOpaqueTheme: useOpaqueTheme, fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
                     let buttonFrame = CGRect(origin: CGPoint(x: baseItemFrame.minX + floor((baseItemFrame.width - buttonSize.width) / 2.0), y: baseItemFrame.minY + floor((baseItemFrame.height - buttonSize.height) / 2.0)), size: buttonSize)
                     groupExpandActionButtonTransition.setFrame(view: groupExpandActionButton, frame: buttonFrame)
                 }

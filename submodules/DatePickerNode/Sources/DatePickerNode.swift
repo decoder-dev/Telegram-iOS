@@ -71,7 +71,6 @@ public extension DatePickerTheme {
 private let telegramReleaseDate = Date(timeIntervalSince1970: 1376438400.0)
 private let upperLimitDate = Date(timeIntervalSince1970: Double(Int32.max - 1))
 
-private let controlFont = Font.semibold(17.0)
 private let dayFont = Font.medium(13.0)
 private let dateFont = Font.with(size: 19.0, design: .regular, traits: .monospacedNumbers)
 private let selectedDateFont = Font.with(size: 19.0, design: .regular, weight: .bold, traits: .monospacedNumbers)
@@ -114,6 +113,16 @@ func datePickerMonths(minDate: Date, maxDate: Date, calendar: Calendar = calenda
 func datePickerMonthIndex(of date: Date, in months: [Date], calendar: Calendar = calendar) -> Int {
     let month = monthForDate(date, calendar: calendar)
     return months.firstIndex(where: { $0 >= month }) ?? months.count - 1
+}
+
+// The month page `indexOffset` pages from the one shown, in the grid's container: `pageSize` wide and centred in a
+// picker `pickerWidth` wide, which clips. Pages step a whole picker width, not a page width: the grid is at most 390pt
+// wide, so in a wider picker (the chat-search calendar in landscape, iPhone Duo folded) a page-width step left the
+// neighbouring months resting in the margins beside it. `transitionFraction` is a swipe's translation over the
+// picker's width.
+func datePickerMonthPageFrame(indexOffset: Int, transitionFraction: CGFloat, pageSize: CGSize, pickerWidth: CGFloat) -> CGRect {
+    let pageStep = max(pageSize.width, pickerWidth)
+    return CGRect(origin: CGPoint(x: CGFloat(indexOffset) * pageStep + transitionFraction * pageStep, y: 0.0), size: pageSize)
 }
 
 private func generateSmallArrowImage(color: UIColor) -> UIImage? {
@@ -329,6 +338,7 @@ public final class DatePickerNode: ASDisplayNode {
     private let hasValueRow: Bool
     
     private let timeTitleNode: ImmediateTextNode
+    private let listFontSize: CGFloat
     
     private let dayNodes: [ImmediateTextNode]
     private var currentIndex = 0
@@ -419,11 +429,12 @@ public final class DatePickerNode: ASDisplayNode {
         }
     }
     
-    public init(theme: DatePickerTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, title: String = "", hasValueRow: Bool = true) {
+    public init(theme: DatePickerTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, title: String = "", hasValueRow: Bool = true, listFontSize: CGFloat = 17.0) {
         self.theme = theme
         self.strings = strings
         self.dateTimeFormat = dateTimeFormat
         self.hasValueRow = hasValueRow
+        self.listFontSize = listFontSize
         
         self.state = State(minDate: telegramReleaseDate, maxDate: upperLimitDate, date: nil, displayingMonthSelection: false, displayingDateSelection: false, displayingTimeSelection: false, selectedMonth: monthForDate(Date()))
         self.title = title
@@ -436,7 +447,7 @@ public final class DatePickerNode: ASDisplayNode {
         }
         
         self.timeTitleNode = ImmediateTextNode()
-        self.timeTitleNode.attributedText = NSAttributedString(string: title, font: Font.regular(17.0), textColor: theme.textColor)
+        self.timeTitleNode.attributedText = NSAttributedString(string: title, font: Font.regular(listFontSize), textColor: theme.textColor)
         
         var timeChangedImpl: ((Date) -> Void)?
         self.timePickerNode = TimePickerNode(theme: theme, date: self.state.date ?? initialDate, valueChanged: { date in
@@ -703,7 +714,7 @@ public final class DatePickerNode: ASDisplayNode {
             if let size = self.validLayout {
                 let topInset: CGFloat = self.hasValueRow ? 78.0 + 44.0 : 65.0
                 let constrainedSize = CGSize(width: min(390.0, size.width), height: size.height - topInset)
-                self.updateItems(size: constrainedSize, transition: .animated(duration: 0.3, curve: .spring))
+                self.updateItems(size: constrainedSize, pickerWidth: size.width, transition: .animated(duration: 0.3, curve: .spring))
             }
         case .cancelled, .ended:
             let velocity = recognizer.velocity(in: self.view)
@@ -741,7 +752,7 @@ public final class DatePickerNode: ASDisplayNode {
             }
         }
     }
-    private func updateItems(size: CGSize, update: Bool = false, transition: ContainedViewLayoutTransition) {
+    private func updateItems(size: CGSize, pickerWidth: CGFloat, update: Bool = false, transition: ContainedViewLayoutTransition) {
         var validIds: [Date] = []
         
         if self.currentIndex >= 0 && self.currentIndex < self.months.count {
@@ -763,8 +774,7 @@ public final class DatePickerNode: ASDisplayNode {
                     self.contentNode.addSubnode(addedItemNode)
                 }
                 if let itemNode {
-                    let indexOffset = CGFloat(i - self.currentIndex)
-                    let itemFrame = CGRect(origin: CGPoint(x: indexOffset * size.width + self.transitionFraction * size.width, y: 0.0), size: size)
+                    let itemFrame = datePickerMonthPageFrame(indexOffset: i - self.currentIndex, transitionFraction: self.transitionFraction, pageSize: size, pickerWidth: pickerWidth)
                     
                     var itemHeight = size.height
                     if wasAdded {
@@ -813,7 +823,7 @@ public final class DatePickerNode: ASDisplayNode {
         let timePickerSize = CGSize(width: constrainedSize.width, height: 180.0)
         self.timePickerNode.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - constrainedSize.width) / 2.0), y: timeHeight + 11.0), size: timePickerSize)
         
-        self.monthTextNode.attributedText = NSAttributedString(string: stringForMonth(strings: self.strings, month: components.month.flatMap { Int32($0) - 1 } ?? 0, ofYear: components.year.flatMap { Int32($0) - 1900 } ?? 100), font: controlFont, textColor: self.state.displayingMonthSelection ? self.theme.accentColor : self.theme.textColor)
+        self.monthTextNode.attributedText = NSAttributedString(string: stringForMonth(strings: self.strings, month: components.month.flatMap { Int32($0) - 1 } ?? 0, ofYear: components.year.flatMap { Int32($0) - 1900 } ?? 100), font: Font.semibold(self.listFontSize), textColor: self.state.displayingMonthSelection ? self.theme.accentColor : self.theme.textColor)
         let monthSize = self.monthTextNode.updateLayout(size)
         
         let monthTextFrame = CGRect(x: sideInset, y: self.hasValueRow ? 11.0 + timeHeight : 0.0, width: monthSize.width, height: monthSize.height)
@@ -872,7 +882,7 @@ public final class DatePickerNode: ASDisplayNode {
         let containerSize = CGSize(width: constrainedSize.width, height: size.height - topInset)
         self.contentNode.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - constrainedSize.width) / 2.0), y: topInset), size: containerSize)
         
-        self.updateItems(size: containerSize, transition: transition)
+        self.updateItems(size: containerSize, pickerWidth: size.width, transition: transition)
         
         let monthInset: CGFloat = self.hasValueRow ? timeHeight + 30.0 : 30.0
         self.monthPickerBackgroundNode.frame = CGRect(origin: CGPoint(x: 0.0, y: monthInset), size: size)

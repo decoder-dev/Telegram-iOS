@@ -16,7 +16,9 @@ import SwiftSignalKit
 
 public enum ChatMessageBubbleContentBackgroundHiding {
     case never
-    case emptyWallpaper
+    /// Hide the bubble behind media/map when there is no header to hold (reply/author).
+    /// Name is historical (`emptyWallpaper`); wallpaper no longer participates in the decision.
+    case whenNoHeader
     case always
 }
 
@@ -327,6 +329,13 @@ open class ChatMessageBubbleContentNode: ASDisplayNode {
     
     open func updateIsExtractedToContextPreview(_ value: Bool) {
     }
+
+    open func resignTextSelection() {
+    }
+
+    open func canSelectText(at point: CGPoint) -> Bool { return false }
+
+    open func selectText(at point: CGPoint, messageAction: (title: String, perform: () -> Void)) -> Bool { return false }
 
     open func updateAbsoluteRect(_ rect: CGRect, within containerSize: CGSize) {
     }

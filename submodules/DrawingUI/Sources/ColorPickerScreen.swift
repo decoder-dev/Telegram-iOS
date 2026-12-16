@@ -437,7 +437,13 @@ private class ColorFieldComponent: Component {
         
         func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
             var updated = textField.text ?? ""
-            updated.replaceSubrange(updated.index(updated.startIndex, offsetBy: range.lowerBound) ..< updated.index(updated.startIndex, offsetBy: range.upperBound), with: string)
+            guard let replacementRange = Range(range, in: updated),
+                  NSRange(replacementRange, in: updated) == range,
+                  replacementRange.lowerBound.samePosition(in: updated.unicodeScalars) != nil,
+                  replacementRange.upperBound.samePosition(in: updated.unicodeScalars) != nil else {
+                return false
+            }
+            updated.replaceSubrange(replacementRange, with: string)
             if self.shouldUpdate(updated) {
                 return true
             } else {
@@ -1948,7 +1954,7 @@ private final class ColorPickerContent: CombinedComponent {
                 component: MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: strings.Paint_ColorTitle,
-                        font: Font.semibold(17.0),
+                        font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                         textColor: .white,
                         paragraphAlignment: .center
                     )),
@@ -1973,6 +1979,7 @@ private final class ColorPickerContent: CombinedComponent {
                         .init(id: 2, title: strings.Paint_ColorSliders),
                     ],
                     selectedId: state.selectedMode,
+                    fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                     action: { [weak state] index in
                         if let value = index.base as? Int {
                             state?.updateSelectedMode(value)
@@ -2320,7 +2327,7 @@ private final class ColorPickerSheetComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .blur(.dark),
                     animateOut: animateOut
                 ),

@@ -6,8 +6,6 @@ import ComponentDisplayAdapters
 import AppBundle
 import MultilineTextComponent
 
-private let titleFontWithIcon = Font.medium(13.0)
-private let titleFontWithoutIcon = Font.regular(17.0)
 
 private final class SwipeOptionsGestureRecognizer: UIPanGestureRecognizer {
     public var validatedGesture = false
@@ -134,15 +132,17 @@ open class ListItemSwipeOptionContainer: UIView, UIGestureRecognizerDelegate {
         
         private let titleString: String
         private let textColor: UIColor
+        private let fontSize: CGFloat
         
         private var titleSize: CGSize?
         
         var alignment: OptionAlignment?
         var isExpanded: Bool = false
         
-        init(title: String, icon: Option.Icon, color: UIColor, textColor: UIColor) {
+        init(title: String, icon: Option.Icon, color: UIColor, textColor: UIColor, fontSize: CGFloat = 17.0) {
             self.titleString = title
             self.textColor = textColor
+            self.fontSize = fontSize
             
             self.backgroundView = UIView()
             
@@ -268,7 +268,7 @@ open class ListItemSwipeOptionContainer: UIView, UIGestureRecognizerDelegate {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: self.titleString, font: self.iconView == nil ? titleFontWithoutIcon : titleFontWithIcon, textColor: self.textColor))
+                    text: .plain(NSAttributedString(string: self.titleString, font: self.iconView == nil ? Font.regular(self.fontSize) : Font.medium(floor(self.fontSize * 13.0 / 17.0)), textColor: self.textColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: 200.0, height: 100.0)
@@ -289,6 +289,7 @@ open class ListItemSwipeOptionContainer: UIView, UIGestureRecognizerDelegate {
         
         private var options: [Option] = []
         private var isLeft: Bool = false
+        private var fontSize: CGFloat = 17.0
         
         private var optionViews: [OptionView] = []
         private var revealOffset: CGFloat = 0.0
@@ -311,15 +312,16 @@ open class ListItemSwipeOptionContainer: UIView, UIGestureRecognizerDelegate {
             fatalError("init(coder:) has not been implemented")
         }
         
-        public func setOptions(_ options: [Option], isLeft: Bool) {
-            if self.options != options || self.isLeft != isLeft {
+        public func setOptions(_ options: [Option], isLeft: Bool, fontSize: CGFloat = 17.0) {
+            if self.options != options || self.isLeft != isLeft || abs(self.fontSize - fontSize) > .ulpOfOne {
                 self.options = options
                 self.isLeft = isLeft
+                self.fontSize = fontSize
                 for optionView in self.optionViews {
                     optionView.removeFromSuperview()
                 }
                 self.optionViews = options.map { option in
-                    return OptionView(title: option.title, icon: option.icon, color: option.color, textColor: option.textColor)
+                    return OptionView(title: option.title, icon: option.icon, color: option.color, textColor: option.textColor, fontSize: fontSize)
                 }
                 if isLeft {
                     for optionView in self.optionViews.reversed() {
@@ -484,6 +486,7 @@ open class ListItemSwipeOptionContainer: UIView, UIGestureRecognizerDelegate {
     public var revealOptionsInteractivelyOpened: (() -> Void)?
     public var revealOptionsInteractivelyClosed: (() -> Void)?
     public var revealOptionSelected: ((Option, Bool) -> Void)?
+    public var fontSize: CGFloat = 17.0
     
     open var controlsContainer: UIView {
         return self
@@ -726,7 +729,7 @@ open class ListItemSwipeOptionContainer: UIView, UIGestureRecognizerDelegate {
             }, tapticAction: { [weak self] in
                 self?.hapticImpact()
             })
-            revealView.setOptions(self.revealOptions.left, isLeft: true)
+            revealView.setOptions(self.revealOptions.left, isLeft: true, fontSize: self.fontSize)
             self.leftRevealView = revealView
             
             if let (size, leftInset, _) = self.validLayout {
@@ -748,7 +751,7 @@ open class ListItemSwipeOptionContainer: UIView, UIGestureRecognizerDelegate {
             }, tapticAction: { [weak self] in
                 self?.hapticImpact()
             })
-            revealView.setOptions(self.revealOptions.right, isLeft: false)
+            revealView.setOptions(self.revealOptions.right, isLeft: false, fontSize: self.fontSize)
             self.rightRevealView = revealView
             
             if let (size, _, rightInset) = self.validLayout {

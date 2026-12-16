@@ -508,7 +508,7 @@ final class WalletTransferPreviewComponent: Component {
         ) -> AnyComponent<Empty> {
             return AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(WalletTransactionItemComponent(
                     context: component.context,
                     theme: theme,
@@ -532,7 +532,7 @@ final class WalletTransferPreviewComponent: Component {
             transition: ComponentTransition
         ) -> CGSize {
             let environment = environment[EnvironmentType.self].value
-            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let theme = environment.theme.withModalBlocksBackground()
             transition.setBackgroundColor(view: self, color: environment.theme.list.modalBlocksBackgroundColor)
             let safeWidth = max(
@@ -552,7 +552,7 @@ final class WalletTransferPreviewComponent: Component {
                     title: self.text(formatTonConnectNanograms(message.amountNanograms, strings: environment.strings, dateTimeFormat: environment.dateTimeFormat), font: Font.semibold(17.0), color: theme.list.itemPrimaryTextColor, maximumNumberOfLines: 0),
                     subtitle: self.text(
                         environment.strings.Wallet_Transfer_ToAddress(walletTransferShortAddress(WalletContext.transferAddress(from: message.destination) ?? message.destination)).string,
-                        font: Font.regular(15.0),
+                        font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                         color: theme.list.itemPrimaryTextColor
                     ),
                     minimumHeight: 68.0,
@@ -569,8 +569,8 @@ final class WalletTransferPreviewComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
-                    header: self.text(component.request.messages.count == 1 ? environment.strings.Wallet_Transfer_Header : environment.strings.Wallet_Transfer_HeaderMultiple, font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize), color: sectionTitleColor),
+                    style: .legacy,
+                    header: self.text(component.request.messages.count == 1 ? environment.strings.Wallet_Transfer_Header : environment.strings.Wallet_Transfer_HeaderMultiple, font: Font.regular(13.0), color: sectionTitleColor),
                     footer: nil,
                     items: transfers
                 )),
@@ -618,11 +618,11 @@ final class WalletTransferPreviewComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
-                    header: self.text(component.request.method == .signMessage ? environment.strings.Wallet_Transfer_DetailsHeader : environment.strings.Wallet_Transfer_PreviewHeader, font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize), color: sectionTitleColor),
+                    style: .legacy,
+                    header: self.text(component.request.method == .signMessage ? environment.strings.Wallet_Transfer_DetailsHeader : environment.strings.Wallet_Transfer_PreviewHeader, font: Font.regular(13.0), color: sectionTitleColor),
                     footer: self.text(
                         feeText,
-                        font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                        font: Font.regular(13.0),
                         color: theme.list.itemSecondaryTextColor,
                         maximumNumberOfLines: 0
                     ),

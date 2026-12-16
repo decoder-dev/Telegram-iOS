@@ -162,7 +162,7 @@ private final class SheetContent: CombinedComponent {
             )
             
             let title = title.update(
-                component: Text(text: component.isEdit ? strings.MediaEditor_Link_EditTitle : strings.MediaEditor_Link_CreateTitle, font: Font.bold(17.0), color: theme.list.itemPrimaryTextColor),
+                component: Text(text: component.isEdit ? strings.MediaEditor_Link_EditTitle : strings.MediaEditor_Link_CreateTitle, font: Font.bold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), color: theme.list.itemPrimaryTextColor),
                 availableSize: CGSize(width: constrainedTitleWidth, height: context.availableSize.height),
                 transition: .immediate
             )
@@ -182,6 +182,7 @@ private final class SheetContent: CombinedComponent {
                                 webpage: webpage,
                                 theme: theme,
                                 strings: strings,
+                                listsFontSizeBase: presentationData.listsFontSize.baseDisplaySize,
                                 presentLinkOptions: { [weak state] sourceNode in
                                     if let controller = controller() as? CreateLinkScreen {
                                         state?.presentLinkOptions(controller: controller, sourceNode: sourceNode)
@@ -206,6 +207,7 @@ private final class SheetContent: CombinedComponent {
                             text: state.link,
                             link: true,
                             placeholderText: strings.MediaEditor_Link_LinkTo_Placeholder,
+                            fontSize: presentationData.listsFontSize.baseDisplaySize,
                             textUpdated: { [weak state] text in
                                 state?.link = text
                                 state?.updated()
@@ -232,7 +234,7 @@ private final class SheetContent: CombinedComponent {
             let urlSection = urlSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.MediaEditor_Link_LinkTo_Title.uppercased(),
@@ -260,7 +262,7 @@ private final class SheetContent: CombinedComponent {
             let nameSection = nameSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.MediaEditor_Link_LinkName_Title.uppercased(),
@@ -280,6 +282,7 @@ private final class SheetContent: CombinedComponent {
                                     text: state.name,
                                     link: false,
                                     placeholderText: strings.MediaEditor_Link_LinkName_Placeholder,
+                                    fontSize: presentationData.listsFontSize.baseDisplaySize,
                                     textUpdated: { [weak state] text in
                                         state?.name = text
                                     },
@@ -567,7 +570,7 @@ private final class CreateLinkSheetComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .blur(.dark),
                     followContentSizeChanges: true,
                     clipsContent: true,
@@ -702,6 +705,7 @@ private final class LinkFieldComponent: Component {
     let text: String
     let link: Bool
     let placeholderText: String
+    let fontSize: CGFloat
     let textUpdated: (String) -> Void
     let textReturned: () -> Void
     let tag: AnyObject?
@@ -712,6 +716,7 @@ private final class LinkFieldComponent: Component {
         text: String,
         link: Bool,
         placeholderText: String,
+        fontSize: CGFloat,
         textUpdated: @escaping (String) -> Void,
         textReturned: @escaping () -> Void,
         tag: AnyObject? = nil
@@ -721,6 +726,7 @@ private final class LinkFieldComponent: Component {
         self.text = text
         self.link = link
         self.placeholderText = placeholderText
+        self.fontSize = fontSize
         self.textUpdated = textUpdated
         self.textReturned = textReturned
         self.tag = tag
@@ -737,6 +743,9 @@ private final class LinkFieldComponent: Component {
             return false
         }
         if lhs.placeholderText != rhs.placeholderText {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -815,7 +824,7 @@ private final class LinkFieldComponent: Component {
         func update(component: LinkFieldComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
             self.textField.textColor = component.textColor
             self.textField.text = component.text
-            self.textField.font = Font.regular(17.0)
+            self.textField.font = Font.regular(component.fontSize)
             self.textField.keyboardAppearance = .dark
             
             if component.link {
@@ -836,7 +845,7 @@ private final class LinkFieldComponent: Component {
                 component: AnyComponent(
                     Text(
                         text: component.placeholderText,
-                        font: Font.regular(17.0),
+                        font: Font.regular(component.fontSize),
                         color: component.placeholderColor
                     )
                 ),
@@ -876,6 +885,7 @@ private final class LinkPreviewComponent: Component {
     let webpage: TelegramMediaWebpage
     let theme: PresentationTheme
     let strings: PresentationStrings
+    let listsFontSizeBase: CGFloat
     let presentLinkOptions: (ASDisplayNode) -> Void
     let dismiss: () -> Void
     
@@ -883,12 +893,14 @@ private final class LinkPreviewComponent: Component {
         webpage: TelegramMediaWebpage,
         theme: PresentationTheme,
         strings: PresentationStrings,
+        listsFontSizeBase: CGFloat,
         presentLinkOptions: @escaping (ASDisplayNode) -> Void,
         dismiss: @escaping () -> Void
     ) {
         self.webpage = webpage
         self.theme = theme
         self.strings = strings
+        self.listsFontSizeBase = listsFontSizeBase
         self.presentLinkOptions = presentLinkOptions
         self.dismiss = dismiss
     }
@@ -898,6 +910,9 @@ private final class LinkPreviewComponent: Component {
             return false
         }
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.listsFontSizeBase != rhs.listsFontSizeBase {
             return false
         }
         return true
@@ -1023,8 +1038,9 @@ private final class LinkPreviewComponent: Component {
                 
             }
             
-            self.titleString = NSAttributedString(string: authorName, font: Font.medium(15.0), textColor: component.theme.chat.inputPanel.panelControlAccentColor)
-            self.textString = NSAttributedString(string: text, font: Font.regular(15.0), textColor: component.theme.chat.inputPanel.primaryTextColor)
+            let previewFontSize = floor(component.listsFontSizeBase * 15.0 / 17.0)
+            self.titleString = NSAttributedString(string: authorName, font: Font.medium(previewFontSize), textColor: component.theme.chat.inputPanel.panelControlAccentColor)
+            self.textString = NSAttributedString(string: text, font: Font.regular(previewFontSize), textColor: component.theme.chat.inputPanel.primaryTextColor)
                         
             let inset: CGFloat = 0.0
             let leftInset: CGFloat = 55.0

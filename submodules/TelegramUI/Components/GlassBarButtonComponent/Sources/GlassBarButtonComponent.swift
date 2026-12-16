@@ -412,32 +412,12 @@ public final class BarComponentHostNode: ASDisplayNode {
 
 private class SimpleGlassView: UIView {
     private let backgroundNode: NavigationBackgroundNode
-    private let foregroundView: UIImageView
-    
-    private struct Params: Equatable {
-        let size: CGSize
-        let cornerRadius: CGFloat
-        let isDark: Bool
-        let tintColor: GlassBackgroundView.TintColor
-        
-        init(size: CGSize, cornerRadius: CGFloat, isDark: Bool, tintColor: GlassBackgroundView.TintColor) {
-            self.size = size
-            self.cornerRadius = cornerRadius
-            self.isDark = isDark
-            self.tintColor = tintColor
-        }
-    }
-    
-    private var params: Params?
-    
     public override init(frame: CGRect) {
-        self.backgroundNode = NavigationBackgroundNode(color: .black, enableBlur: true, customBlurRadius: 8.0)
-        self.foregroundView = UIImageView()
+        self.backgroundNode = NavigationBackgroundNode(color: .clear, enableBlur: false)
         
         super.init(frame: frame)
         
         self.addSubview(self.backgroundNode.view)
-        self.addSubview(self.foregroundView)
     }
         
     required public init?(coder: NSCoder) {
@@ -449,27 +429,9 @@ private class SimpleGlassView: UIView {
     }
     
     public func update(size: CGSize, cornerRadius: CGFloat, isDark: Bool, tintColor: GlassBackgroundView.TintColor, isInteractive: Bool = false, transition: ComponentTransition) {
-        let colorValue: UIColor
-        switch tintColor.kind {
-        case .clear, .panel:
-            if isDark {
-                colorValue = UIColor(white: 1.0, alpha: 0.025)
-            } else {
-                colorValue = UIColor(white: 1.0, alpha: 0.1)
-            }
-        case let .custom(_, color):
-            colorValue = color
-        }
-        self.backgroundNode.updateColor(color: colorValue, forceKeepBlur: colorValue.alpha != 1.0, transition: transition.containedViewLayoutTransition)
+        self.backgroundNode.updateColor(color: tintColor.surfaceColor(isDark: isDark), transition: transition.containedViewLayoutTransition)
         self.backgroundNode.update(size: size, cornerRadius: cornerRadius, transition: transition.containedViewLayoutTransition)
         transition.setFrame(view: self.backgroundNode.view, frame: CGRect(origin: CGPoint(), size: size))
-                
-        transition.setFrame(view: self.foregroundView, frame: CGRect(origin: CGPoint(), size: size))
-        
-        let params = Params(size: size, cornerRadius: cornerRadius, isDark: isDark, tintColor: tintColor)
-        if self.params != params {
-            self.params = params
-            self.foregroundView.image = GlassBackgroundView.generateForegroundImage(size: size, isDark: isDark, fillColor: .clear)
-        }
+
     }
 }

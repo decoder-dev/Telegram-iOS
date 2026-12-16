@@ -11,7 +11,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>${APP_NAME}</string>
+	<string>BananaGram</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -93,6 +93,7 @@
 		<string>moovit</string>
 		<string>alook</string>
 		<string>dgis</string>
+		<string>casva</string>
 		<string>microsoft-edge-http</string>
 		<string>brave</string>
 		<string>onionhttp</string>
@@ -159,6 +160,8 @@
 	</array>
 	<key>UIRequiresPersistentWiFi</key>
 	<true/>
+	<key>UIDesignRequiresCompatibility</key>
+	<true/>
 	<key>UIStatusBarStyle</key>
 	<string>UIStatusBarStyleDefault</string>
 	<key>UISupportedInterfaceOrientations</key>
@@ -204,5 +207,7 @@
 			</dict>
 		</dict>
 	</array>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>We need this to transcribe voice messages on this device.</string>
 </dict>
 </plist>

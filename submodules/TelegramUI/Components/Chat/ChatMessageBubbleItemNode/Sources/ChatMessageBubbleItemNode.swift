@@ -21,6 +21,7 @@ import Emoji
 import PersistentStringHash
 import GridMessageSelectionNode
 import AppBundle
+import AnvaThreadsScreen
 import Markdown
 import TelegramStringFormatting
 import WallpaperBackgroundNode
@@ -115,6 +116,15 @@ private final class ChatMessageBubbleClippingNode: ASDisplayNode {
     }
 }
 
+private func chatBubbleMedia(_ message: Message, in chatLocation: ChatLocation) -> [Media] {
+    guard message.id.peerId == chatLocation.peerId,
+          let author = message.author as? TelegramUser, author.id == message.id.peerId, author.botInfo != nil,
+          !message.text.isEmpty || message.attributes.contains(where: { $0 is RichTextMessageAttribute }) else {
+        return message.media
+    }
+    return message.media.filter { !($0 is TelegramMediaWebpage) }
+}
+
 private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([(Message, AnyClass, ChatMessageEntryAttributes, BubbleItemAttributes)], Bool, Bool, Bool) {
     var result: [(Message, AnyClass, ChatMessageEntryAttributes, BubbleItemAttributes)] = []
     var skipText = false
@@ -149,7 +159,8 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
             }
         }
         
-        var messageMedia = message.media
+        let visibleMedia = chatBubbleMedia(message, in: item.chatLocation)
+        var messageMedia = visibleMedia
         if let updatingMedia = itemAttributes.updatingMedia, messageMedia.isEmpty, case let .update(media) = updatingMedia.media {
             messageMedia.append(media.media)
         }
@@ -391,7 +402,7 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
             messageWithFactCheckToAdd = (message, itemAttributes)
         }
         
-        inner: for media in message.media {
+        inner: for media in visibleMedia {
             if let webpage = media as? TelegramMediaWebpage {
                 if case let .Loaded(content) = webpage.content {
                     if let story = content.story {
@@ -484,7 +495,7 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
         }
     }
     
-    if !reactionsAreInline && !hideAllAdditionalInfo, let reactionsAttribute = mergedMessageReactions(attributes: firstMessage.attributes, isTags: firstMessage.areReactionsTags(accountPeerId: item.context.account.peerId)), !reactionsAttribute.reactions.isEmpty {
+    if !reactionsAreInline && !hideAllAdditionalInfo && !forkHidesMessageReactions(firstMessage), let reactionsAttribute = forkVisibleMessageReactions(attributes: firstMessage.attributes, isTags: firstMessage.areReactionsTags(accountPeerId: item.context.account.peerId)), !reactionsAttribute.reactions.isEmpty {
         if result.last?.1 == ChatMessageTextBubbleContentNode.self {
         } else {
             if result.last?.1 == ChatMessagePollBubbleContentNode.self ||
@@ -889,6 +900,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 case .optionalAction:
                     return .none
                 case let .openContextMenu(openContextMenu):
+                    if strongSelf.textSelectionContentNode(at: location) != nil {
+                        return .customActivationProcess
+                    }
                     if openContextMenu.selectAll || strongSelf.contentContainers.count < 2 {
                         if openContextMenu.disableDefaultPressAnimation {
                             return .customActivationProcess
@@ -926,6 +940,23 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 case .action, .optionalAction:
                     break
                 case let .openContextMenu(openContextMenu):
+                    if let textNode = strongSelf.textSelectionContentNode(at: location), let message = textNode.item?.message {
+                        for other in strongSelf.contentNodes where other !== textNode {
+                            other.resignTextSelection()
+                        }
+                        let title = AnvaStrings.messageActionsTitle(strings: item.presentationData.strings)
+                        let point = strongSelf.view.convert(location, to: textNode.view)
+                        if textNode.selectText(at: point, messageAction: (title: title, perform: { [weak strongSelf] in
+                            guard let strongSelf, let item = strongSelf.item,
+                                  item.content.contains(where: { $0.0.id == message.id }) else {
+                                return
+                            }
+                            item.controllerInteraction.openMessageContextMenu(message, false, strongSelf, openContextMenu.subFrame, nil, location)
+                        })) {
+                            gesture.cancel()
+                            return
+                        }
+                    }
                     var tapMessage = openContextMenu.tapMessage
                     if openContextMenu.selectAll, case let .group(messages) = item.content, tapMessage.text.isEmpty {
                         for message in messages {
@@ -935,7 +966,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                             }
                         }
                     }
-                    item.controllerInteraction.openMessageContextMenu(tapMessage, openContextMenu.selectAll, strongSelf, openContextMenu.subFrame, gesture, nil)
+                    let hasText = strongSelf.contentNodes.contains { $0 is ChatMessageTextBubbleContentNode || $0 is ChatMessageRichDataBubbleContentNode }
+                    item.controllerInteraction.openMessageContextMenu(tapMessage, openContextMenu.selectAll, strongSelf, openContextMenu.subFrame, gesture, hasText ? location : nil)
                 }
             }
         }
@@ -1351,7 +1383,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 if let nameNode = strongSelf.nameNode, nameNode.frame.contains(point) {
                     if let item = strongSelf.item {
                         for attribute in item.message.attributes {
-                            if let _ = attribute as? InlineBotMessageAttribute {
+                            if let _ = attribute as? InlineBotMessageAttribute, !ForkMessageVisibility.hideViaBot {
                                 return .waitForSingleTap
                             }
                         }
@@ -1611,7 +1643,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         ephemeralBadgeLayout: (TextNodeLayoutArguments) -> (TextNodeLayout, () -> TextNode),
         boostBadgeLayout: (TextNodeLayoutArguments) -> (TextNodeLayout, () -> TextNode),
         threadInfoLayout: (ChatMessageThreadInfoNode.Arguments) -> (CGSize, (Bool) -> ChatMessageThreadInfoNode),
-        forwardInfoLayout: (AccountContext, ChatPresentationData, PresentationStrings, ChatMessageForwardInfoType, EnginePeer?, String?, String?, String?, ChatMessageForwardInfoNode.StoryData?, CGSize) -> (CGSize, (CGFloat) -> ChatMessageForwardInfoNode),
+        forwardInfoLayout: (AccountContext, ChatPresentationData, PresentationStrings, ChatMessageForwardInfoType, EnginePeer?, String?, String?, String?, ChatMessageForwardInfoNode.StoryData?, Int32?, CGSize) -> (CGSize, (CGFloat) -> ChatMessageForwardInfoNode),
         replyInfoLayout: (ChatMessageReplyInfoNode.Arguments) -> (CGSize, (CGSize, Bool, ListViewItemUpdateAnimation) -> ChatMessageReplyInfoNode),
         actionButtonsLayout: (AccountContext, ChatPresentationThemeData, PresentationChatBubbleCorners, PresentationStrings, WallpaperBackgroundNode?, ReplyMarkupMessageAttribute, [EngineMemoryBuffer: ChatMessageActionButtonsNode.CustomInfo], EngineMessage, CGFloat) -> (minWidth: CGFloat, layout: (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation) -> ChatMessageActionButtonsNode)),
         reactionButtonsLayout: (ChatMessageReactionButtonsNode.Arguments) -> (minWidth: CGFloat, layout: (CGFloat) -> (size: CGSize, apply: (ListViewItemUpdateAnimation) -> ChatMessageReactionButtonsNode)),
@@ -1924,11 +1956,12 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         } else if item.message.id.peerId.isRepliesOrVerificationCodes {
             needsShareButton = false
         } else if incoming {
+            let messageMedia = chatBubbleMedia(item.message, in: item.chatLocation)
             if let _ = sourceReference {
                 needsShareButton = true
             }
             
-            if let _ = item.message.attributes.first(where: { $0 is SummarizationMessageAttribute }) {
+            if !ForkAIFeaturesSettings.hidden, let _ = item.message.attributes.first(where: { $0 is SummarizationMessageAttribute }) {
                 needsSummarizeButton = true
             }
             
@@ -1941,7 +1974,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             }
             
             if let info = item.message.forwardInfo {
-                if let author = info.author as? TelegramUser, let _ = author.botInfo, !item.message.media.isEmpty && !(item.message.media.first is TelegramMediaAction) {
+                if let author = info.author as? TelegramUser, let _ = author.botInfo, !messageMedia.isEmpty && !(messageMedia.first is TelegramMediaAction) {
                     needsShareButton = true
                 } else if let author = info.author as? TelegramChannel, case .broadcast = author.info {
                     needsShareButton = true
@@ -1949,7 +1982,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             }
             
             if !needsShareButton, let author = item.message.author as? TelegramUser, let _ = author.botInfo {
-                if !item.message.media.isEmpty && !(item.message.media.first is TelegramMediaAction) {
+                if !messageMedia.isEmpty && !(messageMedia.first is TelegramMediaAction) {
                     needsShareButton = true
                 } else if author.id == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(92386307)) || author.id == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(6435149744)) {
                     needsShareButton = true
@@ -1957,7 +1990,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             }
             var mayHaveSeparateCommentsButton = false
             if !needsShareButton {
-                loop: for media in item.message.media {
+                loop: for media in messageMedia {
                     if media is TelegramMediaGame || media is TelegramMediaInvoice {
                         needsShareButton = true
                         break loop
@@ -1967,7 +2000,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     }
                 }
             } else {
-                loop: for media in item.message.media {
+                loop: for media in messageMedia {
                     if media is TelegramMediaAction {
                         needsShareButton = false
                         needsSummarizeButton = false
@@ -1979,7 +2012,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
             }
             
-            if (item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected()) {
+            if (item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected()) && !ForkAyuForwardSettings.enabled {
                 if mayHaveSeparateCommentsButton && hasCommentButton(item: item) {
                 } else {
                     needsShareButton = false
@@ -2006,7 +2039,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         if let subject = item.associatedData.subject, case .messageOptions = subject {
             needsShareButton = false
         }
-        if isEphemeralMessage {
+        // Extras "hide share button" (Donutgram): no quick share button beside messages.
+        if ArenaSettings.shared.hidesShareButton || isEphemeralMessage {
             needsShareButton = false
         }
         
@@ -2159,7 +2193,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 if let peer = firstMessage.peers[attribute.peerId] {
                     guestChatViaFromNameString = EnginePeer(peer).compactDisplayTitle
                 }
-            } else if let attribute = attribute as? InlineBotMessageAttribute {
+            } else if let attribute = attribute as? InlineBotMessageAttribute, !ForkMessageVisibility.hideViaBot {
                 if let peerId = attribute.peerId, let bot = firstMessage.peers[peerId] as? TelegramUser {
                     inlineBotNameString = bot.addressName
                 } else {
@@ -2232,15 +2266,6 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         var contentPropertiesAndLayouts: [(CGSize?, ChatMessageBubbleContentProperties, ChatMessageBubblePreparePosition, BubbleItemAttributes, (CGSize, ChatMessageBubbleContentPosition) -> (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation, Bool, ListViewItemApply?) -> Void)), UInt32?, Bool?)] = []
         
         var backgroundHiding: ChatMessageBubbleContentBackgroundHiding?
-        var hasSolidWallpaper = false
-        switch item.presentationData.theme.wallpaper {
-        case .color:
-            hasSolidWallpaper = true
-        case let .gradient(gradient):
-            hasSolidWallpaper = gradient.colors.count <= 2
-        default:
-            break
-        }
         var alignment: ChatMessageBubbleContentAlignment = .none
         
         var maximumNodeWidth = maximumContentWidth
@@ -2379,7 +2404,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 switch properties.hidesBackground {
                     case .never:
                         backgroundHiding = .never
-                    case .emptyWallpaper:
+                    case .whenNoHeader:
                         if backgroundHiding == nil {
                             backgroundHiding = properties.hidesBackground
                         }
@@ -2402,8 +2427,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         var bottomNodeMergeStatus: ChatMessageBubbleMergeStatus = mergedBottom.merged ? (incoming ? .Left : .Right) : .None(incoming ? .Incoming : .Outgoing)
         
         let bubbleReactions: ReactionsMessageAttribute
-        if needReactions || forceReactionsOutside {
-            bubbleReactions = mergedMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId)) ?? ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+        if (needReactions || forceReactionsOutside) && !forkHidesMessageReactions(item.message) {
+            bubbleReactions = forkVisibleMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId)) ?? ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
         } else {
             bubbleReactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
         }
@@ -2520,19 +2545,20 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
                 authorNameColor = color
 
+                let hidesPremiumStatus = BananaIdentityBadges.hidesPremiumStatus(peerId: effectiveAuthor.id, accountPeerId: item.context.account.peerId)
                 if case let .peer(peerId) = item.chatLocation, let authorPeerId = item.message.author?.id, authorPeerId == peerId {
-                    if effectiveAuthor is TelegramChannel, let emojiStatus = effectiveAuthor.emojiStatus {
+                    if effectiveAuthor is TelegramChannel, !hidesPremiumStatus, let emojiStatus = effectiveAuthor.emojiStatus {
                         currentCredibilityIcon = (.animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 20.0, height: 20.0), placeholderColor: incoming ? item.presentationData.theme.theme.chat.message.incoming.mediaPlaceholderColor : item.presentationData.theme.theme.chat.message.outgoing.mediaPlaceholderColor, themeColor: color.withMultipliedAlpha(0.4), loopMode: .count(2)), nil)
                     }
                 } else if effectiveAuthor.isScam {
                     currentCredibilityIcon = (.text(color: incoming ? item.presentationData.theme.theme.chat.message.incoming.scamColor : item.presentationData.theme.theme.chat.message.outgoing.scamColor, string: item.presentationData.strings.Message_ScamAccount.uppercased()), nil)
                 } else if effectiveAuthor.isFake {
                     currentCredibilityIcon = (.text(color: incoming ? item.presentationData.theme.theme.chat.message.incoming.scamColor : item.presentationData.theme.theme.chat.message.outgoing.scamColor, string: item.presentationData.strings.Message_FakeAccount.uppercased()), nil)
-                } else if let emojiStatus = effectiveAuthor.emojiStatus {
+                } else if !hidesPremiumStatus, let emojiStatus = effectiveAuthor.emojiStatus {
                     currentCredibilityIcon = (.animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 20.0, height: 20.0), placeholderColor: incoming ? item.presentationData.theme.theme.chat.message.incoming.mediaPlaceholderColor : item.presentationData.theme.theme.chat.message.outgoing.mediaPlaceholderColor, themeColor: color.withMultipliedAlpha(0.4), loopMode: .count(2)), emojiStatus.color.flatMap { UIColor(rgb: UInt32(bitPattern: $0)) })
-                } else if effectiveAuthor.isVerified {
+                } else if effectiveAuthor.isVerified && !BananaIdentityBadges.hidesVerification {
                     currentCredibilityIcon = (.verified(fillColor: item.presentationData.theme.theme.list.itemCheckColors.fillColor, foregroundColor: item.presentationData.theme.theme.list.itemCheckColors.foregroundColor, sizeType: .compact), nil)
-                } else if effectiveAuthor.isPremium {
+                } else if !hidesPremiumStatus, effectiveAuthor.isPremium {
                     currentCredibilityIcon = (.premium(color: color.withMultipliedAlpha(0.4)), nil)
                 }
             }
@@ -2556,7 +2582,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         
         let translateToLanguage = item.associatedData.translateToLanguage
         var isSummarized = false
-        if item.controllerInteraction.summarizedMessageIds.contains(item.message.id) {
+        if !ForkAIFeaturesSettings.hidden && item.controllerInteraction.summarizedMessageIds.contains(item.message.id) {
             for attribute in item.message.attributes {
                 if let attribute = attribute as? SummarizationMessageAttribute, attribute.summaryForLang(translateToLanguage) != nil {
                     initialDisplayHeader = true
@@ -2646,6 +2672,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 if item.content.firstMessageAttributes.updatingMedia != nil {
                     edited = true
                 }
+                let deleted = message.isLocallyDeleted
                 var viewCount: Int?
                 var dateReplies = 0
                 var starsCount: Int64?
@@ -2669,6 +2696,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                         }
                         starsCount = attribute.stars.value * Int64(messageCount)
                     }
+                }
+                if deleted {
+                    edited = false
                 }
                 
                 let dateFormat: MessageTimestampStatusFormat
@@ -2703,6 +2733,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     context: item.context,
                     presentationData: item.presentationData,
                     edited: edited && !item.presentationData.isPreview,
+                    deleted: deleted && !item.presentationData.isPreview,
                     impressionCount: !item.presentationData.isPreview ? viewCount : nil,
                     dateText: dateText,
                     type: statusType,
@@ -2785,14 +2816,14 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                         let string: String
                         switch authorRank {
                         case let .creator(rank):
-                            if let rank, !rank.isEmpty {
+                            if let rank = ForkAdminTitles.visibleTitle(rank), !rank.isEmpty {
                                 string = rank
                             } else {
                                 string = item.presentationData.strings.Conversation_Owner
                             }
                             rankBadgeColor = UIColor(rgb: 0x956ac8)
                         case let .admin(rank):
-                            if let rank, !rank.isEmpty {
+                            if let rank = ForkAdminTitles.visibleTitle(rank), !rank.isEmpty {
                                 string = rank
                             } else {
                                 string = item.presentationData.strings.Conversation_Admin
@@ -2891,7 +2922,37 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 
                 let closeButtonWidth: CGFloat = item.message.adAttribute != nil ? 18.0 : 0.0
                 
-                let sizeAndApply = authorNameLayout(TextNodeLayoutArguments(attributedString: attributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0, maximumNodeWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right - credibilityIconWidth - rankBadgeSizeAndApply.0.size.width - closeButtonWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                // What the header spends beside the name, worked out here rather than after the name
+                // is measured. `headerSizeWidth` below adds the title-avatar / topic-navigation
+                // gutter, a fixed 8pt and the boost badge on top of the name, but the name used to be
+                // measured without any of them - so on a channel post, where the title avatar alone
+                // is 31pt, the header reported about 39pt more than `maximumNodeWidth` (up to ~87pt
+                // with forum topic navigation). Nothing clamps that: `maxContentWidth` starts at
+                // `headerSize.width`, and the content-width loop further down only prints a DEBUG
+                // warning when a node reports too much - so the bubble grew past its maximum and its
+                // trailing edge, the status with it, ended up outside the frame.
+                var nameAvatarSpaceWidth: CGFloat = 0.0
+                if hasTitleAvatar {
+                    nameAvatarSpaceWidth += 26.0 + 5.0
+                    if hasTitleTopicNavigation {
+                        nameAvatarSpaceWidth += 4.0 + 26.0
+                        if let channel = item.message.peers[item.message.id.peerId], channel.isForum {
+                            nameAvatarSpaceWidth += 18.0
+                        }
+                    }
+                }
+                var nameTrailingWidth: CGFloat = 8.0 + credibilityIconWidth + boostBadgeWidth + closeButtonWidth
+                if !hasTitleTopicNavigation, rankBadgeSizeAndApply.0.size.width > 0.0 {
+                    nameTrailingWidth += rankBadgeSizeAndApply.0.size.width + 3.0
+                }
+                var nameReservedWidth = nameAvatarSpaceWidth + nameTrailingWidth
+                if hasTitleTopicNavigation, rankBadgeSizeAndApply.0.size.width > 0.0 {
+                    // Not part of `headerSizeWidth` in this case, but the budget kept reserving it
+                    // before this change; leave that alone rather than widen the name here.
+                    nameReservedWidth += rankBadgeSizeAndApply.0.size.width
+                }
+                
+                let sizeAndApply = authorNameLayout(TextNodeLayoutArguments(attributedString: attributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0, maximumNodeWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right - nameReservedWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 nameNodeSizeApply = (sizeAndApply.0.size, {
                     return sizeAndApply.1()
                 })
@@ -2903,24 +2964,12 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 
                 nameNodeOriginY = headerSize.height
                 
-                var nameAvatarSpaceWidth: CGFloat = 0.0
                 if hasTitleAvatar {
                     headerSize.height += 12.0
-                    nameAvatarSpaceWidth += 26.0 + 5.0
-                    if hasTitleTopicNavigation {
-                        nameAvatarSpaceWidth += 4.0 + 26.0
-                        if let channel = item.message.peers[item.message.id.peerId], channel.isForum {
-                            nameAvatarSpaceWidth += 18.0
-                        }
-                    }
                     nameNodeOriginY += 5.0
                 }
                 
-                var headerSizeWidth = nameAvatarSpaceWidth + nameNodeSizeApply.0.width + 8.0 + credibilityIconWidth + boostBadgeWidth + closeButtonWidth + bubbleWidthInsets
-                if hasTitleTopicNavigation {
-                } else if rankBadgeSizeAndApply.0.size.width > 0.0 {
-                    headerSizeWidth += rankBadgeSizeAndApply.0.size.width + 3.0
-                }
+                let headerSizeWidth = nameAvatarSpaceWidth + nameNodeSizeApply.0.width + nameTrailingWidth + bubbleWidthInsets
 
                 headerSize.width = max(headerSize.width, headerSizeWidth)
                 headerSize.height += nameNodeSizeApply.0.height
@@ -2960,7 +3009,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 })
                 forwardSource = resolvedForwardInfo.source
                 forwardAuthorSignature = resolvedForwardInfo.authorSignature
-                let sizeAndApply = forwardInfoLayout(item.context, item.presentationData, item.presentationData.strings, .bubble(incoming: incoming), forwardSource, forwardAuthorSignature, forwardInlineBotNameString, forwardPsaType, nil, CGSize(width: maximumNodeWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right, height: CGFloat.greatestFiniteMagnitude))
+                let sizeAndApply = forwardInfoLayout(item.context, item.presentationData, item.presentationData.strings, .bubble(incoming: incoming), forwardSource, forwardAuthorSignature, forwardInlineBotNameString, forwardPsaType, nil, forwardInfo.date, CGSize(width: maximumNodeWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right, height: CGFloat.greatestFiniteMagnitude))
                 forwardInfoSizeApply = (sizeAndApply.0, { width in sizeAndApply.1(width) })
                 
                 headerSize.height += 2.0
@@ -2991,7 +3040,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     }
                 }
                 
-                let sizeAndApply = forwardInfoLayout(item.context, item.presentationData, item.presentationData.strings, .bubble(incoming: incoming), forwardSource, nil, nil, nil, ChatMessageForwardInfoNode.StoryData(storyType: storyType), CGSize(width: maximumNodeWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right, height: CGFloat.greatestFiniteMagnitude))
+                let sizeAndApply = forwardInfoLayout(item.context, item.presentationData, item.presentationData.strings, .bubble(incoming: incoming), forwardSource, nil, nil, nil, ChatMessageForwardInfoNode.StoryData(storyType: storyType), nil, CGSize(width: maximumNodeWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right, height: CGFloat.greatestFiniteMagnitude))
                 forwardInfoSizeApply = (sizeAndApply.0, { width in sizeAndApply.1(width) })
                 
                 if storyType != .regular {
@@ -3048,7 +3097,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     constrainedSize: CGSize(width: maximumNodeWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right - 6.0, height: CGFloat.greatestFiniteMagnitude),
                     animationCache: item.controllerInteraction.presentationContext.animationCache,
                     animationRenderer: item.controllerInteraction.presentationContext.animationRenderer,
-                    associatedData: item.associatedData
+                    associatedData: item.associatedData,
+                    ArenaHidden: TelegramShadowBan.hidesReplyHeader(in: firstMessage)
                 ))
                 replyInfoSizeApply = (sizeAndApply.0, { realSize, synchronousLoads, animation in sizeAndApply.1(realSize, synchronousLoads, animation) })
                 
@@ -3071,8 +3121,24 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             switch backgroundHiding {
                 case .never:
                     hideBackground = false
-                case .emptyWallpaper:
-                    hideBackground = hasSolidWallpaper && !displayHeader
+                case .whenNoHeader:
+                    // Wallpaper no longer decides this — only whether there is a header to hold.
+                    //
+                    // Stock keeps the bubble behind media on any non-solid wallpaper, so a photo
+                    // sent in a chat with a picture background gets a frame of bubble colour around
+                    // it while the same photo in a chat on the default background gets none. On a
+                    // gradient that frame is soft; on this fork's flat #007AFF it reads as a blue
+                    // outline drawn around the image, and it is the difference in wallpaper — not
+                    // anything about the message — that decides which photos get one.
+                    //
+                    // Messages, which this fork follows, never frames a photo. Dropping the
+                    // wallpaper term makes every media-only message render the way it already
+                    // renders for anyone on the shipped solid-colour backgrounds, so this widens
+                    // an exercised path rather than opening a new one. The header term stays: a
+                    // reply preview or author name needs the bubble behind it to stay readable,
+                    // and the date falls back to the floating pill, which the theme defines
+                    // separately for custom wallpapers (serviceMessage … withCustomWallpaper).
+                    hideBackground = !displayHeader
                 case .always:
                     hideBackground = true
             }
@@ -3966,6 +4032,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         strongSelf.mainContextSourceNode.frame = CGRect(origin: CGPoint(), size: layout.contentSize)
         strongSelf.mainContextSourceNode.contentNode.frame = CGRect(origin: CGPoint(), size: layout.contentSize)
         strongSelf.contentContainersWrapperNode.frame = CGRect(origin: CGPoint(), size: layout.contentSize)
+        strongSelf.contentContainersWrapperNode.alpha = item.message.isLocallyDeleted ? 0.72 : 1.0
+        strongSelf.backgroundNode.alpha = item.message.isLocallyDeleted ? 0.85 : 1.0
         
         strongSelf.appliedItem = item
         strongSelf.appliedForwardInfo = ChatMessageAppliedForwardInfo(messageId: item.content.firstMessage.id, source: forwardSource, authorSignature: forwardAuthorSignature)
@@ -4004,12 +4072,12 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         let backgroundType: ChatMessageBackgroundType
         if hideBackground {
             backgroundType = .none
+        } else if !item.presentationData.chatBubbleCorners.hasTails {
+            backgroundType = incoming ? .incoming(.Extracted) : .outgoing(.Extracted)
         } else if !incoming {
             backgroundType = .outgoing(mergeType)
         } else {
             if case let .messageOptions(_, _, info) = item.associatedData.subject, case let .link(link) = info, link.isCentered {
-                backgroundType = .incoming(.Extracted)
-            } else if !item.presentationData.chatBubbleCorners.hasTails {
                 backgroundType = .incoming(.Extracted)
             } else {
                 backgroundType = .incoming(mergeType)
@@ -4022,7 +4090,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         strongSelf.backgroundNode.setType(type: backgroundType, highlighted: false, graphics: graphics, maskMode: strongSelf.backgroundMaskMode, hasWallpaper: hasWallpaper, transition: legacyTransition, backgroundNode: presentationContext.backgroundNode)
         strongSelf.backgroundWallpaperNode.setType(type: backgroundType, theme: item.presentationData.theme, essentialGraphics: graphics, maskMode: strongSelf.backgroundMaskMode, backgroundNode: presentationContext.backgroundNode)
         strongSelf.shadowNode.setType(type: backgroundType, hasWallpaper: hasWallpaper, graphics: graphics)
-        
+
         strongSelf.backgroundType = backgroundType
         
         let previousBackgroundFrame = strongSelf.backgroundNode.backgroundFrame
@@ -5778,43 +5846,20 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
     }
     
     override public func updateAccessibilityData(_ accessibilityData: ChatMessageAccessibilityData) {
-        super.updateAccessibilityData(accessibilityData)
-        
-        self.messageAccessibilityArea.accessibilityLabel = accessibilityData.label
-        self.messageAccessibilityArea.accessibilityValue = accessibilityData.value
-        self.messageAccessibilityArea.accessibilityHint = accessibilityData.hint
-        self.messageAccessibilityArea.accessibilityTraits = accessibilityData.traits
-        if let customActions = accessibilityData.customActions {
-            self.messageAccessibilityArea.accessibilityCustomActions = customActions.map({ action -> UIAccessibilityCustomAction in
-                return ChatMessageAccessibilityCustomAction(name: action.name, target: self, selector: #selector(self.performLocalAccessibilityCustomAction(_:)), action: action.action)
-            })
-        } else {
-            self.messageAccessibilityArea.accessibilityCustomActions = nil
-        }
+        super.updateAccessibilityData(accessibilityData, accessibilityNode: self.messageAccessibilityArea, customActionTarget: self, customActionSelector: #selector(self.performLocalAccessibilityCustomAction(_:)))
     }
     
-    @objc private func performLocalAccessibilityCustomAction(_ action: UIAccessibilityCustomAction) {
-        if let action = action as? ChatMessageAccessibilityCustomAction {
-            switch action.action {
-                case .reply:
-                    if let item = self.item {
-                        item.controllerInteraction.setupReply(item.message.id)
-                    }
-                case .options:
-                    if let item = self.item {
-                        var subFrame = self.backgroundNode.frame
-                        if case .group = item.content {
-                            for contentNode in self.contentNodes {
-                                if contentNode.item?.message.stableId == item.message.stableId {
-                                    subFrame = contentNode.frame.insetBy(dx: 0.0, dy: -4.0)
-                                    break
-                                }
-                            }
-                        }
-                        item.controllerInteraction.openMessageContextMenu(item.message, false, self, subFrame, nil, nil)
-                    }
+    @objc private func performLocalAccessibilityCustomAction(_ action: UIAccessibilityCustomAction) -> Bool {
+        var subFrame = self.backgroundNode.frame
+        if let item = self.item, case .group = item.content {
+            for contentNode in self.contentNodes {
+                if contentNode.item?.message.stableId == item.message.stableId {
+                    subFrame = contentNode.frame.insetBy(dx: 0.0, dy: -4.0)
+                    break
+                }
             }
         }
+        return self.performAccessibilityCustomAction(action, sourceNode: self, sourceRect: subFrame)
     }
     
     override public func shouldAnimateHorizontalFrameTransition() -> Bool {
@@ -5825,14 +5870,113 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         super.animateFrameTransition(progress, currentValue)
     }
     
+    /// Regram port: runs the configured double-tap action (react, reply, repeat, translate or edit).
+    /// Returns false when nothing was done, so the stock double tap (a reaction) still runs.
+    private func performDoubleTapActionIfNeeded(message: Message, item: ChatMessageItem) -> Bool {
+        switch ForkExtrasHotFlags.doubleTapAction {
+        case 1:
+            if canAddMessageReactions(message: EngineMessage(message)) {
+                item.controllerInteraction.updateMessageReaction(message, .default, false, nil)
+                return true
+            }
+            return false
+        case 2:
+            if case .reply = item.controllerInteraction.canSetupReply(message) {
+                item.controllerInteraction.setupReply(message.id)
+                return true
+            }
+            return false
+        case 3:
+            return self.repeatMessageOnDoubleTap(message: message, item: item)
+        case 4:
+            if message.text.isEmpty || message.isCopyProtected() {
+                return false
+            }
+            var entities: [MessageTextEntity] = []
+            for attribute in message.attributes {
+                if let attribute = attribute as? TextEntitiesMessageAttribute {
+                    entities = attribute.entities
+                    break
+                }
+            }
+            item.controllerInteraction.performTextSelectionAction(message, true, NSAttributedString(string: message.text), entities, .translate)
+            return true
+        case 6:
+            return self.beginDoubleTapEditIfNeeded(message: message, item: item)
+        default:
+            return false
+        }
+    }
+    
+    /// Sends the message again to the same chat: a forwarded message as a forward (its source is kept), anything else as new content.
+    /// Replying being possible stands in for being allowed to send here.
+    private func repeatMessageOnDoubleTap(message: Message, item: ChatMessageItem) -> Bool {
+        guard message.id.namespace == Namespaces.Message.Cloud, message.id.peerId.namespace != Namespaces.Peer.SecretChat, !message.isCopyProtected(), !message.flags.contains(.Failed), !message.flags.isSending else {
+            return false
+        }
+        guard case .reply = item.controllerInteraction.canSetupReply(message) else {
+            return false
+        }
+        var repeatedMedia: Media?
+        for media in message.media {
+            if media is TelegramMediaWebpage {
+                continue
+            } else if (media is TelegramMediaImage || media is TelegramMediaFile) && repeatedMedia == nil {
+                repeatedMedia = media
+            } else {
+                return false
+            }
+        }
+        if message.text.isEmpty && repeatedMedia == nil {
+            return false
+        }
+        let outgoing: EnqueueMessage
+        if message.forwardInfo != nil {
+            outgoing = .forward(source: message.id, threadId: message.threadId, grouping: .auto, attributes: [ForwardOptionsMessageAttribute(hideNames: false, hideCaptions: false)], correlationId: nil)
+        } else {
+            let entities: [MessageAttribute] = message.attributes.filter { $0 is TextEntitiesMessageAttribute }
+            outgoing = .message(text: message.text, attributes: entities, inlineStickers: [:], mediaReference: repeatedMedia.flatMap { AnyMediaReference.standalone(media: $0) }, threadId: message.threadId, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+        }
+        let _ = enqueueMessages(account: item.context.account, peerId: message.id.peerId, messages: [outgoing]).startStandalone()
+        return true
+    }
+    
+    private func beginDoubleTapEditIfNeeded(message: Message, item: ChatMessageItem) -> Bool {
+        switch message.id.namespace {
+        case Namespaces.Message.Cloud, Namespaces.Message.ScheduledCloud, Namespaces.Message.QuickReplyCloud:
+            break
+        default:
+            return false
+        }
+        if message.media.contains(where: { $0 is TelegramMediaAction }) {
+            return false
+        }
+        let isOwn = message.author?.id == item.context.account.peerId || !message.flags.contains(.Incoming)
+        guard isOwn else {
+            return false
+        }
+        if let canSetupEditMessage = item.controllerInteraction.canSetupEditMessage, !canSetupEditMessage(message.id) {
+            return false
+        }
+        item.controllerInteraction.setupEditMessage(message.id)
+        return true
+    }
+    
     @objc private func tapLongTapOrDoubleTapGesture(_ recognizer: TapLongTapOrDoubleTapGestureRecognizer) {
         switch recognizer.state {
         case .ended:
             if let (gesture, location) = recognizer.lastRecognizedGestureAndLocation, let item = self.item {
-                if let action = self.gestureRecognized(gesture: gesture, location: location, recognizer: nil) {
-                    if case .doubleTap = gesture {
-                        self.mainContainerNode.cancelGesture()
+                if case .doubleTap = gesture {
+                    self.mainContainerNode.cancelGesture()
+                    var editMessage = item.message
+                    if let action = self.gestureRecognized(gesture: gesture, location: location, recognizer: nil), case let .openContextMenu(openContextMenu) = action {
+                        editMessage = openContextMenu.tapMessage
                     }
+                    if self.performDoubleTapActionIfNeeded(message: editMessage, item: item) {
+                        return
+                    }
+                }
+                if let action = self.gestureRecognized(gesture: gesture, location: location, recognizer: nil) {
                     switch action {
                     case let .action(f):
                         f.action()
@@ -5858,6 +6002,16 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         }
     }
     
+    private func textSelectionContentNode(at point: CGPoint) -> ChatMessageBubbleContentNode? {
+        if let subject = self.item?.associatedData.subject, case .messageOptions = subject {
+            return nil
+        }
+        return self.contentNodes.first { node in
+            let localPoint = self.view.convert(point, to: node.view)
+            return node.bounds.contains(localPoint) && node.canSelectText(at: localPoint)
+        }
+    }
+
     private func gestureRecognized(gesture: TapLongTapOrDoubleTapGesture, location: CGPoint, recognizer: TapLongTapOrDoubleTapGestureRecognizer?) -> InternalBubbleTapAction? {
         var mediaMessage: Message?
         var forceOpen = false
@@ -5921,7 +6075,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 if let nameNode = self.nameNode, nameNode.frame.contains(location) {
                     if let item = self.item {
                         for attribute in item.message.attributes {
-                            if let attribute = attribute as? InlineBotMessageAttribute {
+                            if let attribute = attribute as? InlineBotMessageAttribute, !ForkMessageVisibility.hideViaBot {
                                 var botAddressName: String?
                                 if let peerId = attribute.peerId, let botPeer = item.message.peers[peerId], let addressName = botPeer.addressName {
                                     botAddressName = addressName
@@ -5954,7 +6108,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     }
                 } else if let replyInfoNode = self.replyInfoNode, self.item?.controllerInteraction.tapMessage == nil, replyInfoNode.frame.contains(location) {
                     if let item = self.item {
-                        if item.controllerInteraction.summarizedMessageIds.contains(item.message.id) {
+                        if !ForkAIFeaturesSettings.hidden && item.controllerInteraction.summarizedMessageIds.contains(item.message.id) {
                             return .action(InternalBubbleTapAction.Action({ [weak self] in
                                 guard let self else {
                                     return
@@ -5963,6 +6117,13 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                             }))
                         }
                         
+                        // The hidden message is not in the chat, so there is nowhere to go.
+                        if TelegramShadowBan.hidesReplyHeader(in: item.message) {
+                            return .action(InternalBubbleTapAction.Action({ [weak replyInfoNode] in
+                                item.controllerInteraction.displayMessageTooltip(item.message.id, ChatMessageReplyInfoNode.ArenaHiddenTooltip(strings: item.presentationData.strings), false, replyInfoNode, nil)
+                            }, contextMenuOnLongPress: true))
+                        }
+
                         for attribute in item.message.attributes {
                             if let attribute = attribute as? ReplyMessageAttribute {
                                 if let threadId = item.message.threadId, Int32(clamping: threadId) == attribute.messageId.id, let quotedReply = item.message.attributes.first(where: { $0 is QuotedReplyMessageAttribute }) as? QuotedReplyMessageAttribute {
@@ -6152,7 +6313,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                                 guard let self, let item = self.item else {
                                     return
                                 }
-                                item.controllerInteraction.openExternalInstantPage(ChatControllerInteraction.OpenInstantPage(webpageId: webpageId, url: url.url, anchor: anchor, concealed: true, progress: tapAction.activate?()))
+                                item.controllerInteraction.openExternalInstantPage(ChatControllerInteraction.OpenInstantPage(webpageId: webpageId, url: url.url, anchor: anchor, concealed: true, message: contentNode.item?.message, progress: tapAction.activate?()))
                             }, contextMenuOnLongPress: !tapAction.hasLongTapAction))
                         }
                     case let .phone(number):
@@ -6299,7 +6460,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                         return .action(InternalBubbleTapAction.Action {})
                     }
                     if let replyInfoNode = self.replyInfoNode, self.item?.controllerInteraction.tapMessage == nil, replyInfoNode.frame.contains(location) {
-                        if self.selectionNode != nil, let attribute = item.message.attributes.first(where: { $0 is ReplyMessageAttribute }) as? ReplyMessageAttribute {
+                        if self.selectionNode != nil, !TelegramShadowBan.hidesReplyHeader(in: item.message), let attribute = item.message.attributes.first(where: { $0 is ReplyMessageAttribute }) as? ReplyMessageAttribute {
                             return .action(InternalBubbleTapAction.Action({ [weak self] in
                                 guard let self else {
                                     return
@@ -6403,7 +6564,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                                     guard let self, let item = self.item else {
                                         return
                                     }
-                                    item.controllerInteraction.openExternalInstantPage(ChatControllerInteraction.OpenInstantPage(webpageId: webpageId, url: url.url, anchor: anchor, concealed: true, progress: tapAction.activate?()))
+                                    item.controllerInteraction.openExternalInstantPage(ChatControllerInteraction.OpenInstantPage(webpageId: webpageId, url: url.url, anchor: anchor, concealed: true, message: contentNode.item?.message, progress: tapAction.activate?()))
                                 }, contextMenuOnLongPress: !tapAction.hasLongTapAction))
                             }
                         case let .phone(number):

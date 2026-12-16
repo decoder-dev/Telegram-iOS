@@ -18,6 +18,27 @@ import UndoUI
 import TranslateUI
 import UrlWhitelist
 
+/// AyuGram: when secret screenshots are allowed, drop capture protection for secret chat / secret media
+/// while keeping noforwards / paid / peer copy-protection intact.
+private func forkCaptureProtected(message: Message, peerIsCopyProtected: Bool, additionalSecret: Bool = false) -> Bool {
+    let allowSecretScreenshots = ForkSecretScreenshotSettings.allow
+    // Donutgram: Screenshots in Protected Chats lifts noforwards / peer copy-protection only.
+    let copyProtectionBlocksCapture = (message.isCopyProtected() || peerIsCopyProtected) && !ForkProtectedScreenshotSettings.allow
+    // `shouldDrawSecretMediaBlur` takes a settings lock — evaluate once.
+    let drawsSecretBlur = message.shouldDrawSecretMediaBlur
+    if allowSecretScreenshots {
+        let isSecretSurface = message.id.peerId.namespace == Namespaces.Peer.SecretChat
+            || drawsSecretBlur
+            || message.autoclearAttribute != nil
+            || message.autoremoveAttribute != nil
+            || additionalSecret
+        if isSecretSurface {
+            return copyProtectionBlocksCapture || message.paidContent != nil
+        }
+    }
+    return copyProtectionBlocksCapture || drawsSecretBlur || message.paidContent != nil || additionalSecret || message.id.peerId.namespace == Namespaces.Peer.SecretChat
+}
+
 private func tagsForMessage(_ message: Message) -> MessageTags? {
     //TODO:rewrite to take all media (effectiveMedia returns all rich-text media; we stop at the first)
     for media in message.effectiveMedia {
@@ -204,12 +225,6 @@ public func internalDocumentItemSupportsMimeType(_ type: String, fileName: Strin
     return false
 }
 
-private let textFont = Font.regular(17.0)
-private let boldFont = Font.bold(17.0)
-private let italicFont = Font.italic(17.0)
-private let boldItalicFont = Font.semiboldItalic(17.0)
-private let fixedFont = UIFont(name: "Menlo-Regular", size: 17.0) ?? textFont
-
 public func galleryCaptionStringWithAppliedEntities(context: AccountContext, text: String, entities: [MessageTextEntity], message: Message?, cachedMessageSyntaxHighlight: CachedMessageSyntaxHighlight? = nil) -> NSAttributedString {
     var baseQuoteSecondaryTintColor: UIColor?
     var baseQuoteTertiaryTintColor: UIColor?
@@ -229,6 +244,13 @@ public func galleryCaptionStringWithAppliedEntities(context: AccountContext, tex
         }
     }
     
+    let fontSize = context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+    let boldFont = Font.bold(fontSize)
+    let italicFont = Font.italic(fontSize)
+    let boldItalicFont = Font.semiboldItalic(fontSize)
+    let fixedFont = UIFont(name: "Menlo-Regular", size: fontSize) ?? Font.regular(fontSize)
+    let baseFont = Font.regular(fontSize)
+    
     return stringWithAppliedEntities(
         text,
         entities: entities,
@@ -240,7 +262,7 @@ public func galleryCaptionStringWithAppliedEntities(context: AccountContext, tex
         codeBlockTitleColor: .white,
         codeBlockAccentColor: .white,
         codeBlockBackgroundColor: UIColor(white: 1.0, alpha: 0.2),
-        baseFont: textFont, linkFont: textFont, boldFont: boldFont, italicFont: italicFont, boldItalicFont: boldItalicFont, fixedFont: fixedFont, blockQuoteFont: textFont, underlineLinks: false, message: message, adjustQuoteFontSize: true, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight)
+        baseFont: baseFont, linkFont: baseFont, boldFont: boldFont, italicFont: italicFont, boldItalicFont: boldItalicFont, fixedFont: fixedFont, blockQuoteFont: baseFont, underlineLinks: false, message: message, adjustQuoteFontSize: true, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight)
 }
 
 func galleryMessageCaptionText(_ message: Message, mediaSubject: GalleryMediaSubject?) -> (String, [MessageTextEntity]) {
@@ -303,7 +325,7 @@ public func galleryItemForEntry(
     
     if let image = media as? TelegramMediaImage {
         if let file = image.video {
-            let captureProtected = message.isCopyProtected() || message.containsSecretMedia || message.minAutoremoveOrClearTimeout == viewOnceTimeout || message.paidContent != nil || peerIsCopyProtected
+            let captureProtected = forkCaptureProtected(message: message, peerIsCopyProtected: peerIsCopyProtected)
             
             var originData = GalleryItemOriginData(title: message.effectiveAuthor.flatMap(EnginePeer.init)?.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder), timestamp: message.timestamp)
             if Namespaces.Message.allNonRegular.contains(message.id.namespace) {
@@ -360,7 +382,7 @@ public func galleryItemForEntry(
     } else if let file = media as? TelegramMediaFile {
         if file.isVideo {
             let content: UniversalVideoContent
-            let captureProtected = message.isCopyProtected() || message.containsSecretMedia || message.minAutoremoveOrClearTimeout == viewOnceTimeout || message.paidContent != nil || peerIsCopyProtected
+            let captureProtected = forkCaptureProtected(message: message, peerIsCopyProtected: peerIsCopyProtected)
             if file.isAnimated {
                 content = NativeVideoContent(id: .message(message.stableId, file.fileId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: file), imageReference: mediaImage.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), loopVideo: true, enableSound: false, tempFilePath: tempFilePath, captureProtected: captureProtected, storeAfterDownload: generateStoreAfterDownload?(message, file))
             } else {
@@ -490,11 +512,11 @@ public func galleryItemForEntry(
         var content: UniversalVideoContent?
         switch websiteType(of: webpageContent.websiteName) {
         case .instagram where webpageContent.file != nil && webpageContent.image != nil && webpageContent.file!.isVideo:
-            content = NativeVideoContent(id: .message(message.stableId, webpageContent.file?.id ?? webpage.webpageId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: webpageContent.file!), imageReference: webpageContent.image.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, enableSound: true, captureProtected: message.isCopyProtected() || message.containsSecretMedia || peerIsCopyProtected, storeAfterDownload: nil)
+            content = NativeVideoContent(id: .message(message.stableId, webpageContent.file?.id ?? webpage.webpageId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: webpageContent.file!), imageReference: webpageContent.image.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, enableSound: true, captureProtected: forkCaptureProtected(message: message, peerIsCopyProtected: peerIsCopyProtected), storeAfterDownload: nil)
         default:
             if let embedUrl = webpageContent.embedUrl, let image = webpageContent.image {
                 if let file = webpageContent.file, file.isVideo {
-                    content = NativeVideoContent(id: .message(message.stableId, file.fileId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: file), imageReference: mediaImage.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, loopVideo: loopVideos, tempFilePath: tempFilePath, captureProtected: message.isCopyProtected() || message.containsSecretMedia || peerIsCopyProtected, storeAfterDownload: generateStoreAfterDownload?(message, file))
+                    content = NativeVideoContent(id: .message(message.stableId, file.fileId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: file), imageReference: mediaImage.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, loopVideo: loopVideos, tempFilePath: tempFilePath, captureProtected: forkCaptureProtected(message: message, peerIsCopyProtected: peerIsCopyProtected), storeAfterDownload: generateStoreAfterDownload?(message, file))
                 } else if URL(string: embedUrl)?.pathExtension == "mp4" {
                     content = SystemVideoContent(userLocation: .peer(message.id.peerId), url: embedUrl, imageReference: .webPage(webPage: WebpageReference(webpage), media: image), dimensions: webpageContent.embedSize?.cgSize ?? CGSize(width: 640.0, height: 640.0), duration: webpageContent.duration.flatMap(Double.init) ?? 0.0)
                 }
@@ -666,6 +688,19 @@ public struct GalleryEntry {
     }
 }
 
+private enum GalleryEntryBoundaryId: Equatable {
+    case message(UInt32)
+    case group(UInt32)
+}
+
+private func galleryEntryBoundaryId(_ entry: GalleryEntry) -> GalleryEntryBoundaryId {
+    if let groupId = entry.entry.message.groupInfo?.stableId {
+        return .group(groupId)
+    } else {
+        return .message(entry.entry.message.stableId)
+    }
+}
+
 private func galleryEntriesForMessageHistoryEntries(_ entries: [MessageHistoryEntry], mediaSubject: GalleryMediaSubject?) -> [GalleryEntry] {
     var results: [GalleryEntry] = []
     for entry in entries {
@@ -715,6 +750,17 @@ public class GalleryController: ViewController, StandalonePresentableController,
     private var presentationData: PresentationData
     private let source: GalleryControllerItemSource
     private let invertItemOrder: Bool
+    
+    public var sourcePeerId: EnginePeer.Id? {
+        switch self.source {
+        case let .peerMessagesAtId(_, chatLocation, _, _):
+            return chatLocation.peerId
+        case let .standaloneMessage(message, _):
+            return message.id.peerId
+        case let .custom(_, messageId, _):
+            return messageId.peerId
+        }
+    }
     
     private let titleView: GalleryTitleView
     
@@ -766,6 +812,8 @@ public class GalleryController: ViewController, StandalonePresentableController,
     private let baseNavigationController: NavigationController?
     
     private var hiddenMediaManagerIndex: Int?
+    private let boundaryHaptic = HapticFeedback()
+    private var currentBoundaryId: GalleryEntryBoundaryId?
     
     private let actionInteraction: GalleryControllerActionInteraction?
     private var performAction: (GalleryControllerInteractionTapAction) -> Void
@@ -833,6 +881,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
         }
         
         self.titleView = GalleryTitleView(context: context, presentationData: self.presentationData)
+        self.boundaryHaptic.prepareTap()
         
         super.init(navigationBarPresentationData: NavigationBarPresentationData(theme: GalleryController.darkNavigationTheme, strings: NavigationBarStrings(presentationStrings: self.presentationData.strings)))
         
@@ -1446,7 +1495,8 @@ public class GalleryController: ViewController, StandalonePresentableController,
         
         switch source {
         case let .peerMessagesAtId(id, _, _, _):
-            if id.peerId.namespace == Namespaces.Peer.SecretChat {
+            // AyuGram: no capture subscription when screenshots are allowed.
+            if id.peerId.namespace == Namespaces.Peer.SecretChat, !ForkSecretScreenshotSettings.allow {
                 self.screenCaptureEventsDisposable = (screenCaptureEvents()
                 |> deliverOnMainQueue).start(next: { [weak self] _ in
                     if let strongSelf = self, strongSelf.traceVisibility() {
@@ -1707,6 +1757,9 @@ public class GalleryController: ViewController, StandalonePresentableController,
         }
         
         self.galleryNode.pager.replaceItems(items, centralItemIndex: centralItemIndex)
+        if let centralItemIndex = centralItemIndex, centralItemIndex < self.entries.count {
+            self.currentBoundaryId = galleryEntryBoundaryId(self.entries[centralItemIndex])
+        }
         
         self.galleryNode.pager.centralItemIndexUpdated = { [weak self] index in
             if let strongSelf = self {
@@ -1714,6 +1767,12 @@ public class GalleryController: ViewController, StandalonePresentableController,
                 if let index = index {
                     let entry = strongSelf.entries[index]
                     let message = strongSelf.entries[index].entry.message
+                    let boundaryId = galleryEntryBoundaryId(entry)
+                    if let currentBoundaryId = strongSelf.currentBoundaryId, currentBoundaryId != boundaryId {
+                        strongSelf.boundaryHaptic.tap()
+                    }
+                    strongSelf.currentBoundaryId = boundaryId
+                    strongSelf.boundaryHaptic.prepareTap()
                                         
                     strongSelf.centralEntryStableId = entry.stableId
                     if let selectedMedia = selectedMediaForMessage(message: message, mediaSubject: entry.mediaSubject) {

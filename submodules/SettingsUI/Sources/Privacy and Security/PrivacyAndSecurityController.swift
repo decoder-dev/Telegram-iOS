@@ -21,6 +21,7 @@ import AuthenticationServices
 import ChatTimerScreen
 import PasskeysScreen
 import ContextUI
+import OverlayStatusController
 
 private final class PrivacyAndSecurityControllerArguments {
     let account: Account
@@ -47,8 +48,9 @@ private final class PrivacyAndSecurityControllerArguments {
     let openEmailSettings: (String?) -> Void
     let openMessagePrivacy: () -> Void
     let openGiftsPrivacy: () -> Void
+    let openBananaProtection: () -> Void
     
-    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void) {
+    init(account: Account, openBlockedUsers: @escaping () -> Void, openLastSeenPrivacy: @escaping () -> Void, openGroupsPrivacy: @escaping () -> Void, openVoiceCallPrivacy: @escaping () -> Void, openProfilePhotoPrivacy: @escaping () -> Void, openForwardPrivacy: @escaping () -> Void, openPhoneNumberPrivacy: @escaping () -> Void, openVoiceMessagePrivacy: @escaping () -> Void, openBioPrivacy: @escaping () -> Void, openBirthdayPrivacy: @escaping () -> Void, openSavedMusicPrivacy: @escaping () -> Void, openPasscode: @escaping () -> Void, openTwoStepVerification: @escaping (TwoStepVerificationAccessConfiguration?) -> Void, openPasskeys: @escaping () -> Void, openActiveSessions: @escaping () -> Void, toggleArchiveAndMuteNonContacts: @escaping (Bool) -> Void, setupAccountAutoremove: @escaping () -> Void, setupMessageAutoremove: @escaping () -> Void, openDataSettings: @escaping () -> Void, openBrowserSelection: @escaping () -> Void, openEmailSettings: @escaping (String?) -> Void, openMessagePrivacy: @escaping () -> Void, openGiftsPrivacy: @escaping () -> Void, openBananaProtection: @escaping () -> Void = {}) {
         self.account = account
         self.openBlockedUsers = openBlockedUsers
         self.openLastSeenPrivacy = openLastSeenPrivacy
@@ -73,6 +75,7 @@ private final class PrivacyAndSecurityControllerArguments {
         self.openEmailSettings = openEmailSettings
         self.openMessagePrivacy = openMessagePrivacy
         self.openGiftsPrivacy = openGiftsPrivacy
+        self.openBananaProtection = openBananaProtection
     }
 }
 
@@ -121,6 +124,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
     case passcode(PresentationTheme, String, Bool, String)
     case twoStepVerification(PresentationTheme, String, String, TwoStepVerificationAccessConfiguration?)
     case passkeys(PresentationTheme, String, String)
+    case securityHeader(PresentationTheme, String)
     case loginEmail(PresentationTheme, String, String?)
     case loginEmailInfo(PresentationTheme, String)
     case activeSessions(PresentationTheme, String, String)
@@ -138,7 +142,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
     
     var section: ItemListSectionId {
         switch self {
-        case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+        case .securityHeader, .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
             return PrivacyAndSecuritySection.general.rawValue
         case .loginEmail, .loginEmailInfo:
             return PrivacyAndSecuritySection.loginEmail.rawValue
@@ -157,6 +161,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
     
     var stableId: Int32 {
         switch self {
+            case .securityHeader:
+                return 0
             case .blockedPeers:
                 return 1
             case .activeSessions:
@@ -164,65 +170,65 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
             case .passcode:
                 return 3
             case .twoStepVerification:
-                return 4
-            case .passkeys:
                 return 5
-            case .messageAutoremoveTimeout:
+            case .passkeys:
                 return 6
-            case .messageAutoremoveInfo:
+            case .messageAutoremoveTimeout:
                 return 7
-            case .loginEmail:
+            case .messageAutoremoveInfo:
                 return 8
-            case .loginEmailInfo:
+            case .loginEmail:
                 return 9
-            case .privacyHeader:
+            case .loginEmailInfo:
                 return 10
-            case .phoneNumberPrivacy:
+            case .privacyHeader:
                 return 11
-            case .lastSeenPrivacy:
+            case .phoneNumberPrivacy:
                 return 12
-            case .profilePhotoPrivacy:
+            case .lastSeenPrivacy:
                 return 13
-            case .bioPrivacy:
+            case .profilePhotoPrivacy:
                 return 14
-            case .giftsAutoSavePrivacy:
+            case .bioPrivacy:
                 return 15
-            case .birthdayPrivacy:
+            case .giftsAutoSavePrivacy:
                 return 16
-            case .savedMusicPrivacy:
+            case .birthdayPrivacy:
                 return 17
-            case .forwardPrivacy:
+            case .savedMusicPrivacy:
                 return 18
-            case .voiceCallPrivacy:
+            case .forwardPrivacy:
                 return 19
-            case .voiceMessagePrivacy:
+            case .voiceCallPrivacy:
                 return 20
-            case .messagePrivacy:
+            case .voiceMessagePrivacy:
                 return 21
-            case .groupPrivacy:
+            case .messagePrivacy:
                 return 22
-            case .groupPrivacyFooter:
+            case .groupPrivacy:
                 return 23
-            case .selectivePrivacyInfo:
+            case .groupPrivacyFooter:
                 return 24
-            case .autoArchiveHeader:
+            case .selectivePrivacyInfo:
                 return 25
-            case .autoArchive:
+            case .autoArchiveHeader:
                 return 26
-            case .autoArchiveInfo:
+            case .autoArchive:
                 return 27
-            case .accountHeader:
+            case .autoArchiveInfo:
                 return 28
-            case .accountTimeout:
+            case .accountHeader:
                 return 29
-            case .accountInfo:
+            case .accountTimeout:
                 return 30
-            case .dataSettings:
+            case .accountInfo:
                 return 31
-            case .dataSettingsInfo:
+            case .dataSettings:
                 return 32
-            case .openLinksIn:
+            case .dataSettingsInfo:
                 return 33
+            case .openLinksIn:
+                return 34
         }
     }
     
@@ -336,6 +342,12 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
+            case let .securityHeader(lhsTheme, lhsText):
+                if case let .securityHeader(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                    return true
+                } else {
+                    return false
+                }
             case let .passkeys(lhsTheme, lhsText, lhsValue):
                 if case let .passkeys(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
                     return true
@@ -429,8 +441,17 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
         }
     }
     
+    /// Privacy comes first and Security follows under its own header, as in Settings ▸ Privacy of iOS (scene 46).
+    /// Stable ids stay as they were; only the order moves.
+    private var sortKey: Int32 {
+        if self.section == PrivacyAndSecuritySection.privacy.rawValue {
+            return self.stableId - 1000
+        }
+        return self.stableId
+    }
+
     static func <(lhs: PrivacyAndSecurityEntry, rhs: PrivacyAndSecurityEntry) -> Bool {
-        return lhs.stableId < rhs.stableId
+        return lhs.sortKey < rhs.sortKey
     }
     
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
@@ -439,94 +460,96 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
             case let .privacyHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .blockedPeers(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.block, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.block, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openBlockedUsers()
                 })
             case let .phoneNumberPrivacy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openPhoneNumberPrivacy()
                 })
             case let .lastSeenPrivacy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openLastSeenPrivacy()
                 })
             case let .profilePhotoPrivacy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openProfilePhotoPrivacy()
                 })
             case let .forwardPrivacy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openForwardPrivacy()
                 })
             case let .groupPrivacy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openGroupsPrivacy()
                 })
             case .groupPrivacyFooter:
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(presentationData.strings.PrivacySettings_InviteSectionFooter), sectionId: self.section)
             case let .voiceMessagePrivacy(theme, text, value, hasPremium):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, titleIcon: hasPremium ? PresentationResourcesItemList.premiumIcon(theme) : nil, label: value, labelStyle: .text, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, titleIcon: hasPremium ? PresentationResourcesItemList.premiumIcon(theme) : nil, label: value, labelStyle: .text, sectionId: self.section, style: .blocks, action: {
                     arguments.openVoiceMessagePrivacy()
                 })
             case let .messagePrivacy(theme, value, hasPremium):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: presentationData.strings.Settings_Privacy_Messages, titleIcon: hasPremium ? PresentationResourcesItemList.premiumIcon(theme) : nil, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: presentationData.strings.Settings_Privacy_Messages, titleIcon: hasPremium ? PresentationResourcesItemList.premiumIcon(theme) : nil, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openMessagePrivacy()
                 })
             case let .bioPrivacy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openBioPrivacy()
                 })
             case let .birthdayPrivacy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openBirthdayPrivacy()
                 })
             case let .savedMusicPrivacy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openSavedMusicPrivacy()
                 })
             case let .giftsAutoSavePrivacy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openGiftsPrivacy()
                 })
             case let .selectivePrivacyInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .voiceCallPrivacy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openVoiceCallPrivacy()
                 })
             case let .passcode(_, text, hasFaceId, value):
                 let _ = hasFaceId
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.faceId, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.faceId, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openPasscode()
                 })
             case let .twoStepVerification(_, text, value, data):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.lockOrange, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.lockOrange, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openTwoStepVerification(data)
                 })
+            case let .securityHeader(_, text):
+                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .passkeys(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.passkeys, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.passkeys, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openPasskeys()
                 })
             case let .messageAutoremoveTimeout(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.timer, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.timer, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.setupMessageAutoremove()
                 }, tag: PrivacyAndSecurityEntryTag.messageAutoremoveTimeout)
             case let .messageAutoremoveInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .loginEmail(_, text, emailPattern):            
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.email, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.email, title: text, label: "", sectionId: self.section, style: .blocks, action: {
                     arguments.openEmailSettings(emailPattern)
                 })
             case let .loginEmailInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .activeSessions(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.activeSessions, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.activeSessions, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openActiveSessions()
                 })
             case let .autoArchiveHeader(text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .autoArchive(text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.toggleArchiveAndMuteNonContacts(value)
                 }, tag: PrivacyAndSecurityEntryTag.autoArchive)
             case let .autoArchiveInfo(text):
@@ -534,19 +557,19 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
             case let .accountHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .accountTimeout(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.setupAccountAutoremove()
                 }, tag: PrivacyAndSecurityEntryTag.accountTimeout)
             case let .accountInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .dataSettings(_, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: "", sectionId: self.section, style: .blocks, action: {
                     arguments.openDataSettings()
                 })
             case let .dataSettingsInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .openLinksIn(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openBrowserSelection()
                 })
         }
@@ -687,6 +710,7 @@ private func privacyAndSecurityControllerEntries(
     } else {
         entries.append(.passcode(presentationData.theme, presentationData.strings.PrivacySettings_Passcode, false, passcodeValue))
     }
+    
     var twoStepAuthString = ""
     if let hasTwoStepAuth = hasTwoStepAuth {
         twoStepAuthString = hasTwoStepAuth ? presentationData.strings.PrivacySettings_PasscodeOn : presentationData.strings.PrivacySettings_PasscodeOff
@@ -772,7 +796,7 @@ private func privacyAndSecurityControllerEntries(
         entries.append(.phoneNumberPrivacy(presentationData.theme, presentationData.strings.PrivacySettings_PhoneNumber, presentationData.strings.Channel_NotificationLoading))
         entries.append(.lastSeenPrivacy(presentationData.theme, presentationData.strings.PrivacySettings_LastSeen, presentationData.strings.Channel_NotificationLoading))
         entries.append(.profilePhotoPrivacy(presentationData.theme, presentationData.strings.Privacy_ProfilePhoto, presentationData.strings.Channel_NotificationLoading))
-        entries.append(.bioPrivacy(presentationData.theme, presentationData.strings.Privacy_GroupsAndChannels, presentationData.strings.Channel_NotificationLoading))
+        entries.append(.bioPrivacy(presentationData.theme, presentationData.strings.Privacy_Bio, presentationData.strings.Channel_NotificationLoading))
         entries.append(.giftsAutoSavePrivacy(presentationData.theme, presentationData.strings.Privacy_Gifts, presentationData.strings.Channel_NotificationLoading))
         entries.append(.birthdayPrivacy(presentationData.theme, presentationData.strings.Privacy_Birthday, presentationData.strings.Channel_NotificationLoading))
         entries.append(.savedMusicPrivacy(presentationData.theme, presentationData.strings.Privacy_SavedMusic, presentationData.strings.Channel_NotificationLoading))
@@ -782,7 +806,7 @@ private func privacyAndSecurityControllerEntries(
             entries.append(.voiceMessagePrivacy(presentationData.theme, presentationData.strings.Privacy_VoiceMessages, presentationData.strings.Channel_NotificationLoading, isPremium))
             entries.append(.messagePrivacy(presentationData.theme, presentationData.strings.Channel_NotificationLoading, isPremium))
         }
-        entries.append(.groupPrivacy(presentationData.theme, presentationData.strings.Privacy_GroupsAndChannels, presentationData.strings.Channel_NotificationLoading))
+        entries.append(.groupPrivacy(presentationData.theme, presentationData.strings.PrivacySettings_InviteItem, presentationData.strings.Channel_NotificationLoading))
         entries.append(.groupPrivacyFooter)
         //entries.append(.selectivePrivacyInfo(presentationData.theme, presentationData.strings.PrivacyLastSeenSettings_GroupsAndChannelsHelp))
     }
@@ -824,7 +848,11 @@ private func privacyAndSecurityControllerEntries(
     
     entries.append(.openLinksIn(presentationData.theme, presentationData.strings.ChatSettings_OpenLinksIn, defaultWebBrowser))
 
-    return entries
+    // Privacy first, then Security under its header (scene 46). `<` orders the same way.
+    let privacySection = PrivacyAndSecuritySection.privacy.rawValue
+    let privacyEntries = entries.filter { $0.section == privacySection }
+    let otherEntries = entries.filter { $0.section != privacySection }
+    return privacyEntries + [.securityHeader(presentationData.theme, presentationData.strings.PrivacySettings_SecurityTitle)] + otherEntries
 }
 
 class PrivacyAndSecurityControllerImpl: ItemListController, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
@@ -888,6 +916,40 @@ public func privacyAndSecurityController(
     actionsDisposable.add(updateAutoArchiveDisposable)
     
     let privacySettingsPromise = Promise<AccountPrivacySettings?>()
+    // A tap on a row whose settings are still loading must not look ignored (Apple HIG: feedback). It used to take the
+    // current value, find nil and do nothing. Now a loading overlay covers the wait for the settings, and after 15 s
+    // without them an alert says so.
+    let privacySettingsForTap: () -> Signal<AccountPrivacySettings?, NoError> = {
+        return privacySettingsPromise.get()
+        |> take(1)
+        |> deliverOnMainQueue
+        |> mapToSignal { value -> Signal<AccountPrivacySettings?, NoError> in
+            if let value {
+                return .single(value)
+            }
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            let loading = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
+            presentControllerImpl?(loading)
+            return privacySettingsPromise.get()
+            |> filter { $0 != nil }
+            |> take(1)
+            |> timeout(15.0, queue: Queue.mainQueue(), alternate: .single(nil))
+            |> deliverOnMainQueue
+            |> map { value -> AccountPrivacySettings? in
+                loading.dismiss()
+                if value == nil {
+                    let text = ForkPresentationLanguage.prefersRussianStrings ? "Не удалось загрузить настройки. Проверьте подключение и попробуйте ещё раз." : "Could not load the settings. Check your connection and try again."
+                    presentControllerImpl?(textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
+                }
+                return value
+            }
+            |> afterDisposed {
+                Queue.mainQueue().async {
+                    loading.dismiss()
+                }
+            }
+        }
+    }
     privacySettingsPromise.set(.single(initialSettings) |> then(context.engine.privacy.requestAccountPrivacySettings() |> map(Optional.init)))
         
     let blockedPeersContext = blockedPeersContext ?? BlockedPeersContext(account: context.account, subject: .blocked)
@@ -1004,9 +1066,7 @@ public func privacyAndSecurityController(
     let arguments = PrivacyAndSecurityControllerArguments(account: context.account, openBlockedUsers: {
         pushControllerImpl?(blockedPeersController(context: context, blockedPeersContext: blockedPeersContext), true)
     }, openLastSeenPrivacy: { [currentInfoDisposable] in
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         currentInfoDisposable.set(signal.start(next: { [weak currentInfoDisposable] info in
             if let info = info {
                 pushControllerImpl?(selectivePrivacySettingsController(context: context, kind: .presence, current: info.presence, globalSettings: info.globalSettings, updated: { updated, _, _, updatedGlobalSettings in
@@ -1027,9 +1087,7 @@ public func privacyAndSecurityController(
             }
         }))
     }, openGroupsPrivacy: { [currentInfoDisposable] in
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         currentInfoDisposable.set(signal.start(next: { [weak currentInfoDisposable] info in
             if let info = info {
                 pushControllerImpl?(selectivePrivacySettingsController(context: context, kind: .groupInvitations, current: info.groupInvitations, updated: { updated, _, _, _ in
@@ -1054,8 +1112,7 @@ public func privacyAndSecurityController(
             }
         }))
     }, openVoiceCallPrivacy: { [currentInfoDisposable] in
-        let privacySignal = privacySettingsPromise.get()
-        |> take(1)
+        let privacySignal = privacySettingsForTap()
         
         let callsSignal = combineLatest(context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.voiceCallSettings]), context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.voipConfiguration)))
         |> take(1)
@@ -1095,9 +1152,7 @@ public func privacyAndSecurityController(
             }
         }))
     }, openProfilePhotoPrivacy: { [currentInfoDisposable] in
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         currentInfoDisposable.set(signal.start(next: { [weak currentInfoDisposable] info in
             if let info = info {
                 pushControllerImpl?(selectivePrivacySettingsController(context: context, kind: .profilePhoto, current: info.profilePhoto, requestPublicPhotoSetup: { completion in
@@ -1122,9 +1177,7 @@ public func privacyAndSecurityController(
             }
         }))
     }, openForwardPrivacy: { [currentInfoDisposable] in
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         currentInfoDisposable.set(signal.start(next: { [weak currentInfoDisposable] info in
             if let info = info {
                 pushControllerImpl?(selectivePrivacySettingsController(context: context, kind: .forwards, current: info.forwards, updated: { updated, _, _, _ in
@@ -1145,9 +1198,7 @@ public func privacyAndSecurityController(
             }
         }))
     }, openPhoneNumberPrivacy: { [currentInfoDisposable] in
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         currentInfoDisposable.set(signal.start(next: { [weak currentInfoDisposable] info in
             if let info = info {
                 pushControllerImpl?(selectivePrivacySettingsController(context: context, kind: .phoneNumber, current: info.phoneNumber, phoneDiscoveryEnabled: info.phoneDiscoveryEnabled, updated: { updated, _, updatedDiscoveryEnabled, _ in
@@ -1170,7 +1221,7 @@ public func privacyAndSecurityController(
     }, openVoiceMessagePrivacy: { [currentInfoDisposable] in
         let signal = combineLatest(
             context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId)),
-            privacySettingsPromise.get()
+            privacySettingsForTap()
         )
         |> take(1)
         |> deliverOnMainQueue
@@ -1194,9 +1245,7 @@ public func privacyAndSecurityController(
             }
         }))
     }, openBioPrivacy: { [currentInfoDisposable] in
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         currentInfoDisposable.set(signal.start(next: { [weak currentInfoDisposable] info in
             if let info = info {
                 pushControllerImpl?(selectivePrivacySettingsController(context: context, kind: .bio, current: info.bio, updated: { updated, _, _, _ in
@@ -1217,9 +1266,7 @@ public func privacyAndSecurityController(
             }
         }))
     }, openBirthdayPrivacy: { [currentInfoDisposable] in
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         currentInfoDisposable.set(signal.start(next: { [weak currentInfoDisposable] info in
             if let info = info {
                 pushControllerImpl?(selectivePrivacySettingsController(context: context, kind: .birthday, current: info.birthday, updated: { updated, _, _, _ in
@@ -1240,9 +1287,7 @@ public func privacyAndSecurityController(
             }
         }))
     }, openSavedMusicPrivacy: { [currentInfoDisposable] in
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         currentInfoDisposable.set(signal.start(next: { [weak currentInfoDisposable] info in
             if let info = info {
                 pushControllerImpl?(selectivePrivacySettingsController(context: context, kind: .savedMusic, current: info.savedMusic, updated: { updated, _, _, _ in
@@ -1347,9 +1392,7 @@ public func privacyAndSecurityController(
             }
         }))
     }, setupAccountAutoremove: { [updateAccountTimeoutDisposable] in
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         updateAccountTimeoutDisposable.set(signal.start(next: { [weak updateAccountTimeoutDisposable] privacySettingsValue in
             if let privacySettingsValue = privacySettingsValue {
                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -1436,9 +1479,7 @@ public func privacyAndSecurityController(
             }
         }))
     }, setupMessageAutoremove: {
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         updateAccountTimeoutDisposable.set(signal.start(next: { privacySettingsValue in
             if let privacySettingsValue {
                 pushControllerImpl?(globalAutoremoveScreen(context: context, initialValue: privacySettingsValue.messageAutoremoveTimeout ?? 0, updated: { updatedValue in
@@ -1479,9 +1520,7 @@ public func privacyAndSecurityController(
             setupEmailImpl?(nil)
         }
     }, openMessagePrivacy: {
-        let _ = (privacySettingsPromise.get()
-        |> filter { $0 != nil }
-        |> take(1)
+        let _ = (privacySettingsForTap()
         |> deliverOnMainQueue).start(next: { privacySettings in
             guard let privacySettings else {
                 return
@@ -1535,9 +1574,7 @@ public func privacyAndSecurityController(
             }), true)
         })
     }, openGiftsPrivacy: { [currentInfoDisposable] in
-        let signal = privacySettingsPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
+        let signal = privacySettingsForTap()
         currentInfoDisposable.set(signal.start(next: { [weak currentInfoDisposable] info in
             if let info = info {
                 pushControllerImpl?(selectivePrivacySettingsController(context: context, kind: .giftsAutoSave, current: info.giftsAutoSave, globalSettings: info.globalSettings, updated: { updated, _, _, updatedGlobalSettings in
@@ -1557,6 +1594,8 @@ public func privacyAndSecurityController(
                 }), true)
             }
         }))
+    }, openBananaProtection: {
+        pushControllerImpl?(bananaSecurityController(context: context), true)
     })
     
     actionsDisposable.add(context.engine.peers.managedUpdatedRecentPeers().start())

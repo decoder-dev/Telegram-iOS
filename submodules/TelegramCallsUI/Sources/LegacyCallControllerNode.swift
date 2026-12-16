@@ -96,7 +96,7 @@ final class LegacyCallControllerNode: ASDisplayNode, CallControllerNodeProtocol 
         
         self.statusNode = LegacyCallControllerStatusNode()
         
-        self.buttonsNode = LegacyCallControllerButtonsNode(strings: self.presentationData.strings)
+        self.buttonsNode = LegacyCallControllerButtonsNode(strings: self.presentationData.strings, labelFontSize: floor(self.presentationData.listsFontSize.baseDisplaySize * 14.5 / 17.0))
         self.keyButtonNode = HighlightableButtonNode()
         
         super.init()
@@ -109,7 +109,7 @@ final class LegacyCallControllerNode: ASDisplayNode, CallControllerNodeProtocol 
         
         self.addSubnode(self.containerNode)
         
-        self.backButtonNode.setTitle(presentationData.strings.Common_Back, with: Font.regular(17.0), with: .white, for: [])
+        self.backButtonNode.setTitle(presentationData.strings.Common_Back, with: Font.regular(presentationData.listsFontSize.baseDisplaySize), with: .white, for: [])
         self.backButtonNode.hitTestSlop = UIEdgeInsets(top: -8.0, left: -20.0, bottom: -8.0, right: -8.0)
         self.backButtonNode.highligthedChanged = { [weak self] highlighted in
             if let strongSelf = self {
@@ -256,7 +256,8 @@ final class LegacyCallControllerNode: ASDisplayNode, CallControllerNodeProtocol 
                     let text = stringForEmojiHashOfData(keyVisualHash, 4)!.joined(separator: "")
                     self.keyTextData = (keyVisualHash, text)
                     
-                    self.keyButtonNode.setAttributedTitle(NSAttributedString(string: text, attributes: [NSAttributedString.Key.font: Font.regular(22.0), NSAttributedString.Key.kern: 2.5 as NSNumber]), for: [])
+                    let keyFontSize = floor(self.presentationData.listsFontSize.baseDisplaySize * 22.0 / 17.0)
+                    self.keyButtonNode.setAttributedTitle(NSAttributedString(string: text, attributes: [NSAttributedString.Key.font: Font.regular(keyFontSize), NSAttributedString.Key.kern: 2.5 as NSNumber]), for: [])
                     
                     let keyTextSize = self.keyButtonNode.measure(CGSize(width: 200.0, height: 200.0))
                     self.keyButtonNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
@@ -426,7 +427,7 @@ final class LegacyCallControllerNode: ASDisplayNode, CallControllerNodeProtocol 
             buttonsOffset = 83.0
         }
         
-        let statusHeight = self.statusNode.updateLayout(constrainedWidth: layout.size.width, transition: transition)
+        let statusHeight = self.statusNode.updateLayout(constrainedWidth: layout.size.width, transition: transition, fontSize: self.presentationData.listsFontSize.baseDisplaySize)
         transition.updateFrame(node: self.statusNode, frame: CGRect(origin: CGPoint(x: 0.0, y: statusOffset), size: CGSize(width: layout.size.width, height: statusHeight)))
         
         self.buttonsNode.updateLayout(constrainedWidth: layout.size.width, transition: transition)
@@ -447,7 +448,7 @@ final class LegacyCallControllerNode: ASDisplayNode, CallControllerNodeProtocol 
                 if let _ = self?.keyPreviewNode {
                     self?.backPressed()
                 }
-            })
+            }, contentFontSize: self.presentationData.listsFontSize.baseDisplaySize)
             
             self.containerNode.insertSubnode(keyPreviewNode, belowSubnode: self.statusNode)
             self.keyPreviewNode = keyPreviewNode

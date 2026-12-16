@@ -158,7 +158,7 @@ final class AuthorizationSequenceSignUpController: ViewController {
         let currentAvatarMixin = Atomic<NSObject?>(value: nil)
         
         let theme = self.presentationData.theme
-        self.displayNode = AuthorizationSequenceSignUpControllerNode(theme: theme, strings: self.presentationData.strings, addPhoto: { [weak self] in
+        self.displayNode = AuthorizationSequenceSignUpControllerNode(theme: theme, strings: self.presentationData.strings, listFontSize: self.presentationData.listsFontSize.baseDisplaySize, addPhoto: { [weak self] in
             presentLegacyAvatarPicker(holder: currentAvatarMixin, signup: true, theme: theme, present: { c, a in
                 self?.view.endEditing(true)
                 self?.present(c, in: .window(.root), with: a)
@@ -191,7 +191,8 @@ final class AuthorizationSequenceSignUpController: ViewController {
                 }
                 var dismissImpl: (() -> Void)?
                 let alertTheme = AlertControllerTheme(presentationData: strongSelf.presentationData)
-                let attributedText = stringWithAppliedEntities(termsOfService.text, entities: termsOfService.entities, baseColor: alertTheme.primaryColor, linkColor: alertTheme.accentColor, baseFont: Font.regular(13.0), linkFont: Font.regular(13.0), boldFont: Font.semibold(13.0), italicFont: Font.italic(13.0), boldItalicFont: Font.semiboldItalic(13.0), fixedFont: Font.regular(13.0), blockQuoteFont: Font.regular(13.0), message: nil)
+                let termsBodyFont = Font.regular(floor(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0))
+                let attributedText = stringWithAppliedEntities(termsOfService.text, entities: termsOfService.entities, baseColor: alertTheme.primaryColor, linkColor: alertTheme.accentColor, baseFont: termsBodyFont, linkFont: termsBodyFont, boldFont: Font.semibold(floor(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)), italicFont: Font.italic(floor(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)), boldItalicFont: Font.semiboldItalic(floor(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)), fixedFont: termsBodyFont, blockQuoteFont: termsBodyFont, message: nil)
                 let contentNode = TextAlertContentNode(theme: alertTheme, title: NSAttributedString(string: strongSelf.presentationData.strings.Login_TermsOfServiceHeader, font: Font.medium(17.0), textColor: alertTheme.primaryColor, paragraphAlignment: .center), text: attributedText, actions: [
                     TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {
                         dismissImpl?()

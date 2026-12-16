@@ -93,7 +93,8 @@ final class PasscodeSetupControllerNode: ASDisplayNode {
         self.inputFieldNode = PasscodeInputFieldNode(color: self.presentationData.theme.list.itemPrimaryTextColor, accentColor: self.presentationData.theme.list.itemAccentColor, fieldType: passcodeType, keyboardAppearance: self.presentationData.theme.rootController.keyboardColor.keyboardAppearance, useCustomNumpad: self.useCustomNumericKeyboard && passcodeType != .alphanumeric, fieldBackgroundColor: self.presentationData.theme.list.itemBlocksBackgroundColor)
         
         self.modeButtonNode = HighlightableButtonNode()
-        self.modeButtonNode.setTitle(self.presentationData.strings.PasscodeSettings_PasscodeOptions, with: Font.regular(17.0), with: self.presentationData.theme.list.itemAccentColor, for: .normal)
+        let labelFontSize = self.presentationData.listsFontSize.baseDisplaySize
+        self.modeButtonNode.setTitle(self.presentationData.strings.PasscodeSettings_PasscodeOptions, with: Font.regular(labelFontSize), with: self.presentationData.theme.list.itemAccentColor, for: .normal)
       
         super.init()
         
@@ -124,7 +125,7 @@ final class PasscodeSetupControllerNode: ASDisplayNode {
                     text = self.presentationData.strings.EnterPasscode_EnterNewPasscodeNew
                 }
         }
-        self.titleNode.attributedText = NSAttributedString(string: text, font: Font.regular(17.0), textColor: self.presentationData.theme.list.itemPrimaryTextColor)
+        self.titleNode.attributedText = NSAttributedString(string: text, font: Font.regular(self.presentationData.listsFontSize.baseDisplaySize), textColor: self.presentationData.theme.list.itemPrimaryTextColor)
         
         self.inputFieldNode.complete = { [weak self] passcode in
             guard let self, self.currentPasscode == passcode else { return }
@@ -170,7 +171,7 @@ final class PasscodeSetupControllerNode: ASDisplayNode {
         let bottomSideInsets = layout.bottomEdgeSideInsets()
         let bottomBandMinX: CGFloat = insetsDiffer ? bottomSideInsets.left : 0.0
         let bottomBandWidth: CGFloat = insetsDiffer ? layout.size.width - bottomSideInsets.left - bottomSideInsets.right : layout.size.width
-        transition.updateFrame(node: self.modeButtonNode, frame: CGRect(origin: CGPoint(x: bottomBandMinX, y: layout.size.height - insets.bottom - 53.0), size: CGSize(width: bottomBandWidth, height: 44.0)))
+        transition.updateFrame(node: self.modeButtonNode, frame: CGRect(origin: CGPoint(x: bottomBandMinX, y: layout.size.height - insets.bottom - PresentationLayoutMetrics.minimumInteractiveSize - 9.0), size: CGSize(width: bottomBandWidth, height: PresentationLayoutMetrics.minimumInteractiveSize)))
     }
     
     override func didLoad() {
@@ -204,6 +205,7 @@ final class PasscodeSetupControllerNode: ASDisplayNode {
                 mode: .numeric,
                 deleteTitle: self.presentationData.strings.Common_Delete,
                 isEnabled: isEnabled,
+                fontSize: 17.0,
                 action: { [weak self] action in
                     guard let self, self.displaysCustomKeyboard, self.authenticationInputEnabled, self.isCustomInputActive, self.view.isUserInteractionEnabled else { return }
                     self.hapticFeedback.impact(.light)
@@ -328,9 +330,10 @@ final class PasscodeSetupControllerNode: ASDisplayNode {
                             self.wrapperNode.layer.animatePosition(from: CGPoint(x: -self.wrapperNode.bounds.width, y: 0.0), to: CGPoint(), duration: 0.25, additive: true)
                             
                             self.inputFieldNode.reset(animated: false)
-                            self.titleNode.attributedText = NSAttributedString(string: self.presentationData.strings.EnterPasscode_EnterNewPasscodeChange, font: Font.regular(16.0), textColor: self.presentationData.theme.list.itemPrimaryTextColor)
+                            let labelFont = Font.regular(self.presentationData.listsFontSize.baseDisplaySize)
+                            self.titleNode.attributedText = NSAttributedString(string: self.presentationData.strings.EnterPasscode_EnterNewPasscodeChange, font: labelFont, textColor: self.presentationData.theme.list.itemPrimaryTextColor)
                             self.subtitleNode.isHidden = false
-                            self.subtitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.PasscodeSettings_DoNotMatch, font: Font.regular(16.0), textColor: self.presentationData.theme.list.itemPrimaryTextColor)
+                            self.subtitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.PasscodeSettings_DoNotMatch, font: labelFont, textColor: self.presentationData.theme.list.itemPrimaryTextColor)
                             self.modeButtonNode.isHidden = false
                             self.modeButtonNode.isAccessibilityElement = true
                             
@@ -353,7 +356,7 @@ final class PasscodeSetupControllerNode: ASDisplayNode {
                         self.wrapperNode.layer.animatePosition(from: CGPoint(x: self.wrapperNode.bounds.width, y: 0.0), to: CGPoint(), duration: 0.25, additive: true)
                         
                         self.inputFieldNode.reset(animated: false)
-                        self.titleNode.attributedText = NSAttributedString(string: self.presentationData.strings.EnterPasscode_RepeatNewPasscode, font: Font.regular(16.0), textColor: self.presentationData.theme.list.itemPrimaryTextColor)
+                        self.titleNode.attributedText = NSAttributedString(string: self.presentationData.strings.EnterPasscode_RepeatNewPasscode, font: Font.regular(self.presentationData.listsFontSize.baseDisplaySize), textColor: self.presentationData.theme.list.itemPrimaryTextColor)
                         self.subtitleNode.isHidden = true
                         self.modeButtonNode.isHidden = true
                         self.modeButtonNode.isAccessibilityElement = false
@@ -403,7 +406,7 @@ final class PasscodeSetupControllerNode: ASDisplayNode {
             self.view.endEditing(true)
         }
         if let message {
-            self.subtitleNode.attributedText = NSAttributedString(string: message, font: Font.regular(16.0), textColor: self.presentationData.theme.list.itemPrimaryTextColor)
+            self.subtitleNode.attributedText = NSAttributedString(string: message, font: Font.regular(self.presentationData.listsFontSize.baseDisplaySize), textColor: self.presentationData.theme.list.itemPrimaryTextColor)
             self.subtitleNode.isHidden = message.isEmpty
             if let validLayout = self.validLayout {
                 self.containerLayoutUpdated(validLayout.0, navigationBarHeight: validLayout.1, transition: .immediate)

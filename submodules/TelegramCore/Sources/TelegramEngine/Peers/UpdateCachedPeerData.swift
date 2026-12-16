@@ -610,7 +610,7 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                         switch inputCall {
                                         case let .inputGroupCall(inputGroupCallData):
                                             let (id, accessHash) = (inputGroupCallData.id, inputGroupCallData.accessHash)
-                                            updatedActiveCall = CachedChannelData.ActiveCall(id: id, accessHash: accessHash, title: previous.activeCall?.title, scheduleTimestamp: previous.activeCall?.scheduleTimestamp, subscribedToScheduled: previous.activeCall?.subscribedToScheduled ?? false, isStream: previous.activeCall?.isStream)
+                                            updatedActiveCall = CachedChannelData.ActiveCall(fullPeerCallId: id, accessHash: accessHash, previous: previous.activeCall)
                                         case .inputGroupCallSlug, .inputGroupCallInviteMessage:
                                             break
                                         }
@@ -890,7 +890,7 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                                     switch inputCall {
                                                     case let .inputGroupCall(inputGroupCallData):
                                                         let (id, accessHash) = (inputGroupCallData.id, inputGroupCallData.accessHash)
-                                                        updatedActiveCall = CachedChannelData.ActiveCall(id: id, accessHash: accessHash, title: previous.activeCall?.title, scheduleTimestamp: previous.activeCall?.scheduleTimestamp, subscribedToScheduled: previous.activeCall?.subscribedToScheduled ?? false, isStream: previous.activeCall?.isStream)
+                                                        updatedActiveCall = CachedChannelData.ActiveCall(fullPeerCallId: id, accessHash: accessHash, previous: previous.activeCall)
                                                     case .inputGroupCallSlug, .inputGroupCallInviteMessage:
                                                         break
                                                     }
@@ -1023,7 +1023,13 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                     }
                             }
                         } else {
-                            transaction.updatePeerCachedData(peerIds: [peerId], update: { _, _ in
+                            // Donutgram: a chat kept after a ban keeps what it knew: the pinned message, and the migration
+                            // reference that brings in the history from before it became a supergroup.
+                            let isPreservedBannedChat = bananaIsPreservedBannedChat(transaction: transaction, peerId: peerId)
+                            transaction.updatePeerCachedData(peerIds: [peerId], update: { _, current in
+                                if isPreservedBannedChat, let current {
+                                    return current
+                                }
                                 if maybePeer is TelegramCommunity {
                                     return CachedCommunityData()
                                 } else {

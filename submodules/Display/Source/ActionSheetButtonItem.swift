@@ -48,9 +48,6 @@ public class ActionSheetButtonItem: ActionSheetItem {
 public class ActionSheetButtonNode: ActionSheetItemNode {
     private let theme: ActionSheetControllerTheme
     
-    private let defaultFont: UIFont
-    private let boldFont: UIFont
-    
     private var item: ActionSheetButtonItem?
     
     private let button: HighlightTrackingButton
@@ -61,16 +58,13 @@ public class ActionSheetButtonNode: ActionSheetItemNode {
         
     override public init(theme: ActionSheetControllerTheme) {
         self.theme = theme
-        
-        self.defaultFont = Font.regular(floor(theme.baseFontSize * 20.0 / 17.0))
-        self.boldFont = Font.medium(floor(theme.baseFontSize * 20.0 / 17.0))
-        
+
         self.button = HighlightTrackingButton()
         self.button.isAccessibilityElement = false
         
         self.label = ImmediateTextNode()
         self.label.isUserInteractionEnabled = false
-        self.label.maximumNumberOfLines = 1
+        self.label.maximumNumberOfLines = 0
         self.label.displaysAsynchronously = false
         self.label.truncationType = .end
         
@@ -93,12 +87,16 @@ public class ActionSheetButtonNode: ActionSheetItemNode {
         
         self.button.addTarget(self, action: #selector(self.buttonPressed), for: .touchUpInside)
         self.accessibilityArea.activate = { [weak self] in
-            self?.buttonPressed()
+            guard let self, self.item?.enabled == true else {
+                return false
+            }
+            self.buttonPressed()
             return true
         }
     }
     
     override func setHighlighted(_ highlighted: Bool, animated: Bool) {
+        let highlighted = highlighted && self.item?.enabled == true
         self.highlightedUpdated(highlighted)
         if highlighted {
             self.backgroundNode.backgroundColor = self.theme.itemHighlightedBackgroundColor
@@ -146,9 +144,9 @@ public class ActionSheetButtonNode: ActionSheetItemNode {
         }
         switch item.font {
             case .default:
-                textFont = Font.regular(floor(theme.baseFontSize * 20.0 / 17.0))
+                textFont = Font.regular(UIFontMetrics(forTextStyle: .body).scaledValue(for: floor(theme.baseFontSize * 20.0 / 17.0)))
             case .bold:
-                textFont = Font.medium(floor(theme.baseFontSize * 20.0 / 17.0))
+                textFont = Font.medium(UIFontMetrics(forTextStyle: .body).scaledValue(for: floor(theme.baseFontSize * 20.0 / 17.0)))
         }
         self.label.attributedText = NSAttributedString(string: item.title, font: textFont, textColor: textColor)
         self.label.isAccessibilityElement = false
@@ -165,11 +163,11 @@ public class ActionSheetButtonNode: ActionSheetItemNode {
     }
     
     public override func updateLayout(constrainedSize: CGSize, transition: ContainedViewLayoutTransition) -> CGSize {
-        let size = CGSize(width: constrainedSize.width, height: 57.0)
+        let labelSize = self.label.updateLayout(CGSize(width: max(1.0, constrainedSize.width - 32.0), height: .greatestFiniteMagnitude))
+        let size = CGSize(width: constrainedSize.width, height: max(57.0, labelSize.height + 28.0))
         
         self.button.frame = CGRect(origin: CGPoint(), size: size)
         
-        let labelSize = self.label.updateLayout(CGSize(width: max(1.0, size.width - 10.0), height: size.height))
         self.label.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - labelSize.width) / 2.0), y: floorToScreenPixels((size.height - labelSize.height) / 2.0)), size: labelSize)
         self.accessibilityArea.frame = CGRect(origin: CGPoint(), size: size)
         
@@ -178,7 +176,7 @@ public class ActionSheetButtonNode: ActionSheetItemNode {
     }
     
     @objc func buttonPressed() {
-        if let item = self.item {
+        if let item = self.item, item.enabled {
             item.action()
         }
     }

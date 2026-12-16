@@ -11,6 +11,7 @@ import TelegramPresentationData
 import PresentationDataUtils
 import AccountContext
 import TelegramCore
+import TelegramUIPreferences
 import MultilineTextComponent
 import BalancedTextComponent
 import EmojiStatusComponent
@@ -1010,6 +1011,7 @@ final class StorageUsageScreenComponent: Component {
             self.state = state
             
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             
             if self.aggregatedData == nil {
                 let loadingView: UIActivityIndicatorView
@@ -1165,7 +1167,7 @@ final class StorageUsageScreenComponent: Component {
             let navigationEditButtonSize = self.navigationEditButton.update(
                 transition: transition,
                 component: AnyComponent(Button(
-                    content: AnyComponent(Text(text: environment.strings.Common_Edit, font: Font.regular(17.0), color: environment.theme.chat.inputPanel.panelControlColor)),
+                    content: AnyComponent(Text(text: environment.strings.Common_Edit, font: Font.regular(fontSize), color: environment.theme.chat.inputPanel.panelControlColor)),
                     contentInsets: UIEdgeInsets(top: 0.0, left: 6.0, bottom: 0.0, right: 6.0),
                     action: { [weak self] in
                         guard let self else {
@@ -1176,9 +1178,9 @@ final class StorageUsageScreenComponent: Component {
                             self.state?.updated(transition: ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)))
                         }
                     }
-                ).minSize(CGSize(width: 44.0, height: 44.0))),
+                ).minSize(CGSize(width: 44.0, height: PresentationLayoutMetrics.minimumInteractiveSize))),
                 environment: {},
-                containerSize: CGSize(width: 150.0, height: 44.0)
+                containerSize: CGSize(width: 150.0, height: PresentationLayoutMetrics.minimumInteractiveSize)
             )
             if let navigationEditButtonView = self.navigationEditButton.view {
                 if navigationEditButtonView.superview == nil {
@@ -1190,7 +1192,7 @@ final class StorageUsageScreenComponent: Component {
             let navigationDoneButtonSize = self.navigationDoneButton.update(
                 transition: transition,
                 component: AnyComponent(Button(
-                    content: AnyComponent(Text(text: environment.strings.Common_Done, font: Font.semibold(17.0), color: environment.theme.chat.inputPanel.panelControlColor)),
+                    content: AnyComponent(Text(text: environment.strings.Common_Done, font: Font.semibold(fontSize), color: environment.theme.chat.inputPanel.panelControlColor)),
                     contentInsets: UIEdgeInsets(top: 0.0, left: 6.0, bottom: 0.0, right: 6.0),
                     action: { [weak self] in
                         guard let self, let aggregatedData = self.aggregatedData else {
@@ -1200,9 +1202,9 @@ final class StorageUsageScreenComponent: Component {
                         aggregatedData.clearPeerSelection()
                         self.state?.updated(transition: ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)))
                     }
-                ).minSize(CGSize(width: 44.0, height: 44.0))),
+                ).minSize(CGSize(width: 44.0, height: PresentationLayoutMetrics.minimumInteractiveSize))),
                 environment: {},
-                containerSize: CGSize(width: 150.0, height: 44.0)
+                containerSize: CGSize(width: 150.0, height: PresentationLayoutMetrics.minimumInteractiveSize)
             )
             if let navigationDoneButtonView = self.navigationDoneButton.view {
                 if navigationDoneButtonView.superview == nil {
@@ -1228,7 +1230,7 @@ final class StorageUsageScreenComponent: Component {
                 transition.setAlpha(view: navigationDoneButtonView, alpha: isSelectingPeers ? 1.0 : 0.0)
             }
             
-            let navigationRightButtonsBackgroundSize = CGSize(width: max(44.0, rightButtonsWidth), height: 44.0)
+            let navigationRightButtonsBackgroundSize = CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, rightButtonsWidth), height: PresentationLayoutMetrics.minimumInteractiveSize)
             self.navigationRightButtonsBackground.update(size: navigationRightButtonsBackgroundSize, cornerRadius: 44.0 * 0.5, isDark: environment.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, transition: transition)
             let navigationRightButtonsBackgroundFrame = CGRect(origin: CGPoint(x: availableSize.width - environment.safeInsets.right - environment.navigationBarTrailingButtonsInset - 16.0 - navigationRightButtonsBackgroundSize.width, y: environment.statusBarHeight + 2.0 + floor((environment.navigationHeight - environment.statusBarHeight - 44.0) * 0.5)), size: navigationRightButtonsBackgroundSize)
             transition.setFrame(view: self.navigationRightButtonsBackground, frame: navigationRightButtonsBackgroundFrame)
@@ -1464,6 +1466,7 @@ final class StorageUsageScreenComponent: Component {
                 component: AnyComponent(PieChartComponent(
                     theme: environment.theme,
                     strings: environment.strings,
+                    listsFontSizeBase: fontSize,
                     emptyColor: UIColor(rgb: 0x34C759),
                     chartData: chartData
                 )),
@@ -1549,7 +1552,7 @@ final class StorageUsageScreenComponent: Component {
             }
             let headerViewSize = self.headerView.update(
                 transition: transition,
-                component: AnyComponent(Text(text: headerText, font: Font.semibold(20.0), color: environment.theme.list.itemPrimaryTextColor)),
+                component: AnyComponent(Text(text: headerText, font: Font.semibold(floor(fontSize * 20.0 / 17.0)), color: environment.theme.list.itemPrimaryTextColor)),
                 environment: {},
                 containerSize: CGSize(width: floor((availableSize.width - navigationRightButtonMaxWidth * 2.0) / 0.8), height: 100.0)
             )
@@ -1565,8 +1568,8 @@ final class StorageUsageScreenComponent: Component {
             
             contentHeight += 6.0
             
-            let body = MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)
-            let bold = MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.freeTextColor)
+            let body = MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)
+            let bold = MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)
             
             var usageFraction: Double = 0.0
             let totalUsageText: String
@@ -1705,10 +1708,10 @@ final class StorageUsageScreenComponent: Component {
                     transition: transition,
                     /*component: AnyComponent(Text(
                         text: dataSizeString(Int(totalSelectedCategorySize), formatting: DataSizeStringFormatting(strings: environment.strings, decimalSeparator: ".")),
-                        font: Font.with(size: 20.0, design: .round, weight: .bold), color: environment.theme.list.itemPrimaryTextColor
+                        font: Font.with(size: floor(fontSize * 20.0 / 17.0), design: .round, weight: .bold), color: environment.theme.list.itemPrimaryTextColor
                     )),*/
                     component: AnyComponent(AnimatedTextComponent(
-                        font: Font.with(size: 20.0, design: .round, weight: .bold),
+                        font: Font.with(size: floor(fontSize * 20.0 / 17.0), design: .round, weight: .bold),
                         color: environment.theme.list.itemPrimaryTextColor,
                         items: animatedTextItems
                     )),
@@ -1721,6 +1724,10 @@ final class StorageUsageScreenComponent: Component {
                     }
                     let totalLabelFrame = CGRect(origin: CGPoint(x: pieChartFrame.minX + floor((pieChartFrame.width - chartTotalLabelSize.width) / 2.0), y: pieChartFrame.minY + floor((pieChartFrame.height - chartTotalLabelSize.height) / 2.0)), size: chartTotalLabelSize)
                     transition.setFrame(view: chartTotalLabelView, frame: totalLabelFrame)
+                    // Hide the size label when storage is cleared to avoid overlap with checkmark
+                    // (upstream PR #2070 / commit 67433ab).
+                    chartTotalLabelView.isHidden = listCategories.isEmpty
+                    transition.setAlpha(view: chartTotalLabelView, alpha: listCategories.isEmpty ? 0.0 : 1.0)
                 }
             }
             
@@ -1734,6 +1741,7 @@ final class StorageUsageScreenComponent: Component {
                         categories: listCategories,
                         isOtherExpanded: self.isOtherCategoryExpanded,
                         displayAction: component.peer == nil,
+                        fontSize: fontSize,
                         toggleCategorySelection: { [weak self] key in
                             guard let self, let aggregatedData = self.aggregatedData else {
                                 return
@@ -1898,6 +1906,7 @@ final class StorageUsageScreenComponent: Component {
                             subtitle: subtitle,
                             value: optionText,
                             hasNext: i != 4 - 1,
+                            fontSize: fontSize,
                             action: { [weak self] sourceView in
                                 guard let self else {
                                     return
@@ -1980,6 +1989,7 @@ final class StorageUsageScreenComponent: Component {
                         theme: environment.theme,
                         strings: environment.strings,
                         value: cacheSettings?.defaultCacheStorageLimitGigabytes ?? 16,
+                        fontSize: fontSize,
                         updateValue: { [weak self] value in
                             guard let self, let component = self.component else {
                                 return
@@ -2222,6 +2232,7 @@ final class StorageUsageScreenComponent: Component {
                         theme: environment.theme,
                         strings: environment.strings,
                         dateTimeFormat: environment.dateTimeFormat,
+                        listsFontSizeBase: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                         insets: UIEdgeInsets(top: environment.navigationHeight, left: environment.safeInsets.left, bottom: bottomInset, right: environment.safeInsets.right),
                         items: panelItems,
                         currentPanelUpdated: { [weak self] id, transition in
@@ -2348,8 +2359,17 @@ final class StorageUsageScreenComponent: Component {
                 return
             }
             
+            // Chats in a password-locked Archive are left out of the per-chat list and the media
+            // grids: this screen showed their names, avatars and media (and opened them) without
+            // asking for the password. Their bytes still count toward the category totals.
+            let lockedPeerIdsContext = component.context
             self.statsDisposable = (component.context.engine.resources.collectStorageUsageStats()
-            |> deliverOnMainQueue).start(next: { [weak self] stats in
+            |> mapToSignal { stats -> Signal<(AllStorageUsageStats, Set<EnginePeer.Id>), NoError> in
+                return lockedPeerIdsContext.account.postbox.transaction { transaction -> (AllStorageUsageStats, Set<EnginePeer.Id>) in
+                    return (stats, archiveLockedPeerIds(transaction: transaction))
+                }
+            }
+            |> deliverOnMainQueue).start(next: { [weak self] stats, lockedPeerIds in
                 guard let self, let component = self.component else {
                     completion()
                     return
@@ -2367,6 +2387,9 @@ final class StorageUsageScreenComponent: Component {
                         })
                         return lhsSize > rhsSize
                     }) {
+                        if lockedPeerIds.contains(item.peer.id) {
+                            continue
+                        }
                         let itemSize: Int64 = item.stats.categories.values.reduce(0, {
                             $0 + $1.size
                         })
@@ -2407,6 +2430,7 @@ final class StorageUsageScreenComponent: Component {
                 |> map { messages -> RenderResult in
                     let result = RenderResult()
 
+                    let messages = lockedPeerIds.isEmpty ? messages : messages.filter { !lockedPeerIds.contains($0.key.peerId) }
                     result.messages = messages
                     
                     var mergedMedia: [EngineMessage.Id: Int64] = [:]
@@ -3642,7 +3666,7 @@ private class StorageUsageClearProgressOverlayNode: ASDisplayNode {
         let descriptionTextSize = self.descriptionText.update(
             transition: .immediate,
             component: AnyComponent(BalancedTextComponent(
-                text: .plain(NSAttributedString(string: self.presentationData.strings.ClearCache_KeepOpenedDescription, font: Font.regular(15.0), textColor: self.presentationData.theme.actionSheet.primaryTextColor)),
+                text: .plain(NSAttributedString(string: self.presentationData.strings.ClearCache_KeepOpenedDescription, font: Font.regular(floor(self.presentationData.listsFontSize.baseDisplaySize * 15.0 / 17.0)), textColor: self.presentationData.theme.actionSheet.primaryTextColor)),
                 balanced: true,
                 horizontalAlignment: .center,
                 maximumNumberOfLines: 0,
@@ -3655,7 +3679,7 @@ private class StorageUsageClearProgressOverlayNode: ASDisplayNode {
         let progressTextSize = self.progressText.update(
             transition: .immediate,
             component: AnyComponent(MultilineTextComponent(
-                text: .plain(NSAttributedString(string: "\(max(1, Int(self.progress * 100.0)))%", font: Font.with(size: 24.0, design: .regular, weight: .semibold, traits: [.monospacedNumbers]), textColor: self.presentationData.theme.actionSheet.primaryTextColor)),
+                text: .plain(NSAttributedString(string: "\(max(1, Int(self.progress * 100.0)))%", font: Font.with(size: floor(self.presentationData.listsFontSize.baseDisplaySize * 24.0 / 17.0), design: .regular, weight: .semibold, traits: [.monospacedNumbers]), textColor: self.presentationData.theme.actionSheet.primaryTextColor)),
                 horizontalAlignment: .center
             )),
             environment: {},

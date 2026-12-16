@@ -371,6 +371,9 @@ private enum MultipartFetchSource {
                                             return .single((resultData, info))
                                         case let .fileCdnRedirect(fileCdnRedirectData):
                                             let (dcId, fileToken, encryptionKey, encryptionIv, partHashes) = (fileCdnRedirectData.dcId, fileCdnRedirectData.fileToken, fileCdnRedirectData.encryptionKey, fileCdnRedirectData.encryptionIv, fileCdnRedirectData.fileHashes)
+                                            if encryptionKey.makeData().count != 32 || encryptionIv.makeData().count != 16 {
+                                                return .fail(.generic)
+                                            }
                                             var parsedPartHashes: [Int64: Data] = [:]
                                             for part in partHashes {
                                                 switch part {
@@ -438,6 +441,15 @@ private enum MultipartFetchSource {
                             } else {
                                 var partIv = iv
                                 let partIvCount = partIv.count
+                                // `MTAesCtrDecrypt` hands both buffers straight to `MTAesCtr` with a hardcoded
+                                // `keyLength:32`, and the initializer reads a full AES block from the IV.
+                                // Neither field is validated anywhere upstream of here and both come from
+                                // the CDN redirect, so a short one is an out-of-bounds read inside
+                                // MtProtoKit's C layer. The old `>= 4` guard covered only the memcpy below;
+                                // an IV of 4 to 15 bytes passed it and still under-ran the block read.
+                                guard partIvCount == 16, key.count == 32 else {
+                                    return .fail(.generic)
+                                }
                                 partIv.withUnsafeMutableBytes { rawBytes -> Void in
                                     let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
                                     var ivOffset: Int32 = Int32(clamping: (offset / 16)).bigEndian
@@ -543,6 +555,9 @@ private final class MultipartFetchManager {
     var revalidatedMediaReference = false
     var revalidatingMediaReference = false
     let revalidateMediaReferenceDisposable = MetaDisposable()
+    
+    var webfileNotAvailableRetryCount = 0
+    var webfileRetryTimer: SwiftSignalKit.Timer?
     
     var state: MultipartDownloadState
     
@@ -702,6 +717,7 @@ private final class MultipartFetchManager {
             rangesDisposable?.dispose()
         }
         self.speedTimer?.invalidate()
+        self.webfileRetryTimer?.invalidate()
     }
     
     func start() {
@@ -718,6 +734,8 @@ private final class MultipartFetchManager {
             }
             self.reuploadToCdnDisposable.dispose()
             self.revalidateMediaReferenceDisposable.dispose()
+            self.webfileRetryTimer?.invalidate()
+            self.webfileRetryTimer = nil
         }
     }
     
@@ -983,8 +1001,30 @@ private final class MultipartFetchManager {
                     case .hashesMissing:
                         break
                     case .webfileNotAvailable:
-                        strongSelf.completeSize = 0
-                        strongSelf.checkState()
+                        // The server does not currently hold this web file (web content is
+                        // fetched server-side lazily, e.g. when somebody sends the GIF).
+                        // The previous behavior completed the resource with a size of 0,
+                        // which MediaBox persisted as a fully downloaded 0-byte file — the
+                        // resource was then never fetched again and inline GIF tiles stayed
+                        // blank forever, surviving restarts (upstream issue #2244).
+                        // Keep the resource retryable instead: retry with exponential
+                        // backoff, then fail the fetch. A failed fetch is retried when the
+                        // consumer re-subscribes; a bogus "complete" 0-byte file is not.
+                        strongSelf.webfileNotAvailableRetryCount += 1
+                        if strongSelf.webfileNotAvailableRetryCount <= 5 {
+                            let delay = pow(2.0, Double(strongSelf.webfileNotAvailableRetryCount - 1))
+                            strongSelf.webfileRetryTimer?.invalidate()
+                            strongSelf.webfileRetryTimer = SwiftSignalKit.Timer(timeout: delay, repeat: false, completion: { [weak self] in
+                                guard let self else {
+                                    return
+                                }
+                                self.webfileRetryTimer = nil
+                                self.checkState()
+                            }, queue: strongSelf.queue)
+                            strongSelf.webfileRetryTimer?.start()
+                        } else {
+                            strongSelf.finishWithError(.generic)
+                        }
                 }
             }))
         }

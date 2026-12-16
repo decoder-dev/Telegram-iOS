@@ -5,6 +5,61 @@ import MtProtoKit
 import RangeSet
 internal import TelegramApi
 
+/// A player may open a new fetch for each byte range while still holding the original resource.
+/// Share recent replacements across those fetches, scoped to the account's revalidation context.
+final class FetchV2FileReferenceCache {
+    private final class Entry {
+        let originalReference: Data?
+        let resource: TelegramMediaResource
+        let reference: Data
+        let expiresAt: TimeInterval
+
+        init(originalReference: Data?, resource: TelegramMediaResource, reference: Data) {
+            self.originalReference = originalReference
+            self.resource = resource
+            self.reference = reference
+            self.expiresAt = ProcessInfo.processInfo.systemUptime + 5 * 60
+        }
+    }
+
+    private let entries = NSCache<NSString, Entry>()
+
+    init() {
+        self.entries.countLimit = 128
+    }
+
+    func replacement(for id: MediaResourceId, originalReference: Data?) -> (resource: TelegramMediaResource, reference: Data)? {
+        guard let entry = self.entries.object(forKey: id.stringRepresentation as NSString), entry.originalReference == originalReference, entry.expiresAt > ProcessInfo.processInfo.systemUptime else {
+            return nil
+        }
+        return (entry.resource, entry.reference)
+    }
+
+    func store(resource: TelegramMediaResource, reference: Data, originalReference: Data?) {
+        guard !reference.isEmpty, reference != originalReference else {
+            return
+        }
+        self.entries.setObject(Entry(originalReference: originalReference, resource: resource, reference: reference), forKey: resource.id.stringRepresentation as NSString)
+    }
+}
+
+/// Whether to log one line per fetched part, on top of the per-fetch lifecycle lines.
+///
+/// A tester's log came back 38 MB across nineteen rotated files, and 16.5 MB of that — 43% of
+/// everything retained — was FetchV2. Almost all of it was these two lines, one per 128 KB chunk:
+/// a single forty-megabyte video writes about three hundred of them. Rotation is a fixed budget,
+/// so the parts were evicting the crash breadcrumbs, heartbeats and MetricKit payloads sitting
+/// beside them — the lines every diagnosis in this log actually used. The parts have been used by
+/// none.
+///
+/// Everything that says what a fetch asked for, where it went and how it ended is still logged
+/// unconditionally. Flip this to true when a specific transfer needs to be followed chunk by
+/// chunk.
+/// A `var`, not a `let`, and file-scope rather than local: the compiler cannot then treat the
+/// branches below as statically dead, which under `-warnings-as-errors` would be a build failure
+/// rather than a warning. `flatBuffers_checkedGet` in this module is the same shape.
+private var logFetchV2Parts: Bool = false
+
 private let possiblePartLengths: [Int64] = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576]
 
 private func alignPartFetchRange(partRange: Range<Int64>, minPartSize: Int64, maxPartSize: Int64, alignment: Int64, boundaryLimit: Int64) -> (partRange: Range<Int64>, fetchRange: Range<Int64>) {
@@ -264,6 +319,7 @@ private final class FetchImpl {
         
         var pendingParts: [PendingPart] = []
         var completedRanges = RangeSet<Int64>()
+        var downloadedUpperBound: Int64 = 0
         
         var decryptionState: DecryptionState?
         var pendingReadyParts: [PendingReadyPart] = []
@@ -327,12 +383,14 @@ private final class FetchImpl {
     
     private final class RefreshingFileReferenceState {
         let fetchLocation: FetchLocation
+        let completedRanges: RangeSet<Int64>
+        let downloadedUpperBound: Int64
         var disposable: Disposable?
         
-        init(
-            fetchLocation: FetchLocation
-        ) {
-            self.fetchLocation = fetchLocation
+        init(fetchingState: FetchingState) {
+            self.fetchLocation = fetchingState.fetchLocation
+            self.completedRanges = fetchingState.completedRanges
+            self.downloadedUpperBound = fetchingState.downloadedUpperBound
         }
         
         deinit {
@@ -402,6 +460,7 @@ private final class FetchImpl {
         private var reportedFailure = false
         
         private let loggingIdentifier: String
+        private static let loggingIdentifierPrefix = "telegram-cloud-"
         
         init(
             queue: Queue,
@@ -442,6 +501,12 @@ private final class FetchImpl {
             self.consumerId = Int64.random(in: Int64.min ... Int64.max)
             
             self.knownSize = size
+
+            if resource is TelegramCloudMediaResourceWithFileReference, let info = parameters?.info as? TelegramCloudMediaResourceFetchInfo,
+               let cached = mediaReferenceRevalidationContext?.fetchFileReferenceCache.replacement(for: resource.id, originalReference: info.reference.apiFileReference) {
+                self.resource = cached.resource
+                self.updatedFileReference = cached.reference
+            }
             
             /*#if DEBUG
             self.updatedFileReference = Data()
@@ -462,15 +527,27 @@ private final class FetchImpl {
             self.fastDownloads = network.engineKind == .rust
             if isStory {
                 self.defaultPartSize = 512 * 1024
+            } else if ForkExtrasHotFlags.downloadSpeedBoost {
+                self.defaultPartSize = 512 * 1024
             } else {
                 self.defaultPartSize = 128 * 1024
             }
             self.cdnPartSize = 128 * 1024
-            self.masterPendingParts = self.fastDownloads ? fastDownloadMasterPendingParts : 6
-            self.cdnPendingParts = self.fastDownloads ? fastDownloadCdnPendingParts : 6
+            self.masterPendingParts = self.fastDownloads ? fastDownloadMasterPendingParts : (ForkExtrasHotFlags.downloadSpeedBoost ? 12 : 6)
+            self.cdnPendingParts = self.fastDownloads ? fastDownloadCdnPendingParts : (ForkExtrasHotFlags.downloadSpeedBoost ? 12 : 6)
             
-            // The resource id tells concurrent downloads apart; an Api value prints only its constructor name.
-            self.loggingIdentifier = resource.id.stringRepresentation
+            // Every FetchV2 line is prefixed with this, and there are a lot of them — one per
+            // part taken, per fetch. Interpolating the api input location gave the enum case name
+            // followed by its constructor's type name: ninety characters that took exactly two
+            // values across a whole session, so it could never tell two concurrent fetches apart,
+            // which is the one thing a logging identifier is for. In one tester's log it came to
+            // 11 MB of 39 MB. The resource id is shorter and actually distinguishes them; its
+            // `telegram-cloud-` prefix is the same on every line, so it goes.
+            var identifier = resource.id.stringRepresentation
+            if identifier.hasPrefix(Impl.loggingIdentifierPrefix) {
+                identifier.removeFirst(Impl.loggingIdentifierPrefix.count)
+            }
+            self.loggingIdentifier = identifier
             
             self.update()
             
@@ -657,7 +734,7 @@ private final class FetchImpl {
                         filteredRequiredRanges[i].subtract(pendingCdnReupload.ranges)
                     }
                     
-                    excludedInHigherPriorities.subtract(filteredRequiredRanges[i])
+                    excludedInHigherPriorities.formUnion(filteredRequiredRanges[i])
                 }
                 
                 var maxPendingParts = state.maxPendingParts
@@ -718,13 +795,19 @@ private final class FetchImpl {
                             var storePartRange = partRange
                             do {
                                 storePartRange = alignedRange
-                                Logger.shared.log("FetchV2", "\(self.loggingIdentifier): take part \(partRange) (store aligned as \(storePartRange)")
+                                if logFetchV2Parts {
+                                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): take part \(partRange) (store aligned as \(storePartRange)")
+                                }
                             }
                             /*if case .cdn = state.fetchLocation {
                                 storePartRange = alignedRange
-                                Logger.shared.log("FetchV2", "\(self.loggingIdentifier): take part \(partRange) (store aligned as \(storePartRange)")
+                                if logFetchV2Parts {
+                                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): take part \(partRange) (store aligned as \(storePartRange)")
+                                }
                             } else {
-                                Logger.shared.log("FetchV2", "\(self.loggingIdentifier): take part \(partRange) (aligned as \(alignedRange))")
+                                if logFetchV2Parts {
+                                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): take part \(partRange) (aligned as \(alignedRange))")
+                                }
                             }*/
                             
                             let pendingPart = PendingPart(
@@ -732,7 +815,10 @@ private final class FetchImpl {
                                 fetchRange: alignedRange
                             )
                             state.pendingParts.append(pendingPart)
-                            filteredRequiredRanges[priorityIndex].remove(contentsOf: storePartRange)
+                            // Alignment can cover bytes requested by other priorities in this update.
+                            for index in filteredRequiredRanges.indices {
+                                filteredRequiredRanges[index].remove(contentsOf: storePartRange)
+                            }
                             
                             found = true
                             break inner
@@ -801,8 +887,6 @@ private final class FetchImpl {
                     Logger.shared.log("FetchV2", "\(self.loggingIdentifier): refreshing file reference")
                     
                     if let info = self.parameters?.info as? TelegramCloudMediaResourceFetchInfo, let mediaReferenceRevalidationContext = self.mediaReferenceRevalidationContext {
-                        let fetchLocation = state.fetchLocation
-                        
                         state.disposable = (revalidateMediaResourceReference(
                             accountPeerId: self.accountPeerId,
                             postbox: self.postbox,
@@ -811,13 +895,16 @@ private final class FetchImpl {
                             info: info,
                             resource: self.resource
                         )
-                        |> deliverOn(self.queue)).startStrict(next: { [weak self] validationResult in
-                            guard let `self` = self else {
+                        |> deliverOn(self.queue)).startStrict(next: { [weak self, weak state] validationResult in
+                            guard let self, let state else {
                                 return
                             }
-                            
-                            if let validatedResource = validationResult.updatedResource as? TelegramCloudMediaResourceWithFileReference, let reference = validatedResource.fileReference {
-                                self.updatedFileReference = reference
+
+                            let isSameResource = self.resource.id == validationResult.updatedResource.id
+                            let updatedReference = (validationResult.updatedResource as? TelegramCloudMediaResourceWithFileReference)?.fileReference
+                            self.updatedFileReference = updatedReference
+                            if isSameResource, let updatedReference {
+                                self.mediaReferenceRevalidationContext?.fetchFileReferenceCache.store(resource: validationResult.updatedResource, reference: updatedReference, originalReference: info.reference.apiFileReference)
                             }
                             self.resource = validationResult.updatedResource
                             
@@ -827,8 +914,8 @@ private final class FetchImpl {
                              strongSelf.resourceReference = .empty
                              }*/
                             
-                            self.state = .fetching(FetchingState(
-                                fetchLocation: fetchLocation,
+                            let resumedState = FetchingState(
+                                fetchLocation: state.fetchLocation,
                                 partSize: self.defaultPartSize,
                                 minPartSize: 4 * 1024,
                                 maxPartSize: self.defaultPartSize,
@@ -836,7 +923,12 @@ private final class FetchImpl {
                                 partDivision: 1 * 1024 * 1024,
                                 maxPendingParts: self.masterPendingParts,
                                 decryptionState: nil
-                            ))
+                            )
+                            if isSameResource, self.encryptionKey == nil {
+                                resumedState.completedRanges = state.completedRanges
+                                resumedState.downloadedUpperBound = state.downloadedUpperBound
+                            }
+                            self.state = .fetching(resumedState)
                             
                             self.update()
                         }, error: { [weak self] _ in
@@ -908,12 +1000,21 @@ private final class FetchImpl {
                         } else {
                             var partIv = cdnData.encryptionIv
                             let partIvCount = partIv.count
+                            // `MTAesCtrDecrypt` hands both buffers straight to `MTAesCtr` with a hardcoded
+                            // `keyLength:32`, and the initializer reads a full AES block from the IV.
+                            // Neither field is validated anywhere upstream of here and both come from
+                            // the CDN redirect, so a short one is an out-of-bounds read inside
+                            // MtProtoKit's C layer. The old `>= 4` guard covered only the memcpy below;
+                            // an IV of 4 to 15 bytes passed it and still under-ran the block read.
+                            guard partIvCount == 16, cdnData.encryptionKey.count == 32 else {
+                                return .failure
+                            }
                             partIv.withUnsafeMutableBytes { rawBytes -> Void in
                                 let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
                                 var ivOffset: Int32 = Int32(clamping: (requestedOffset / 16)).bigEndian
                                 memcpy(bytes.advanced(by: partIvCount - 4), &ivOffset, 4)
                             }
-                            
+
                             let fetchedData = bytes.makeData()
                             guard let decryptedData = MTAesCtrDecrypt(fetchedData, cdnData.encryptionKey, partIv) else {
                                 return .failure
@@ -1083,7 +1184,7 @@ private final class FetchImpl {
                         }
                         self.fallBackToMaster(sourceDatacenterId: sourceDatacenterId, reason: error, allowRedirect: tokenExpired)
                     case .fileReferenceExpired:
-                        self.state = .refreshingFileReference(RefreshingFileReferenceState(fetchLocation: state.fetchLocation))
+                        self.state = .refreshingFileReference(RefreshingFileReferenceState(fetchingState: state))
                     case .failure:
                         self.state = .failed
                     }
@@ -1307,18 +1408,42 @@ private final class FetchImpl {
             
             if actualLength < requestedLength {
                 let resultingSize = fetchRange.lowerBound + actualLength
-                if let currentKnownSize = self.knownSize {
-                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): setting known size to min(\(currentKnownSize), \(resultingSize)) = \(min(currentKnownSize, resultingSize))")
-                    self.knownSize = min(currentKnownSize, resultingSize)
+                // Requests can finish out of order, including empty replies beyond EOF.
+                // completedRanges tracks requested ranges, not bytes actually received, so
+                // its upper bound cannot be used to reject an earlier, shorter EOF.
+                let maxCompleted = state.downloadedUpperBound
+                if resultingSize >= maxCompleted {
+                    if let currentKnownSize = self.knownSize {
+                        self.knownSize = min(currentKnownSize, resultingSize)
+                    } else {
+                        self.knownSize = resultingSize
+                    }
+                    // R04: Only report size when we actually accept the EOF
+                    if let reportedSize = self.knownSize {
+                        Logger.shared.log("FetchV2", "\(self.loggingIdentifier): reporting resource size \(reportedSize)")
+                        self.onNext(.resourceSizeUpdated(reportedSize))
+                    }
                 } else {
-                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): setting known size to \(resultingSize)")
-                    self.knownSize = resultingSize
+                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): ignoring spurious EOF at \(resultingSize), already completed up to \(maxCompleted)")
                 }
-                Logger.shared.log("FetchV2", "\(self.loggingIdentifier): reporting resource size \(resultingSize)")
-                self.onNext(.resourceSizeUpdated(resultingSize))
             }
             
-            state.completedRanges.formUnion(RangeSet<Int64>(partRange))
+            if actualLength > 0 {
+                state.downloadedUpperBound = max(state.downloadedUpperBound, fetchRange.lowerBound + actualLength)
+            }
+            
+            // R04: When data is shorter than requested (EOF), only mark actually-received
+            // bytes as completed, not the full requested partRange. This prevents the
+            // download scheduler from considering truncated ranges as fully fetched.
+            let effectiveCompletedRange: Range<Int64>
+            if actualLength < requestedLength && actualLength >= 0 {
+                effectiveCompletedRange = partRange.lowerBound ..< min(partRange.upperBound, fetchRange.lowerBound + actualLength)
+            } else {
+                effectiveCompletedRange = partRange
+            }
+            if !effectiveCompletedRange.isEmpty {
+                state.completedRanges.formUnion(RangeSet<Int64>(effectiveCompletedRange))
+            }
             
             var actualData = data
             if partRange != fetchRange {
@@ -1337,7 +1462,9 @@ private final class FetchImpl {
             }
             
             if !actualData.isEmpty {
-                Logger.shared.log("FetchV2", "\(self.loggingIdentifier): emitting data part \(partRange) (aligned as \(fetchRange)): \(actualData.count)")
+                if logFetchV2Parts {
+                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): emitting data part \(partRange) (aligned as \(fetchRange)): \(actualData.count)")
+                }
                 
                 self.onNext(.dataPart(
                     resourceOffset: partRange.lowerBound,
@@ -1346,7 +1473,9 @@ private final class FetchImpl {
                     complete: false
                 ))
             } else {
-                Logger.shared.log("FetchV2", "\(self.loggingIdentifier): not emitting data part \(partRange) (aligned as \(fetchRange))")
+                if logFetchV2Parts {
+                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): not emitting data part \(partRange) (aligned as \(fetchRange))")
+                }
             }
         }
         

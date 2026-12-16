@@ -222,17 +222,19 @@ private final class ScheduleVideoChatSheetContentComponent: Component {
             let text: String = isGroup ? environment.strings.ScheduleVoiceChat_GroupText(intervalString).string : environment.strings.ScheduleLiveStream_ChannelText(intervalString).string
             
             let mainText = NSMutableAttributedString()
+            let scheduleFont = Font.regular(14.0)
+            let scheduleBoldFont = Font.semibold(14.0)
             mainText.append(parseMarkdownIntoAttributedString(text, attributes: MarkdownAttributes(
                 body: MarkdownAttributeSet(
-                    font: Font.regular(14.0),
+                    font: scheduleFont,
                     textColor: UIColor(rgb: 0x8e8e93)
                 ),
                 bold: MarkdownAttributeSet(
-                    font: Font.semibold(14.0),
+                    font: scheduleBoldFont,
                     textColor: UIColor(rgb: 0x8e8e93)
                 ),
                 link: MarkdownAttributeSet(
-                    font: Font.regular(14.0),
+                    font: scheduleFont,
                     textColor: environment.theme.list.itemAccentColor,
                     additionalAttributes: [:]
                 ),
@@ -272,7 +274,7 @@ private final class ScheduleVideoChatSheetContentComponent: Component {
                 transition: buttonTransition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: UIColor(rgb: 0x3252EF),
                         foreground: .white,
                         pressedColor: UIColor(rgb: 0x3252EF).withMultipliedAlpha(0.8)
@@ -409,7 +411,7 @@ private final class ScheduleVideoChatSheetScreenComponent: Component {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(UIColor(rgb: 0x1c1c1e)),
                     animateOut: self.sheetAnimateOut
                 )),

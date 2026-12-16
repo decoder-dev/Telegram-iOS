@@ -62,17 +62,20 @@ private final class ShareInputCopyComponent: Component {
     let theme: ShareInputFieldNodeTheme
     let strings: PresentationStrings
     let text: String
+    let fontSize: CGFloat
     let action: () -> Void
     
     init(
         theme: ShareInputFieldNodeTheme,
         strings: PresentationStrings,
         text: String,
+        fontSize: CGFloat = 17.0,
         action: @escaping () -> Void
     ) {
         self.theme = theme
         self.strings = strings
         self.text = text
+        self.fontSize = fontSize
         self.action = action
     }
     
@@ -84,6 +87,9 @@ private final class ShareInputCopyComponent: Component {
             return false
         }
         if lhs.text != rhs.text {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -120,7 +126,7 @@ private final class ShareInputCopyComponent: Component {
             let textSize = self.text.update(
                 transition: textChanged ? .spring(duration: 0.4) : .immediate,
                 component: AnyComponent(AnimatedTextComponent(
-                    font: Font.regular(17.0),
+                    font: Font.regular(component.fontSize),
                     color: component.theme.textColor,
                     items: textItems,
                     animateScale: false
@@ -135,13 +141,16 @@ private final class ShareInputCopyComponent: Component {
                     textView.mask = self.textMask
                 }
                 textView.frame = textFrame
+                textView.isAccessibilityElement = true
+                textView.accessibilityLabel = component.text
+                textView.accessibilityTraits = [.staticText]
             }
             
             let buttonSize = self.button.update(
                 transition: .immediate,
                 component: AnyComponent(Button(
                     content: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: component.strings.Conversation_LinkDialogCopy, font: Font.regular(17.0), textColor: component.theme.accentColor))
+                        text: .plain(NSAttributedString(string: component.strings.Conversation_LinkDialogCopy, font: Font.regular(component.fontSize), textColor: component.theme.accentColor))
                     )),
                     action: { [weak self] in
                         guard let self else {
@@ -159,6 +168,9 @@ private final class ShareInputCopyComponent: Component {
                     self.addSubview(buttonView)
                 }
                 buttonView.frame = buttonFrame
+                buttonView.isAccessibilityElement = true
+                buttonView.accessibilityLabel = component.strings.Conversation_LinkDialogCopy
+                buttonView.accessibilityTraits = [.button]
             }
             
             if self.textMask.image == nil {
@@ -191,6 +203,7 @@ private final class ShareInputCopyComponent: Component {
 public final class ShareInputFieldNode: ASDisplayNode, ASEditableTextNodeDelegate {
     private let theme: ShareInputFieldNodeTheme
     private let strings: PresentationStrings
+    private let fontSize: CGFloat
     private let backgroundNode: ASImageNode
     private let textInputNode: EditableTextNode
     private let placeholderNode: ASTextNode
@@ -214,21 +227,24 @@ public final class ShareInputFieldNode: ASDisplayNode, ASEditableTextNodeDelegat
             return self.textInputNode.attributedText?.string ?? ""
         }
         set {
-            self.textInputNode.attributedText = NSAttributedString(string: newValue, font: Font.regular(17.0), textColor: self.theme.textColor)
+            self.textInputNode.attributedText = NSAttributedString(string: newValue, font: Font.regular(self.fontSize), textColor: self.theme.textColor)
             self.placeholderNode.isHidden = !newValue.isEmpty || self.inputCopyText != nil
             self.clearButton.isHidden = newValue.isEmpty
+            self.clearButton.isAccessibilityElement = !newValue.isEmpty
         }
     }
     
     public var placeholder: String = "" {
         didSet {
-            self.placeholderNode.attributedText = NSAttributedString(string: self.placeholder, font: Font.regular(17.0), textColor: self.theme.placeholderColor)
+            self.placeholderNode.attributedText = NSAttributedString(string: self.placeholder, font: Font.regular(self.fontSize), textColor: self.theme.placeholderColor)
+            self.textInputNode.textView.accessibilityLabel = self.placeholder
         }
     }
     
-    public init(theme: ShareInputFieldNodeTheme, strings: PresentationStrings, placeholder: String) {
+    public init(theme: ShareInputFieldNodeTheme, strings: PresentationStrings, placeholder: String, fontSize: CGFloat = 17.0) {
         self.theme = theme
         self.strings = strings
+        self.fontSize = fontSize
         
         self.backgroundNode = ASImageNode()
         self.backgroundNode.isLayerBacked = true
@@ -238,17 +254,18 @@ public final class ShareInputFieldNode: ASDisplayNode, ASEditableTextNodeDelegat
         
         self.textInputNode = EditableTextNode()
         let textColor: UIColor = theme.textColor
-        self.textInputNode.typingAttributes = [NSAttributedString.Key.font.rawValue: Font.regular(17.0), NSAttributedString.Key.foregroundColor.rawValue: textColor]
+        self.textInputNode.typingAttributes = [NSAttributedString.Key.font.rawValue: Font.regular(fontSize), NSAttributedString.Key.foregroundColor.rawValue: textColor]
         self.textInputNode.clipsToBounds = true
         self.textInputNode.hitTestSlop = UIEdgeInsets(top: -5.0, left: -5.0, bottom: -5.0, right: -5.0)
         self.textInputNode.textContainerInset = UIEdgeInsets(top: self.inputInsets.top, left: 0.0, bottom: self.inputInsets.bottom, right: 0.0)
         self.textInputNode.keyboardAppearance = theme.keyboard.keyboardAppearance
         self.textInputNode.tintColor = theme.accentColor
+        self.textInputNode.textView.accessibilityLabel = placeholder
         
         self.placeholderNode = ASTextNode()
         self.placeholderNode.isUserInteractionEnabled = false
         self.placeholderNode.displaysAsynchronously = false
-        self.placeholderNode.attributedText = NSAttributedString(string: placeholder, font: Font.regular(17.0), textColor: theme.placeholderColor)
+        self.placeholderNode.attributedText = NSAttributedString(string: placeholder, font: Font.regular(fontSize), textColor: theme.placeholderColor)
         
         self.clearButton = HighlightableButtonNode()
         self.clearButton.imageNode.displaysAsynchronously = false
@@ -256,6 +273,9 @@ public final class ShareInputFieldNode: ASDisplayNode, ASEditableTextNodeDelegat
         self.clearButton.displaysAsynchronously = false
         self.clearButton.setImage(generateClearIcon(color: theme.clearButtonColor), for: [])
         self.clearButton.isHidden = true
+        self.clearButton.isAccessibilityElement = false
+        self.clearButton.accessibilityLabel = strings.WebSearch_RecentSectionClear
+        self.clearButton.accessibilityTraits = .button
         
         super.init()
         
@@ -314,6 +334,7 @@ public final class ShareInputFieldNode: ASDisplayNode, ASEditableTextNodeDelegat
                     theme: self.theme,
                     strings: self.strings,
                     text: inputCopyText,
+                    fontSize: self.fontSize,
                     action: {
                         self.onInputCopyText?()
                     }
@@ -352,6 +373,7 @@ public final class ShareInputFieldNode: ASDisplayNode, ASEditableTextNodeDelegat
     
     public func editableTextNodeDidBeginEditing(_ editableTextNode: ASEditableTextNode) {
         self.clearButton.isHidden = false
+        self.clearButton.isAccessibilityElement = true
         
         if self.selectTextOnce {
             self.selectTextOnce = false
@@ -364,6 +386,7 @@ public final class ShareInputFieldNode: ASDisplayNode, ASEditableTextNodeDelegat
     public func editableTextNodeDidFinishEditing(_ editableTextNode: ASEditableTextNode) {
         self.placeholderNode.isHidden = !(editableTextNode.textView.text ?? "").isEmpty || self.inputCopyText != nil
         self.clearButton.isHidden = true
+        self.clearButton.isAccessibilityElement = false
     }
     
     private func calculateTextFieldMetrics(width: CGFloat) -> CGFloat {

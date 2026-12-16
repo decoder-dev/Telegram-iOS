@@ -170,13 +170,15 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         public var url: String
         public var anchor: String?
         public var concealed: Bool
+        public var message: EngineRawMessage?
         public var progress: Promise<Bool>?
         
-        public init(webpageId: EngineMedia.Id, url: String, anchor: String?, concealed: Bool, progress: Promise<Bool>? = nil) {
+        public init(webpageId: EngineMedia.Id, url: String, anchor: String?, concealed: Bool, message: EngineRawMessage?, progress: Promise<Bool>? = nil) {
             self.webpageId = webpageId
             self.url = url
             self.anchor = anchor
             self.concealed = concealed
+            self.message = message
             self.progress = progress
         }
     }
@@ -252,6 +254,10 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public let openCheckoutOrReceipt: (EngineMessage.Id, OpenMessageParams?) -> Void
     public let openSearch: () -> Void
     public let setupReply: (EngineMessage.Id) -> Void
+    public let setupEditMessage: (EngineMessage.Id) -> Void
+    /// Set by the chat controller: whether the message can be edited right now. Double tap to edit asks it first, so a
+    /// message that can no longer be edited keeps its normal double-tap behaviour instead of swallowing the gesture.
+    public var canSetupEditMessage: ((EngineMessage.Id) -> Bool)?
     public let canSetupReply: (EngineRawMessage) -> ChatControllerInteractionSwipeAction
     public let canSendMessages: () -> Bool
     public let navigateToFirstDateMessage: (Int32, Bool) -> Void
@@ -286,6 +292,10 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public let openMessageStats: (EngineMessage.Id) -> Void
     public let editMessageMedia: (EngineMessage.Id, Bool) -> Void
     public let copyText: (String) -> Void
+    public let accessibilityForwardMessage: (EngineRawMessage) -> Void
+    public let accessibilityDeleteMessage: (EngineRawMessage) -> Void
+    public let canPerformAccessibilityMessageActions: Bool
+    public var accessibilityNavigationTargetMessageId: EngineMessage.Id?
     public let displayUndo: (UndoOverlayContent) -> Void
     public let isAnimatingMessage: (UInt32) -> Bool
     public let getMessageTransitionNode: () -> ChatMessageTransitionProtocol?
@@ -445,6 +455,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         openCheckoutOrReceipt: @escaping (EngineMessage.Id, OpenMessageParams?) -> Void,
         openSearch: @escaping () -> Void,
         setupReply: @escaping (EngineMessage.Id) -> Void,
+        setupEditMessage: @escaping (EngineMessage.Id) -> Void,
         canSetupReply: @escaping (EngineRawMessage) -> ChatControllerInteractionSwipeAction,
         canSendMessages: @escaping () -> Bool,
         navigateToFirstDateMessage: @escaping(Int32, Bool) ->Void,
@@ -520,6 +531,9 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         displayTodoToggleUnavailable: @escaping (EngineMessage.Id) -> Void,
         canEditMessageRichText: @escaping (EngineRawMessage) -> Bool = { _ in false },
         toggleMessageRichTextCheckbox: @escaping (EngineMessage.Id, [Int], Bool) -> Void = { _, _, _ in },
+        accessibilityForwardMessage: @escaping (EngineRawMessage) -> Void = { _ in },
+        accessibilityDeleteMessage: @escaping (EngineRawMessage) -> Void = { _ in },
+        canPerformAccessibilityMessageActions: Bool = false,
         openStarsPurchase: @escaping (Int64?) -> Void,
         openRankInfo: @escaping (EnginePeer, ChatRankInfoScreenRole, String) -> Void,
         openSetPeerAvatar: @escaping () -> Void,
@@ -579,6 +593,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         self.openCheckoutOrReceipt = openCheckoutOrReceipt
         self.openSearch = openSearch
         self.setupReply = setupReply
+        self.setupEditMessage = setupEditMessage
         self.canSetupReply = canSetupReply
         self.canSendMessages = canSendMessages
         self.navigateToFirstDateMessage = navigateToFirstDateMessage
@@ -613,6 +628,9 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         self.openMessageStats = openMessageStats
         self.editMessageMedia = editMessageMedia
         self.copyText = copyText
+        self.accessibilityForwardMessage = accessibilityForwardMessage
+        self.accessibilityDeleteMessage = accessibilityDeleteMessage
+        self.canPerformAccessibilityMessageActions = canPerformAccessibilityMessageActions
         self.displayUndo = displayUndo
         self.isAnimatingMessage = isAnimatingMessage
         self.getMessageTransitionNode = getMessageTransitionNode

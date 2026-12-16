@@ -35,6 +35,7 @@ import ConfettiEffect
 
 private final class BadgeComponent: Component {
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let prefix: String?
     let title: String
     let subtitle: String?
@@ -43,6 +44,7 @@ private final class BadgeComponent: Component {
     
     init(
         theme: PresentationTheme,
+        fontSize: CGFloat,
         prefix: String?,
         title: String,
         subtitle: String?,
@@ -50,6 +52,7 @@ private final class BadgeComponent: Component {
         color: UIColor
     ) {
         self.theme = theme
+        self.fontSize = fontSize
         self.prefix = prefix
         self.title = title
         self.subtitle = subtitle
@@ -59,6 +62,9 @@ private final class BadgeComponent: Component {
     
     static func ==(lhs: BadgeComponent, rhs: BadgeComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.prefix != rhs.prefix {
@@ -176,6 +182,7 @@ private final class BadgeComponent: Component {
             self.badgeIcon.tintColor = .white
             
             self.badgeLabel.color = .white
+            let fontSize = component.fontSize
                 
             let badgeLabelSize = self.badgeLabel.update(value: component.title, transition: .easeInOut(duration: 0.12))
             let countWidth: CGFloat = badgeLabelSize.width + 3.0
@@ -185,7 +192,7 @@ private final class BadgeComponent: Component {
             if let prefix = component.prefix {
                 let prefixSize = self.prefix.update(
                     transition: .immediate,
-                    component: AnyComponent(Text(text: prefix, font: Font.with(size: 24.0, design: .round, weight: .semibold, traits: []), color: .white)),
+                    component: AnyComponent(Text(text: prefix, font: Font.with(size: floor(fontSize * 24.0 / 17.0), design: .round, weight: .semibold, traits: []), color: .white)),
                     environment: {},
                     containerSize: availableSize
                 )
@@ -205,7 +212,7 @@ private final class BadgeComponent: Component {
             if let subtitle = component.subtitle {
                 let subtitleSize = self.subtitle.update(
                     transition: .immediate,
-                    component: AnyComponent(Text(text: subtitle, font: Font.regular(11.0), color: UIColor.white)),
+                    component: AnyComponent(Text(text: subtitle, font: Font.regular(floor(fontSize * 11.0 / 17.0)), color: UIColor.white)),
                     environment: {},
                     containerSize: availableSize
                 )
@@ -369,6 +376,7 @@ private final class BadgeComponent: Component {
 
 private final class PeerPlaceComponent: Component {
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let color: UIColor
     let place: Int32?
     let placeIsApproximate: Bool
@@ -376,12 +384,14 @@ private final class PeerPlaceComponent: Component {
     
     init(
         theme: PresentationTheme,
+        fontSize: CGFloat,
         color: UIColor,
         place: Int32?,
         placeIsApproximate: Bool,
         groupingSeparator: String
     ) {
         self.theme = theme
+        self.fontSize = fontSize
         self.color = color
         self.place = place
         self.placeIsApproximate = placeIsApproximate
@@ -390,6 +400,9 @@ private final class PeerPlaceComponent: Component {
     
     static func ==(lhs: PeerPlaceComponent, rhs: PeerPlaceComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.color != rhs.color {
@@ -426,6 +439,7 @@ private final class PeerPlaceComponent: Component {
         func update(component: PeerPlaceComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
             self.component = component
             
+            let fontSize = component.fontSize
             let textColor: UIColor
             let backgroundColors: [UIColor]?
             if let place = component.place, place < 4 {
@@ -472,7 +486,7 @@ private final class PeerPlaceComponent: Component {
             
             let labelSize = self.label.update(
                 transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: placeString, font: Font.with(size: 17.0, traits: .monospacedNumbers), textColor: textColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: placeString, font: Font.with(size: floor(fontSize * 17.0 / 17.0), traits: .monospacedNumbers), textColor: textColor)))),
                 environment: {},
                 containerSize: CGSize(width: 60.0, height: 40.0)
             )
@@ -621,6 +635,8 @@ private final class PeerComponent: Component {
             
             self.button.isUserInteractionEnabled = component.action != nil
             
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            
             let size = CGSize(width: availableSize.width, height: 52.0)
             
             var color = component.theme.list.itemSecondaryTextColor
@@ -640,6 +656,7 @@ private final class PeerComponent: Component {
                 component: AnyComponent(
                     PeerPlaceComponent(
                         theme: component.theme,
+                        fontSize: fontSize,
                         color: color,
                         place: component.status == .returned ? nil : component.place,
                         placeIsApproximate: component.placeIsApproximate,
@@ -678,7 +695,7 @@ private final class PeerComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.regular(17.0), textColor: component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.regular(fontSize), textColor: component.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - 120.0 - 110.0, height: 100.0)
@@ -695,7 +712,7 @@ private final class PeerComponent: Component {
             let amountSize = self.amount.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: presentationStringsFormattedNumber(Int32(clamping: component.amount), component.groupingSeparator), font: Font.with(size: 15.0, traits: .monospacedNumbers), textColor: component.theme.list.itemSecondaryTextColor))
+                    text: .plain(NSAttributedString(string: presentationStringsFormattedNumber(Int32(clamping: component.amount), component.groupingSeparator), font: Font.with(size: floor(fontSize * 15.0 / 17.0), traits: .monospacedNumbers), textColor: component.theme.list.itemSecondaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width, height: 100.0)
@@ -736,6 +753,7 @@ private final class PeerComponent: Component {
 private final class SliderBackgroundComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
+    let fontSize: CGFloat
     let value: CGFloat
     let topCutoff: CGFloat?
     let giftsPerRound: Int32
@@ -744,6 +762,7 @@ private final class SliderBackgroundComponent: Component {
     init(
         theme: PresentationTheme,
         strings: PresentationStrings,
+        fontSize: CGFloat,
         value: CGFloat,
         topCutoff: CGFloat?,
         giftsPerRound: Int32,
@@ -751,6 +770,7 @@ private final class SliderBackgroundComponent: Component {
     ) {
         self.theme = theme
         self.strings = strings
+        self.fontSize = fontSize
         self.value = value
         self.topCutoff = topCutoff
         self.giftsPerRound = giftsPerRound
@@ -762,6 +782,9 @@ private final class SliderBackgroundComponent: Component {
             return false
         }
         if lhs.strings !== rhs.strings {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.value != rhs.value {
@@ -842,6 +865,7 @@ private final class SliderBackgroundComponent: Component {
         }
         
         func update(component: SliderBackgroundComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.fontSize
             self.sliderBackground.backgroundColor = component.theme.list.itemPrimaryTextColor.withMultipliedAlpha(component.theme.overallDarkAppearance ? 0.2 : 0.07)
             self.sliderForeground.backgroundColor = component.color
             self.topForegroundLine.backgroundColor = component.theme.list.plainBackgroundColor.cgColor
@@ -894,7 +918,7 @@ private final class SliderBackgroundComponent: Component {
             let topTextSize = self.topForegroundText.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.strings.Gift_AuctionBid_Top("\(component.giftsPerRound)").string, font: Font.semibold(15.0), textColor: UIColor(white: 1.0, alpha: 0.4)))
+                    text: .plain(NSAttributedString(string: component.strings.Gift_AuctionBid_Top("\(component.giftsPerRound)").string, font: Font.semibold(floor(fontSize * 15.0 / 17.0)), textColor: UIColor(white: 1.0, alpha: 0.4)))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width, height: 100.0)
@@ -902,7 +926,7 @@ private final class SliderBackgroundComponent: Component {
             let _ = self.topBackgroundText.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.strings.Gift_AuctionBid_Top("\(component.giftsPerRound)").string, font: Font.semibold(15.0), textColor: component.theme.overallDarkAppearance ? UIColor(white: 1.0, alpha: 0.22) : UIColor(white: 0.0, alpha: 0.2)))
+                    text: .plain(NSAttributedString(string: component.strings.Gift_AuctionBid_Top("\(component.giftsPerRound)").string, font: Font.semibold(floor(fontSize * 15.0 / 17.0)), textColor: component.theme.overallDarkAppearance ? UIColor(white: 1.0, alpha: 0.22) : UIColor(white: 0.0, alpha: 0.2)))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width, height: 100.0)
@@ -1930,6 +1954,7 @@ private final class GiftAuctionBidScreenComponent: Component {
             
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
             let themeUpdated = self.environment?.theme !== environment.theme
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             
             let resetScrolling = self.scrollView.bounds.width != availableSize.width
             
@@ -2213,7 +2238,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                 component: AnyComponent(
                     Button(
                         content: AnyComponent(
-                            MultilineTextComponent(text: .plain(NSAttributedString(string: "+", font: Font.with(size: 26.0, design: .round, weight: .regular), textColor: environment.theme.list.itemSecondaryTextColor.withAlphaComponent(0.5))))
+                            MultilineTextComponent(text: .plain(NSAttributedString(string: "+", font: Font.with(size: floor(fontSize * 26.0 / 17.0), design: .round, weight: .regular), textColor: environment.theme.list.itemSecondaryTextColor.withAlphaComponent(0.5))))
                         ),
                         action: { [weak self] in
                             self?.presentCustomBidController()
@@ -2299,7 +2324,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                 }
                 
                 if let peer = self.peersMap[component.context.account.peerId] {
-                    myBidTitleComponent = AnyComponent(PeerHeaderComponent(color: bidTitleColor, dateTimeFormat: environment.dateTimeFormat, title: bidTitle, giftTitle: giftTitle, giftNumber: giftNumber))
+                    myBidTitleComponent = AnyComponent(PeerHeaderComponent(color: bidTitleColor, dateTimeFormat: environment.dateTimeFormat, title: bidTitle, giftTitle: giftTitle, giftNumber: giftNumber, fontSize: fontSize))
                     myBidComponent = AnyComponent(PeerComponent(
                         context: component.context,
                         theme: environment.theme,
@@ -2338,7 +2363,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                 }
                 
                 if !topBidsComponents.isEmpty {
-                    topBidsTitleComponent = AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: environment.strings.Gift_AuctionBid_TopWinnersTotal("\(giftsPerRound)").string.uppercased(), font: Font.medium(13.0), textColor: environment.theme.list.itemSecondaryTextColor))))
+                    topBidsTitleComponent = AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: environment.strings.Gift_AuctionBid_TopWinnersTotal("\(giftsPerRound)").string.uppercased(), font: Font.medium(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemSecondaryTextColor))))
                 }
             } else {
                 place = 1
@@ -2367,6 +2392,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                 component: AnyComponent(SliderBackgroundComponent(
                     theme: environment.theme,
                     strings: environment.strings,
+                    fontSize: fontSize,
                     value: progressFraction,
                     topCutoff: topCutoff,
                     giftsPerRound: giftsPerRound,
@@ -2408,6 +2434,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(BadgeComponent(
                         theme: environment.theme,
+                        fontSize: fontSize,
                         prefix: nil,
                         title: badgeValue,
                         subtitle: subtitle,
@@ -2649,7 +2676,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                         PlainButtonComponent(content: AnyComponent(
                             HStack([
                                 AnyComponentWithIdentity(id: "count", component: AnyComponent(
-                                    MultilineTextComponent(text: .plain(NSAttributedString(string: presentationStringsFormattedNumber(Int32(acquiredGiftsCount), environment.dateTimeFormat.groupingSeparator), font: Font.regular(17.0), textColor: environment.theme.actionSheet.controlAccentColor)))
+                                    MultilineTextComponent(text: .plain(NSAttributedString(string: presentationStringsFormattedNumber(Int32(acquiredGiftsCount), environment.dateTimeFormat.groupingSeparator), font: Font.regular(fontSize), textColor: environment.theme.actionSheet.controlAccentColor)))
                                 )),
                                 AnyComponentWithIdentity(id: "spacing", component: AnyComponent(
                                     Rectangle(color: .clear, width: 8.0, height: 1.0)
@@ -2665,7 +2692,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                                     )
                                 )),
                                 AnyComponentWithIdentity(id: "text", component: AnyComponent(
-                                    MultilineTextComponent(text: .plain(NSAttributedString(string: "  \(environment.strings.Gift_Auction_ItemsBought(Int32(acquiredGiftsCount)))", font: Font.regular(17.0), textColor: environment.theme.actionSheet.controlAccentColor)))
+                                    MultilineTextComponent(text: .plain(NSAttributedString(string: "  \(environment.strings.Gift_Auction_ItemsBought(Int32(acquiredGiftsCount)))", font: Font.regular(fontSize), textColor: environment.theme.actionSheet.controlAccentColor)))
                                 )),
                                 AnyComponentWithIdentity(id: "arrow", component: AnyComponent(
                                     BundleIconComponent(name: "Chat/Context Menu/Arrow", tintColor: environment.theme.actionSheet.controlAccentColor)
@@ -2801,7 +2828,7 @@ private final class GiftAuctionBidScreenComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: titleString, font: Font.semibold(17.0), textColor: environment.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: titleString, font: Font.semibold(fontSize), textColor: environment.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 100.0)
@@ -2818,7 +2845,7 @@ private final class GiftAuctionBidScreenComponent: Component {
             let subtitleSize = self.subtitle.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: isUpcoming ? "" : subtitleString, font: Font.regular(13.0), textColor: environment.theme.list.itemSecondaryTextColor))
+                    text: .plain(NSAttributedString(string: isUpcoming ? "" : subtitleString, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemSecondaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 100.0)
@@ -3009,7 +3036,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                 buttonString = environment.strings.Gift_AuctionBid_PlaceBid(" # \(formattedAmount)").string
                 buttonId = "bid"
             }
-            let buttonAttributedString = NSMutableAttributedString(string: buttonString, font: Font.with(size: 17.0, weight: .semibold, traits: .monospacedNumbers), textColor: environment.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+            let buttonAttributedString = NSMutableAttributedString(string: buttonString, font: Font.with(size: floor(fontSize * 17.0 / 17.0), weight: .semibold, traits: .monospacedNumbers), textColor: environment.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
             if let range = buttonAttributedString.string.range(of: "#"), let starImage = self.cachedStarImage?.0 {
                 buttonAttributedString.addAttribute(.attachment, value: starImage, range: NSRange(range, in: buttonAttributedString.string))
                 buttonAttributedString.addAttribute(.foregroundColor, value: environment.theme.list.itemCheckColors.foregroundColor, range: NSRange(range, in: buttonAttributedString.string))
@@ -3023,7 +3050,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: environment.theme.list.itemCheckColors.fillColor,
                         foreground: environment.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -3515,6 +3542,7 @@ private final class AuctionStatComponent: Component {
         }
         
         func update(component: AuctionStatComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let backgroundFrame = CGRect(origin: CGPoint(), size: availableSize)
             let _ = self.background.update(
                 transition: transition,
@@ -3537,7 +3565,7 @@ private final class AuctionStatComponent: Component {
             let titleSize = self.title.update(
                 transition: .spring(duration: 0.2),
                 component: AnyComponent(AnimatedTextComponent(
-                    font: Font.with(size: component.small ? 17.0 : 20.0, weight: .semibold, traits: .monospacedNumbers),
+                    font: Font.with(size: floor(fontSize * (component.small ? 17.0 : 20.0) / 17.0), weight: .semibold, traits: .monospacedNumbers),
                     color: component.theme.list.itemPrimaryTextColor,
                     items: component.title,
                     noDelay: true,
@@ -3573,7 +3601,7 @@ private final class AuctionStatComponent: Component {
             let subtitleSize = self.subtitle.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.subtitle, font: Font.regular(11.0), textColor: component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: component.subtitle, font: Font.regular(floor(fontSize * 11.0 / 17.0)), textColor: component.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: backgroundFrame.size
@@ -3639,19 +3667,22 @@ private final class PeerHeaderComponent: CombinedComponent {
     let title: String
     let giftTitle: String?
     let giftNumber: Int32?
+    let fontSize: CGFloat
     
     public init(
         color: UIColor,
         dateTimeFormat: PresentationDateTimeFormat,
         title: String,
         giftTitle: String?,
-        giftNumber: Int32?
+        giftNumber: Int32?,
+        fontSize: CGFloat
     ) {
         self.color = color
         self.dateTimeFormat = dateTimeFormat
         self.title = title
         self.giftTitle = giftTitle
         self.giftNumber = giftNumber
+        self.fontSize = fontSize
     }
     
     static func ==(lhs: PeerHeaderComponent, rhs: PeerHeaderComponent) -> Bool {
@@ -3667,6 +3698,9 @@ private final class PeerHeaderComponent: CombinedComponent {
         if lhs.giftNumber != rhs.giftNumber {
             return false
         }
+        if lhs.fontSize != rhs.fontSize {
+            return false
+        }
         return true
     }
     
@@ -3678,10 +3712,11 @@ private final class PeerHeaderComponent: CombinedComponent {
         
         return { context in
             let component = context.component
+            let fontSize = component.fontSize
             
             let title = title.update(
                 component: MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title.uppercased(), font: Font.medium(13.0), textColor: component.color))
+                    text: .plain(NSAttributedString(string: component.title.uppercased(), font: Font.medium(floor(fontSize * 13.0 / 17.0)), textColor: component.color))
                 ),
                 availableSize: CGSize(width: context.availableSize.width - 16.0, height: context.availableSize.height),
                 transition: .immediate
@@ -3694,7 +3729,7 @@ private final class PeerHeaderComponent: CombinedComponent {
             if let titleString = component.giftTitle, let giftNumber = component.giftNumber {
                 let giftTitle = giftTitle.update(
                     component: MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: "\(titleString) #\(formatCollectibleNumber(giftNumber, dateTimeFormat: component.dateTimeFormat))", font: Font.regular(12.0), textColor: component.color))
+                        text: .plain(NSAttributedString(string: "\(titleString) #\(formatCollectibleNumber(giftNumber, dateTimeFormat: component.dateTimeFormat))", font: Font.regular(floor(fontSize * 12.0 / 17.0)), textColor: component.color))
                     ),
                     availableSize: CGSize(width: context.availableSize.width - 16.0, height: context.availableSize.height),
                     transition: .immediate

@@ -189,6 +189,7 @@ final class BottomPanelComponent: Component {
             let previousInputIsVisible = self.component.map { ($0.actionBadge ?? 0) > 0 }
             self.component = component
             self.state = state
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let hasSelection = (component.actionBadge ?? 0) > 0
             if previousInputIsVisible != hasSelection { self.visibilityGeneration += 1 }
             if hasSelection || component.actionTitle != nil {
@@ -380,7 +381,7 @@ final class BottomPanelComponent: Component {
             } else {
                 buttonTitle = AnyComponentWithIdentity(id: component.actionTitle ?? "", component: AnyComponent(Text(
                     text: component.actionTitle ?? "",
-                    font: Font.semibold(17.0),
+                    font: Font.semibold(fontSize),
                     color: component.theme.list.itemCheckColors.foregroundColor
                 )))
             }
@@ -390,7 +391,7 @@ final class BottomPanelComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -618,7 +619,8 @@ final class SearchInputPanelComponent: Component {
             if let component = self.component, let view = self.tabs.view {
                 let _ = self.tabs.update(transition: transition, component: AnyComponent(HorizontalTabsComponent(
                     context: component.context, theme: component.theme, tabs: component.tabs,
-                    selectedTab: AnyHashable(selectedTab ?? component.selectedTab), isEditing: false
+                    selectedTab: AnyHashable(selectedTab ?? component.selectedTab), isEditing: false,
+                    listsFontSizeBase: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 )), environment: {}, containerSize: view.bounds.size)
             }
             (self.tabs.view as? HorizontalTabsComponent.View)?.updateTabSwitchFraction(fraction: fraction, isDragging: isDragging, transition: transition)
@@ -705,6 +707,7 @@ final class SearchInputPanelComponent: Component {
             let previousComponent = self.component
             self.component = component
             self.state = state
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.isUserInteractionEnabled = component.isVisible
             self.accessibilityElementsHidden = !component.isVisible
 
@@ -747,10 +750,10 @@ final class SearchInputPanelComponent: Component {
 
             if themeUpdated {
                 self.textField.accessibilityLabel = component.strings.Common_Search
-                self.textField.font = Font.regular(17.0)
                 self.textField.textColor = component.theme.list.itemPrimaryTextColor
                 self.textField.keyboardAppearance = component.theme.overallDarkAppearance ? .dark : .light
             }
+            self.textField.font = Font.regular(fontSize)
 
             let backgroundColor = component.theme.list.plainBackgroundColor.withMultipliedAlpha(0.75)
 
@@ -873,7 +876,7 @@ final class SearchInputPanelComponent: Component {
             let placeholderSize = self.placeholder.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.placeholder ?? component.strings.Common_Search, font: Font.regular(17.0), textColor: component.theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.6)))
+                    text: .plain(NSAttributedString(string: component.placeholder ?? component.strings.Common_Search, font: Font.regular(fontSize), textColor: component.theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.6)))
                 )),
                 environment: {},
                 containerSize: CGSize(width: fieldContentWidth, height: 100.0)
@@ -956,7 +959,8 @@ final class SearchInputPanelComponent: Component {
                 let tabsTransition: ComponentTransition = previousComponent?.isSearching == true && previousComponent?.selectedTab != component.selectedTab ? .spring(duration: 0.35) : transition
                 let tabsSize = self.tabs.update(transition: tabsTransition, component: AnyComponent(HorizontalTabsComponent(
                     context: component.context, theme: component.theme, tabs: component.tabs,
-                    selectedTab: AnyHashable(self.pagerSelectedTab ?? component.selectedTab), isEditing: false
+                    selectedTab: AnyHashable(self.pagerSelectedTab ?? component.selectedTab), isEditing: false,
+                    listsFontSizeBase: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 )), environment: {}, containerSize: CGSize(width: availableSize.width - 32.0, height: 40.0))
                 backgroundTransition.setFrame(view: tabsBackground, frame: CGRect(x: 16.0, y: 56.0, width: tabsSize.width, height: tabsSize.height))
                 tabsBackground.update(size: tabsSize, cornerRadius: 20.0, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, isVisible: true, transition: backgroundTransition)
@@ -1252,7 +1256,7 @@ final class ShareScreenCheckOptionComponent: Component {
             let titleSize = self.titleLabel.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.regular(13.0), textColor: component.theme.list.itemSecondaryTextColor)),
+                    text: .plain(NSAttributedString(string: component.title, font: Font.regular(floor(17.0 * 13.0 / 17.0)), textColor: component.theme.list.itemSecondaryTextColor)),
                     truncationType: .end
                 )),
                 environment: {},

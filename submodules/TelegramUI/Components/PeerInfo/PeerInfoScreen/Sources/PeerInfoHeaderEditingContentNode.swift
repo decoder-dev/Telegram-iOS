@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import AsyncDisplayKit
+import ItemListUI
 import TelegramPresentationData
 import AccountContext
 import Display
@@ -27,6 +28,8 @@ final class PeerInfoHeaderEditingContentNode: ASDisplayNode {
         
         self.avatarTextNode = ImmediateTextNode()
         self.avatarButtonNode = HighlightableButtonNode()
+        self.avatarButtonNode.isAccessibilityElement = true
+        self.avatarButtonNode.accessibilityTraits = [.button]
         
         super.init()
         
@@ -80,7 +83,7 @@ final class PeerInfoHeaderEditingContentNode: ASDisplayNode {
                 self.addSubnode(self.avatarButtonNode)
             }
             let setPhotoTitle = peer?.smallProfileImage != nil ? presentationData.strings.Settings_ChangePhoto : presentationData.strings.Settings_SetPhoto
-            self.avatarTextNode.attributedText = NSAttributedString(string: setPhotoTitle, font: Font.regular(17.0), textColor: presentationData.theme.list.itemAccentColor)
+            self.avatarTextNode.attributedText = NSAttributedString(string: setPhotoTitle, font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize), textColor: presentationData.theme.list.itemAccentColor)
             self.avatarButtonNode.accessibilityLabel = self.avatarTextNode.attributedText?.string
             
             let avatarTextSize = self.avatarTextNode.updateLayout(CGSize(width: width, height: 32.0))

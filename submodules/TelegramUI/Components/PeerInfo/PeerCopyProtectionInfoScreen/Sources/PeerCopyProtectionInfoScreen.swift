@@ -100,11 +100,13 @@ private final class PeerCopyProtectionInfoSheetContent: CombinedComponent {
            
             let theme = environment.theme
             let strings = environment.strings
+            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let fontSize = presentationData.listsFontSize.baseDisplaySize
             
             let sideInset: CGFloat = 30.0 + environment.safeInsets.left
             let textSideInset: CGFloat = 30.0 + environment.safeInsets.left
             
-            let titleFont = Font.bold(24.0)
+            let titleFont = Font.bold(floor(fontSize * 24.0 / 17.0))
             
             let textColor = theme.actionSheet.primaryTextColor
             let secondaryTextColor = theme.actionSheet.secondaryTextColor
@@ -156,7 +158,8 @@ private final class PeerCopyProtectionInfoSheetContent: CombinedComponent {
                         textColor: secondaryTextColor,
                         accentColor: linkColor,
                         iconName: "Premium/CopyProtection/NoScreenshot",
-                        iconColor: linkColor
+                        iconColor: linkColor,
+                        fontSize: fontSize
                     ))
                 )
             )
@@ -170,7 +173,8 @@ private final class PeerCopyProtectionInfoSheetContent: CombinedComponent {
                         textColor: secondaryTextColor,
                         accentColor: linkColor,
                         iconName: "Premium/CopyProtection/NoForward",
-                        iconColor: linkColor
+                        iconColor: linkColor,
+                        fontSize: fontSize
                     ))
                 )
             )
@@ -184,7 +188,8 @@ private final class PeerCopyProtectionInfoSheetContent: CombinedComponent {
                         textColor: secondaryTextColor,
                         accentColor: linkColor,
                         iconName: "Premium/CopyProtection/NoDownload",
-                        iconColor: linkColor
+                        iconColor: linkColor,
+                        fontSize: fontSize
                     ))
                 )
             )
@@ -251,7 +256,7 @@ private final class PeerCopyProtectionInfoSheetContent: CombinedComponent {
                         ),
                         AnyComponentWithIdentity(
                             id: AnyHashable("label"),
-                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: "Unlock with Premium", font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: "Unlock with Premium", font: Font.semibold(presentationData.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                         )
                     ], spacing: 3.0)
                 ))
@@ -260,7 +265,7 @@ private final class PeerCopyProtectionInfoSheetContent: CombinedComponent {
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -350,7 +355,7 @@ final class PeerCopyProtectionInfoSheetComponent: CombinedComponent {
                             dismiss(true)
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

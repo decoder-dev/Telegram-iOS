@@ -2,6 +2,13 @@ import Foundation
 import Postbox
 internal import TelegramApi
 
+public func bananaUsesPersonalNotificationSettings(peerId: PeerId, personal: Bool, removePings: Bool) -> Bool {
+    if removePings, peerId.namespace == Namespaces.Peer.CloudGroup || peerId.namespace == Namespaces.Peer.CloudChannel {
+        return false
+    }
+    return personal
+}
+
 public extension MessageFlags {
     var isSending: Bool {
         return (self.contains(.Unsent) || self.contains(.Sending)) && !self.contains(.Failed)
@@ -213,6 +220,10 @@ public extension Message {
         return false
     }
     
+    var bananaPersonalForNotifications: Bool {
+        return bananaUsesPersonalNotificationSettings(peerId: self.id.peerId, personal: self.personal, removePings: ForkRemovePingsSettings.enabled)
+    }
+
     var requestsSetupReply: Bool {
         for attribute in self.attributes {
             if let attribute = attribute as? ReplyMarkupMessageAttribute {
@@ -536,6 +547,9 @@ public extension Message {
     }
     
     func isCopyProtected() -> Bool {
+        if TelegramSimpleSettings.shared.allowCopyProtectedMedia {
+            return false
+        }
         if self.flags.contains(.CopyProtected) {
             return true
         } else if let group = self.peers[self.id.peerId] as? TelegramGroup, group.flags.contains(.copyProtectionEnabled) {
@@ -548,6 +562,9 @@ public extension Message {
     }
     
     func isSensitiveContent(platform: String) -> Bool {
+        if ForkSensitiveContentSettings.enabled {
+            return false
+        }
         if let rule = self.restrictedContentAttribute?.rules.first(where: { $0.reason == "sensitive" }) {
             if rule.platform == "all" || rule.platform == platform {
                 return true

@@ -405,6 +405,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
     private var reactionContextNode: ReactionContextNode?
     private var reactionPreviewView: ReactionPreviewView?
     private var reactionContextNodeIsAnimatingOut: Bool = false
+    private var reactionScrollBaseline: CGFloat?
     
     private var itemContentNode: ItemContentNode?
     private var controllerContentNode: ControllerContentNode?
@@ -620,10 +621,18 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
         self.scrollNode.bounds = adjustedBounds
         
         if let reactionContextNode = self.reactionContextNode {
+            if self.animatingOutState == nil {
+                let offset = self.reactionScrollOffset(scrollY: adjustedBounds.minY, isExpanded: reactionContextNode.isExpanded)
+                if reactionContextNode.frame.minY != offset {
+                    var frame = reactionContextNode.frame
+                    frame.origin.y = offset
+                    reactionContextNode.frame = frame
+                }
+            }
             let isIntersectingContent = adjustedBounds.minY >= 10.0
             reactionContextNode.updateIsIntersectingContent(isIntersectingContent: isIntersectingContent, transition: .animated(duration: 0.25, curve: .easeInOut))
             
-            if !reactionContextNode.isExpanded && reactionContextNode.canBeExpanded {
+            if !reactionContextNode.isExpanded && reactionContextNode.canBeExpanded && !reactionContextNode.usesTapbacksStyle {
                 if topOverscroll > 30.0 && self.scroller.isTracking {
                     self.scroller.panGestureRecognizer.state = .cancelled
                     reactionContextNode.expand()
@@ -632,6 +641,13 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 }
             }
         }
+    }
+
+    private func reactionScrollOffset(scrollY: CGFloat, isExpanded: Bool) -> CGFloat {
+        guard let baseline = self.reactionScrollBaseline, !isExpanded else {
+            return 0.0
+        }
+        return min(0.0, baseline - scrollY)
     }
     
     func highlightGestureMoved(location: CGPoint, hover: Bool) {
@@ -720,7 +736,13 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
     private var currentReactionsPositionLock: CGFloat?
     
     private func setCurrentReactionsPositionLock() {
-        self.currentReactionsPositionLock = self.proposedReactionsPositionLock
+        if let reactionContextNode = self.reactionContextNode, !reactionContextNode.isExpanded {
+            // Collapsing back releases the lock, otherwise the actions stay faded out and the content
+            // stays pinned to the expanded position forever.
+            self.currentReactionsPositionLock = nil
+        } else {
+            self.currentReactionsPositionLock = self.proposedReactionsPositionLock
+        }
     }
     
     private func getCurrentReactionsPositionLock() -> CGFloat? {
@@ -831,7 +853,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
         var contentTopInset: CGFloat = topInset
         var removedReactionContextNode: ReactionContextNode?
         
-        if let reactionItems = self.actionsStackNode.topReactionItems, !reactionItems.reactionItems.isEmpty, let controller = self.getController() as? ContextControllerImpl {
+        if let reactionItems = self.actionsStackNode.topReactionItems, !reactionItems.reactionItems.isEmpty, self.getController() is ContextControllerImpl {
             let reactionContextNode: ReactionContextNode
             if let current = self.reactionContextNode {
                 reactionContextNode = current
@@ -840,7 +862,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     context: reactionItems.context,
                     animationCache: reactionItems.animationCache,
                     presentationData: presentationData,
-                    //style: .glass(isTinted: false),
+                    style: .legacy,
                     items: reactionItems.reactionItems,
                     selectedItems: reactionItems.selectedReactionItems,
                     title: reactionItems.reactionsTitle,
@@ -868,7 +890,12 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                         strongSelf.requestUpdateOverlayWantsToBeBelowKeyboard(transition)
                     }
                 )
-                reactionContextNode.displayTail = !controller.hideReactionPanelTail
+                // iMessage-style Tapbacks: glass pill without Telegram bubble-tail. The chat caller
+                // asks for that via hideReactionPanelTail; hardcoding false here instead would strip
+                // the tail from every other context menu too, and leave the flag dead plumbing.
+                // The enclosing condition already established this is a ContextControllerImpl.
+                let hideReactionPanelTail = (self.getController() as? ContextControllerImpl)?.hideReactionPanelTail ?? false
+                reactionContextNode.displayTail = !hideReactionPanelTail
                 self.reactionContextNode = reactionContextNode
                 self.addSubnode(reactionContextNode)
                 
@@ -882,6 +909,13 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     }
                     controller.reactionSelected?(reaction, isLarge)
                 }
+                #if DEBUG
+                if CommandLine.arguments.contains("--ui-test"), CommandLine.arguments.contains("--ui-test-reactions") {
+                    reactionContextNode.emojiSelected = { [weak self] _ in
+                        self?.getController()?.dismiss(completion: nil)
+                    }
+                }
+                #endif
                 let context = reactionItems.context
                 reactionContextNode.premiumReactionsSelected = { [weak self] file in
                     guard let strongSelf = self, let validLayout = strongSelf.validLayout, let controller = strongSelf.getController() as? ContextControllerImpl else {
@@ -921,7 +955,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     }
                 }
                 
-                reactionContextNode.updateLayout(size: layout.size, insets: UIEdgeInsets(top: topInset, left: layout.safeInsets.left, bottom: 0.0, right: layout.safeInsets.right), anchorRect: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height), size: CGSize(width: 1.0, height: 1.0)), isCoveredByInput: false, isAnimatingOut: false, transition: .immediate)
+                // The Tapbacks sheet docks to the bottom, so it needs to know about a keyboard
+                // standing on that same strip — its own search field raises one.
+                reactionContextNode.containerKeyboardHeight = layout.inputHeight ?? 0.0
+                reactionContextNode.updateLayout(size: layout.size, insets: UIEdgeInsets(top: topInset, left: layout.safeInsets.left, bottom: layout.intrinsicInsets.bottom, right: layout.safeInsets.right), anchorRect: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height), size: CGSize(width: 1.0, height: 1.0)), isCoveredByInput: false, isAnimatingOut: false, transition: .immediate)
             }
             contentTopInset += reactionContextNode.contentHeight + 18.0
         } else if let reactionContextNode = self.reactionContextNode {
@@ -1215,14 +1252,43 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 }
             }
             
+            // The reaction bar stays above the message at rest, then follows the tall menu when
+            // it scrolls. Leave room for it before choosing the initial scroll offset.
+            let canScrollReactionStripWithMenu: Bool
+            switch self.source {
+            case .location:
+                canScrollReactionStripWithMenu = true
+            case .extracted:
+                canScrollReactionStripWithMenu = !keepInPlace
+            case .controller, .reference:
+                canScrollReactionStripWithMenu = false
+            }
+            var limitsContentLift = false
+            var restingContentLift: CGFloat = 0.0
+            if canScrollReactionStripWithMenu, self.actionsStackNode.topPositionLock == nil, self.currentReactionsPositionLock == nil, self.reactionContextNode != nil || self.reactionPreviewView != nil {
+                limitsContentLift = true
+                
+                // Mirrors the scroller's content height computed further down, which cannot be reused
+                // here because `actionsFrame` is only built after the bar has been laid out.
+                var scrollContentHeight = contentRect.maxY + contentActionsSpacing + actionsSize.height
+                if additionalActionsSize.height > 0.0 {
+                    scrollContentHeight += additionalActionsSize.height + 10.0
+                }
+                scrollContentHeight += bottomInset + layout.intrinsicInsets.bottom
+                
+                restingContentLift = max(0.0, min(scrollContentHeight - layout.size.height, contentRect.minY - contentTopInset))
+            }
+            
+            self.reactionScrollBaseline = limitsContentLift ? restingContentLift : nil
             if let reactionContextNode = self.reactionContextNode {
                 var reactionContextNodeTransition = transition
                 if reactionContextNode.frame.isEmpty {
                     reactionContextNodeTransition = .immediate
                 }
-                reactionContextNodeTransition.updateFrame(node: reactionContextNode, frame: CGRect(origin: CGPoint(), size: layout.size), beginWithCurrentState: true)
+                let reactionScrollOffset = self.reactionScrollOffset(scrollY: self.scrollNode.bounds.minY, isExpanded: reactionContextNode.isExpanded)
+                reactionContextNodeTransition.updateFrame(node: reactionContextNode, frame: CGRect(origin: CGPoint(x: 0.0, y: reactionScrollOffset), size: layout.size), beginWithCurrentState: true)
                 
-                var reactionAnchorRect = contentRect.offsetBy(dx: contentParentGlobalFrame.minX, dy: 0.0)
+                var reactionAnchorRect = contentRect.offsetBy(dx: contentParentGlobalFrame.minX, dy: -restingContentLift)
                 
                 let bottomInset = layout.insets(options: [.input]).bottom
                 var isCoveredByInput = false
@@ -1231,9 +1297,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     isCoveredByInput = true
                 }
                 
-                reactionContextNode.updateLayout(size: layout.size, insets: UIEdgeInsets(top: topInset, left: layout.safeInsets.left, bottom: 0.0, right: layout.safeInsets.right), anchorRect: reactionAnchorRect, isCoveredByInput: isCoveredByInput, isAnimatingOut: isAnimatingOut, transition: reactionContextNodeTransition)
+                reactionContextNode.containerKeyboardHeight = layout.inputHeight ?? 0.0
+                reactionContextNode.updateLayout(size: layout.size, insets: UIEdgeInsets(top: topInset, left: layout.safeInsets.left, bottom: layout.intrinsicInsets.bottom, right: layout.safeInsets.right), anchorRect: reactionAnchorRect, isCoveredByInput: isCoveredByInput, isAnimatingOut: isAnimatingOut, transition: reactionContextNodeTransition)
                 
-                if reactionContextNode.alwaysAllowPremiumReactions {
+                if reactionContextNode.alwaysAllowPremiumReactions || reactionContextNode.usesTapbacksStyle {
                     self.proposedReactionsPositionLock = contentRect.minY - 18.0 - reactionContextNode.contentHeight
                 } else {
                     self.proposedReactionsPositionLock = contentRect.minY - 18.0 - reactionContextNode.contentHeight - (46.0 + 54.0 - 4.0)
@@ -1243,7 +1310,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             }
             
             if let reactionPreviewView = self.reactionPreviewView {
-                let anchorRect = contentRect.offsetBy(dx: contentParentGlobalFrame.minX, dy: 0.0)
+                let anchorRect = contentRect.offsetBy(dx: contentParentGlobalFrame.minX, dy: -restingContentLift)
                 
                 let reactionPreviewFrame = CGRect(origin: CGPoint(x: floor((anchorRect.midX - reactionPreviewSize.width * 0.5)), y: anchorRect.minY - reactionPreviewInset - reactionPreviewSize.height), size: reactionPreviewSize)
                 transition.updateFrame(view: reactionPreviewView, frame: reactionPreviewFrame)
@@ -1484,6 +1551,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             defaultScrollY = contentSize.height - layout.size.height
             if defaultScrollY < 0.0 {
                 defaultScrollY = 0.0
+            }
+            if limitsContentLift {
+                // Start with the message and reaction bar in view. Scroll to reach the final actions.
+                defaultScrollY = min(defaultScrollY, restingContentLift)
             }
             
             self.dismissTapNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: contentSize.width, height: max(contentSize.height, layout.size.height)))

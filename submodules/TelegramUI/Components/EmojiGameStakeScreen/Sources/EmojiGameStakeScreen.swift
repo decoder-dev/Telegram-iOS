@@ -8,6 +8,7 @@ import SwiftSignalKit
 import TelegramCore
 import Markdown
 import TextFormat
+import ItemListUI
 import TelegramPresentationData
 import ViewControllerComponent
 import SheetComponent
@@ -79,13 +80,14 @@ private final class SheetContent: CombinedComponent {
             let theme = environment.theme.withModalBlocksBackground()
             let strings = environment.strings
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let fontSize = presentationData.listsFontSize.baseDisplaySize
             
             let sideInset: CGFloat = 16.0 + environment.safeInsets.left
             let textSideInset: CGFloat = 32.0 + environment.safeInsets.left
             var contentSize = CGSize(width: context.availableSize.width, height: 75.0)
             
-            let textFont = Font.regular(15.0)
-            let boldTextFont = Font.semibold(15.0)
+            let textFont = Font.regular(floor(fontSize * 15.0 / 17.0))
+            let boldTextFont = Font.semibold(floor(fontSize * 15.0 / 17.0))
             let textColor = theme.actionSheet.primaryTextColor
             let linkColor = theme.actionSheet.controlAccentColor
             let markdownAttributes = MarkdownAttributes(body: MarkdownAttributeSet(font: textFont, textColor: textColor), bold: MarkdownAttributeSet(font: boldTextFont, textColor: textColor), link: MarkdownAttributeSet(font: textFont, textColor: linkColor), linkAttribute: { contents in
@@ -187,7 +189,7 @@ private final class SheetContent: CombinedComponent {
             
             let resultsFooterAttributedText = NSMutableAttributedString(
                 string: strings.EmojiStake_StreakInfo,
-                font: Font.regular(13.0),
+                font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                 textColor: theme.list.freeTextColor
             )
             if let emojiFile = state.emojiFiles?[6] {
@@ -244,6 +246,7 @@ private final class SheetContent: CombinedComponent {
                             labelText: amountLabel,
                             currency: .ton,
                             dateTimeFormat: presentationData.dateTimeFormat,
+                            fontSize: fontSize,
                             amountUpdated: { [weak state] amount in
                                 state?.amount = amount.flatMap { StarsAmount(value: $0, nanos: 0) }
                                 state?.updated()
@@ -275,7 +278,7 @@ private final class SheetContent: CombinedComponent {
             let amountSection = amountSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.EmojiStake_StakeTitle.uppercased(),
@@ -302,13 +305,13 @@ private final class SheetContent: CombinedComponent {
     
             var buttonItems: [AnyComponentWithIdentity<Empty>] = []
             buttonItems.append(AnyComponentWithIdentity(id: "icon", component: AnyComponent(BundleIconComponent(name: "Premium/Dice", tintColor: theme.list.itemCheckColors.foregroundColor))))
-            buttonItems.append(AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: environment.strings.EmojiStake_Roll, font: Font.semibold(17.0), color: theme.list.itemCheckColors.foregroundColor))))
+            buttonItems.append(AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: environment.strings.EmojiStake_Roll, font: Font.semibold(fontSize), color: theme.list.itemCheckColors.foregroundColor))))
            
             let buttonInsets = ContainerViewLayout.concentricInsets(bottomInset: environment.safeInsets.bottom, innerDiameter: 52.0, sideInset: 30.0)
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -444,10 +447,11 @@ private final class EmojiGameStakeSheetComponent: CombinedComponent {
             }
             
             let theme = environment.theme.withModalBlocksBackground()
+            let fontSize = context.component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             
             var buttonItems: [AnyComponentWithIdentity<Empty>] = []
             buttonItems.append(AnyComponentWithIdentity(id: "icon", component: AnyComponent(Image(image: PresentationResourcesItemList.itemListRoundTopupIcon(environment.theme), tintColor: theme.list.itemCheckColors.foregroundColor, size: CGSize(width: 16.0, height: 18.0)))))
-            buttonItems.append(AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: environment.strings.EmojiStake_Roll, font: Font.semibold(17.0), color: theme.list.itemCheckColors.foregroundColor))))
+            buttonItems.append(AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: environment.strings.EmojiStake_Roll, font: Font.semibold(fontSize), color: theme.list.itemCheckColors.foregroundColor))))
             
             let sheet = sheet.update(
                 component: ResizableSheetComponent<EnvironmentType>(
@@ -462,7 +466,7 @@ private final class EmojiGameStakeSheetComponent: CombinedComponent {
                         }
                     )),
                     titleItem: AnyComponent(
-                        Text(text: environment.strings.EmojiStake_Title, font: Font.bold(17.0), color: theme.list.itemPrimaryTextColor)
+                        Text(text: environment.strings.EmojiStake_Title, font: Font.bold(floor(fontSize * 24.0 / 17.0)), color: theme.list.itemPrimaryTextColor)
                     ),
                     leftItem: AnyComponent(
                         GlassBarButtonComponent(
@@ -484,7 +488,7 @@ private final class EmojiGameStakeSheetComponent: CombinedComponent {
 //                    bottomItem: AnyComponent(
 //                        ButtonComponent(
 //                            background: ButtonComponent.Background(
-//                                style: .glass,
+//                                style: .legacy,
 //                                color: theme.list.itemCheckColors.fillColor,
 //                                foreground: theme.list.itemCheckColors.foregroundColor,
 //                                pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -861,6 +865,7 @@ public final class AmountFieldComponent: Component {
     let labelText: String?
     let currency: CurrencyAmount.Currency
     let dateTimeFormat: PresentationDateTimeFormat
+    let fontSize: CGFloat
     let amountUpdated: (Int64?) -> Void
     let tag: AnyObject?
     
@@ -879,6 +884,7 @@ public final class AmountFieldComponent: Component {
         labelText: String?,
         currency: CurrencyAmount.Currency,
         dateTimeFormat: PresentationDateTimeFormat,
+        fontSize: CGFloat,
         amountUpdated: @escaping (Int64?) -> Void,
         tag: AnyObject? = nil
     ) {
@@ -896,6 +902,7 @@ public final class AmountFieldComponent: Component {
         self.labelText = labelText
         self.currency = currency
         self.dateTimeFormat = dateTimeFormat
+        self.fontSize = fontSize
         self.amountUpdated = amountUpdated
         self.tag = tag
     }
@@ -1038,7 +1045,7 @@ public final class AmountFieldComponent: Component {
                 }
                 self.didSetValueOnce = true
             }
-            self.textField.font = Font.regular(17.0)
+            self.textField.font = Font.regular(component.fontSize)
             
             self.textField.returnKeyType = .done
             self.textField.autocorrectionType = .no
@@ -1170,7 +1177,7 @@ public final class AmountFieldComponent: Component {
                 component: AnyComponent(
                     Text(
                         text: component.placeholderText,
-                        font: Font.regular(17.0),
+                        font: Font.regular(component.fontSize),
                         color: component.placeholderColor
                     )
                 ),
@@ -1193,7 +1200,7 @@ public final class AmountFieldComponent: Component {
                     component: AnyComponent(
                         Text(
                             text: labelText,
-                            font: Font.regular(17.0),
+                            font: Font.regular(component.fontSize),
                             color: component.secondaryColor
                         )
                     ),
@@ -1302,6 +1309,9 @@ private final class ResultCellComponent: Component {
                 transition.setFrame(view: backgroundView, frame: backgroundFrame)
             }
             
+            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let fontSize = presentationData.listsFontSize.baseDisplaySize
+            
             let value = Double(component.value) / 1000.0
             let titleString = String(format: "%0.1f", value).replacingOccurrences(of: ".0", with: "").replacingOccurrences(of: ",0", with: "")
             
@@ -1345,7 +1355,7 @@ private final class ResultCellComponent: Component {
                 transition: transition,
                 component: AnyComponent(
                     MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: "×\(titleString)", font: Font.semibold(11.0), textColor: component.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: "×\(titleString)", font: Font.semibold(floor(fontSize * 11.0 / 17.0)), textColor: component.theme.list.itemPrimaryTextColor)),
                         horizontalAlignment: .center,
                         maximumNumberOfLines: 1
                     )
@@ -1541,8 +1551,9 @@ private final class AmountPresetComponent: Component {
             }
             
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let fontSize = presentationData.listsFontSize.baseDisplaySize
             
-            let attributedText = NSMutableAttributedString(string: "$ \(formatTonAmountText(component.value, dateTimeFormat: presentationData.dateTimeFormat))", font: Font.semibold(14.0), textColor: component.theme.list.itemAccentColor)
+            let attributedText = NSMutableAttributedString(string: "$ \(formatTonAmountText(component.value, dateTimeFormat: presentationData.dateTimeFormat))", font: Font.semibold(floor(fontSize * 14.0 / 17.0)), textColor: component.theme.list.itemAccentColor)
             if let range = attributedText.string.range(of: "$") {
                 attributedText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .ton(tinted: true)), range: NSRange(range, in: attributedText.string))
                 attributedText.addAttribute(.baselineOffset, value: 1.0, range: NSRange(range, in: attributedText.string))

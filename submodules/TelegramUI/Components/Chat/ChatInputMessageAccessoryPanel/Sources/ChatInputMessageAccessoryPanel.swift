@@ -15,6 +15,7 @@ import PhotoResources
 import TextFormat
 import CompositeTextNode
 import ChatInterfaceState
+import TelegramNotices
 
 private func generateCloseIcon() -> UIImage {
     return generateImage(CGSize(width: 12.0, height: 12.0), contextGenerator: { size, context in
@@ -272,6 +273,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
         private let titleNode: CompositeTextNode
         private let text = ComponentView<Empty>()
         private let tintText = ComponentView<Empty>()
+        private let hintText = ComponentView<Empty>()
+        private let hintTintText = ComponentView<Empty>()
         
         public let contentTintView: UIView
         
@@ -282,6 +285,11 @@ public final class ChatInputMessageAccessoryPanel: Component {
         
         private var messages: [EngineMessage] = []
         private var contentDisposable: Disposable?
+        
+        private var optionsHintDisposable: Disposable?
+        private var optionsHintTimer: SwiftSignalKit.Timer?
+        private var isOptionsHintVisible: Bool = false
+        private var isOptionsHintDisabled: Bool = false
         
         private var inlineTextStarImage: UIImage?
         private var inlineTextTonImage: (UIImage, UIColor)?
@@ -321,6 +329,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
             self.addSubview(self.closeButton)
             
             self.closeButton.addTarget(self, action: #selector(self.closeButtonPressed), for: .touchUpInside)
+            self.closeButton.isAccessibilityElement = true
+            self.closeButton.accessibilityIdentifier = "chat.input.accessory.close"
             
             self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
 
@@ -335,6 +345,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
         
         deinit {
             self.contentDisposable?.dispose()
+            self.optionsHintDisposable?.dispose()
+            self.optionsHintTimer?.invalidate()
         }
         
         @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {
@@ -342,7 +354,65 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 return
             }
             if case .ended = recognizer.state {
+                if component.action != nil {
+                    self.hideOptionsHint(disable: true)
+                }
                 component.action?(self)
+            }
+        }
+        
+        // The reply and forward panels show "Tap here for reply/forward options" in place of the message preview for
+        // 3 seconds after they appear, at most 3 times in total; opening the options sets the counter to 3 (the
+        // panel's action, in ChatInterfaceStateAccessoryPanels), so it never shows again after that.
+        private func startOptionsHintIfNeeded(component: ChatInputMessageAccessoryPanel) {
+            let accountManager = component.context.sharedContext.accountManager
+            let getCount: Signal<Int32, NoError>
+            let incrementCount: Signal<Int, NoError>
+            switch component.contents {
+            case .reply:
+                getCount = ApplicationSpecificNotice.getChatReplyOptionsTip(accountManager: accountManager)
+                incrementCount = ApplicationSpecificNotice.incrementChatReplyOptionsTip(accountManager: accountManager)
+            case .forward:
+                getCount = ApplicationSpecificNotice.getChatForwardOptionsTip(accountManager: accountManager)
+                incrementCount = ApplicationSpecificNotice.incrementChatForwardOptionsTip(accountManager: accountManager)
+            case .edit, .linkPreview, .suggestPost:
+                return
+            }
+            self.optionsHintDisposable = (getCount
+            |> take(1)
+            |> deliverOnMainQueue).startStrict(next: { [weak self] count in
+                guard let self, count < 3, !self.isOptionsHintDisabled else {
+                    return
+                }
+                let _ = incrementCount.startStandalone()
+                
+                self.isOptionsHintVisible = true
+                if !self.isUpdating {
+                    self.state?.updated(transition: .easeInOut(duration: 0.3), isLocal: true)
+                }
+                
+                self.optionsHintTimer?.invalidate()
+                let timer = SwiftSignalKit.Timer(timeout: 3.0, repeat: false, completion: { [weak self] in
+                    self?.hideOptionsHint(disable: false)
+                }, queue: Queue.mainQueue())
+                self.optionsHintTimer = timer
+                timer.start()
+            })
+        }
+        
+        private func hideOptionsHint(disable: Bool) {
+            if disable {
+                self.isOptionsHintDisabled = true
+                self.optionsHintDisposable?.dispose()
+                self.optionsHintDisposable = nil
+            }
+            self.optionsHintTimer?.invalidate()
+            self.optionsHintTimer = nil
+            if self.isOptionsHintVisible {
+                self.isOptionsHintVisible = false
+                if !self.isUpdating {
+                    self.state?.updated(transition: .easeInOut(duration: 0.3), isLocal: true)
+                }
             }
         }
         
@@ -406,9 +476,14 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 }
             }
             
+            let isFirstUpdate = self.component == nil
+            
             self.component = component
             self.state = state
             self.environment = environment
+            if isFirstUpdate {
+                self.startOptionsHintIfNeeded(component: component)
+            }
             self.longPressGestureRecognizer.isEnabled = component.longPressAction != nil
             
             if self.closeButtonIcon.image == nil {
@@ -434,6 +509,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
             
             let closeButtonSize = CGSize(width: 44.0, height: 44.0)
             let closeButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - closeButtonSize.width, y: floor((size.height - closeButtonSize.height) * 0.5)), size: closeButtonSize)
+            self.closeButton.accessibilityLabel = environment.strings.Common_Close
             transition.setFrame(view: self.closeButton, frame: closeButtonFrame)
             
             if let image = self.closeButtonIcon.image {
@@ -443,6 +519,11 @@ public final class ChatInputMessageAccessoryPanel: Component {
             self.closeButtonIcon.tintColor = environment.theme.chat.inputPanel.inputControlColor
             
             let secondaryTextColor = environment.theme.chat.inputPanel.inputPlaceholderColor
+            
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.chatFontSize.baseDisplaySize
+            let regular14 = Font.regular(floor(fontSize * 14.0 / 17.0))
+            let medium14 = Font.medium(floor(fontSize * 14.0 / 17.0))
+            let italic14 = Font.italic(floor(fontSize * 14.0 / 17.0))
             
             var textString: NSAttributedString
             var isPhoto = false
@@ -465,7 +546,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 
                 var updatedMediaReference: AnyMediaReference?
                 var imageDimensions: CGSize?
-                if !message._asMessage().containsSecretMedia {
+                if !message._asMessage().shouldDrawSecretMediaBlur {
                     var candidateMediaReference: AnyMediaReference?
                     for media in message.media {
                         if media is TelegramMediaImage || media is TelegramMediaFile {
@@ -536,10 +617,10 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     isText = false
                 }
                 
-                let textFont = Font.regular(14.0)
+                let textFont = regular14
                 let messageText: NSAttributedString
                 if isText, message.richText != nil {
-                    messageText = styleInstantPagePreview(attributedText, font: textFont, italicFont: Font.italic(14.0), textColor: environment.theme.chat.inputPanel.primaryTextColor)
+                    messageText = styleInstantPagePreview(attributedText, font: textFont, italicFont: italic14, textColor: environment.theme.chat.inputPanel.primaryTextColor)
                 } else if isText {
                     let entities = (message._asMessage().textEntitiesAttribute?.entities ?? []).filter { entity in
                         switch entity.type {
@@ -556,7 +637,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                         messageText = NSAttributedString(string: text, font: textFont, textColor: isMedia ? secondaryTextColor : environment.theme.chat.inputPanel.primaryTextColor)
                     }
                 } else {
-                    messageText = NSAttributedString(string: text, font: Font.regular(14.0), textColor: isMedia ? secondaryTextColor : environment.theme.chat.inputPanel.primaryTextColor)
+                    messageText = NSAttributedString(string: text, font: regular14, textColor: isMedia ? secondaryTextColor : environment.theme.chat.inputPanel.primaryTextColor)
                 }
                 textString = messageText
             } else {
@@ -583,8 +664,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 } else {
                     titleStringValue = environment.strings.Conversation_EditingMessagePanelTitle
                 }
-                titleText = [.text(NSAttributedString(string: titleStringValue, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
-                textString = renderInstantPagePreviewIcons(textString, font: Font.regular(14.0), textColor: environment.theme.chat.inputPanel.primaryTextColor)
+                titleText = [.text(NSAttributedString(string: titleStringValue, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                textString = renderInstantPagePreviewIcons(textString, font: regular14, textColor: environment.theme.chat.inputPanel.primaryTextColor)
             case let .reply(reply):
                 if let peer = self.messages.first?.peers[reply.id.peerId] as? TelegramChannel, case .broadcast = peer.info {
                     let icon: UIImage?
@@ -602,16 +683,16 @@ public final class ChatInputMessageAccessoryPanel: Component {
                             
                             let rawNsString = rawString.string as NSString
                             if nameRange.range.lowerBound != 0 {
-                                titleText.append(.text(NSAttributedString(string: rawNsString.substring(with: NSRange(location: 0, length: nameRange.range.lowerBound)), font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                                titleText.append(.text(NSAttributedString(string: rawNsString.substring(with: NSRange(location: 0, length: nameRange.range.lowerBound)), font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
                             }
                             titleText.append(.icon(icon, .zero))
-                            titleText.append(.text(NSAttributedString(string: peer.debugDisplayTitle, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                            titleText.append(.text(NSAttributedString(string: peer.debugDisplayTitle, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
                             
                             if nameRange.range.upperBound != rawNsString.length {
-                                titleText.append(.text(NSAttributedString(string: rawNsString.substring(with: NSRange(location: nameRange.range.upperBound, length: rawNsString.length - nameRange.range.upperBound)), font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                                titleText.append(.text(NSAttributedString(string: rawNsString.substring(with: NSRange(location: nameRange.range.upperBound, length: rawNsString.length - nameRange.range.upperBound)), font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
                             }
                         } else {
-                            titleText.append(.text(NSAttributedString(string: rawString.string, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                            titleText.append(.text(NSAttributedString(string: rawString.string, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
                         }
                     }
                 } else {
@@ -628,16 +709,16 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     
                     if case .todoItem = reply.innerSubject {
                         let string = environment.strings.Chat_ReplyPanel_ReplyToTodoItem
-                        titleText = [.text(NSAttributedString(string: string, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
                     } else if case .pollOption = reply.innerSubject {
                         let string = environment.strings.Chat_ReplyPanel_ReplyToPollOption
-                        titleText = [.text(NSAttributedString(string: string, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
                     } else if let _ = reply.quote {
                         let string = environment.strings.Chat_ReplyPanel_ReplyToQuoteBy(authorName).string
-                        titleText = [.text(NSAttributedString(string: string, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
                     } else {
                         let string = environment.strings.Conversation_ReplyMessagePanelTitle(authorName).string
-                        titleText = [.text(NSAttributedString(string: string, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
                     }
                     
                     if reply.id.namespace == Namespaces.Message.EphemeralLocal {
@@ -655,13 +736,13 @@ public final class ChatInputMessageAccessoryPanel: Component {
                             }
                             if let iconImage = generateTintedImage(image: icon, color: environment.theme.chat.inputPanel.panelControlAccentColor) {
                                 titleText.append(.icon(iconImage, .zero))
-                                titleText.append(.text(NSAttributedString(string: peer.debugDisplayTitle, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                                titleText.append(.text(NSAttributedString(string: peer.debugDisplayTitle, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
                             }
                         }
                     }
                     
                     if let message = self.messages.first {
-                        let textFont = Font.regular(14.0)
+                        let textFont = regular14
                         if let quote = reply.quote {
                             let textColor = environment.theme.chat.inputPanel.primaryTextColor
                             textString = stringWithAppliedEntities(trimToLineCount(quote.text, lineCount: 1), entities: quote.entities, baseColor: textColor, linkColor: textColor, baseFont: textFont, linkFont: textFont, boldFont: textFont, italicFont: textFont, boldItalicFont: textFont, fixedFont: textFont, blockQuoteFont: textFont, underlineLinks: false, message: message._asMessage())
@@ -674,7 +755,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                         }
                     }
                 }
-                textString = renderInstantPagePreviewIcons(textString, font: Font.regular(14.0), textColor: environment.theme.chat.inputPanel.primaryTextColor)
+                textString = renderInstantPagePreviewIcons(textString, font: regular14, textColor: environment.theme.chat.inputPanel.primaryTextColor)
             case let .forward(forward):
                 var title = ""
                 var authors = ""
@@ -699,9 +780,9 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     title = environment.strings.Conversation_ForwardOptions_ForwardTitleSingle
                     let (string, entities, _) = textStringForForwardedMessage(messages[0], strings: environment.strings, dateTimeFormat: environment.dateTimeFormat)
                     
-                    text = NSMutableAttributedString(attributedString: NSAttributedString(string: "\(authors): ", font: Font.regular(14.0), textColor: secondaryTextColor))
+                    text = NSMutableAttributedString(attributedString: NSAttributedString(string: "\(authors): ", font: regular14, textColor: secondaryTextColor))
                     
-                    let additionalText = NSMutableAttributedString(attributedString: styleInstantPagePreview(string, font: Font.regular(14.0), italicFont: Font.italic(14.0), textColor: secondaryTextColor))
+                    let additionalText = NSMutableAttributedString(attributedString: styleInstantPagePreview(string, font: regular14, italicFont: italic14, textColor: secondaryTextColor))
                     for entity in entities {
                         switch entity.type {
                         case let .CustomEmoji(_, fileId):
@@ -714,18 +795,18 @@ public final class ChatInputMessageAccessoryPanel: Component {
                         }
                     }
                     
-                    text.append(renderInstantPagePreviewIcons(additionalText, font: Font.regular(14.0), textColor: secondaryTextColor))
+                    text.append(renderInstantPagePreviewIcons(additionalText, font: regular14, textColor: secondaryTextColor))
                 } else {
                     title = environment.strings.Conversation_ForwardOptions_ForwardTitle(Int32(messages.count))
-                    text = NSMutableAttributedString(attributedString: NSAttributedString(string: environment.strings.Conversation_ForwardFrom(authors).string, font: Font.regular(14.0), textColor: secondaryTextColor))
+                    text = NSMutableAttributedString(attributedString: NSAttributedString(string: environment.strings.Conversation_ForwardFrom(authors).string, font: regular14, textColor: secondaryTextColor))
                 }
                 
                 if forward.forwardOptionsState?.hideNames == true {
-                    text = NSMutableAttributedString(attributedString: NSAttributedString(string: environment.strings.Conversation_ForwardOptions_SenderNamesRemoved, font: Font.regular(14.0), textColor: secondaryTextColor))
+                    text = NSMutableAttributedString(attributedString: NSAttributedString(string: environment.strings.Conversation_ForwardOptions_SenderNamesRemoved, font: regular14, textColor: secondaryTextColor))
                 }
-                text = NSMutableAttributedString(attributedString: renderInstantPagePreviewIcons(text, font: Font.regular(14.0), textColor: secondaryTextColor))
+                text = NSMutableAttributedString(attributedString: renderInstantPagePreviewIcons(text, font: regular14, textColor: secondaryTextColor))
                 
-                titleText = [.text(NSAttributedString(string: title, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                titleText = [.text(NSAttributedString(string: title, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
                 textString = text
             case let .linkPreview(linkPreview):
                 var authorName = ""
@@ -766,16 +847,16 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     }
                 }
                 
-                titleText = [.text(NSAttributedString(string: authorName, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
-                textString = NSAttributedString(string: text, font: Font.regular(14.0), textColor: environment.theme.chat.inputPanel.primaryTextColor)
+                titleText = [.text(NSAttributedString(string: authorName, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                textString = NSAttributedString(string: text, font: regular14, textColor: environment.theme.chat.inputPanel.primaryTextColor)
             case let .suggestPost(suggestPost):
                 if suggestPost.state.editingOriginalMessageId != nil {
-                    titleText.append(.text(NSAttributedString(string: environment.strings.Chat_PostSuggestion_Suggest_InputEditTitle, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                    titleText.append(.text(NSAttributedString(string: environment.strings.Chat_PostSuggestion_Suggest_InputEditTitle, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
                 } else {
-                    titleText.append(.text(NSAttributedString(string: environment.strings.Chat_PostSuggestion_Suggest_InputTitle, font: Font.medium(14.0), textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                    titleText.append(.text(NSAttributedString(string: environment.strings.Chat_PostSuggestion_Suggest_InputTitle, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
                 }
                 
-                let textFont = Font.regular(14.0)
+                let textFont = regular14
                 
                 if let price = suggestPost.state.price, price.amount != .zero {
                     let currencySymbol: String
@@ -877,8 +958,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
                         }
                         
                         let runDelegateData = RunDelegateData(
-                            ascent: Font.regular(14.0).ascender,
-                            descent: Font.regular(14.0).descender,
+                            ascent: regular14.ascender,
+                            descent: regular14.descender,
                             width: currencyImage.size.width + 2.0
                         )
                         var callbacks = CTRunDelegateCallbacks(
@@ -917,6 +998,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
             let titleSize = self.titleNode.update(constrainedSize: CGSize(width: availableSize.width - lineFrame.maxX - textInsets.left - textInsets.right, height: 100.0))
             
             let textRenderInsets = UIEdgeInsets(top: 2.0, left: 2.0, bottom: 2.0, right: 2.0)
+            let textContainerWidth = availableSize.width - lineFrame.maxX - textInsets.left - textInsets.right
             let textSize = self.text.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextWithEntitiesComponent(
@@ -931,7 +1013,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     displaysAsynchronously: false
                 )),
                 environment: {},
-                containerSize: CGSize(width: availableSize.width - lineFrame.maxX - textInsets.left - textInsets.right, height: 100.0)
+                containerSize: CGSize(width: textContainerWidth, height: 100.0)
             )
             let tintTextString = NSMutableAttributedString(attributedString: textString)
             tintTextString.addAttribute(.foregroundColor, value: UIColor.black, range: NSRange(location: 0, length: tintTextString.length))
@@ -949,8 +1031,54 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     displaysAsynchronously: false
                 )),
                 environment: {},
-                containerSize: CGSize(width: availableSize.width - lineFrame.maxX - textInsets.left - textInsets.right, height: 100.0)
+                containerSize: CGSize(width: textContainerWidth, height: 100.0)
             )
+            
+            let fittingHintString: (String, String) -> String = { full, short in
+                let fullWidth = NSAttributedString(string: full, font: Font.regular(14.0), textColor: .black).boundingRect(with: CGSize(width: 1000.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil).width
+                return ceil(fullWidth) + textRenderInsets.left + textRenderInsets.right <= textContainerWidth ? full : short
+            }
+            let hintString: String?
+            switch component.contents {
+            case .reply:
+                hintString = fittingHintString(environment.strings.Chat_ReplyPanel_HintReplyOptions, environment.strings.Chat_ReplyPanel_HintReplyOptionsShort)
+            case .forward:
+                hintString = fittingHintString(environment.strings.Conversation_ForwardOptions_TapForOptions, environment.strings.Conversation_ForwardOptions_TapForOptionsShort)
+            case .edit, .linkPreview, .suggestPost:
+                hintString = nil
+            }
+            var hintTextSize: CGSize?
+            if let hintString {
+                hintTextSize = self.hintText.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextWithEntitiesComponent(
+                        context: component.context,
+                        animationCache: component.context.animationCache,
+                        animationRenderer: component.context.animationRenderer,
+                        placeholderColor: environment.theme.chat.inputPanel.primaryTextColor.withAlphaComponent(0.1),
+                        text: .plain(NSAttributedString(string: hintString, font: Font.regular(14.0), textColor: secondaryTextColor)),
+                        insets: textRenderInsets,
+                        displaysAsynchronously: false
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: textContainerWidth, height: 100.0)
+                )
+                let _ = self.hintTintText.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextWithEntitiesComponent(
+                        context: component.context,
+                        animationCache: component.context.animationCache,
+                        animationRenderer: component.context.animationRenderer,
+                        placeholderColor: UIColor.black.withAlphaComponent(0.1),
+                        text: .plain(NSAttributedString(string: hintString, font: Font.regular(14.0), textColor: .black)),
+                        insets: textRenderInsets,
+                        displaysAsynchronously: false
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: textContainerWidth, height: 100.0)
+                )
+            }
+            let isOptionsHintVisible = self.isOptionsHintVisible && hintTextSize != nil
             
             let titleTextSpacing: CGFloat = 1.0
             
@@ -972,6 +1100,27 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 
                 transition.setPosition(view: tintTextView, position: textFrame.origin)
                 tintTextView.bounds = CGRect(origin: CGPoint(), size: textFrame.size)
+                
+                transition.setAlpha(view: textView, alpha: isOptionsHintVisible ? 0.0 : 1.0)
+                transition.setAlpha(view: tintTextView, alpha: isOptionsHintVisible ? 0.0 : 1.0)
+            }
+            
+            if let hintTextSize, let hintTextView = self.hintText.view, let hintTintTextView = self.hintTintText.view {
+                let hintTextFrame = CGRect(origin: textFrame.origin, size: hintTextSize)
+                if hintTextView.superview == nil {
+                    hintTextView.alpha = 0.0
+                    hintTextView.frame = hintTextFrame
+                    self.addSubview(hintTextView)
+                    
+                    hintTintTextView.alpha = 0.0
+                    hintTintTextView.frame = hintTextFrame
+                    self.contentTintView.addSubview(hintTintTextView)
+                }
+                transition.setFrame(view: hintTextView, frame: hintTextFrame)
+                transition.setFrame(view: hintTintTextView, frame: hintTextFrame)
+                
+                transition.setAlpha(view: hintTextView, alpha: isOptionsHintVisible ? 1.0 : 0.0)
+                transition.setAlpha(view: hintTintTextView, alpha: isOptionsHintVisible ? 1.0 : 0.0)
             }
             
             return size

@@ -247,7 +247,7 @@ public final class GiftStoreContentComponent: Component {
                                     content: AnyComponent(
                                         GiftItemComponent(
                                             context: component.context,
-                                            style: .glass,
+                                            style: .legacy,
                                             theme: component.theme,
                                             strings: component.strings,
                                             peer: nil,
@@ -903,6 +903,7 @@ public final class GiftStoreContentComponent: Component {
         }
         
         func update(component: GiftStoreContentComponent, availableSize: CGSize, state: State, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.isUpdating = true
             defer {
                 self.isUpdating = false
@@ -1094,7 +1095,8 @@ public final class GiftStoreContentComponent: Component {
                     context: component.context,
                     theme: theme,
                     items: filterItems,
-                    selectedItemId: self.selectedFilterId
+                    selectedItemId: self.selectedFilterId,
+                    fontSize: fontSize
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - 10.0 * 2.0, height: 50.0)
@@ -1337,6 +1339,7 @@ final class GiftStoreScreenComponent: Component {
         }
                 
         func update(component: GiftStoreScreenComponent, availableSize: CGSize, state: State, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.isUpdating = true
             defer {
                 self.isUpdating = false
@@ -1422,7 +1425,7 @@ final class GiftStoreScreenComponent: Component {
             let titleSize = self.title.update(
                 transition: transition,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.gift.title ?? "Gift", font: Font.semibold(17.0), textColor: theme.rootController.navigationBar.primaryTextColor)),
+                    text: .plain(NSAttributedString(string: component.gift.title ?? "Gift", font: Font.semibold(fontSize), textColor: theme.rootController.navigationBar.primaryTextColor)),
                     horizontalAlignment: .center
                 )),
                 environment: {},
@@ -1492,7 +1495,7 @@ final class GiftStoreScreenComponent: Component {
             let subtitleSize = self.subtitle.update(
                 transition: transition,
                 component: AnyComponent(BalancedTextComponent(
-                    text: .plain(NSAttributedString(string: effectiveCount == 0 ? environment.strings.Gift_Store_ForResaleNoResults :  environment.strings.Gift_Store_ForResale(effectiveCount), font: Font.regular(13.0), textColor: theme.rootController.navigationBar.secondaryTextColor)),
+                    text: .plain(NSAttributedString(string: effectiveCount == 0 ? environment.strings.Gift_Store_ForResaleNoResults :  environment.strings.Gift_Store_ForResale(effectiveCount), font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: theme.rootController.navigationBar.secondaryTextColor)),
                     horizontalAlignment: .center,
                     maximumNumberOfLines: 1
                 )),
@@ -1518,7 +1521,7 @@ final class GiftStoreScreenComponent: Component {
                             if let contentView = self.content.view as? GiftStoreContentComponent.View {
                                 contentView.updateStarsOnly(starsOnly)
                             }
-                        })
+                        }, fontSize: 17.0)
                     ),
                     environment: {},
                     containerSize: CGSize(width: availableSize.width - headerSideInset * 2.0, height: 100.0)

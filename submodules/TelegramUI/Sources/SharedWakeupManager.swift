@@ -80,6 +80,7 @@ public final class SharedWakeupManager {
     
     private var accountSettingsDisposable: Disposable?
     private var inForegroundDisposable: Disposable?
+    private var keepAliveStateDisposable: Disposable?
     private var hasActiveAudioSessionDisposable: Disposable?
     private var tasksDisposable: Disposable?
     private var pendingMediaUploadsDisposable: Disposable?
@@ -177,6 +178,11 @@ public final class SharedWakeupManager {
             strongSelf.checkTasks()
         })
         
+        self.keepAliveStateDisposable = (ForkBackgroundKeepAlive.shared.keepsNetworkAlivePromise.get()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+            self?.checkTasks()
+        })
+
         self.managedPausedInBackgroundPlayer = combineLatest(queue: .mainQueue(), mediaManager.activeGlobalMediaPlayerAccountId, inForeground).startStrict(next: { [weak mediaManager] accountAndActive, inForeground in
             guard let mediaManager = mediaManager else {
                 return
@@ -358,6 +364,7 @@ public final class SharedWakeupManager {
         self.accountSettingsDisposable?.dispose()
         self.inForegroundDisposable?.dispose()
         self.hasActiveAudioSessionDisposable?.dispose()
+        self.keepAliveStateDisposable?.dispose()
         self.tasksDisposable?.dispose()
         self.pendingMediaUploadsDisposable?.dispose()
         self.pendingStoryUploadsDisposable?.dispose()
@@ -1132,16 +1139,38 @@ public final class SharedWakeupManager {
         }*/
     }
     
+    /// The last value this logged, so only transitions are written.
+    ///
+    /// `updateAccounts` runs on every change to the wakeup state — once every twelve seconds
+    /// across a 21-hour log — and each run wrote the same line whether or not anything had
+    /// moved: 6,428 identical "enableBeginTransactions: true (active)". The transitions are what
+    /// a reader is looking for, and with the log budget raised for multi-day collection every
+    /// repeated line is history the rotation throws away.
+    private var lastLoggedTransactionsState: String?
+
+    private func logTransactionsStateIfChanged(_ state: String) {
+        if self.lastLoggedTransactionsState == state {
+            return
+        }
+        self.lastLoggedTransactionsState = state
+        Logger.shared.log("Wakeup", "enableBeginTransactions: \(state)")
+    }
+
     private func updateAccounts(hasTasks: Bool, endTaskAfterTransactionsComplete: UIBackgroundTaskIdentifier?) {
         let hasBackgroundLocationTask = self.accountsAndTasks.contains(where: { $0.2.backgroundLocation })
         
         if self.inForeground || self.hasActiveAudioSession || self.isInBackgroundExtension || self.backgroundProcessingTaskId != nil || self.backgroundStoryProcessingTaskId != nil || hasBackgroundLocationTask || (hasTasks && self.currentExternalCompletion != nil) || self.activeExplicitExtensionTimer != nil || self.silenceAudioRenderer != nil {
-            Logger.shared.log("Wakeup", "enableBeginTransactions: true (active)")
+            self.logTransactionsStateIfChanged("true (active)")
+            
+            // "Keep App Alive in Background": the silent loop keeps the process running, but without this every
+            // account's update connection went to sleep with the app, so a call never reached the locked phone.
+            // Worker (download) connections and online presence stay off.
+            let keepAliveNetwork = !self.inForeground && self.hasActiveAudioSession && ForkBackgroundKeepAlive.shared.keepsNetworkAlive
             
             for (account, primary, tasks) in self.accountsAndTasks {
                 account.postbox.setCanBeginTransactions(true)
                 
-                if (self.inForeground && primary) || !tasks.isEmpty || (self.activeExplicitExtensionTimer != nil && primary) {
+                if (self.inForeground && primary) || !tasks.isEmpty || (self.activeExplicitExtensionTimer != nil && primary) || keepAliveNetwork {
                     account.shouldBeServiceTaskMaster.set(.single(.always))
                 } else {
                     account.shouldBeServiceTaskMaster.set(.single(.never))
@@ -1159,7 +1188,7 @@ public final class SharedWakeupManager {
             if self.allowBackgroundTimeExtensionDeadlineTimer != nil {
                 enableBeginTransactions = true
             }
-            Logger.shared.log("Wakeup", "enableBeginTransactions: \(enableBeginTransactions)")
+            self.logTransactionsStateIfChanged("\(enableBeginTransactions)")
             
             final class CompletionObservationState {
                 var isCompleted: Bool = false

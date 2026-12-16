@@ -372,6 +372,8 @@ final class PeerAllowedReactionsScreenComponent: Component {
         }
         
         func update(component: PeerAllowedReactionsScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+
             self.isUpdating = true
             defer {
                 self.isUpdating = false
@@ -1052,7 +1054,7 @@ final class PeerAllowedReactionsScreenComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.ChannelReactions_GeneralInfoLabel,
-                        font: Font.regular(13.0),
+                        font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                         textColor: environment.theme.list.freeTextColor
                     )),
                     maximumNumberOfLines: 0
@@ -1089,7 +1091,7 @@ final class PeerAllowedReactionsScreenComponent: Component {
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.ChannelReactions_ReactionsSectionTitle,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             textColor: environment.theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -1267,11 +1269,11 @@ final class PeerAllowedReactionsScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.PeerInfo_AllowedReactions_MaxCountSectionTitle,
-                                font: Font.regular(13.0),
+                                font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                                 textColor: environment.theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -1279,7 +1281,7 @@ final class PeerAllowedReactionsScreenComponent: Component {
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.PeerInfo_AllowedReactions_MaxCountSectionFooter,
-                                font: Font.regular(13.0),
+                                font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                                 textColor: environment.theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -1303,7 +1305,8 @@ final class PeerAllowedReactionsScreenComponent: Component {
                                         self.state?.updated(transition: .immediate)
                                     }
                                 )),
-                                preferNative: true
+                                preferNative: true,
+                                fontSize: fontSize
                             )))
                         ],
                         displaySeparators: false
@@ -1339,9 +1342,9 @@ final class PeerAllowedReactionsScreenComponent: Component {
                     }
                     
                     let parsedString = parseMarkdownIntoAttributedString(environment.strings.PeerInfo_AllowedReactions_StarReactionsFooter, attributes: MarkdownAttributes(
-                        body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor),
-                        bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.freeTextColor),
-                        link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemAccentColor),
+                        body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor),
+                        bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor),
+                        link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemAccentColor),
                         linkAttribute: { url in
                             return ("URL", url)
                         }))
@@ -1359,7 +1362,7 @@ final class PeerAllowedReactionsScreenComponent: Component {
                         transition: transition,
                         component: AnyComponent(ListSectionComponent(
                             theme: environment.theme,
-                            style: .glass,
+                            style: .legacy,
                             header: nil,
                             footer: AnyComponent(MultilineTextComponent(
                                 text: .plain(paidReactionsFooterText),
@@ -1522,7 +1525,7 @@ final class PeerAllowedReactionsScreenComponent: Component {
             
             var buttonContents: [AnyComponentWithIdentity<Empty>] = []
             buttonContents.append(AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(
-                Text(text: environment.strings.ChannelReactions_SaveAction, font: Font.semibold(17.0), color: environment.theme.list.itemCheckColors.foregroundColor)
+                Text(text: environment.strings.ChannelReactions_SaveAction, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), color: environment.theme.list.itemCheckColors.foregroundColor)
             )))
             
             let customReactionCount = self.isEnabled ? enabledReactions.filter({ item in
@@ -1540,7 +1543,8 @@ final class PeerAllowedReactionsScreenComponent: Component {
                 buttonContents.append(AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(PremiumLockButtonSubtitleComponent(
                     count: customReactionCount,
                     theme: environment.theme,
-                    strings: environment.strings
+                    strings: environment.strings,
+                    fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 ))))
             }
             
@@ -1556,7 +1560,7 @@ final class PeerAllowedReactionsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: environment.theme.list.itemCheckColors.fillColor,
                         foreground: environment.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)

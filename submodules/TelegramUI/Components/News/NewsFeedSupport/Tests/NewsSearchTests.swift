@@ -43,6 +43,21 @@ final class NewsSearchTests: XCTestCase {
         XCTAssertTrue(self.matches("москва", self.document("Новости: Москва сегодня")))
     }
 
+    func testHighlightUsesTheOriginalUTF16RangesAndWordPrefixes() {
+        let text = "📌 Cafe\u{301}, МОСКВА and decaf"
+        let ranges = newsSearchMatchRanges(in: text, queryWords: ["cafe", "моск", "caf"])
+        XCTAssertEqual(ranges.map { (text as NSString).substring(with: $0) }, ["Cafe\u{301}", "МОСК"])
+        XCTAssertEqual(ranges.first?.location, 3)
+    }
+
+    func testLateMatchMovesThePreviewToANearbyWord() {
+        let text = "A long introduction for the reader before interesting news"
+        let match = (text as NSString).range(of: "interesting")
+        let start = newsSearchSnippetStart(text, firstMatchOffset: match.location)
+        XCTAssertEqual(newsPreviewTextSuffix(text, entities: [], from: start).text, "reader before interesting news")
+        XCTAssertEqual(newsSearchSnippetStart(text, firstMatchOffset: 12), 0)
+    }
+
     func testPunctuationSeparatesWords() {
         let document = self.document("hello,world — (breaking)")
         XCTAssertTrue(self.matches("world", document))

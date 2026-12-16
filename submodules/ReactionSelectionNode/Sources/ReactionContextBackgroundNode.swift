@@ -70,6 +70,8 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
     private let smallCircleShadowLayer: SimpleLayer
     
     private let glass: GlassParams?
+    /// Half the height of the tallest collapsed bar: 10 + 32 + 10 (Tapbacks).
+    private static let maximumCapsuleRadius: CGFloat = 26.0
     private var theme: PresentationTheme?
     
     init(glass: GlassParams?, largeCircleSize: CGFloat, smallCircleSize: CGFloat, maskNode: ASDisplayNode) {
@@ -211,7 +213,16 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
             backgroundMaskNodeFrame = backgroundMaskNodeFrame.offsetBy(dx: 0.0, dy: (updatedHeight - backgroundMaskNodeFrame.height) * 0.5)
         }
         
-        transition.updateCornerRadius(layer: self.backgroundClippingLayer, cornerRadius: min(46.0 / 2.0, backgroundFrame.height / 2.0))
+        // Fully capsule when the bubble-tail is hidden (iMessage Tapbacks look). Resolve the radius
+        // first and apply it once: setting it twice makes an animated resize start its corner-radius
+        // animation from the intermediate value the layer never actually had.
+        // The capsule radius is capped at the tallest one-row bar (the 52pt Tapbacks pill): an expanded
+        // picker grows to several hundred points, and half of that height drew it as an oval, with
+        // the emoji grid and the pack row spilling outside its corners (video chat, story viewer).
+        let backgroundCornerRadius = displayTail
+            ? min(46.0 / 2.0, backgroundFrame.height / 2.0)
+            : min(Self.maximumCapsuleRadius, backgroundFrame.height / 2.0)
+        transition.updateCornerRadius(layer: self.backgroundClippingLayer, cornerRadius: backgroundCornerRadius)
         
         let largeCircleFrame: CGRect
         let smallCircleFrame: CGRect
@@ -226,7 +237,13 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
             smallCircleFrame = CGRect(origin: CGPoint(x: largeCircleFrame.minX + 3.0 - smallCircleSize, y: largeCircleFrame.maxY + 2.0), size: CGSize(width: smallCircleSize, height: smallCircleSize))
         }
         
-        let contentBounds = backgroundFrame.insetBy(dx: -10.0, dy: -10.0).union(largeCircleFrame).union(smallCircleFrame)
+        let contentBounds: CGRect
+        if displayTail {
+            contentBounds = backgroundFrame.insetBy(dx: -10.0, dy: -10.0).union(largeCircleFrame).union(smallCircleFrame)
+        } else {
+            // Tapbacks pill: no bubble-tail geometry — keep the glass capsule tight to the row.
+            contentBounds = backgroundFrame.insetBy(dx: -10.0, dy: -10.0)
+        }
         
         transition.updateFrame(node: self.backgroundMaskNode, frame: backgroundMaskNodeFrame, beginWithCurrentState: true)
         transition.updateFrame(layer: self.backgroundClippingLayer, frame: backgroundFrame.offsetBy(dx: -contentBounds.minX, dy: -contentBounds.minY), beginWithCurrentState: true)
@@ -248,7 +265,10 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
         
         if let glass = self.glass, let glassBackgroundView = self.glassBackgroundView {
             var glassBackgroundFrame = contentBounds.insetBy(dx: 10.0, dy: 10.0)
-            glassBackgroundFrame.size.height -= 8.0
+            // Reserve space for the bubble-tail only when it is actually shown.
+            if displayTail {
+                glassBackgroundFrame.size.height -= 8.0
+            }
             transition.updateFrame(view: glassBackgroundView.container, frame: glassBackgroundFrame, beginWithCurrentState: true)
             transition.updateFrame(view: glassBackgroundView.view, frame: CGRect(origin: CGPoint(), size: glassBackgroundFrame.size), beginWithCurrentState: true)
             let glassTintColor: GlassBackgroundView.TintColor
@@ -258,7 +278,10 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
                 glassTintColor = .init(kind: .panel)
             }
             glassBackgroundView.container.update(size: glassBackgroundFrame.size, isDark: glass.isDark, transition: ComponentTransition(transition))
-            glassBackgroundView.view.update(size: glassBackgroundFrame.size, cornerRadius: 23.0, isDark: true, tintColor: glassTintColor, transition: ComponentTransition(transition))
+            let glassCornerRadius = displayTail ? min(23.0, glassBackgroundFrame.height / 2.0) : min(Self.maximumCapsuleRadius, glassBackgroundFrame.height / 2.0)
+            // Same appearance as the container above it — hardcoding dark glass leaves the Tapbacks
+            // pill rendering as a dark capsule on the Day theme.
+            glassBackgroundView.view.update(size: glassBackgroundFrame.size, cornerRadius: glassCornerRadius, isDark: glass.isDark, tintColor: glassTintColor, transition: ComponentTransition(transition))
             
             transition.updateFrame(view: self.backgroundTintView, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: contentBounds.width, height: contentBounds.height)).insetBy(dx: -10.0, dy: -10.0))
         } else {

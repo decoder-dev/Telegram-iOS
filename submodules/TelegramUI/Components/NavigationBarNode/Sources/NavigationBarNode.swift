@@ -77,6 +77,8 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
     /// stays in its screen as the containing view. Hosts group what a transition role hides or fades.
     let contentView: UIView
     private let backdropHost: UIView
+    private let classicBackground = BlurredBackgroundView(color: .clear, enableBlur: true)
+    private let classicSeparator = UIView()
     private let rowHost: SparseContainerView
     private let titleHost: SparseContainerView
     private let contentNodeHost: SparseNode
@@ -153,6 +155,8 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
         self.view.addSubview(self.contentView)
         self.contentView.addSubview(self.backdropHost)
         self.backdropHost.addSubview(self.edgeEffectViewImpl)
+        self.backdropHost.addSubview(self.classicBackground)
+        self.classicBackground.addSubview(self.classicSeparator)
         self.contentView.addSubview(self.glassContainer)
         self.glassContainer.contentView.addSubview(self.customOverBackgroundContentView)
         self.glassContainer.contentView.addSubview(self.rowHost)
@@ -408,7 +412,15 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
         transition.updateFrame(view: self.rowHost, frame: glassContentBounds)
         transition.updateFrame(view: self.titleHost, frame: glassContentBounds)
 
-        if let edgeEffectColor = theme.edgeEffectColor, edgeEffectColor.alpha == 0.0 {
+        self.classicBackground.isHidden = theme.classicBackgroundColor == nil
+        if let color = theme.classicBackgroundColor {
+            self.edgeEffectViewImpl.isHidden = true
+            self.classicBackground.updateColor(color: color, transition: transition)
+            transition.updateFrame(view: self.classicBackground, frame: backgroundFrame)
+            self.classicBackground.update(size: backgroundFrame.size, transition: transition)
+            self.classicSeparator.backgroundColor = theme.classicSeparatorColor
+            transition.updateFrame(view: self.classicSeparator, frame: CGRect(x: 0.0, y: backgroundFrame.height - UIScreenPixel, width: backgroundFrame.width, height: UIScreenPixel))
+        } else if let edgeEffectColor = theme.edgeEffectColor, edgeEffectColor.alpha == 0.0 {
             self.edgeEffectViewImpl.isHidden = true
         } else {
             self.edgeEffectViewImpl.isHidden = false
@@ -477,7 +489,8 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
                 hidesSideColumnButtons: hidesSideColumnButtons,
                 openSideColumnOverflow: { sourceView, items in
                     navigationBarOverflowMenuPresenter?(sourceView, items)
-                }
+                },
+                titleFontSize: 17.0
             )),
             environment: {},
             containerSize: rowFrame.size
@@ -617,6 +630,7 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
         let alpha = max(0.0, min(1.0, alpha))
         self.backdropAlpha = alpha
         transition.updateAlpha(layer: self.edgeEffectViewImpl.layer, alpha: alpha)
+        transition.updateAlpha(layer: self.classicBackground.layer, alpha: alpha)
     }
 
     public func updatePresentationData(_ presentationData: NavigationBarPresentationData, transition: ContainedViewLayoutTransition) {
@@ -956,7 +970,7 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
         if let edgeEffectColor = theme.edgeEffectColor, edgeEffectColor.alpha == 0.0 {
             backdropColor = nil
         }
-        return NavigationBarComponentTransitionState(content: content, theme: theme, strings: self.presentationData.strings, rowFrame: self.currentRowFrame, rowAlpha: self.transitionRowAlpha, leftInset: layout.leftInset + 16.0, rightInset: layout.rightInset + 16.0, trailingButtonsInset: self.trailingButtonsInset, sideColumnFrame: self.appliedSideColumn?.frame, hidesSideColumnButtons: self.currentHidesSideColumnButtons, backdropHeight: layout.size.height + layout.additionalBackgroundHeight, backdropColor: backdropColor, backdropAlpha: self.backdropAlpha, backdropExtension: self.edgeEffectExtension, leadingPressScale: self.rowView?.detachedLeftPressScale ?? 1.0, leadingPressGlow: self.rowView?.detachedLeftPressGlow ?? 0.0, trailingPressScales: self.rowView?.detachedRightPressScales ?? [], trailingPressGlows: self.rowView?.detachedRightPressGlows ?? [], titlePill: self.transitionTitlePill)
+        return NavigationBarComponentTransitionState(content: content, theme: theme, strings: self.presentationData.strings, rowFrame: self.currentRowFrame, rowAlpha: self.transitionRowAlpha, leftInset: layout.leftInset + 16.0, rightInset: layout.rightInset + 16.0, trailingButtonsInset: self.trailingButtonsInset, sideColumnFrame: self.appliedSideColumn?.frame, hidesSideColumnButtons: self.currentHidesSideColumnButtons, backdropHeight: layout.size.height + layout.additionalBackgroundHeight, backdropColor: backdropColor, backdropAlpha: self.backdropAlpha, backdropExtension: self.edgeEffectExtension, leadingPressScale: self.rowView?.detachedLeftPressScale ?? 1.0, leadingPressGlow: self.rowView?.detachedLeftPressGlow ?? 0.0, trailingPressScales: self.rowView?.detachedRightPressScales ?? [], trailingPressGlows: self.rowView?.detachedRightPressGlows ?? [], titlePill: self.transitionTitlePill, titleFontSize: 17.0)
     }
 
     // Tests.

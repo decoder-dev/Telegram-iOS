@@ -42,6 +42,24 @@ private func reactionGeneratedEvent(_ previousReactions: ReactionsMessageAttribu
 }
 
 
+
+/// A channel's title as it should appear in the log.
+///
+/// The title used to be interpolated raw at every one of these sites, outside the guard that
+/// covers message text — so a user who turned on "remove sensitive data" and sent in a log still
+/// shipped the name of every channel and group they belong to. One day's log carried titles on
+/// 6,421 lines. The peer id sits right next to it and is what a reader following the state
+/// machine actually needs.
+private func loggedChannelTitle(_ peer: Peer?) -> String {
+    guard let channel = peer as? TelegramChannel else {
+        return "nil"
+    }
+    if Logger.shared.redactSensitiveData {
+        return "[[redacted]]"
+    }
+    return channel.title
+}
+
 private func peerIdsFromUpdateGroups(_ groups: [UpdateGroup]) -> Set<PeerId> {
     var peerIds = Set<PeerId>()
     
@@ -951,7 +969,7 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
                 let peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
                 if case .none = channelsToPoll[peerId] {
                     if let channelPts = channelPts, let channelState = state.channelStates[peerId], channelState.pts >= channelPts {
-                        Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) skip updateChannelTooLong by pts")
+                        Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) skip updateChannelTooLong by pts")
                     } else {
                         channelsToPoll[peerId] = channelPts
                     }
@@ -970,19 +988,19 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
                 let peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
                 if let previousState = updatedState.channelStates[peerId] {
                     if previousState.pts >= pts {
-                        Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) skip old delete update")
+                        Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) skip old delete update")
                     } else if previousState.pts + ptsCount == pts {
                         updatedState.deleteMessages(messages.map({ MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: $0) }))
                         updatedState.updateChannelState(peerId, pts: pts)
                     } else {
                         if !missingUpdatesFromChannels.contains(peerId) {
-                            Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) delete pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
+                            Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) delete pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
                             missingUpdatesFromChannels.insert(peerId)
                         }
                     }
                 } else {
                     if case .none = channelsToPoll[peerId] {
-                        //Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) state unknown")
+                        //Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) state unknown")
                         channelsToPoll[peerId] = nil
                     }
                 }
@@ -996,7 +1014,7 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
                     let peerId = messageId.peerId
                     if let previousState = updatedState.channelStates[peerId] {
                         if previousState.pts >= pts {
-                            Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) skip old edit update")
+                            Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) skip old edit update")
                         } else if previousState.pts + ptsCount == pts {
                             if let preCachedResources = apiMessage.preCachedResources {
                                 for (resource, data) in preCachedResources {
@@ -1014,13 +1032,13 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
                             updatedState.updateChannelState(peerId, pts: pts)
                         } else {
                             if !missingUpdatesFromChannels.contains(peerId) {
-                                Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) edit message pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
+                                Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) edit message pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
                                 missingUpdatesFromChannels.insert(peerId)
                             }
                         }
                     } else {
                         if case .none = channelsToPoll[peerId] {
-                            //Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) state unknown")
+                            //Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) state unknown")
                             channelsToPoll[peerId] = nil
                         }
                     }
@@ -1048,7 +1066,7 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
                         updatedState.updateChannelState(peerId, pts: pts)
                     } else {
                         if case .none = channelsToPoll[peerId] {
-                            Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) updateWebPage pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
+                            Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) updateWebPage pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
                             channelsToPoll[peerId] = nil
                         }
                     }
@@ -1110,7 +1128,7 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
                             } else {
                                 messageText = message.text
                             }
-                        Logger.shared.log("State", "channel \(message.id.peerId) (\((updatedState.peers[message.id.peerId] as? TelegramChannel)?.title ?? "nil")) skip old message \(message.id) (\(messageText))")
+                        Logger.shared.log("State", "channel \(message.id.peerId) (\(loggedChannelTitle(updatedState.peers[message.id.peerId]))) skip old message \(message.id) (\(messageText))")
                         } else if previousState.pts + ptsCount == pts {
                             if let preCachedResources = apiMessage.preCachedResources {
                                 for (resource, data) in preCachedResources {
@@ -1131,14 +1149,14 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
                             }
                         } else {
                             if !missingUpdatesFromChannels.contains(message.id.peerId) {
-                                Logger.shared.log("State", "channel \(message.id.peerId) (\((updatedState.peers[message.id.peerId] as? TelegramChannel)?.title ?? "nil")) message pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
+                                Logger.shared.log("State", "channel \(message.id.peerId) (\(loggedChannelTitle(updatedState.peers[message.id.peerId]))) message pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
                                 ;
                                 missingUpdatesFromChannels.insert(message.id.peerId)
                             }
                         }
                     } else {
                         if case .none = channelsToPoll[message.id.peerId] {
-                            Logger.shared.log("State", "channel \(message.id.peerId) (\((updatedState.peers[message.id.peerId] as? TelegramChannel)?.title ?? "nil")) state unknown")
+                            Logger.shared.log("State", "channel \(message.id.peerId) (\(loggedChannelTitle(updatedState.peers[message.id.peerId]))) state unknown")
                             channelsToPoll[message.id.peerId] = nil
                         }
                     }
@@ -1478,7 +1496,7 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
                 let peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
                 if let previousState = updatedState.channelStates[peerId] {
                     if previousState.pts >= pts {
-                        Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) skip old pinned messages update")
+                        Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) skip old pinned messages update")
                     } else if previousState.pts + ptsCount == pts {
                         let channelPeerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
                         updatedState.updateMessagesPinned(ids: messages.map { id in
@@ -1487,13 +1505,13 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
                         updatedState.updateChannelState(peerId, pts: pts)
                     } else {
                         if !missingUpdatesFromChannels.contains(peerId) {
-                            Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) pinned messages pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
+                            Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) pinned messages pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
                             missingUpdatesFromChannels.insert(peerId)
                         }
                     }
                 } else {
                     if case .none = channelsToPoll[peerId] {
-                        //Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) state unknown")
+                        //Logger.shared.log("State", "channel \(peerId) (\(loggedChannelTitle(updatedState.peers[peerId]))) state unknown")
                         channelsToPoll[peerId] = nil
                     }
                 }
@@ -1515,7 +1533,22 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
                     return previous.withUpdatedIsBlocked((updatePeerBlockedData.flags & (1 << 0)) != 0).withUpdatedFlags(userFlags)
                 })
             case let .updateUserStatus(updateUserStatusData):
-                updatedState.mergePeerPresences([PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(updateUserStatusData.userId)): updateUserStatusData.status], explicit: true)
+                let userPeerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(updateUserStatusData.userId))
+                // Donutgram: the server reports it whenever it shows this account online,
+                // whatever the action was, including another session's.
+                if userPeerId == accountPeerId {
+                    switch updateUserStatusData.status {
+                    case let .userStatusOnline(statusData):
+                        BananaPresenceSettings.shared.reportServerStatus(accountPeerId: accountPeerId.toInt64(), onlineExpires: statusData.expires)
+                        BananaPresenceSettings.shared.requestGhostOffline(accountPeerId: accountPeerId.toInt64(), serverOnlineExpires: statusData.expires)
+                    case let .userStatusOffline(statusData):
+                        BananaPresenceSettings.shared.reportServerStatus(accountPeerId: accountPeerId.toInt64(), wasOnline: statusData.wasOnline)
+                        BananaPresenceSettings.shared.reportGhostServerOffline(accountPeerId: accountPeerId.toInt64(), wasOnline: statusData.wasOnline)
+                    default:
+                        break
+                    }
+                }
+                updatedState.mergePeerPresences([userPeerId: updateUserStatusData.status], explicit: true)
             case let .updateUserName(updateUserNameData):
                 let (userId, usernames) = (updateUserNameData.userId, updateUserNameData.usernames)
                 //TODO add contact checking for apply first and last name
@@ -3473,6 +3506,10 @@ func resetChannels(accountPeerId: PeerId, postbox: Postbox, network: Network, pe
 }
 
 private func pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer: Peer, state: AccountMutableState) -> Signal<(AccountMutableState, Bool, Int32?), NoError> {
+    // A retained dialog is a local history archive, including for public supergroups.
+    if bananaPeerIsBanned(peer) {
+        return .single((state, false, nil))
+    }
     if let inputChannel = apiInputChannel(peer) {
         let limit: Int32
         #if DEBUG
@@ -4084,6 +4121,10 @@ private func deleteEphemeralMessages(transaction: Transaction, peerId: PeerId, i
     transaction.deleteMessages(messageIds, forEachMedia: nil)
 }
 
+enum ReplayFinalStateError: Error {
+    case verificationFailed
+}
+
 /// Adds one replayed media update to the web-page events that `AccountStateManager.updatedWebpage`
 /// delivers. A nil media for a web page is a `webPageEmpty` from `updateWebPage` or
 /// `updateChannelWebPage`: the server found no preview for the URL, which a composer showing that
@@ -4109,12 +4150,22 @@ func replayFinalState(
     removePossiblyDeliveredMessagesUniqueIds: [Int64: PeerId],
     ignoreDate: Bool,
     skipVerification: Bool
-) -> AccountReplayedFinalState? {
+) throws -> AccountReplayedFinalState {
+    let replayStartTime = ProcessInfo.processInfo.systemUptime
+    defer {
+        let duration = ProcessInfo.processInfo.systemUptime - replayStartTime
+        if duration > 3.0 {
+            Logger.shared.log("State", "Slow replayFinalState: \(duration)s, \(finalState.state.operations.count) operations")
+        }
+    }
+    // Postbox commits the enclosing transaction even when a caller catches an
+    // error. Only reject before mutations; never abort a partially applied replay
+    // on a time budget or reset PTS to getState after such an abort.
     if !skipVerification {
         let verified = verifyTransaction(transaction, finalState: finalState.state)
         if !verified {
             Logger.shared.log("State", "failed to verify final state")
-            return nil
+            throw ReplayFinalStateError.verificationFailed
         }
     }
     
@@ -4622,23 +4673,55 @@ func replayFinalState(
             case let .DeleteEphemeralMessages(peerId, ids):
                 deleteEphemeralMessages(transaction: transaction, peerId: peerId, ids: ids)
             case let .DeleteMessagesWithGlobalIds(ids):
-                var resourceIds: [MediaResourceId] = []
-                transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
-                    addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
-                })
-                if !resourceIds.isEmpty {
-                    let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
+                let resolvedIds = transaction.messageIdsForGlobalIds(ids)
+                MessageSavingBridge.snapshotMessages(
+                    transaction: transaction,
+                    accountPeerId: accountPeerId,
+                    messageIds: resolvedIds,
+                    kind: .deleted,
+                    mediaBox: mediaBox
+                )
+                let converted = convertEligibleMessagesToDeletedMarkers(transaction: transaction, mediaBox: mediaBox, ids: resolvedIds)
+                let remainingGlobalIds: [Int32]
+                if converted.isEmpty {
+                    remainingGlobalIds = ids
+                } else {
+                    remainingGlobalIds = ids.filter { globalId in
+                        if let resolved = resolvedIds.first(where: { $0.id == globalId }) {
+                            return !converted.contains(resolved)
+                        }
+                        return true
+                    }
                 }
-                deletedMessageIds.append(contentsOf: ids.map { .global($0) })
+                if !remainingGlobalIds.isEmpty {
+                    var resourceIds: [MediaResourceId] = []
+                    transaction.deleteMessagesWithGlobalIds(remainingGlobalIds, forEachMedia: { media in
+                        addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
+                    })
+                    if !resourceIds.isEmpty {
+                        let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
+                    }
+                }
+                deletedMessageIds.append(contentsOf: remainingGlobalIds.map { .global($0) })
             case let .DeleteMessages(ids):
+                MessageSavingBridge.snapshotMessages(
+                    transaction: transaction,
+                    accountPeerId: accountPeerId,
+                    messageIds: ids,
+                    kind: .deleted,
+                    mediaBox: mediaBox
+                )
                 _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
                     addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
                 })
-                deletedMessageIds.append(contentsOf: ids.map { .messageId($0) })
+                // Only report hard-deleted ids for dust animation; converted markers stay in history.
+                let stillPresent = Set(ids.filter { transaction.getMessage($0) != nil })
+                deletedMessageIds.append(contentsOf: ids.filter { !stillPresent.contains($0) }.map { .messageId($0) })
             case let .UpdateMinAvailableMessage(id):
                 if let message = transaction.getMessage(id) {
                     updatePeerChatInclusionWithMinTimestamp(transaction: transaction, id: id.peerId, minTimestamp: message.timestamp, forceRootGroupIfNotExists: false)
                 }
+                MessageSavingBridge.snapshotMessagesUpTo(transaction: transaction, peerId: id.peerId, namespace: id.namespace, maxId: id.id, mediaBox: mediaBox)
                 var resourceIds: [MediaResourceId] = []
                 transaction.deleteMessagesInRange(peerId: id.peerId, namespace: id.namespace, minId: 1, maxId: id.id, forEachMedia: { media in
                     addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
@@ -4670,6 +4753,24 @@ func replayFinalState(
             case let .EditMessage(id, message):
                 var generatedEvent: (reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)?
                 transaction.updateMessage(id, update: { previousMessage in
+                    if previousMessage.text != message.text {
+                        let previousText = previousMessage.text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+                        let nextText = message.text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+                        if !previousText.isEmpty, previousText != nextText {
+                            MessageSavingBridge.snapshotMessage(
+                                message: previousMessage,
+                                accountPeerId: accountPeerId,
+                                kind: .edited
+                            )
+                        }
+                    } else if let previousRichText = previousMessage.richText, previousRichText.instantPage.fullPlainText != (message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute)?.instantPage.fullPlainText {
+                        // A rich message keeps its text in the page; both plain texts are empty.
+                        MessageSavingBridge.snapshotMessage(
+                            message: previousMessage,
+                            accountPeerId: accountPeerId,
+                            kind: .edited
+                        )
+                    }
                     let peers: [PeerId:Peer] = previousMessage.peers.reduce([:], { current, value in
                         var current = current
                         current[value.0] = value.1
@@ -4737,6 +4838,7 @@ func replayFinalState(
                 updateMessageMedia(transaction: transaction, id: id, media: media)
             case let .ReadInbox(messageId):
                 transaction.applyIncomingReadMaxId(messageId)
+                bananaGhostLocalReadDidReadOnServer(accountPeerId: accountPeerId, messageId: messageId)
             case let .ReadOutbox(messageId, timestamp):
                 transaction.applyOutgoingReadMaxId(messageId)
                 if messageId.peerId != accountPeerId, messageId.peerId.namespace == Namespaces.Peer.CloudUser, let timestamp = timestamp {
@@ -4848,7 +4950,9 @@ func replayFinalState(
                         if namespace == currentNamespace {
                             switch currentState {
                             case let .idBased(localMaxIncomingReadId, _, _, localCount, localMarkedUnread):
-                                if localReadMarkIsAheadOfServer(localMaxIncomingReadId: localMaxIncomingReadId, serverMaxIncomingReadId: maxIncomingReadId, serverCount: count, serverMarkedUnread: markedUnreadValue) {
+                                // Banana: a chat read only on this device in ghost mode takes the
+                                // server's state below; its local read is applied on top of it again.
+                                if localReadMarkIsAheadOfServer(localMaxIncomingReadId: localMaxIncomingReadId, serverMaxIncomingReadId: maxIncomingReadId, serverCount: count, serverMarkedUnread: markedUnreadValue) && bananaGhostLocalReadState(accountPeerId: accountPeerId, peerId: peerId) == nil {
                                     transaction.setNeedsIncomingReadStateSynchronization(peerId)
 
                                     transaction.resetIncomingReadStates([peerId: [namespace: .idBased(maxIncomingReadId: localMaxIncomingReadId, maxOutgoingReadId: maxOutgoingReadId, maxKnownId: maxKnownId, count: localCount, markedUnread: localMarkedUnread)]])
@@ -4864,7 +4968,11 @@ func replayFinalState(
                     }
                 }
                 if !ignore {
+                    let ghostLocalCount = bananaGhostLocalReadCount(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId)
                     transaction.resetIncomingReadStates([peerId: [namespace: .idBased(maxIncomingReadId: maxIncomingReadId, maxOutgoingReadId: maxOutgoingReadId, maxKnownId: maxKnownId, count: count, markedUnread: markedUnreadValue)]])
+                    if namespace == Namespaces.Message.Cloud {
+                        bananaGhostLocalReadDidApplyServerState(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId, serverMaxIncomingReadId: maxIncomingReadId, serverCount: count, serverMarkedUnread: markedUnread, localCount: ghostLocalCount)
+                    }
                 }
             case let .ResetIncomingReadState(groupId, peerId, namespace, maxIncomingReadId, count, pts):
                 var ptsMatchesState = false
@@ -4903,9 +5011,14 @@ func replayFinalState(
                         invalidateGroupStats.insert(groupId)
                     }
                     let stateDict = Dictionary(updatedStates, uniquingKeysWith: { lhs, _ in lhs })
+                    let ghostLocalCount = bananaGhostLocalReadCount(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId)
                     transaction.resetIncomingReadStates([peerId: stateDict])
+                    if namespace == Namespaces.Message.Cloud {
+                        bananaGhostLocalReadDidApplyServerState(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId, serverMaxIncomingReadId: maxIncomingReadId, serverCount: count, serverMarkedUnread: nil, localCount: ghostLocalCount)
+                    }
                 } else {
                     transaction.applyIncomingReadMaxId(MessageId(peerId: peerId, namespace: namespace, id: maxIncomingReadId))
+                    bananaGhostLocalReadDidReadOnServer(accountPeerId: accountPeerId, messageId: MessageId(peerId: peerId, namespace: namespace, id: maxIncomingReadId))
                     transaction.setNeedsIncomingReadStateSynchronization(peerId)
                     invalidateGroupStats.insert(groupId)
                 }
@@ -4918,6 +5031,7 @@ func replayFinalState(
                         }
                     }
                 } else {
+                    bananaGhostLocalReadDidUpdateServerUnreadMark(accountPeerId: accountPeerId, peerId: peerId, namespace: namespace, value: value)
                     transaction.applyMarkUnread(peerId: peerId, namespace: namespace, value: value, interactive: false)
                 }
             case let .ResetMessageTagSummary(peerId, tag, namespace, count, range):
@@ -4926,7 +5040,11 @@ func replayFinalState(
                     transaction.removeHole(peerId: peerId, threadId: nil, namespace: namespace, space: .tag(tag), range: 1 ... (Int32.max - 1))
                     if tag == .unseenPersonalMessage {
                         let ids = transaction.getMessageIndicesWithTag(peerId: peerId, threadId: nil, namespace: namespace, tag: tag).map({ $0.id })
-                        Logger.shared.log("State", "will call markUnseenPersonalMessage for \(ids.count) messages")
+                        if !ids.isEmpty {
+                            // Every one of the 1,871 times this fired in a day's log the count was
+                            // zero, so the line only ever said that there was nothing to do.
+                            Logger.shared.log("State", "will call markUnseenPersonalMessage for \(ids.count) messages")
+                        }
                         for id in ids {
                             markUnseenPersonalMessage(transaction: transaction, id: id, addSynchronizeAction: false)
                         }
@@ -4939,22 +5057,30 @@ func replayFinalState(
                     updatedInnerState = AuthorizedAccountState.State(pts: updatedInnerState.pts, qts: updatedInnerState.qts, date: previousInnerState.date, seq: updatedInnerState.seq)
                 }
                 transaction.setState(currentState.changedState(updatedInnerState))
-                Logger.shared.log("State", "apply state \(updatedInnerState)")
+                if ForkInstrumentation.isEnabled {
+                    Logger.shared.log("State", "apply state \(updatedInnerState)")
+                }
             case let .UpdateChannelState(peerId, pts):
                 var state = (transaction.getPeerChatState(peerId) as? ChannelState) ?? ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: nil)
                 state = state.withUpdatedPts(pts)
                 transaction.setPeerChatState(peerId, state: state)
-                Logger.shared.log("State", "apply channel state \(peerId): \(state)")
+                if ForkInstrumentation.isEnabled {
+                    Logger.shared.log("State", "apply channel state \(peerId): \(state)")
+                }
             case let .UpdateChannelInvalidationPts(peerId, pts):
                 var state = (transaction.getPeerChatState(peerId) as? ChannelState) ?? ChannelState(pts: 0, invalidatedPts: pts, synchronizedUntilMessageId: nil)
                 state = state.withUpdatedInvalidatedPts(pts)
                 transaction.setPeerChatState(peerId, state: state)
-                Logger.shared.log("State", "apply channel invalidation pts \(peerId): \(state)")
+                if ForkInstrumentation.isEnabled {
+                    Logger.shared.log("State", "apply channel invalidation pts \(peerId): \(state)")
+                }
             case let .UpdateChannelSynchronizedUntilMessage(peerId, id):
                 var state = (transaction.getPeerChatState(peerId) as? ChannelState) ?? ChannelState(pts: 0, invalidatedPts: nil, synchronizedUntilMessageId: id)
                 state = state.withUpdatedSynchronizedUntilMessageId(id)
                 transaction.setPeerChatState(peerId, state: state)
-                Logger.shared.log("State", "apply channel synchronized until message \(peerId): \(state)")
+                if ForkInstrumentation.isEnabled {
+                    Logger.shared.log("State", "apply channel synchronized until message \(peerId): \(state)")
+                }
             case let .UpdateNotificationSettings(subject, notificationSettings):
                 switch subject {
                 case let .peer(peerId, threadId):
@@ -5237,11 +5363,11 @@ func replayFinalState(
 
                 if let peerId = peerId {
                     for id in messageIds {
-                        markMessageContentAsConsumedRemotely(transaction: transaction, messageId: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id), consumeDate: date)
+                        markMessageContentAsConsumedRemotely(transaction: transaction, messageId: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id), consumeDate: date, mediaBox: mediaBox)
                     }
                 } else {
                     for messageId in transaction.messageIdsForGlobalIds(messageIds) {
-                        markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date)
+                        markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date, mediaBox: mediaBox)
                     }
                 }
             case let .UpdateMessageImpressionCount(id, count):
@@ -5279,6 +5405,8 @@ func replayFinalState(
             case .UpdateRecentGifs:
                 syncRecentGifs = true
             case let .UpdateChatInputState(peerId, threadId, inputState):
+                // Lost-draft reports: shows whether the server's draft update emptied a chat's input.
+                Logger.shared.log("ChatDraft", "server draft peer \(peerId.id._internalGetInt64Value()) thread \(threadId ?? 0): \(inputState.flatMap { "\($0.text.count) chars at \($0.timestamp)" } ?? "empty")")
                 _internal_updateChatInputState(transaction: transaction, peerId: peerId, threadId: threadId, inputState: inputState)
             case let .UpdateCall(call):
                 updatedCalls.append(call)
@@ -6036,7 +6164,7 @@ func replayFinalState(
         }).map({ $0.1 })
         for file in stickerFiles {
             if let entry = CodableEntry(RecentMediaItem(file)) {
-                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: 20)
+                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: BananaMediaTweaks.recentStickersLimit)
             }
         }
     }
@@ -6310,7 +6438,8 @@ func replayFinalState(
                 }
             }
         }
-        transaction.combineTypingDrafts(locations: Set(liveTypingDraftUpdates.keys), update: { key, current in
+        typealias AppliedTypingDraft = (id: Int64, namespace: MessageId.Namespace, threadId: Int64?, authorId: PeerId, timestamp: Int32, text: String, attributes: [MessageAttribute], isStopped: Bool)
+        transaction.combineTypingDrafts(locations: Set(liveTypingDraftUpdates.keys), update: { (key: PeerAndThreadId, current: AppliedTypingDraft?) -> AppliedTypingDraft? in
             guard let updates = liveTypingDraftUpdates[key], !updates.isEmpty else {
                 return current
             }

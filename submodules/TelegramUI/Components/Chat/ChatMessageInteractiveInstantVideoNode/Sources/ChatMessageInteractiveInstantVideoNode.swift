@@ -29,6 +29,7 @@ import ChatControllerInteraction
 import WallpaperBackgroundNode
 import TelegramStringFormatting
 import InvisibleInkDustNode
+import LocalAudioTranscription
 
 public struct ChatMessageInstantVideoItemLayoutResult {
     public let contentSize: CGSize
@@ -51,10 +52,6 @@ public enum ChatMessageInstantVideoItemLayoutData {
     case constrained(left: CGFloat, right: CGFloat)
 }
 
-private let textFont = Font.regular(11.0)
-private let nameFont = Font.medium(14.0)
-private let inlineBotPrefixFont = Font.regular(14.0)
-private let inlineBotNameFont = nameFont
 
 public enum ChatMessageInteractiveInstantVideoNodeStatusType {
     case free
@@ -158,6 +155,22 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     public var audioTranscriptionState: AudioTranscriptionButtonComponent.TranscriptionState = .collapsed
     public var audioTranscriptionText: TranscribedText?
     private var transcribeDisposable: Disposable?
+    /// Frames, in this node's coordinate space, of the badges drawn in the trailing bottom corner of
+    /// the circle - the transcription button and the status pill. The item node needs them to keep
+    /// the share button clear: for an incoming message they land exactly where its leading bottom
+    /// corner falls, and a large chat font makes the status pill tall enough to reach it either way.
+    public var trailingOverlayFrames: [CGRect] {
+        var result: [CGRect] = []
+        // Opacity is driven through the layer by the layout animator, so read it there.
+        if let audioTranscriptionButton = self.audioTranscriptionButton, audioTranscriptionButton.layer.opacity > 0.0 {
+            result.append(audioTranscriptionButton.frame)
+        }
+        if !self.dateAndStatusNode.isHidden, self.dateAndStatusNode.layer.opacity > 0.0, !self.dateAndStatusNode.frame.isEmpty {
+            result.append(self.dateAndStatusNode.frame)
+        }
+        return result
+    }
+    
     public var hasExpandedAudioTranscription: Bool {
         if case .expanded = audioTranscriptionState {
             return true
@@ -286,10 +299,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 updatedMuteIconImage = PresentationResourcesChat.chatInstantMessageMuteIconImage(item.presentationData.theme.theme)
             }
             
-            let isViewOnceMessage = item.message.minAutoremoveOrClearTimeout == viewOnceTimeout
+            // AyuGram Android needDrawBluredPreview(false): with Save Deleted, show view-once inline.
+            let isViewOnceMessage = item.message.minAutoremoveOrClearTimeout == viewOnceTimeout && !MessageSavingBridge.shouldProtectSecretMedia
             
             let theme = item.presentationData.theme
-            var isSecretMedia = item.message.containsSecretMedia
+            var isSecretMedia = item.message.shouldDrawSecretMediaBlur
             if isViewOnceMessage {
                 isSecretMedia = true
             }
@@ -355,7 +369,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 var replyInnerSubject: EngineMessageReplyInnerSubject?
                 var replyStory: EngineStoryId?
                 for attribute in item.message.attributes {
-                    if let attribute = attribute as? InlineBotMessageAttribute {
+                    if let attribute = attribute as? InlineBotMessageAttribute, !ForkMessageVisibility.hideViaBot {
                         if let peerId = attribute.peerId, let bot = item.message.peers[peerId] as? TelegramUser {
                             inlineBotNameString = bot.addressName
                         } else {
@@ -364,6 +378,9 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         
                         if let inlineBotNameString = inlineBotNameString {
                             let inlineBotNameColor = serviceMessageColorComponents(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper).primaryText
+                            let fontSize = item.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+                            let nameFont = Font.medium(floor(fontSize * 14.0 / 17.0))
+                            let inlineBotPrefixFont = Font.regular(floor(fontSize * 14.0 / 17.0))
                             
                             let bodyAttributes = MarkdownAttributeSet(font: nameFont, textColor: inlineBotNameColor)
                             let boldAttributes = MarkdownAttributeSet(font: inlineBotPrefixFont, textColor: inlineBotNameColor)
@@ -409,7 +426,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                             constrainedSize: CGSize(width: availableWidth, height: CGFloat.greatestFiniteMagnitude),
                             animationCache: item.controllerInteraction.presentationContext.animationCache,
                             animationRenderer: item.controllerInteraction.presentationContext.animationRenderer,
-                            associatedData: item.associatedData
+                            associatedData: item.associatedData,
+                            ArenaHidden: TelegramShadowBan.hidesReplyHeader(in: item.message)
                         ))
                     }
                 }
@@ -420,6 +438,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     if let attribute = attribute as? SourceReferenceMessageAttribute {
                         if let sourcePeer = item.message.peers[attribute.messageId.peerId] {
                             let inlineBotNameColor = serviceMessageColorComponents(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper).primaryText
+                            let fontSize = item.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+                            let inlineBotPrefixFont = Font.regular(floor(fontSize * 14.0 / 17.0))
                             
                             let nameString = NSAttributedString(string: EnginePeer(sourcePeer).displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder), font: inlineBotPrefixFont, textColor: inlineBotNameColor)
                             
@@ -443,7 +463,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 forwardSource = resolvedForwardInfo.source
                 forwardAuthorSignature = resolvedForwardInfo.authorSignature
                 let availableWidth: CGFloat = max(60.0, availableContentWidth - 220.0 + 6.0)
-                forwardInfoSizeApply = makeForwardInfoLayout(item.context, item.presentationData, item.presentationData.strings, .standalone, forwardSource, forwardAuthorSignature, forwardPsaType == nil ? inlineBotNameString : nil, forwardPsaType, nil, CGSize(width: availableWidth, height: CGFloat.greatestFiniteMagnitude))
+                forwardInfoSizeApply = makeForwardInfoLayout(item.context, item.presentationData, item.presentationData.strings, .standalone, forwardSource, forwardAuthorSignature, forwardPsaType == nil ? inlineBotNameString : nil, forwardPsaType, nil, forwardInfo.date, CGSize(width: availableWidth, height: CGFloat.greatestFiniteMagnitude))
             }
             
             var notConsumed = false
@@ -545,11 +565,27 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             let maxDateAndStatusWidth: CGFloat
             if case .bubble = statusDisplayType {
                 maxDateAndStatusWidth = width
+            } else if item.presentationData.isPreview {
+                maxDateAndStatusWidth = width - videoFrame.midX - 65.0
             } else {
-                if item.presentationData.isPreview {
-                    maxDateAndStatusWidth = width - videoFrame.midX - 65.0
+                // The status is clamped to the circle's trailing edge and slides leftwards as it grows,
+                // so it has to stop before the badges in the bottom corners - the duration pill on one
+                // side, the transcription button on the other. The duration pill ends 56pt short of
+                // the centre, so the status may reach `width / 2 - 49` at the earliest and
+                // `width - 4` at the latest, less the 14pt of insets its own background adds.
+                let clearOfCornerBadges = displaySize.width / 2.0 + 31.0
+                if incoming {
+                    // `videoFrame` is sized for the expanded playback state rather than for the circle
+                    // that is actually drawn, so budgeting an incoming status against its midpoint costs
+                    // about half the difference between the two - which truncated the date to
+                    // "17 av...5:04" on a phone. Budget against the displayed circle instead; the
+                    // constant folds in the item node's 14pt leading inset and the 12pt trailing gutter
+                    // its own clamp leaves. When the transcription button pins the status further right
+                    // and it no longer fits there, the apply block moves it a row up rather than
+                    // letting it truncate.
+                    maxDateAndStatusWidth = min(width - displaySize.width / 2.0 - 81.0, clearOfCornerBadges)
                 } else {
-                    maxDateAndStatusWidth = width - videoFrame.midX - 85.0
+                    maxDateAndStatusWidth = min(width - videoFrame.midX - 85.0, clearOfCornerBadges)
                 }
             }
             
@@ -767,7 +803,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                                         }
                                     }
                                 }
-                            }), content: NativeVideoContent(id: .message(item.message.stableId, telegramFile.fileId), userLocation: .peer(item.message.id.peerId), fileReference: .message(message: MessageReference(item.message), media: telegramFile), streamVideo: streamVideo ? .conservative : .none, enableSound: false, fetchAutomatically: false, isAudioVideoMessage: true, captureProtected: item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected(), storeAfterDownload: nil), priority: item.associatedData.isStandalone ? .overlay : .embedded, autoplay: item.context.sharedContext.energyUsageSettings.autoplayVideo && !isViewOnceMessage)
+                            }), content: NativeVideoContent(id: .message(item.message.stableId, telegramFile.fileId), userLocation: .peer(item.message.id.peerId), fileReference: .message(message: MessageReference(item.message), media: telegramFile), streamVideo: streamVideo ? .conservative : .none, enableSound: false, fetchAutomatically: false, isAudioVideoMessage: true, captureProtected: item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected(), storeAfterDownload: nil), priority: item.associatedData.isStandalone ? .overlay : .embedded, autoplay: item.context.sharedContext.energyUsageSettings.autoplayVideo && !isViewOnceMessage, snapshotContentWhenGone: true)
                             if let previousVideoNode = previousVideoNode {
                                 videoNode.bounds = previousVideoNode.bounds
                                 videoNode.position = previousVideoNode.position
@@ -808,8 +844,12 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         strongSelf.playbackStatusDisposable.set((updatedPlaybackStatus
                         |> deliverOnMainQueue).startStrict(next: { status in
                             if let strongSelf = self {
+                                let wasPlaying = strongSelf.isPlaying
                                 strongSelf.status = status
                                 strongSelf.updateStatus(animator: nil)
+                                if strongSelf.isPlaying != wasPlaying {
+                                    strongSelf.updateHeaderAccessoriesVisibility()
+                                }
                             }
                         }))
                     }
@@ -828,7 +868,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     var displayTranscribe = false
                     if item.message.id.peerId.namespace != Namespaces.Peer.SecretChat && statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {
                         let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
-                        if item.associatedData.isPremium || item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                        // On-device transcription needs no Premium.
+                        if item.associatedData.isPremium || item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple || item.context.sharedContext.immediateExperimentalUISettings.localTranscription {
                             displayTranscribe = true
                         } else if premiumConfiguration.audioTransciptionTrialCount > 0 {
                             if incoming {
@@ -938,7 +979,21 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         var dateAndStatusFrame = CGRect(origin: CGPoint(x: min(floorToScreenPixels(displayVideoFrame.midX) + 55.0 + 25.0 * scaleProgress, displayVideoFrame.maxX + right - dateAndStatusSize.width - 4.0), y: displayVideoFrame.maxY - dateAndStatusSize.height), size: dateAndStatusSize)
                         if incoming {
                             if let audioTranscriptionButton = strongSelf.audioTranscriptionButton, displayTranscribe {
-                                dateAndStatusFrame.origin.x = audioTranscriptionButton.frame.maxX + 7.0
+                                let besideButtonOrigin = audioTranscriptionButton.frame.maxX + 7.0
+                                // `right` of zero means the caller does not bound the trailing gutter -
+                                // the bubble content node publishes `overflowRight` from the layout
+                                // result instead - so there the status keeps its pinned position.
+                                if right <= 0.0 || besideButtonOrigin + dateAndStatusSize.width <= displayVideoFrame.maxX + right - 4.0 {
+                                    dateAndStatusFrame.origin.x = besideButtonOrigin
+                                } else {
+                                    // The gutter left of the trailing edge is too narrow for this status.
+                                    // A forwarded message in Saved Messages carries the full original date
+                                    // ("17 avg, 15:04"), which does not fit beside the button at any font
+                                    // size, and pinning it there truncated it to "17 av...5:04". Keep the
+                                    // clamped x computed above - it can never overflow - and move the
+                                    // status to the row above the button instead.
+                                    dateAndStatusFrame.origin.y = audioTranscriptionButton.frame.minY - 4.0 - dateAndStatusSize.height
+                                }
                             } else if item.presentationData.isPreview {
                                 dateAndStatusFrame.origin.x = displayVideoFrame.midX + 64.0
                             }
@@ -1149,35 +1204,43 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         backgroundContent.frame = forwardBackgroundFrame
                     }
                     
-                    let transition = ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut)
-                    if let viaBotNode = strongSelf.viaBotNode {
-                        transition.updateAlpha(node: viaBotNode, alpha: strongSelf.isPlaying ? 0.0 : 1.0)
-                    }
-                    if let replyBackgroundContent = strongSelf.replyBackgroundContent {
-                        transition.updateAlpha(node: replyBackgroundContent, alpha: strongSelf.isPlaying ? 0.0 : 1.0)
-                    }
-                    if let forwardBackgroundContent = strongSelf.forwardBackgroundContent {
-                        transition.updateAlpha(node: forwardBackgroundContent, alpha: strongSelf.isPlaying ? 0.0 : 1.0)
-                    }
-                    if let forwardInfoNode = strongSelf.forwardInfoNode {
-                        transition.updateAlpha(node: forwardInfoNode, alpha: strongSelf.isPlaying ? 0.0 : 1.0)
-                    }
-                    if let replyInfoNode = strongSelf.replyInfoNode {
-                        transition.updateAlpha(node: replyInfoNode, alpha: strongSelf.isPlaying ? 0.0 : 1.0)
-                    }
+                    strongSelf.updateHeaderAccessoriesVisibility()
                 }
             })
         }
     }
-    
+
+    // The via-bot, reply and forward headers hide while the video plays. Playback status arrives
+    // independently of layout, so this runs on both: a layout applied while the status still reads
+    // "playing" would otherwise leave the headers hidden after playback stops.
+    private func updateHeaderAccessoriesVisibility() {
+        let alpha: CGFloat = self.isPlaying ? 0.0 : 1.0
+        let transition = ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut)
+        if let viaBotNode = self.viaBotNode {
+            transition.updateAlpha(node: viaBotNode, alpha: alpha)
+        }
+        if let replyBackgroundContent = self.replyBackgroundContent {
+            transition.updateAlpha(node: replyBackgroundContent, alpha: alpha)
+        }
+        if let forwardBackgroundContent = self.forwardBackgroundContent {
+            transition.updateAlpha(node: forwardBackgroundContent, alpha: alpha)
+        }
+        if let forwardInfoNode = self.forwardInfoNode {
+            transition.updateAlpha(node: forwardInfoNode, alpha: alpha)
+        }
+        if let replyInfoNode = self.replyInfoNode {
+            transition.updateAlpha(node: replyInfoNode, alpha: alpha)
+        }
+    }
+
     private func updateStatus(animator: ControlledTransitionAnimator? = nil) {
         guard let item = self.item, let status = self.status, let videoFrame = self.videoFrame else {
             return
         }
     
-        let isViewOnceMessage = item.message.minAutoremoveOrClearTimeout == viewOnceTimeout
+        let isViewOnceMessage = item.message.minAutoremoveOrClearTimeout == viewOnceTimeout && !MessageSavingBridge.shouldProtectSecretMedia
         
-        let isSecretMedia = item.message.containsSecretMedia
+        let isSecretMedia = item.message.shouldDrawSecretMediaBlur
         
 //        var secretBeginTimeAndTimeout: (Double, Double)?
 //        if isSecretMedia {
@@ -1505,7 +1568,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                             if let viaBotNode = self.viaBotNode, viaBotNode.frame.contains(location) {
                                 if let item = self.item {
                                     for attribute in item.message.attributes {
-                                        if let attribute = attribute as? InlineBotMessageAttribute {
+                                        if let attribute = attribute as? InlineBotMessageAttribute, !ForkMessageVisibility.hideViaBot {
                                             var botAddressName: String?
                                             if let peerId = attribute.peerId, let botPeer = item.message.peers[peerId], let addressName = botPeer.addressName {
                                                 botAddressName = addressName
@@ -1528,6 +1591,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                             }
                             if let replyInfoNode = self.replyInfoNode, replyInfoNode.frame.contains(location) {
                                 if let item = self.item {
+                                    // The hidden message is not in the chat, so there is nowhere to go.
+                                    if TelegramShadowBan.hidesReplyHeader(in: item.message) {
+                                        item.controllerInteraction.displayMessageTooltip(item.message.id, ChatMessageReplyInfoNode.ArenaHiddenTooltip(strings: item.presentationData.strings), false, replyInfoNode, nil)
+                                        return
+                                    }
                                     for attribute in item.message.attributes {
                                         if let attribute = attribute as? ReplyMessageAttribute {
                                             item.controllerInteraction.navigateToMessage(item.message.id, attribute.messageId, NavigateToMessageParams(timestamp: nil, quote: attribute.isQuote ? attribute.quote.flatMap { quote in NavigateToMessageParams.Quote(string: quote.text, offset: quote.offset) } : nil))
@@ -1812,7 +1880,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             return
         }
         
-        if !item.context.isPremium, case .inProgress = self.audioTranscriptionState {
+        if !(item.context.sharedContext.immediateExperimentalUISettings.localTranscription || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple) && !item.context.isPremium, case .inProgress = self.audioTranscriptionState {
             return
         }
         
@@ -1820,7 +1888,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
         
         let transcriptionText = transcribedText(message: EngineMessage(item.message))
-        if transcriptionText == nil && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+        if transcriptionText == nil && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost && !(item.context.sharedContext.immediateExperimentalUISettings.localTranscription || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple) {
             if premiumConfiguration.audioTransciptionTrialCount > 0 {
                 if !item.associatedData.isPremium {
                     if self.presentAudioTranscriptionTooltip(finished: false) {
@@ -1880,20 +1948,92 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 self.audioTranscriptionState = .inProgress
                 self.requestUpdateLayout(true)
                 
-                self.transcribeDisposable = (item.context.engine.messages.transcribeAudio(messageId: item.message.id)
-                |> deliverOnMainQueue).startStrict(next: { [weak self] result in
-                    guard let strongSelf = self else {
-                        return
+                if (item.context.sharedContext.immediateExperimentalUISettings.localTranscription || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple) || item.context.sharedContext.immediateExperimentalUISettings.localTranscription {
+                    let appLocale = presentationData.strings.baseLanguageCode
+                    let signal: Signal<LocallyTranscribedAudio?, NoError> = item.context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: item.message.id))
+                    |> mapToSignal { message -> Signal<String?, NoError> in
+                        guard let message = message else {
+                            return .single(nil)
+                        }
+                        guard let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile else {
+                            return .single(nil)
+                        }
+                        let resourceId = EngineMediaResource.Id(file.resource.id)
+                        return item.context.engine.resources.data(id: resourceId)
+                        |> take(1)
+                        |> mapToSignal { data -> Signal<String?, NoError> in
+                            if data.isComplete {
+                                return .single(data.path)
+                            }
+                            // Joker: the video file is not downloaded yet. Start the download and wait
+                            // for it (up to 30s) instead of failing with "No speech detected".
+                            return Signal { subscriber in
+                                let fetchDisposable = messageMediaFileInteractiveFetched(context: item.context, message: message._asMessage(), file: file, userInitiated: true).startStandalone()
+                                let startedAt = Date()
+                                func check() {
+                                    let _ = item.context.engine.resources.data(id: resourceId).startStandalone(next: { data in
+                                        if data.isComplete {
+                                            subscriber.putNext(data.path)
+                                            subscriber.putCompletion()
+                                        } else if Date().timeIntervalSince(startedAt) > 30.0 {
+                                            subscriber.putNext(nil)
+                                            subscriber.putCompletion()
+                                        } else {
+                                            Queue.mainQueue().after(0.5, check)
+                                        }
+                                    })
+                                }
+                                check()
+                                return ActionDisposable {
+                                    fetchDisposable.dispose()
+                                }
+                            }
+                        }
                     }
-                    strongSelf.transcribeDisposable?.dispose()
-                    strongSelf.transcribeDisposable = nil
-                    
-                    if let item = strongSelf.item, !item.associatedData.isPremium && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-                        Queue.mainQueue().after(0.1, {
-                            let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
-                        })
+                    |> mapToSignal { result -> Signal<LocallyTranscribedAudio?, NoError> in
+                        guard let result = result else {
+                            return .single(nil)
+                        }
+                        // Joker: hand the original resource path to the transcription engine. It reads
+                        // AVFoundation-compatible files (AAC/MP4) directly and only converts Opus when
+                        // needed, with its own timeout.
+                        return transcribeAudio(path: result, appLocale: appLocale)
                     }
-                })
+                    self.transcribeDisposable = (signal
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] result in
+                        guard let strongSelf = self, let item = strongSelf.item else {
+                            return
+                        }
+                        if let result = result {
+                            let _ = item.context.engine.messages.storeLocallyTranscribedAudio(messageId: item.message.id, text: result.text, isFinal: result.isFinal, error: nil).startStandalone()
+                        } else {
+                            // Joker: surface the failure in the bubble (with a retry) instead of collapsing silently
+                            // and leaving the transcription spinner running forever.
+                            let _ = item.context.engine.messages.storeLocallyTranscribedAudio(messageId: item.message.id, text: "", isFinal: true, error: .generic).startStandalone()
+                        }
+                    }, completed: { [weak self] in
+                        guard let strongSelf = self else {
+                            return
+                        }
+                        strongSelf.transcribeDisposable?.dispose()
+                        strongSelf.transcribeDisposable = nil
+                    })
+                } else {
+                    self.transcribeDisposable = (item.context.engine.messages.transcribeAudio(messageId: item.message.id)
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] result in
+                        guard let strongSelf = self else {
+                            return
+                        }
+                        strongSelf.transcribeDisposable?.dispose()
+                        strongSelf.transcribeDisposable = nil
+                        
+                        if let item = strongSelf.item, !(item.context.sharedContext.immediateExperimentalUISettings.localTranscription || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple) && !item.associatedData.isPremium && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                            Queue.mainQueue().after(0.1, {
+                                let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
+                            })
+                        }
+                    })
+                }
             }
         }
         
@@ -1999,13 +2139,20 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         
         animateToFile.waveformView?.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2, delay: 0.1)
         
-        if let videoNode = self.videoNode, let targetNode = animateToFile.statusNode, let videoSnapshotView = videoNode.view.snapshotView(afterScreenUpdates: false) {
-            videoSnapshotView.frame = videoNode.bounds
-            videoNode.view.insertSubview(videoSnapshotView, at: 1)
-            videoSnapshotView.alpha = 0.0
-            videoSnapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: duration, completion: { [weak videoSnapshotView] _ in
-                videoSnapshotView?.removeFromSuperview()
-            })
+        if let videoNode = self.videoNode, let targetNode = animateToFile.statusNode {
+            // The crossfade snapshot is a nicety, and `snapshotView(afterScreenUpdates:)` returns
+            // nil for a zero-sized or off-screen view. It used to gate this entire block, so a nil
+            // there also skipped the state transition below: `isHidden` and `canAttachContent`
+            // never flipped, leaving the node disagreeing with the layout it had already been
+            // animated into. Only the snapshot depends on the snapshot now.
+            if let videoSnapshotView = videoNode.view.snapshotView(afterScreenUpdates: false) {
+                videoSnapshotView.frame = videoNode.bounds
+                videoNode.view.insertSubview(videoSnapshotView, at: 1)
+                videoSnapshotView.alpha = 0.0
+                videoSnapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: duration, completion: { [weak videoSnapshotView] _ in
+                    videoSnapshotView?.removeFromSuperview()
+                })
+            }
             
             let targetFrame = targetNode.view.convert(targetNode.bounds, to: self.view)
             animator.animatePosition(layer: videoNode.layer, from: videoNode.position, to: targetFrame.center, completion: { _ in

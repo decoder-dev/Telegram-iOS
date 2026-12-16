@@ -29,6 +29,8 @@ private final class DataAndStorageControllerArguments {
     let toggleVoiceUseLessData: (Bool) -> Void
     let openSaveIncoming: (AutomaticSaveIncomingPeerType) -> Void
     let toggleSaveEditedPhotos: (Bool) -> Void
+    let togglePauseMusicOnVoiceRecording: (Bool) -> Void
+    let togglePauseMusicOnVoicePlayback: (Bool) -> Void
     let togglePauseMusicOnRecording: (Bool) -> Void
     let toggleRaiseToListen: (Bool) -> Void
     let toggleDownloadInBackground: (Bool) -> Void
@@ -44,6 +46,8 @@ private final class DataAndStorageControllerArguments {
         toggleVoiceUseLessData: @escaping (Bool) -> Void,
         openSaveIncoming: @escaping (AutomaticSaveIncomingPeerType) -> Void,
         toggleSaveEditedPhotos: @escaping (Bool) -> Void,
+        togglePauseMusicOnVoiceRecording: @escaping (Bool) -> Void,
+        togglePauseMusicOnVoicePlayback: @escaping (Bool) -> Void,
         togglePauseMusicOnRecording: @escaping (Bool) -> Void,
         toggleRaiseToListen: @escaping (Bool) -> Void,
         toggleDownloadInBackground: @escaping (Bool) -> Void,
@@ -58,6 +62,8 @@ private final class DataAndStorageControllerArguments {
         self.toggleVoiceUseLessData = toggleVoiceUseLessData
         self.openSaveIncoming = openSaveIncoming
         self.toggleSaveEditedPhotos = toggleSaveEditedPhotos
+        self.togglePauseMusicOnVoiceRecording = togglePauseMusicOnVoiceRecording
+        self.togglePauseMusicOnVoicePlayback = togglePauseMusicOnVoicePlayback
         self.togglePauseMusicOnRecording = togglePauseMusicOnRecording
         self.toggleRaiseToListen = toggleRaiseToListen
         self.toggleDownloadInBackground = toggleDownloadInBackground
@@ -81,6 +87,8 @@ public enum DataAndStorageEntryTag: ItemListItemTag, Equatable {
     case automaticDownloadReset
     case saveEditedPhotos
     case downloadInBackground
+    case pauseMusicOnVoiceRecording
+    case pauseMusicOnVoicePlayback
     case pauseMusicOnRecording
     case raiseToListen
     case autoSave(AutomaticSaveIncomingPeerType)
@@ -116,6 +124,8 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
     case otherHeader(PresentationTheme, String)
     case shareSheet(PresentationTheme, String)
     case saveEditedPhotos(PresentationTheme, String, Bool)
+    case pauseMusicOnVoiceRecording(PresentationTheme, String, Bool)
+    case pauseMusicOnVoicePlayback(PresentationTheme, String, Bool)
     case pauseMusicOnRecording(PresentationTheme, String, Bool)
     case raiseToListen(PresentationTheme, String, Bool)
     case raiseToListenInfo(PresentationTheme, String)
@@ -138,7 +148,7 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 return DataAndStorageSection.backgroundDownload.rawValue
             case .useLessVoiceData, .useLessVoiceDataInfo:
                 return DataAndStorageSection.voiceCalls.rawValue
-            case .otherHeader, .shareSheet, .saveEditedPhotos, .pauseMusicOnRecording, .raiseToListen, .raiseToListenInfo:
+            case .otherHeader, .shareSheet, .saveEditedPhotos, .pauseMusicOnVoiceRecording, .pauseMusicOnVoicePlayback, .pauseMusicOnRecording, .raiseToListen, .raiseToListenInfo:
                 return DataAndStorageSection.other.rawValue
             case .sensitiveContent, .sensitiveContentInfo:
                 return DataAndStorageSection.sensitiveContent.rawValue
@@ -181,20 +191,24 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 return 31
             case .saveEditedPhotos:
                 return 32
+            case .pauseMusicOnVoiceRecording:
+                return 34
+            case .pauseMusicOnVoicePlayback:
+                return 35
             case .pauseMusicOnRecording:
                 return 33
             case .raiseToListen:
-                return 34
-            case .raiseToListenInfo:
-                return 35
-            case .sensitiveContent:
                 return 36
-            case .sensitiveContentInfo:
+            case .raiseToListenInfo:
                 return 37
-            case .connectionHeader:
+            case .sensitiveContent:
                 return 38
-            case .connectionProxy:
+            case .sensitiveContentInfo:
                 return 39
+            case .connectionHeader:
+                return 40
+            case .connectionProxy:
+                return 41
         }
     }
     
@@ -284,6 +298,18 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
+            case let .pauseMusicOnVoiceRecording(lhsTheme, lhsText, lhsValue):
+                if case let .pauseMusicOnVoiceRecording(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
+                    return true
+                } else {
+                    return false
+                }
+            case let .pauseMusicOnVoicePlayback(lhsTheme, lhsText, lhsValue):
+                if case let .pauseMusicOnVoicePlayback(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
+                    return true
+                } else {
+                    return false
+                }
             case let .pauseMusicOnRecording(lhsTheme, lhsText, lhsValue):
                 if case let .pauseMusicOnRecording(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
                     return true
@@ -349,21 +375,21 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
         let arguments = arguments as! DataAndStorageControllerArguments
         switch self {
             case let .storageUsage(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.storageUsage, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.storageUsage, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openStorageUsage()
                 })
             case let .networkUsage(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.dataUsage, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.dataUsage, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openNetworkUsage()
                 })
             case let .automaticDownloadHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .automaticDownloadCellular(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.cellular, title: text, label: value, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.cellular, title: text, label: value, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: {
                     arguments.openAutomaticDownloadConnectionType(.cellular)
                 })
             case let .automaticDownloadWifi(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.wifi, title: text, label: value, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesSettings.wifi, title: text, label: value, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: {
                     arguments.openAutomaticDownloadConnectionType(.wifi)
                 })
             case let .automaticDownloadReset(theme, text, enabled):
@@ -371,7 +397,7 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 if !enabled {
                     icon = generateTintedImage(image: icon, color: theme.list.itemDisabledTextColor)
                 }
-                return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: text, sectionId: self.section, height: .generic, color: enabled ? .accent : .disabled, editing: false, action: {
+                return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .legacy, icon: icon, title: text, sectionId: self.section, height: .generic, color: enabled ? .accent : .disabled, editing: false, action: {
                     if enabled {
                         arguments.resetAutomaticDownload()
                     }
@@ -388,13 +414,13 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 case .channels:
                     icon = PresentationResourcesSettings.channels
                 }
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: title, label: value, labelStyle: .text, additionalDetailLabel: label.isEmpty ? nil : label, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, icon: icon, title: title, label: value, labelStyle: .text, additionalDetailLabel: label.isEmpty ? nil : label, sectionId: self.section, style: .blocks, action: {
                     arguments.openSaveIncoming(type)
                 })
             case let .autoSaveInfo(text):
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
             case let .useLessVoiceData(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.toggleVoiceUseLessData(value)
                 }, tag: DataAndStorageEntryTag.useLessVoiceData)
             case let .useLessVoiceDataInfo(_, text):
@@ -402,31 +428,39 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
             case let .otherHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .shareSheet(_, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: "", sectionId: self.section, style: .blocks, action: {
                     arguments.openIntents()
                 })
             case let .saveEditedPhotos(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.toggleSaveEditedPhotos(value)
                 }, tag: DataAndStorageEntryTag.saveEditedPhotos)
+            case let .pauseMusicOnVoiceRecording(_, text, value):
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, maximumNumberOfLines: 2, sectionId: self.section, style: .blocks, updated: { value in
+                    arguments.togglePauseMusicOnVoiceRecording(value)
+                }, tag: DataAndStorageEntryTag.pauseMusicOnVoiceRecording)
+            case let .pauseMusicOnVoicePlayback(_, text, value):
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, maximumNumberOfLines: 2, sectionId: self.section, style: .blocks, updated: { value in
+                    arguments.togglePauseMusicOnVoicePlayback(value)
+                }, tag: DataAndStorageEntryTag.pauseMusicOnVoicePlayback)
             case let .pauseMusicOnRecording(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, maximumNumberOfLines: 2, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.togglePauseMusicOnRecording(value)
                 }, tag: DataAndStorageEntryTag.pauseMusicOnRecording)
             case let .raiseToListen(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.toggleRaiseToListen(value)
                 }, tag: DataAndStorageEntryTag.raiseToListen)
             case let .raiseToListenInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
             case let .sensitiveContent(text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: false, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, enableInteractiveChanges: false, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.toggleSensitiveContent(value)
                 }, tag: DataAndStorageEntryTag.sensitiveContent)
             case let .sensitiveContentInfo(text):
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
             case let .downloadInBackground(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.toggleDownloadInBackground(value)
                 }, tag: DataAndStorageEntryTag.downloadInBackground)
             case let .downloadInBackgroundInfo(_, text):
@@ -434,7 +468,7 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
             case let .connectionHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .connectionProxy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, sectionId: self.section, style: .blocks, action: {
                     arguments.openProxy()
                 })
         }
@@ -637,41 +671,26 @@ private func dataAndStorageControllerEntries(context: AccountContext, state: Dat
         entries.append(.shareSheet(presentationData.theme, presentationData.strings.ChatSettings_IntentsSettings))
     }
     entries.append(.saveEditedPhotos(presentationData.theme, presentationData.strings.Settings_SaveEditedPhotos, data.generatedMediaStoreSettings.storeEditedPhotos))
-    entries.append(.pauseMusicOnRecording(presentationData.theme, presentationData.strings.Settings_PauseMusicOnRecording, data.mediaInputSettings.pauseMusicOnRecording))
     entries.append(.raiseToListen(presentationData.theme, presentationData.strings.Settings_RaiseToListen, data.mediaInputSettings.enableRaiseToSpeak))
     entries.append(.raiseToListenInfo(presentationData.theme, presentationData.strings.Settings_RaiseToListenInfo))
 
-    if let contentSettingsConfiguration = contentSettingsConfiguration, contentSettingsConfiguration.canAdjustSensitiveContent && (showSensitiveContentSetting || requireAgeVerification(context: context)) {
-        entries.append(.sensitiveContent(presentationData.strings.Settings_SensitiveContent, contentSettingsConfiguration.sensitiveContentEnabled))
-        entries.append(.sensitiveContentInfo(presentationData.strings.Settings_SensitiveContentInfo))
-    }
-    
-    let proxyValue: String
-    if let proxySettings = data.proxySettings, let activeServer = proxySettings.activeServer, proxySettings.enabled {
-        switch activeServer.connection {
-            case .socks5:
-                proxyValue = presentationData.strings.ChatSettings_ConnectionType_UseSocks5
-            case .mtp:
-                proxyValue = presentationData.strings.SocksProxySetup_ProxyTelegram
-            case .web:
-                proxyValue = presentationData.strings.SocksProxySetup_ProxyWeb
-        }
-    } else {
-        proxyValue = presentationData.strings.GroupInfo_SharedMediaNone
-    }
-    entries.append(.connectionHeader(presentationData.theme, presentationData.strings.ChatSettings_ConnectionType_Title.uppercased()))
-    entries.append(.connectionProxy(presentationData.theme, presentationData.strings.SocksProxySetup_Title, proxyValue))
-        
     return entries
 }
 
 public func dataAndStorageController(context: AccountContext, focusOnItemTag: DataAndStorageEntryTag? = nil) -> ViewController {
+    // Existing settings URLs and search history follow the relocated controls.
+    switch focusOnItemTag {
+    case .pauseMusicOnRecording?: return forkExtrasController(context: context, focus: .media, focusItemId: 2001)
+    case .pauseMusicOnVoiceRecording?: return forkExtrasController(context: context, focus: .media, focusItemId: 2002)
+    case .pauseMusicOnVoicePlayback?: return forkExtrasController(context: context, focus: .media, focusItemId: 2003)
+    case .sensitiveContent?: return forkExtrasController(context: context, focus: .messageFilters, focusItemId: 147)
+    default: break
+    }
     let initialState = DataAndStorageControllerState()
     let statePromise = ValuePromise(initialState, ignoreRepeated: true)
     
     var pushControllerImpl: ((ViewController) -> Void)?
     var presentControllerImpl: ((ViewController, ViewControllerPresentationArguments?) -> Void)?
-    var presentAgeVerificationImpl: ((@escaping () -> Void) -> Void)?
     
     let actionsDisposable = DisposableSet()
     
@@ -868,6 +887,10 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
         let _ = updateGeneratedMediaStoreSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
             return current.withUpdatedStoreEditedPhotos(value)
         }).start()
+    }, togglePauseMusicOnVoiceRecording: { value in
+        let _ = updateMediaInputSettingsInteractively(accountManager: context.sharedContext.accountManager, { $0.withUpdatedVoiceMusicPolicy(recording: value) }).start()
+    }, togglePauseMusicOnVoicePlayback: { value in
+        let _ = updateMediaInputSettingsInteractively(accountManager: context.sharedContext.accountManager, { $0.withUpdatedVoiceMusicPolicy(playback: value) }).start()
     }, togglePauseMusicOnRecording: { value in
         let _ = updateMediaInputSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
             return current.withUpdatedPauseMusicOnRecording(value)
@@ -887,20 +910,26 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
         pushControllerImpl?(controller)
     }, toggleSensitiveContent: { value in
         let update = { [contentSettingsConfiguration] in
+            let _ = updateForkExtrasSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
+                var current = current
+                current.showSensitiveContent = value
+                return current
+            }).start()
             let _ = (contentSettingsConfiguration.get()
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak contentSettingsConfiguration] settings in
-                if var settings = settings {
-                    settings.sensitiveContentEnabled = value
-                    contentSettingsConfiguration?.set(.single(settings))
+                var settings = settings ?? ContentSettingsConfiguration.default
+                settings.sensitiveContentEnabled = value
+                contentSettingsConfiguration?.set(.single(settings))
+                // The account-wide server setting only when the server lets this client change it.
+                if settings.canAdjustSensitiveContent {
+                    updateSensitiveContentDisposable.set(updateRemoteContentSettingsConfiguration(postbox: context.account.postbox, network: context.account.network, sensitiveContentEnabled: value).start())
                 }
             })
-            updateSensitiveContentDisposable.set(updateRemoteContentSettingsConfiguration(postbox: context.account.postbox, network: context.account.network, sensitiveContentEnabled: value).start())
         }
         if value {
-            if requireAgeVerification(context: context) {
-                presentAgeVerificationImpl?(update)
-            } else {
+            // The client-side setting needs no face scan; the confirmation below is the age statement.
+            do {
                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                 let alertController = textAlertController(context: context, title: presentationData.strings.SensitiveContent_Enable_Title, text: presentationData.strings.SensitiveContent_Enable_Text, actions: [
                     TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
@@ -935,7 +964,7 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
         context.sharedContext.presentationData,
         statePromise.get(),
         dataAndStorageDataPromise.get(),
-        context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.mediaDisplaySettings]),
+        context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.mediaDisplaySettings, ApplicationSpecificSharedDataKeys.forkExtrasSettings]),
         contentSettingsConfiguration.get(),
         preferences,
         usageSignal,
@@ -953,7 +982,7 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
         if canAdjustSensitiveContent.with({ $0 }) == nil {
             let _ = canAdjustSensitiveContent.swap(contentSettingsConfiguration?.sensitiveContentEnabled)
         }
-        let showSensitiveContentSetting = canAdjustSensitiveContent.with { $0 } ?? false
+        let showSensitiveContentSetting = sharedData.entries[ApplicationSpecificSharedDataKeys.forkExtrasSettings]?.get(ForkExtrasSettings.self)?.showSensitiveContent ?? false
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.ChatSettings_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: dataAndStorageControllerEntries(context: context, state: state, data: dataAndStorageData, presentationData: presentationData, contentSettingsConfiguration: contentSettingsConfiguration, networkUsage: usageSignal.network, storageUsage: usageSignal.storage, mediaAutoSaveSettings: mediaAutoSaveSettings, autosaveExceptionPeers: autosaveExceptionPeers, mediaSettings: mediaSettings, showSensitiveContentSetting: showSensitiveContentSetting), style: .blocks, ensureVisibleItemTag: focusOnItemTag, emptyStateItem: nil, animateChanges: animateChanges)
@@ -971,14 +1000,6 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
     }
     presentControllerImpl = { [weak controller] c, a in
         controller?.present(c, in: .window(.root), with: a)
-    }
-    presentAgeVerificationImpl = { [weak controller] update in
-        guard let controller else {
-            return
-        }
-        presentAgeVerification(context: context, parentController: controller, completion: {
-            update()
-        })
     }
     
     if let focusOnItemTag {

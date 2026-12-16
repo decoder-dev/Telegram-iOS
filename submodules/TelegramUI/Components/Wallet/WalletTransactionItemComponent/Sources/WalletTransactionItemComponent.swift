@@ -17,17 +17,20 @@ private final class WalletTransactionAddressTitleComponent: Component {
     let address: String
     let textColor: UIColor
     let backgroundColor: UIColor
+    let fontSize: CGFloat
 
-    init(address: String, textColor: UIColor, backgroundColor: UIColor) {
+    init(address: String, textColor: UIColor, backgroundColor: UIColor, fontSize: CGFloat) {
         self.address = address
         self.textColor = textColor
         self.backgroundColor = backgroundColor
+        self.fontSize = fontSize
     }
 
     static func ==(lhs: WalletTransactionAddressTitleComponent, rhs: WalletTransactionAddressTitleComponent) -> Bool {
         return lhs.address == rhs.address
             && lhs.textColor == rhs.textColor
             && lhs.backgroundColor == rhs.backgroundColor
+            && lhs.fontSize == rhs.fontSize
     }
 
     final class View: UIView {
@@ -50,7 +53,6 @@ private final class WalletTransactionAddressTitleComponent: Component {
                 self.backgrounds.append(background)
 
                 let label = UILabel(frame: background.bounds)
-                label.font = Font.with(size: 16.0, design: .monospace, weight: .semibold)
                 label.textAlignment = .center
                 label.isAccessibilityElement = false
                 background.addSubview(label)
@@ -73,12 +75,14 @@ private final class WalletTransactionAddressTitleComponent: Component {
         }
 
         func update(component: WalletTransactionAddressTitleComponent, availableSize: CGSize) -> CGSize {
+            let addressFont = Font.with(size: floor(component.fontSize * 16.0 / 17.0), design: .monospace, weight: .semibold)
             let groups = [
                 String(component.address.prefix(4)),
                 String(component.address.dropFirst(4).prefix(2)) + String(component.address.suffix(6).prefix(2)),
                 String(component.address.suffix(4))
             ]
             for index in 0 ..< self.labels.count {
+                self.labels[index].font = addressFont
                 self.labels[index].text = groups[index]
                 self.labels[index].textColor = component.textColor
                 self.backgrounds[index].backgroundColor = component.backgroundColor
@@ -414,7 +418,8 @@ public final class WalletTransactionItemComponent: Component {
             }
             self.amountIcon.view?.alpha = iconAlpha
             self.amountIcon.view?.transform = CGAffineTransform(scaleX: max(0.001, iconScale), y: max(0.001, iconScale))
-            if clockAlpha > 0.0 && self.pendingClock == nil {
+            if clockAlpha > 0.0 && self.pendingClock == nil, let component = self.component {
+                let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 let clock = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 17.0, height: 17.0))
                 clock.isUserInteractionEnabled = false
                 clock.accessibilityElementsHidden = true
@@ -436,7 +441,7 @@ public final class WalletTransactionItemComponent: Component {
                 self.addSubview(clock)
                 self.pendingClock = clock
                 let status = UILabel()
-                status.font = Font.regular(14.0)
+                status.font = Font.regular(floor(fontSize * 14.0 / 17.0))
                 self.addSubview(status)
                 self.pendingStatus = status
             }
@@ -681,7 +686,7 @@ public final class WalletTransactionItemComponent: Component {
             environment: Environment<Empty>,
             transition: ComponentTransition
         ) -> CGSize {
-            self.component = component
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.amount.view?.transform = .identity
             self.amountIcon.view?.transform = .identity
             if !component.animatesPendingTransfer { self.resetTransferPresentation() }
@@ -1038,8 +1043,8 @@ public final class WalletTransactionItemComponent: Component {
             }
             let amountAttributedText = tonAmountAttributedString(
                 amountText,
-                integralFont: Font.semibold(15.0),
-                fractionalFont: Font.semibold(12.0),
+                integralFont: Font.semibold(floor(fontSize * 15.0 / 17.0)),
+                fractionalFont: Font.semibold(floor(fontSize * 12.0 / 17.0)),
                 color: .white,
                 decimalSeparator: component.dateTimeFormat.decimalSeparator
             )
@@ -1115,7 +1120,7 @@ public final class WalletTransactionItemComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: peerTitle,
-                        font: Font.semibold(17.0),
+                        font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                         textColor: component.theme.list.itemPrimaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -1130,7 +1135,8 @@ public final class WalletTransactionItemComponent: Component {
                     component: AnyComponent(WalletTransactionAddressTitleComponent(
                         address: titleAddress,
                         textColor: component.theme.list.itemPrimaryTextColor,
-                        backgroundColor: component.theme.list.itemSecondaryTextColor.withAlphaComponent(0.08)
+                        backgroundColor: component.theme.list.itemSecondaryTextColor.withAlphaComponent(0.08),
+                        fontSize: fontSize
                     )),
                     environment: {},
                     containerSize: CGSize(width: titleAvailableWidth, height: 100.0)
@@ -1157,7 +1163,7 @@ public final class WalletTransactionItemComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: subtitleText,
-                        font: Font.regular(15.0),
+                        font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                         textColor: component.theme.list.itemPrimaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -1184,7 +1190,7 @@ public final class WalletTransactionItemComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: dateText,
-                        font: Font.regular(14.0),
+                        font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                         textColor: component.theme.list.itemSecondaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -1240,7 +1246,7 @@ public final class WalletTransactionItemComponent: Component {
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: collectible.name,
-                            font: Font.semibold(14.0),
+                            font: Font.semibold(floor(fontSize * 14.0 / 17.0)),
                             textColor: component.theme.list.itemPrimaryTextColor
                         )),
                         maximumNumberOfLines: 1
@@ -1264,7 +1270,7 @@ public final class WalletTransactionItemComponent: Component {
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: collectibleTypeText,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             textColor: component.theme.list.itemSecondaryTextColor
                         )),
                         maximumNumberOfLines: 1

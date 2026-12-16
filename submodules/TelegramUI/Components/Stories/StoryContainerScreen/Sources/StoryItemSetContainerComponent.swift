@@ -1662,6 +1662,13 @@ public final class StoryItemSetContainerComponent: Component {
                                 return
                             }
                             component.markAsSeen(id)
+                        },
+                        confirmLiveStreamJoin: { [weak self] completion in
+                            guard let self, let component = self.component, let controller = component.controller() else {
+                                completion(false)
+                                return
+                            }
+                            controller.present(StoryContainerScreen.makeBananaLiveStreamGhostAlert(context: component.context, completion: completion), in: .window(.root))
                         }
                     )
                     
@@ -1853,6 +1860,7 @@ public final class StoryItemSetContainerComponent: Component {
                             var footerExpandFraction = itemLayout.contentScaleFraction
                             footerExpandFraction = footerExpandFraction.interpolate(to: 1.0, amount: singleDistanceToCenter)
                             
+                            let listFontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                             let footerSize = footerPanel.update(
                                 transition: itemTransition,
                                 component: AnyComponent(StoryFooterPanelComponent(
@@ -1957,7 +1965,8 @@ public final class StoryItemSetContainerComponent: Component {
                                         }
                                         component.context.engine.messages.cancelStoryUpload(stableId: component.slice.item.storyItem.id)
                                         controller.dismissWithoutTransitionOut()
-                                    }
+                                    },
+                                    fontSize: listFontSize
                                 )),
                                 environment: {},
                                 containerSize: CGSize(width: itemLayout.containerSize.width, height: 200.0)
@@ -4672,6 +4681,8 @@ public final class StoryItemSetContainerComponent: Component {
                                 self.sendMessageContext.performTranslateTextAction(view: self, text: text.string, entities: [])
                             case .quote:
                                 break
+                            case .addFilter:
+                                break
                             }
                         },
                         controller: { [weak self] in
@@ -4827,7 +4838,7 @@ public final class StoryItemSetContainerComponent: Component {
                         context: component.context,
                         animationCache: component.context.animationCache,
                         presentationData: component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme),
-                        style: .glass(isTinted: false),
+                        style: .legacy,
                         items: reactionItems.map { ReactionContextItem.reaction(item: $0, icon: .none) },
                         selectedItems: component.slice.item.storyItem.myReaction.flatMap { Set([$0]) } ?? Set(),
                         title: reactionAdditionalTitle,
@@ -5321,7 +5332,7 @@ public final class StoryItemSetContainerComponent: Component {
                 
                 let seekLabelSize = self.seekLabel.update(
                     transition: .immediate,
-                    component: AnyComponent(Text(text: component.strings.Story_SlideToSeek, font: Font.semibold(14.0), color: .white)),
+                    component: AnyComponent(Text(text: component.strings.Story_SlideToSeek, font: Font.semibold(floor(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 14.0 / 17.0)), color: .white)),
                     environment: {},
                     containerSize: availableSize
                 )
@@ -5687,69 +5698,72 @@ public final class StoryItemSetContainerComponent: Component {
             }
             
             let context = component.context
-            let storyContent = RepostStoriesContentContextImpl(context: context, originalPeerId: component.slice.effectivePeer.id, originalStory: component.slice.item.storyItem, focusedStoryId: storyId, viewListContext: viewListContext, readGlobally: false)
-            let _ = (storyContent.state
-            |> take(1)
-            |> deliverOnMainQueue).startStandalone(next: { [weak controller, weak viewListView, weak sourceView] _ in
-                guard let controller, let sourceView else {
-                    return
-                }
-                let transitionIn = StoryContainerScreen.TransitionIn(
-                    sourceView: sourceView,
-                    sourceRect: sourceView.bounds,
-                    sourceCornerRadius: sourceView.bounds.width * 0.5,
-                    sourceIsAvatar: false
-                )
-            
-                let storyContainerScreen = StoryContainerScreen(
-                    context: context,
-                    content: storyContent,
-                    transitionIn: transitionIn,
-                    transitionOut: { [weak sourceView, weak viewListView] peerId, storyIdValue in
-                        var destinationView: UIView?
-                        if let view = viewListView?.sourceView(storyId: EngineStoryId(peerId: peerId, id: storyIdValue as? Int32 ?? 0)) {
-                            destinationView = view
-                        } else {
-                            destinationView = sourceView
-                        }
-                        if let destinationView {
-                            return StoryContainerScreen.TransitionOut(
-                                destinationView: destinationView,
-                                transitionView: StoryContainerScreen.TransitionView(
-                                    makeView: { [weak destinationView] in
-                                        let parentView = UIView()
-                                        if let copyView = destinationView?.snapshotContentTree(unhide: true) {
-                                            parentView.addSubview(copyView)
-                                        }
-                                        return parentView
-                                    },
-                                    updateView: { copyView, state, transition in
-                                        guard let view = copyView.subviews.first else {
+            // Fork extras: "Ask before opening any story" also covers reposts opened from the viewers list.
+            StoryContainerScreen.confirmGhostStoryOpenIfNeeded(context: context, controller: controller, proceed: {
+                let storyContent = RepostStoriesContentContextImpl(context: context, originalPeerId: component.slice.effectivePeer.id, originalStory: component.slice.item.storyItem, focusedStoryId: storyId, viewListContext: viewListContext, readGlobally: false)
+                let _ = (storyContent.state
+                |> take(1)
+                |> deliverOnMainQueue).startStandalone(next: { [weak controller, weak viewListView, weak sourceView] _ in
+                    guard let controller, let sourceView else {
+                        return
+                    }
+                    let transitionIn = StoryContainerScreen.TransitionIn(
+                        sourceView: sourceView,
+                        sourceRect: sourceView.bounds,
+                        sourceCornerRadius: sourceView.bounds.width * 0.5,
+                        sourceIsAvatar: false
+                    )
+                
+                    let storyContainerScreen = StoryContainerScreen(
+                        context: context,
+                        content: storyContent,
+                        transitionIn: transitionIn,
+                        transitionOut: { [weak sourceView, weak viewListView] peerId, storyIdValue in
+                            var destinationView: UIView?
+                            if let view = viewListView?.sourceView(storyId: EngineStoryId(peerId: peerId, id: storyIdValue as? Int32 ?? 0)) {
+                                destinationView = view
+                            } else {
+                                destinationView = sourceView
+                            }
+                            if let destinationView {
+                                return StoryContainerScreen.TransitionOut(
+                                    destinationView: destinationView,
+                                    transitionView: StoryContainerScreen.TransitionView(
+                                        makeView: { [weak destinationView] in
+                                            let parentView = UIView()
+                                            if let copyView = destinationView?.snapshotContentTree(unhide: true) {
+                                                parentView.addSubview(copyView)
+                                            }
+                                            return parentView
+                                        },
+                                        updateView: { copyView, state, transition in
+                                            guard let view = copyView.subviews.first else {
+                                                return
+                                            }
+                                            let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
+                                            transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
+                                            transition.setScale(view: view, scale: size.width / state.destinationSize.width)
+                                        },
+                                        insertCloneTransitionView: nil
+                                    ),
+                                    destinationRect: destinationView.bounds,
+                                    destinationCornerRadius: destinationView.bounds.width * 0.5,
+                                    destinationIsAvatar: false,
+                                    completed: { [weak sourceView] in
+                                        guard let sourceView else {
                                             return
                                         }
-                                        let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
-                                        transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
-                                        transition.setScale(view: view, scale: size.width / state.destinationSize.width)
-                                    },
-                                    insertCloneTransitionView: nil
-                                ),
-                                destinationRect: destinationView.bounds,
-                                destinationCornerRadius: destinationView.bounds.width * 0.5,
-                                destinationIsAvatar: false,
-                                completed: { [weak sourceView] in
-                                    guard let sourceView else {
-                                        return
+                                        sourceView.isHidden = false
                                     }
-                                    sourceView.isHidden = false
-                                }
-                            )
-                        } else {
-                            return nil
+                                )
+                            } else {
+                                return nil
+                            }
                         }
-                    }
-                )
-                viewListView?.setPreviewedItem(signal: storyContainerScreen.focusedItem)
-                controller.push(storyContainerScreen)
+                    )
+                    viewListView?.setPreviewedItem(signal: storyContainerScreen.focusedItem)
+                    controller.push(storyContainerScreen)
+                })
             })
         }
         
@@ -6706,15 +6720,16 @@ public final class StoryItemSetContainerComponent: Component {
                     })))
                     
                     if case let .user(accountUser) = component.slice.effectivePeer, !isLiveStream {
+                        let canUseStealthMode = forkEffectiveIsPremium(accountIsPremium: accountUser.isPremium)
                         items.append(.action(ContextMenuActionItem(text: component.strings.Story_ContextStealthMode, icon: { theme in
-                            return generateTintedImage(image: UIImage(bundleImageName: accountUser.isPremium ? "Chat/Context Menu/Eye" : "Chat/Context Menu/EyeLocked"), color: theme.contextMenu.primaryColor)
+                            return generateTintedImage(image: UIImage(bundleImageName: canUseStealthMode ? "Chat/Context Menu/Eye" : "Chat/Context Menu/EyeLocked"), color: theme.contextMenu.primaryColor)
                         }, action: { [weak self] _, a in
                             a(.default)
                             
                             guard let self else {
                                 return
                             }
-                            if accountUser.isPremium {
+                            if canUseStealthMode {
                                 self.sendMessageContext.requestStealthMode(view: self)
                             } else {
                                 self.presentStealthModeUpgradeScreen()
@@ -7330,11 +7345,12 @@ public final class StoryItemSetContainerComponent: Component {
                     
                     if !component.slice.item.storyItem.isMy, case let .file(file) = component.slice.item.storyItem.media, file.isVideo {
                         let isHq = component.slice.additionalPeerData.preferHighQualityStories
+                        let canUseHqStories = forkEffectiveIsPremium(accountIsPremium: accountUser.isPremium)
                         items.append(.action(ContextMenuActionItem(text: isHq ? component.strings.Story_ContextMenuSD : component.strings.Story_ContextMenuHD, icon: { theme in
                             if isHq {
                                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/QualitySd"), color: theme.contextMenu.primaryColor)
                             } else {
-                                return generateTintedImage(image: UIImage(bundleImageName: accountUser.isPremium ? "Chat/Context Menu/QualityHd" : "Chat/Context Menu/QualityHdLocked"), color: theme.contextMenu.primaryColor)
+                                return generateTintedImage(image: UIImage(bundleImageName: canUseHqStories ? "Chat/Context Menu/QualityHd" : "Chat/Context Menu/QualityHdLocked"), color: theme.contextMenu.primaryColor)
                             }
                         }, action: { [weak self] _, a in
                             a(.default)
@@ -7343,7 +7359,7 @@ public final class StoryItemSetContainerComponent: Component {
                                 return
                             }
                             
-                            if !component.slice.additionalPeerData.preferHighQualityStories && !accountUser.isPremium {
+                            if !component.slice.additionalPeerData.preferHighQualityStories && !canUseHqStories {
                                 self.presentQualityUpgradeScreen()
                                 
                                 return
@@ -7448,10 +7464,11 @@ public final class StoryItemSetContainerComponent: Component {
                             }
                             self.beginPictureInPicture()
                         })))
-                    } else if !component.slice.item.storyItem.isForwardingDisabled {
+                    } else if !component.slice.item.storyItem.isForwardingDisabled || ForkBypassDownloadRestrictionsSettings.enabled {
                         let saveText: String = component.strings.Story_Context_SaveToGallery
+                        let canSaveWithoutPremium = forkEffectiveIsPremium(accountIsPremium: accountUser.isPremium) || ForkBypassDownloadRestrictionsSettings.enabled
                         items.append(.action(ContextMenuActionItem(text: saveText, icon: { theme in
-                            return generateTintedImage(image: UIImage(bundleImageName: accountUser.isPremium ? "Chat/Context Menu/Download" : "Chat/Context Menu/DownloadLocked"), color: theme.contextMenu.primaryColor)
+                            return generateTintedImage(image: UIImage(bundleImageName: canSaveWithoutPremium ? "Chat/Context Menu/Download" : "Chat/Context Menu/DownloadLocked"), color: theme.contextMenu.primaryColor)
                         }, action: { [weak self] _, a in
                             a(.default)
                             
@@ -7459,7 +7476,7 @@ public final class StoryItemSetContainerComponent: Component {
                                 return
                             }
                             
-                            if accountUser.isPremium {
+                            if canSaveWithoutPremium {
                                 self.requestSave()
                             } else {
                                 self.presentSaveUpgradeScreen()
@@ -7468,15 +7485,16 @@ public final class StoryItemSetContainerComponent: Component {
                     }
                     
                     if case .user = component.slice.effectivePeer, !isLiveStream {
+                        let canUseStealthMode = forkEffectiveIsPremium(accountIsPremium: accountUser.isPremium)
                         items.append(.action(ContextMenuActionItem(text: component.strings.Story_ContextStealthMode, icon: { theme in
-                            return generateTintedImage(image: UIImage(bundleImageName: accountUser.isPremium ? "Chat/Context Menu/Eye" : "Chat/Context Menu/EyeLocked"), color: theme.contextMenu.primaryColor)
+                            return generateTintedImage(image: UIImage(bundleImageName: canUseStealthMode ? "Chat/Context Menu/Eye" : "Chat/Context Menu/EyeLocked"), color: theme.contextMenu.primaryColor)
                         }, action: { [weak self] _, a in
                             a(.default)
                             
                             guard let self else {
                                 return
                             }
-                            if accountUser.isPremium {
+                            if canUseStealthMode {
                                 self.sendMessageContext.requestStealthMode(view: self)
                             } else {
                                 self.presentStealthModeUpgradeScreen()

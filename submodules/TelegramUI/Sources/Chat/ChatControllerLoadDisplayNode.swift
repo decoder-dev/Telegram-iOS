@@ -1,4 +1,4 @@
-import Foundation
+﻿import Foundation
 import UIKit
 import SwiftSignalKit
 import Display
@@ -605,6 +605,9 @@ extension ChatControllerImpl {
             }
         }
         
+        if contentData.state.performDismissAction == nil {
+            self.didHandlePerformDismissAction = false
+        }
         if let performDismissAction = contentData.state.performDismissAction, !self.didHandlePerformDismissAction {
             self.didHandlePerformDismissAction = true
             
@@ -624,12 +627,28 @@ extension ChatControllerImpl {
                 }
             case .dismiss:
                 self.dismiss()
+            case .bannedChat:
+                // Not handled until it is shown: before the chat is on screen it has no window, so viewDidAppear shows it.
+                self.didHandlePerformDismissAction = false
+                self.presentBannedChatAlertIfNeeded()
             }
         }
         
         self.updatePreloadNextChatPeerId()
     }
     
+    /// Donutgram: says that the account was banned from a chat it keeps, once that chat is on screen.
+    func presentBannedChatAlertIfNeeded() {
+        guard self.didAppear, case .standard(.default) = self.mode, !self.didHandlePerformDismissAction, case .bannedChat? = self.contentData?.state.performDismissAction else {
+            return
+        }
+        self.didHandlePerformDismissAction = true
+        let text = (ForkPresentationLanguage.prefersRussianStrings ? "Вы были заблокированы в этом чате. Доступна только сохранённая история." : "You were banned from this chat. Only saved history is available.")
+        self.present(textAlertController(context: self.context, title: nil, text: text, actions: [
+            TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})
+        ]), in: .window(.root))
+    }
+
     func updatePreloadNextChatPeerId() {
         if !self.checkedPeerChatServiceActions {
             return
@@ -653,6 +672,18 @@ extension ChatControllerImpl {
         #if DEBUG
         let initTimestamp = self.initTimestamp
         #endif
+        
+        // Opening a chat takes ~320 ms in device logs (p50 321, p90 341 over 504 opens), suspiciously tight for real
+        // work. Readiness waits for all three of these; log when each first holds, so a log says which one it waits on.
+        let forkOpenTiming = self.forkOpenTiming
+        for (name, signal) in [("data", self.contentDataReady.get()), ("wallpaper", self.wallpaperReady.get()), ("presentation", self.presentationReady.get())] {
+            let _ = (signal
+            |> filter { $0 }
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { _ in
+                forkOpenTiming.log("\(name) ready")
+            })
+        }
         
         self.ready.set(combineLatest(queue: .mainQueue(), [
             self.contentDataReady.get(),
@@ -1011,6 +1042,9 @@ extension ChatControllerImpl {
                 }
             }
             strongSelf.commitPurposefulAction()
+            if scheduleTime == nil {
+                strongSelf.beginGhostReadOnInteractForSend()
+            }
             
             if let peerId = strongSelf.chatLocation.peerId {
                 var hasDisabledContent = false
@@ -1052,6 +1086,10 @@ extension ChatControllerImpl {
                 
                 let effectiveSilentPosting = silentPosting ?? strongSelf.presentationInterfaceState.interfaceState.silentPosting
                 let transformedMessages = strongSelf.transformEnqueueMessages(messages, silentPosting: effectiveSilentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, postpone: postpone)
+                
+                if strongSelf.bananaInterceptLinkSend(transformedMessages, peerId: peerId) {
+                    return
+                }
                 
                 var forwardedMessages: [[EnqueueMessage]] = []
                 var forwardSourcePeerIds = Set<EnginePeer.Id>()
@@ -1191,7 +1229,8 @@ extension ChatControllerImpl {
                 guard let self else {
                     return
                 }
-                let (results, state) = searchResult
+                let (unfilteredResults, state) = searchResult
+                let results = TelegramShadowBan.filteringHidden(unfilteredResults)
                 let isEmpty = results.totalCount == 0
                 if isEmpty {
                     self.alwaysShowSearchResultsAsList = true
@@ -1274,7 +1313,9 @@ extension ChatControllerImpl {
             case let .images(images):
                 self?.displayPasteMenu(images.map { .image($0) })
             case let .video(data):
-                let tempFilePath = NSTemporaryDirectory() + "\(Int64.random(in: 0...Int64.max)).mp4"
+                // A QuickTime movie carries the "qt  " brand in its ftyp box; keep its own extension.
+                let isQuickTime = data.count >= 12 && data.subdata(in: 8 ..< 12) == Data("qt  ".utf8)
+                let tempFilePath = NSTemporaryDirectory() + "\(Int64.random(in: 0...Int64.max))." + (isQuickTime ? "mov" : "mp4")
                 let url = NSURL(fileURLWithPath: tempFilePath) as URL
                 try? data.write(to: url)
                 self?.displayPasteMenu([.video(url)])
@@ -1992,8 +2033,11 @@ extension ChatControllerImpl {
                 }
                 
                 strongSelf.commitPurposefulAction()
-                let forwardMessageIds = messages.map { $0.id }.sorted()
-                strongSelf.forwardMessages(messageIds: forwardMessageIds)
+                // Pass Message objects directly — re-fetching by id alone used to drop sources that
+                // were not yet in Postbox (search / partial history), so the first Forward tap
+                // opened an empty picker / sent nothing until a second attempt.
+                strongSelf.context.engine.messages.ensureMessagesAreLocallyAvailable(messages: messages.map(EngineMessage.init))
+                strongSelf.forwardMessages(messages: messages, options: nil, resetCurrent: false)
             }
         }, updateForwardOptionsState: { [weak self] f in
             if let strongSelf = self {
@@ -3405,7 +3449,8 @@ extension ChatControllerImpl {
                             }
                         }
                     }
-                    if askForConfirmation {
+                    // Fork: the "Confirm before unpinning messages" extra also confirms the menu's Unpin, which asks no questions by default.
+                    if askForConfirmation || strongSelf.context.sharedContext.immediateForkExtrasSettings.confirmUnpin {
                         strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: nil, text: strongSelf.presentationData.strings.Conversation_UnpinMessageAlert, actions: [TextAlertAction(type: .genericAction, title: strongSelf.presentationData.strings.Conversation_Unpin, action: {
                             action()
                         }), TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_Cancel, action: {})], actionLayout: .vertical), in: .window(.root))
@@ -3485,6 +3530,18 @@ extension ChatControllerImpl {
                 if strongSelf.canManagePin() {
                     let count = strongSelf.presentationInterfaceState.pinnedMessage?.totalCount ?? 1
                     
+                    // Fork: optionally confirm before unpinning every pinned message.
+                    if strongSelf.context.sharedContext.immediateForkExtrasSettings.confirmUnpin {
+                        let alertText = ForkPresentationLanguage.prefersRussianStrings ? "Открепить все сообщения?" : "Unpin all pinned messages?"
+                        strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: nil, text: alertText, actions: [TextAlertAction(type: .genericAction, title: strongSelf.presentationData.strings.Chat_PanelUnpinAllMessages, action: {
+                            guard let strongSelf = self else {
+                                return
+                            }
+                            strongSelf.requestedUnpinAllMessages?(count, topPinnedMessage.topMessageId)
+                            strongSelf.dismiss()
+                        }), TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_Cancel, action: {})], actionLayout: .vertical), in: .window(.root))
+                        return
+                    }
                     strongSelf.requestedUnpinAllMessages?(count, topPinnedMessage.topMessageId)
                     strongSelf.dismiss()
                 } else {
@@ -3755,7 +3812,9 @@ extension ChatControllerImpl {
                 return
             }
             let _ = (strongSelf.context.engine.peers.updatePeersGroupIdInteractively(peerIds: [peerId], groupId: .root)
-            |> deliverOnMainQueue).startStandalone()
+            |> deliverOnMainQueue).startStandalone(completed: {
+                lockArchiveAfterUnarchive(navigationController: strongSelf.navigationController, context: strongSelf.context)
+            })
         }, openLinkEditing: { [weak self] in
             if let strongSelf = self {
                 // New rich-text editor backend: the editor owns the document, so read/apply the link through its
@@ -4610,6 +4669,9 @@ extension ChatControllerImpl {
             default:
                 break
             }
+            if !useSystemTranslation, self.context.sharedContext.immediateForkExtrasSettings.translationBackend == .system, #available(iOS 18.0, *) {
+                useSystemTranslation = true
+            }
 
             if useSystemTranslation {
                 presentTranslateScreen(
@@ -4639,13 +4701,9 @@ extension ChatControllerImpl {
                     self.push(await TextProcessingScreen(
                         context: self.context,
                         mode: .translate(fromLanguage: language, applyResult: { text in
-                            switch text {
-                            case let .plain(text, entities):
-                                replace(chatInputStateStringWithAppliedEntities(text, entities: entities))
-                            case .rich, .empty:
-                                // This flow translates the (plain) contents of the text input panel, and the API
-                                // only returns a rich result for rich input, so there is nothing to apply here.
-                                break
+                            let translation = chatTextInputState(fromComposedRichMessage: text).inputText
+                            if translation.length > 0 {
+                                replace(translation)
                             }
                         }),
                         inputText: .plain(text: text.string, entities: entities),
@@ -5070,6 +5128,9 @@ extension ChatControllerImpl {
                 if let activitySpace = activitySpace, let peerId = peerId {
                     self.peerInputActivitiesDisposable?.dispose()
                     self.peerInputActivitiesDisposable = (self.context.account.peerInputActivities(peerId: activitySpace)
+                    |> map { activities -> [(EnginePeer.Id, PeerInputActivity)] in
+                        return activities.filter { !TelegramShadowBan.isPeerHidden($0.0, inChat: activitySpace.peerId) }
+                    }
                     |> mapToSignal { activities -> Signal<[(EnginePeer, PeerInputActivity)], NoError> in
                         var foundAllPeers = true
                         var cachedResult: [(EnginePeer, PeerInputActivity)] = []
@@ -5105,7 +5166,17 @@ extension ChatControllerImpl {
                     }
                     |> deliverOnMainQueue).startStrict(next: { [weak self] activities in
                         if let strongSelf = self {
+                            let hideBlocked = ForkExtrasHotFlags.hideBlockedMessages
+                            let accountPeerId = strongSelf.context.account.peerId
+                            // Fork: "Hide typing status in private chats".
+                            let hidePrivateActivities = strongSelf.context.sharedContext.immediateForkExtrasSettings.hidePrivateChatActivities && (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.SecretChat)
                             let displayActivities = activities.filter({
+                                if hidePrivateActivities {
+                                    return false
+                                }
+                                if hideBlocked, ForkBlockedPeersFilter.contains(accountPeerId: accountPeerId, peerId: $0.0.id) {
+                                    return false
+                                }
                                 switch $0.1 {
                                     case .speakingInGroupCall, .interactingWithEmoji:
                                         return false

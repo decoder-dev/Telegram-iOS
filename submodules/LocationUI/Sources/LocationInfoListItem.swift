@@ -249,7 +249,7 @@ public final class LocationInfoListItemNode: ListViewItemNode {
                         
                         if item.hasEta {
                             let buttonBackground = ButtonComponent.Background(
-                                style: .glass,
+                                style: .legacy,
                                 color: item.presentationData.theme.list.itemCheckColors.fillColor,
                                 foreground: item.presentationData.theme.list.itemCheckColors.foregroundColor,
                                 pressedColor: item.presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

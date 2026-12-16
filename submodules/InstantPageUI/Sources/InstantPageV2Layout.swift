@@ -1236,6 +1236,7 @@ private func layoutBlock(
                 horizontalInset: horizontalInset,
                 strings: UnsupportedContentPillStrings(strings: context.strings),
                 colors: context.theme.unsupportedPillColors,
+                fontSize: context.theme.textCategories.paragraph.font.size,
                 isTopLevel: pathPrefix.count == 1
             )
         }
@@ -1398,6 +1399,7 @@ private func layoutBlock(
             horizontalInset: horizontalInset,
             strings: UnsupportedContentPillStrings(strings: context.strings),
             colors: context.theme.unsupportedPillColors,
+            fontSize: context.theme.textCategories.paragraph.font.size,
             // Depth, not `kind`: the top-level sequence starts from an empty prefix and every
             // nesting step appends, so a direct child of the page — and only that — has a
             // one-element path. `kind` cannot tell, because a blockquote lays its children out with
@@ -2853,7 +2855,7 @@ private func layoutCodeBlock(
 
     // The text measure is the paragraph measure at this level — the same width a sibling paragraph
     // gets, which is what makes the two align on BOTH edges.
-    let innerWidth = boundingWidth - horizontalInset * 2.0
+    let innerWidth = max(1.0, boundingWidth - horizontalInset * 2.0 - instantPageV2CodeCopyButtonReserveWidth)
 
     // The bold language line, when present. It mirrors the QUOTE AUTHOR's derivation — the caption
     // category's family and colour, pushed to bold at the paragraph size — rather than carrying a
@@ -3465,8 +3467,11 @@ private func layoutList(
 
     let checkboxColors = InstantPageV2CheckboxColors(
         background: context.theme.panelAccentColor,
-        stroke: context.theme.pageBackgroundColor,
-        border: context.theme.tableBorderColor
+        // `pageBackgroundColor` is often `.clear` for Telegram message previews, so
+        // using it would make the tick invisible. `panelPrimaryColor` is the
+        // correct contrast color for the preview bubble.
+        stroke: context.theme.panelPrimaryColor,
+        border: context.theme.controlColor
     )
     // Track maxIndexWidth for ALL marker kinds (ordered + unordered, all three shapes), not
     // just ordered as V1/older V2 did. With every kind contributing to the marker column width
@@ -4076,7 +4081,7 @@ private func instantPageV2FirstCharacterIsBold(_ text: RichText, inheritingBold 
         return instantPageV2FirstCharacterIsBold(inner, inheritingBold: bold)
     case let .`subscript`(inner):
         return instantPageV2FirstCharacterIsBold(inner, inheritingBold: bold)
-    case let .url(inner, _, _), let .textDate(inner, _, _):
+    case let .url(inner, _, _), let .textDate(inner, _, _), let .button(inner, _, _):
         return instantPageV2FirstCharacterIsBold(inner, inheritingBold: bold)
     case let .email(inner, _), let .phone(inner, _), let .anchor(inner, _), let .textMentionName(inner, _):
         return instantPageV2FirstCharacterIsBold(inner, inheritingBold: bold)

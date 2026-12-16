@@ -398,6 +398,8 @@ func telegramMediaActionFromApiAction(_ action: Api.MessageAction) -> TelegramMe
         return TelegramMediaAction(action: .walletTonConnectRequest(flags: data.flags, sessionId: data.sessionId, expires: data.expires, topic: data.topic, traceId: data.traceId, dappName: data.dappName))
     case .messageActionNoPaidMessagesTokenUsed:
         return TelegramMediaAction(action: .noPaidMessagesTokenUsed)
+    case .messageActionStarGiftOnchainOffer, .messageActionBotInvite:
+        return nil
     }
 }
 

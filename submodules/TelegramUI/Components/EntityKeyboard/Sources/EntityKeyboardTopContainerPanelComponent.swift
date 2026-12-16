@@ -46,19 +46,22 @@ final class EntityKeyboardTopContainerPanelComponent: Component {
     let topInset: CGFloat
     let height: CGFloat
     let displayBackground: EntityKeyboardComponent.DisplayTopPanelBackground
+    let expandsIntoContent: Bool
     
     init(
         theme: PresentationTheme,
         overflowHeight: CGFloat,
         topInset: CGFloat,
         height: CGFloat,
-        displayBackground: EntityKeyboardComponent.DisplayTopPanelBackground
+        displayBackground: EntityKeyboardComponent.DisplayTopPanelBackground,
+        expandsIntoContent: Bool
     ) {
         self.theme = theme
         self.overflowHeight = overflowHeight
         self.topInset = topInset
         self.height = height
         self.displayBackground = displayBackground
+        self.expandsIntoContent = expandsIntoContent
     }
     
     static func ==(lhs: EntityKeyboardTopContainerPanelComponent, rhs: EntityKeyboardTopContainerPanelComponent) -> Bool {
@@ -75,6 +78,9 @@ final class EntityKeyboardTopContainerPanelComponent: Component {
             return false
         }
         if lhs.displayBackground != rhs.displayBackground {
+            return false
+        }
+        if lhs.expandsIntoContent != rhs.expandsIntoContent {
             return false
         }
         
@@ -117,7 +123,8 @@ final class EntityKeyboardTopContainerPanelComponent: Component {
         
         func update(component: EntityKeyboardTopContainerPanelComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
             let intrinsicHeight: CGFloat = component.height
-            let height = intrinsicHeight + component.topInset
+            let visiblePanelHeight = component.expandsIntoContent ? max(intrinsicHeight, EntityKeyboardTopPanelComponent.expandedItemHeight) : intrinsicHeight
+            let height = visiblePanelHeight + component.topInset
             
             let panelEnvironment = environment[PagerComponentPanelEnvironment.self].value
             
@@ -138,13 +145,13 @@ final class EntityKeyboardTopContainerPanelComponent: Component {
             self.state = state
             
             var validPanelIds = Set<AnyHashable>()
-            let visibleBounds = CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: intrinsicHeight))
+            let visibleBounds = CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: visiblePanelHeight))
             if let centralId = panelEnvironment.activeContentId, let centralIndex = panelEnvironment.contentTopPanels.firstIndex(where: { $0.id == centralId }) {
                 for index in 0 ..< panelEnvironment.contentTopPanels.count {
                     let panel = panelEnvironment.contentTopPanels[index]
                     let indexOffset = index - centralIndex
                     
-                    let panelFrame = CGRect(origin: CGPoint(x: CGFloat(indexOffset) * availableSize.width, y: component.topInset - component.overflowHeight), size: CGSize(width: availableSize.width, height: intrinsicHeight + component.overflowHeight))
+                    let panelFrame = CGRect(origin: CGPoint(x: CGFloat(indexOffset) * availableSize.width, y: component.topInset - component.overflowHeight), size: CGSize(width: availableSize.width, height: visiblePanelHeight + component.overflowHeight))
                     
                     let isInBounds = visibleBounds.intersects(panelFrame)
                     let isPartOfTransition: Bool

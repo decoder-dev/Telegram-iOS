@@ -4,6 +4,7 @@ import Display
 import AccountContext
 import TelegramCore
 import SwiftSignalKit
+import ItemListUI
 import TelegramPresentationData
 import ComponentFlow
 import ComponentDisplayAdapters
@@ -841,7 +842,7 @@ final class ComposeTodoScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: todoTextSectionItems
@@ -1086,7 +1087,7 @@ final class ComposeTodoScreenComponent: Component {
             let todoItemsSectionUpdateResult = self.todoItemsSectionContainer.update(
                 configuration: ListSectionContentView.Configuration(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     displaySeparators: true,
                     extendsItemHighlightToSection: false,
                     background: .all
@@ -1255,7 +1256,7 @@ final class ComposeTodoScreenComponent: Component {
             if canEdit {
                 todoSettingsSectionItems.append(AnyComponentWithIdentity(id: "completable", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -1279,7 +1280,7 @@ final class ComposeTodoScreenComponent: Component {
                 if self.isCompletableByOthers {
                     todoSettingsSectionItems.append(AnyComponentWithIdentity(id: "editable", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -1307,7 +1308,7 @@ final class ComposeTodoScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.CreatePoll_SettingsTitle,
@@ -1588,7 +1589,7 @@ final class ComposeTodoScreenComponent: Component {
                         text: .plain(
                             NSAttributedString(
                                 string: title,
-                                font: Font.semibold(17.0),
+                                font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                                 textColor: environment.theme.rootController.navigationBar.primaryTextColor
                             )
                         )

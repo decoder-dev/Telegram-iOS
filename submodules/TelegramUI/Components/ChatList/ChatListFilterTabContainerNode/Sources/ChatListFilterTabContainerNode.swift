@@ -301,16 +301,17 @@ private final class ItemNode: ASDisplayNode {
         self.shortTitleActiveNode.visibility = title.enableAnimations
         
         if themeUpdated || titleUpdated {
-            self.titleNode.attributedText = title.attributedString(font: Font.medium(14.0), textColor: presentationData.theme.chat.inputPanel.panelControlColor)
-            self.titleActiveNode.attributedText = title.attributedString(font: Font.medium(14.0), textColor: presentationData.theme.chat.inputPanel.panelControlColor)
-            
-            self.shortTitleNode.attributedText = shortTitle.attributedString(font: Font.medium(14.0), textColor: presentationData.theme.chat.inputPanel.panelControlColor)
-            self.shortTitleActiveNode.attributedText = shortTitle.attributedString(font: Font.medium(14.0), textColor: presentationData.theme.chat.inputPanel.panelControlColor)
+            let titleFontSize: CGFloat = self.context.sharedContext.immediateForkExtrasSettings.compactFolderNames ? 13.0 : 14.0
+            self.titleNode.attributedText = title.attributedString(font: Font.medium(titleFontSize), textColor: presentationData.theme.list.itemSecondaryTextColor)
+            self.titleActiveNode.attributedText = title.attributedString(font: Font.medium(titleFontSize), textColor: presentationData.theme.list.itemCheckColors.foregroundColor)
+
+            self.shortTitleNode.attributedText = shortTitle.attributedString(font: Font.medium(titleFontSize), textColor: presentationData.theme.list.itemSecondaryTextColor)
+            self.shortTitleActiveNode.attributedText = shortTitle.attributedString(font: Font.medium(titleFontSize), textColor: presentationData.theme.list.itemCheckColors.foregroundColor)
         }
         
         if unreadCount != 0 {
             if themeUpdated || unreadCountUpdated || self.badgeTextNode.attributedText == nil {
-                self.badgeTextNode.attributedText = NSAttributedString(string: "\(unreadCount)", font: Font.regular(14.0), textColor: presentationData.theme.list.itemCheckColors.foregroundColor)
+                self.badgeTextNode.attributedText = NSAttributedString(string: "\(unreadCount)", font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 14.0 / 17.0)), textColor: presentationData.theme.list.itemCheckColors.foregroundColor)
             }
             
             let badgeSelectionFraction: CGFloat = unreadHasUnmuted ? 1.0 : selectionFraction
@@ -704,7 +705,7 @@ public final class ChatListFilterTabContainerNode: ASDisplayNode {
         self.backgroundContainerView.update(size: backgroundSize, isDark: presentationData.theme.overallDarkAppearance, transition: ComponentTransition(transition))
         
         transition.updateFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: backgroundSize))
-        self.backgroundView.update(size: backgroundSize, cornerRadius: backgroundSize.height * 0.5, isDark: presentationData.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, transition: ComponentTransition(transition))
+        self.backgroundView.update(size: backgroundSize, cornerRadius: backgroundSize.height * 0.5, isDark: presentationData.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: false, isVisible: false, transition: ComponentTransition(transition))
         
         var isEditing = isEditing
         if isReordering {
@@ -715,8 +716,8 @@ public final class ChatListFilterTabContainerNode: ASDisplayNode {
         let previousScrollBounds = self.scrollNode.bounds
         let previousContentWidth = self.scrollNode.view.contentSize.width
         
-        if self.currentParams?.presentationData.theme !== presentationData.theme {
-            self.selectedBackgroundNode.image = generateStretchableFilledCircleImage(diameter: 36.0, color: presentationData.theme.chatList.itemHighlightedBackgroundColor)
+        if self.selectedBackgroundNode.image == nil || self.currentParams?.presentationData.theme !== presentationData.theme {
+            self.selectedBackgroundNode.image = generateStretchableFilledCircleImage(diameter: 36.0, color: presentationData.theme.list.itemAccentColor)
         }
         
         if isReordering {
@@ -796,7 +797,7 @@ public final class ChatListFilterTabContainerNode: ASDisplayNode {
                 })
                 self.itemNodes[filter.id] = itemNode
             }
-            let unreadCount: Int
+            var unreadCount: Int
             let unreadHasUnmuted: Bool
             var isNoFilter = false
             var isDisabled = false
@@ -813,6 +814,9 @@ public final class ChatListFilterTabContainerNode: ASDisplayNode {
                     isDisabled = !canReorderAllChats && folderIndex >= filtersLimit
                 }
                 folderIndex += 1
+            }
+            if self.context.sharedContext.immediateForkExtrasSettings.hideFolderUnreadCount {
+                unreadCount = 0
             }
             if !wasAdded && (itemNode.unreadCount != 0) != (unreadCount != 0) {
                 badgeAnimations[filter.id] = (unreadCount != 0) ? .in : .out
@@ -937,16 +941,27 @@ public final class ChatListFilterTabContainerNode: ASDisplayNode {
                 return CGRect(x: floorToScreenPixels(toValue.origin.x * t + fromValue.origin.x * (1.0 - t)), y: floorToScreenPixels(toValue.origin.y * t + fromValue.origin.y * (1.0 - t)), width: floorToScreenPixels(toValue.size.width * t + fromValue.size.width * (1.0 - t)), height: floorToScreenPixels(toValue.size.height * t + fromValue.size.height * (1.0 - t)))
             }
             
-            if currentIndex != 0 && transitionFraction > 0.0 {
-                let currentFrame = selectionFrames[currentIndex]
-                let previousFrame = selectionFrames[currentIndex - 1]
-                selectedFrame = interpolateFrame(from: currentFrame, to: previousFrame, t: abs(transitionFraction))
-            } else if currentIndex != filters.count - 1 && transitionFraction < 0.0 {
-                let currentFrame = selectionFrames[currentIndex]
-                let previousFrame = selectionFrames[currentIndex + 1]
-                selectedFrame = interpolateFrame(from: currentFrame, to: previousFrame, t: abs(transitionFraction))
-            } else {
-                selectedFrame = selectionFrames[currentIndex]
+            // Hardening, not a fixed crash — every bound is now against selectionFrames, the array
+            // actually being indexed, rather than `filters`, which is a different array from the
+            // one `currentIndex` came from (reorderedFilters). Today the two always have the same
+            // length: the reconciliation above rebuilds reorderedItemIds to exactly the set of
+            // `filters` ids, and the loop that fills selectionFrames can only skip an entry whose
+            // item node is missing, which the loop before it has just created for every entry. So
+            // the old bound was correct by a chain of three invariants in three separate places,
+            // none of them stated. Any one of them drifting turns this into an out-of-range read
+            // during a folder drag; bounding against the array being indexed cannot drift.
+            if currentIndex < selectionFrames.count {
+                if currentIndex != 0 && transitionFraction > 0.0 {
+                    let currentFrame = selectionFrames[currentIndex]
+                    let previousFrame = selectionFrames[currentIndex - 1]
+                    selectedFrame = interpolateFrame(from: currentFrame, to: previousFrame, t: abs(transitionFraction))
+                } else if currentIndex != selectionFrames.count - 1 && transitionFraction < 0.0 {
+                    let currentFrame = selectionFrames[currentIndex]
+                    let previousFrame = selectionFrames[currentIndex + 1]
+                    selectedFrame = interpolateFrame(from: currentFrame, to: previousFrame, t: abs(transitionFraction))
+                } else {
+                    selectedFrame = selectionFrames[currentIndex]
+                }
             }
         }
         

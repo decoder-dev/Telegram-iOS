@@ -389,7 +389,6 @@ private func parseRequestedFieldValues(type: SecureIdRequestedFormFieldValue) ->
     return values
 }
 
-private let titleFont = Font.regular(17.0)
 private let textFont = Font.regular(15.0)
 
 private func fieldsText(_ fields: String...) -> String {
@@ -968,7 +967,7 @@ final class SecureIdAuthFormFieldNode: ASDisplayNode {
             }
         }
         
-        self.titleNode.attributedText = NSAttributedString(string: title, font: titleFont, textColor: self.theme.list.itemPrimaryTextColor)
+        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.regular(17.0), textColor: self.theme.list.itemPrimaryTextColor)
         self.textNode.attributedText = NSAttributedString(string: text, font: textFont, textColor: textColor)
         
         self.checkNode.isHidden = !filled

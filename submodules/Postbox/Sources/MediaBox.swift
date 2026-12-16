@@ -159,6 +159,8 @@ public final class MediaBox {
     private var fileContexts: [MediaResourceId: MediaBoxFileContext] = [:]
     private var keepResourceContexts: [MediaResourceId: MediaBoxKeepResourceContext] = [:]
     
+    private var memoryWarningDisposable: NSObjectProtocol?
+    
     private var wrappedFetchResource = Promise<(MediaResource, Signal<[(Range<Int64>, MediaBoxFetchPriority)], NoError>, MediaResourceFetchParameters?) -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>>()
 
     public var fetchResource: ((MediaResource, Signal<[(Range<Int64>, MediaBoxFetchPriority)], NoError>, MediaResourceFetchParameters?) -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>)? {
@@ -214,6 +216,54 @@ public final class MediaBox {
             Queue.concurrentBackgroundQueue().after(30.0, { [weak self] in
                 self?.removeStaleEmptyPartialFiles(olderThan: Int(Date().timeIntervalSince1970) - 24 * 60 * 60, completion: { _ in })
             })
+        }
+        self.memoryWarningDisposable = NotificationCenter.default.addObserver(forName: NSNotification.Name("UIApplicationDidReceiveMemoryWarningNotification"), object: nil, queue: nil, using: { [weak self] _ in
+            self?.clearMemoryCache()
+        })
+    }
+    
+    deinit {
+        if let memoryWarningDisposable = self.memoryWarningDisposable {
+            NotificationCenter.default.removeObserver(memoryWarningDisposable)
+        }
+    }
+    
+    public func clearMemoryCache() {
+        self.dataQueue.async {
+            let fileContextsBefore = self.fileContexts.count
+            let cachedRepBefore = self.cachedRepresentationContexts.count
+            
+            // R01/BUG-005: Evict cached representation contexts that have no active subscribers.
+            // These hold decoded image/video representations in memory and can accumulate
+            // hundreds of entries during gallery/chat scrolling.
+            var evictedRepKeys: [CachedMediaResourceRepresentationKey] = []
+            for (key, context) in self.cachedRepresentationContexts {
+                if context.dataSubscribers.isEmpty {
+                    evictedRepKeys.append(key)
+                }
+            }
+            for key in evictedRepKeys {
+                self.cachedRepresentationContexts.removeValue(forKey: key)
+            }
+            
+            postboxLog("MediaBox memory warning: fileContexts \(fileContextsBefore), cachedRep \(cachedRepBefore) → \(self.cachedRepresentationContexts.count) (evicted \(evictedRepKeys.count))")
+        }
+        
+        self.statusQueue.async {
+            let statusBefore = self.statusContexts.count
+            // Evict status contexts with no subscribers
+            var evictedStatusKeys: [MediaResourceId] = []
+            for (key, context) in self.statusContexts {
+                if context.subscribers.isEmpty {
+                    evictedStatusKeys.append(key)
+                }
+            }
+            for key in evictedStatusKeys {
+                self.statusContexts.removeValue(forKey: key)
+            }
+            if !evictedStatusKeys.isEmpty {
+                postboxLog("MediaBox memory warning: statusContexts \(statusBefore) → \(self.statusContexts.count) (evicted \(evictedStatusKeys.count))")
+            }
         }
     }
     
@@ -598,6 +648,24 @@ public final class MediaBox {
         }
     }
     
+    /// Counts of the per-resource contexts this box keeps alive, written to the log.
+    ///
+    /// Memory growth in this app tracks media-fetch activity — across two devices and four
+    /// builds, hourly growth correlates with the preload and fetch tags and not with database
+    /// work — and every one of these dictionaries holds one entry per resource in flight. If
+    /// one of them climbs and never comes back down, that is the leak, named in a single line;
+    /// if they all stay flat while the footprint grows, the fetch pipeline is exonerated and
+    /// the search moves on. `fileContexts` and its neighbours are confined to `dataQueue`,
+    /// `statusContexts` to `statusQueue`, hence the two hops.
+    public func logContextCensus() {
+        self.dataQueue.async {
+            postboxLog("MediaBox census: fileContexts=\(self.fileContexts.count) keepResourceContexts=\(self.keepResourceContexts.count) cachedRepresentationContexts=\(self.cachedRepresentationContexts.count)")
+        }
+        self.statusQueue.async {
+            postboxLog("MediaBox census: statusContexts=\(self.statusContexts.count)")
+        }
+    }
+
     private func fileContext(for id: MediaResourceId) -> (MediaBoxFileContext, () -> Void)? {
         assert(self.dataQueue.isCurrent())
         
@@ -1850,20 +1918,25 @@ public final class MediaBox {
                 }
                 
                 if notify {
-                    for id in ids {
-                        if let context = self.statusContexts[id] {
-                            context.status = .Remote(progress: 0.0)
-                            for f in context.subscribers.copyItems() {
-                                f(.Remote(progress: 0.0))
+                    // Hop onto statusQueue for this — statusContexts is otherwise only ever
+                    // touched there (see resourceStatus below); mutating it here on dataQueue
+                    // raced a concurrent resourceStatus(...) call for the same resource.
+                    self.statusQueue.async {
+                        for id in ids {
+                            if let context = self.statusContexts[id] {
+                                context.status = .Remote(progress: 0.0)
+                                for f in context.subscribers.copyItems() {
+                                    f(.Remote(progress: 0.0))
+                                }
                             }
                         }
                     }
                 }
-                
+
                 self.dataQueue.justDispatch {
                     self.didRemoveResourcesPipe.putNext(Void())
                 }
-                
+
                 subscriber.putNext(1.0)
                 subscriber.putCompletion()
             }
@@ -1955,20 +2028,22 @@ public final class MediaBox {
                 }
                 
                 if notify {
-                    for id in ids {
-                        if let context = self.statusContexts[id] {
-                            context.status = .Remote(progress: 0.0)
-                            for f in context.subscribers.copyItems() {
-                                f(.Remote(progress: 0.0))
+                    self.statusQueue.async {
+                        for id in ids {
+                            if let context = self.statusContexts[id] {
+                                context.status = .Remote(progress: 0.0)
+                                for f in context.subscribers.copyItems() {
+                                    f(.Remote(progress: 0.0))
+                                }
                             }
                         }
                     }
                 }
-                
+
                 self.dataQueue.justDispatch {
                     self.didRemoveResourcesPipe.putNext(Void())
                 }
-                
+
                 subscriber.putNext(removedIds)
                 subscriber.putCompletion()
             }

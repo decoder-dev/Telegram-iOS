@@ -109,11 +109,12 @@ private final class ChatRankInfoSheetContent: CombinedComponent {
             let strings = environment.strings
             
             let textSideInset: CGFloat = 30.0 + environment.safeInsets.left
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                                     
-            let titleFont = Font.bold(24.0)
-            let textFont = Font.regular(15.0)
-            let boldTextFont = Font.semibold(15.0)
-            let additionalTextFont = Font.regular(13.0)
+            let titleFont = Font.bold(floor(fontSize * 24.0 / 17.0))
+            let textFont = Font.regular(floor(fontSize * 15.0 / 17.0))
+            let boldTextFont = Font.semibold(floor(fontSize * 15.0 / 17.0))
+            let additionalTextFont = Font.regular(floor(fontSize * 13.0 / 17.0))
             let textColor = theme.actionSheet.primaryTextColor
             let secondaryTextColor = theme.actionSheet.secondaryTextColor
                         
@@ -271,7 +272,7 @@ private final class ChatRankInfoSheetContent: CombinedComponent {
             let memberPreview = memberPreview.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: memberPreviewSectionItems
@@ -319,7 +320,7 @@ private final class ChatRankInfoSheetContent: CombinedComponent {
             let adminPreview = adminPreview.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: adminPreviewSectionItems
@@ -406,7 +407,7 @@ private final class ChatRankInfoSheetContent: CombinedComponent {
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -512,7 +513,7 @@ final class ChatRankInfoSheetComponent: CombinedComponent {
                             dismiss(true)
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

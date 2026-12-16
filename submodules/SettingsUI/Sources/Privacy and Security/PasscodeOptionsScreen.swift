@@ -716,7 +716,7 @@ private final class PasscodeOptionsScreenComponent: Component {
             }
             let presentationData = component.model.presentationData
             let actionFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
-            let footerFont = Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize)
+            let footerFont = Font.regular(13.0)
             // Each side keeps its own safe inset (beside iPhone Duo's side strip only one side has one).
             let sideInset = 16.0 + environment.safeInsets.left
             let sectionWidth = availableSize.width - sideInset - 16.0 - environment.safeInsets.right
@@ -732,7 +732,7 @@ private final class PasscodeOptionsScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: header.map { value in
                             AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -774,13 +774,13 @@ private final class PasscodeOptionsScreenComponent: Component {
                 switch challenge {
                 case .none:
                     hasPasscode = false
-                case .numericalPassword, .plaintextPassword, .secured:
+                case .numericalPassword, .plaintextPassword, .numericalPasswordHash, .plaintextPasswordHash, .secured:
                     hasPasscode = true
                 }
                 var passcodeItems: [AnyComponentWithIdentity<Empty>] = []
                 passcodeItems.append(AnyComponentWithIdentity(id: "togglePasscode", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: hasPasscode ? strings.PasscodeSettings_TurnPasscodeOff : strings.PasscodeSettings_TurnPasscodeOn,
@@ -797,7 +797,7 @@ private final class PasscodeOptionsScreenComponent: Component {
                 if hasPasscode {
                     passcodeItems.append(AnyComponentWithIdentity(id: "changePasscode", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.PasscodeSettings_ChangePasscode,
@@ -818,7 +818,7 @@ private final class PasscodeOptionsScreenComponent: Component {
                     var telegramItems: [AnyComponentWithIdentity<Empty>] = []
                     telegramItems.append(AnyComponentWithIdentity(id: "autolock", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.PasscodeSettings_AutoLock,
@@ -853,7 +853,7 @@ private final class PasscodeOptionsScreenComponent: Component {
                         }
                         telegramItems.append(AnyComponentWithIdentity(id: "touchId", component: AnyComponent(ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: title,
@@ -877,7 +877,7 @@ private final class PasscodeOptionsScreenComponent: Component {
                         var walletItems: [AnyComponentWithIdentity<Empty>] = []
                         walletItems.append(AnyComponentWithIdentity(id: "walletPasscode", component: AnyComponent(ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.PasscodeSettings_WalletConfirmWithPasscode,
@@ -897,7 +897,7 @@ private final class PasscodeOptionsScreenComponent: Component {
                         if protectionEnabled && (screenState.canUseBiometrics || screenState.protection?.biometricsEnabled == true) {
                             walletItems.append(AnyComponentWithIdentity(id: "walletBiometrics", component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
                                         string: screenState.faceID ? strings.PasscodeSettings_WalletConfirmWithFaceId : strings.PasscodeSettings_WalletConfirmWithTouchId,

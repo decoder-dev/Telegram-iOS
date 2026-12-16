@@ -1074,6 +1074,7 @@ final class UserAppearanceScreenComponent: Component {
             }
             
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let fontSize = presentationData.listsFontSize.baseDisplaySize
             if themeUpdated {
                 self.backgroundColor = environment.theme.list.blocksBackgroundColor
                 self.scrollView.backgroundColor = environment.theme.list.blocksBackgroundColor
@@ -1272,9 +1273,9 @@ final class UserAppearanceScreenComponent: Component {
                 ))))
                 
                 let footerAttributes = MarkdownAttributes(
-                    body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor),
-                    bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.freeTextColor),
-                    link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemAccentColor),
+                    body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor),
+                    bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor),
+                    link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemAccentColor),
                     linkAttribute: { contents in
                         return (TelegramTextAttributes.URL, contents)
                     }
@@ -1289,7 +1290,7 @@ final class UserAppearanceScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(previewFooterText),
@@ -1324,7 +1325,7 @@ final class UserAppearanceScreenComponent: Component {
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListItemComponentAdaptor(
                                 itemGenerator: PeerNameColorItem(
                                     theme: environment.theme,
-                                    systemStyle: .glass,
+                                    systemStyle: .legacy,
                                     colors: component.context.peerNameColors,
                                     mode: .profile,
                                     currentColor: resolvedState.profileColor,
@@ -1345,7 +1346,7 @@ final class UserAppearanceScreenComponent: Component {
                             ))),
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(HStack(profileLogoContents, spacing: 6.0)),
                                 icon: ListActionItemComponent.Icon(component: AnyComponentWithIdentity(id: 0, component: AnyComponent(EmojiActionIconComponent(
                                     context: component.context,
@@ -1387,13 +1388,13 @@ final class UserAppearanceScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: [
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
                                         string: environment.strings.Channel_Appearance_ResetProfileColor,
@@ -1455,7 +1456,7 @@ final class UserAppearanceScreenComponent: Component {
                     transition: listTransition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.NameColor_GiftTitle.uppercased(),
@@ -1645,7 +1646,7 @@ final class UserAppearanceScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         background: .range(from: 0, corners: DynamicCornerRadiusView.Corners(minXMinY: 0.0, maxXMinY: 0.0, minXMaxY: itemCornerRadius, maxXMaxY: itemCornerRadius)),
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
@@ -1660,7 +1661,7 @@ final class UserAppearanceScreenComponent: Component {
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListItemComponentAdaptor(
                                 itemGenerator: PeerNameColorItem(
                                     theme: environment.theme,
-                                    systemStyle: .glass,
+                                    systemStyle: .legacy,
                                     colors: component.context.peerNameColors,
                                     mode: .name,
                                     currentColor: resolvedState.nameColor.nameColor,
@@ -1681,7 +1682,7 @@ final class UserAppearanceScreenComponent: Component {
                             ))),
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(HStack(replyLogoContents, spacing: 6.0)),
                                 icon: ListActionItemComponent.Icon(component: AnyComponentWithIdentity(id: 0, component: AnyComponent(EmojiActionIconComponent(
                                     context: component.context,
@@ -1732,7 +1733,7 @@ final class UserAppearanceScreenComponent: Component {
                     transition: listTransition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.NameColor_GiftTitle.uppercased(),
@@ -1847,14 +1848,14 @@ final class UserAppearanceScreenComponent: Component {
                     currencySymbol = "$"
                     currencyAmount = formatTonAmountText(resellAmount.amount.value, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: nil)
                     
-                    buttonAttributedSubtitleString = NSMutableAttributedString(string: environment.strings.Gift_View_EqualsTo(" # \(formatStarsAmountText(starsAmount.amount, dateTimeFormat: environment.dateTimeFormat))").string, font: Font.medium(11.0), textColor: theme.list.itemCheckColors.foregroundColor.withAlphaComponent(0.7), paragraphAlignment: .center)
+                    buttonAttributedSubtitleString = NSMutableAttributedString(string: environment.strings.Gift_View_EqualsTo(" # \(formatStarsAmountText(starsAmount.amount, dateTimeFormat: environment.dateTimeFormat))").string, font: Font.medium(floor(fontSize * 11.0 / 17.0)), textColor: theme.list.itemCheckColors.foregroundColor.withAlphaComponent(0.7), paragraphAlignment: .center)
                     
                 }
                 buyString += "  \(currencySymbol) \(currencyAmount)"
                 buttonTitle = buyString
             }
             
-            let buttonAttributedString = NSMutableAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+            let buttonAttributedString = NSMutableAttributedString(string: buttonTitle, font: Font.semibold(fontSize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
             if let range = buttonAttributedString.string.range(of: "#"), let starImage = self.cachedStarImage?.0 {
                 buttonAttributedString.addAttribute(.attachment, value: starImage, range: NSRange(range, in: buttonAttributedString.string))
                 buttonAttributedString.addAttribute(.foregroundColor, value: theme.list.itemCheckColors.foregroundColor, range: NSRange(range, in: buttonAttributedString.string))
@@ -1885,7 +1886,7 @@ final class UserAppearanceScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: environment.theme.list.itemCheckColors.fillColor,
                         foreground: environment.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
@@ -2018,7 +2019,8 @@ public class UserAppearanceScreen: ViewControllerComponentContainer {
                 presentationData.strings.ProfileColorSetup_TitleProfile,
                 presentationData.strings.ProfileColorSetup_TitleName
             ],
-            selectedIndex: initialSection.segmentIndex
+            selectedIndex: initialSection.segmentIndex,
+            listsFontSizeBase: presentationData.listsFontSize.baseDisplaySize
         )
 
         super.init(context: context, component: UserAppearanceScreenComponent(

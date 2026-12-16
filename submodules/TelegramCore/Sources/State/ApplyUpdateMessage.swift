@@ -14,6 +14,15 @@ private func copyOrMoveResourceData(from fromResource: MediaResource, to toResou
     }
 }
 
+private func canReusePhotoResourceData(from fromResource: MediaResource, to toResource: MediaResource) -> Bool {
+    // Re-uploaded cloud photos (including avatars) can be re-encoded by the server. Their old JPEG bytes do not
+    // match the new photo's progressive scan offsets. Keep the source intact and fetch the new server resource.
+    guard fromResource.id != toResource.id else {
+        return false
+    }
+    return !(fromResource is CloudPeerPhotoSizeMediaResource) && !(fromResource is CloudPhotoSizeMediaResource)
+}
+
 func applyMediaResourceChanges(from: Media, to: Media, postbox: Postbox, force: Bool, skipPreviews: Bool = false) {
     if let fromImage = from as? TelegramMediaImage, let toImage = to as? TelegramMediaImage {
         let fromSmallestRepresentation = smallestImageRepresentation(fromImage.representations)
@@ -21,13 +30,12 @@ func applyMediaResourceChanges(from: Media, to: Media, postbox: Postbox, force: 
             let leeway: Int32 = 4
             let widthDifference = fromSmallestRepresentation.dimensions.width - toSmallestRepresentation.dimensions.width
             let heightDifference = fromSmallestRepresentation.dimensions.height - toSmallestRepresentation.dimensions.height
-            if abs(widthDifference) < leeway && abs(heightDifference) < leeway {
+            if abs(widthDifference) < leeway && abs(heightDifference) < leeway, canReusePhotoResourceData(from: fromSmallestRepresentation.resource, to: toSmallestRepresentation.resource) {
                 copyOrMoveResourceData(from: fromSmallestRepresentation.resource, to: toSmallestRepresentation.resource, mediaBox: postbox.mediaBox)
             }
         }
         if let fromLargestRepresentation = largestImageRepresentation(fromImage.representations), let toLargestRepresentation = largestImageRepresentation(toImage.representations) {
-            if fromLargestRepresentation.resource is CloudPeerPhotoSizeMediaResource {
-            } else {
+            if canReusePhotoResourceData(from: fromLargestRepresentation.resource, to: toLargestRepresentation.resource) {
                 copyOrMoveResourceData(from: fromLargestRepresentation.resource, to: toLargestRepresentation.resource, mediaBox: postbox.mediaBox)
             }
         }
@@ -104,18 +112,15 @@ func applyMediaResourceChanges(from: InstantPageBlock, fromMedia: [MediaId: Medi
         if let lhsMedia = fromMedia[lhsId], let rhsMedia = toMedia[rhsId] {
             applyMediaResourceChanges(from: lhsMedia, to: rhsMedia, postbox: postbox, force: force, skipPreviews: skipPreviews)
         }
-    case let .audio(lhsId, _):
-        guard case let .audio(rhsId, _) = to else {
+    case let .document(lhsId, _):
+        guard case let .document(rhsId, _) = to else {
             return
         }
         if let lhsMedia = fromMedia[lhsId], let rhsMedia = toMedia[rhsId] {
             applyMediaResourceChanges(from: lhsMedia, to: rhsMedia, postbox: postbox, force: force, skipPreviews: skipPreviews)
         }
-    case let .document(lhsId, _):
-        // Mirrors .audio: on send confirmation this hands the locally-uploaded file's resource data
-        // to the cloud resource. Without it, a document in a just-sent rich message would be
-        // re-downloaded instead of reusing what is already on disk.
-        guard case let .document(rhsId, _) = to else {
+    case let .audio(lhsId, _):
+        guard case let .audio(rhsId, _) = to else {
             return
         }
         if let lhsMedia = fromMedia[lhsId], let rhsMedia = toMedia[rhsId] {
@@ -261,6 +266,13 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
                 text = updatedMessage.text
                 forwardInfo = updatedMessage.forwardInfo
                 threadId = updatedMessage.threadId
+                // AyuForward → Saved Messages: sendMedia ack has no fwdFrom/savedPeerId, so reattach
+                // the local SourceReference that organizes the Saved Messages topic.
+                if currentMessage.id.peerId == accountPeerId,
+                   !attributes.contains(where: { $0 is SourceReferenceMessageAttribute }),
+                   let sourceReference = currentMessage.attributes.first(where: { $0 is SourceReferenceMessageAttribute }) {
+                    attributes.append(sourceReference)
+                }
             } else if case let .updateShortSentMessage(updateShortSentMessageData) = result {
                 let (_, _, _, _, _, apiMedia, entities, ttlPeriod) = (updateShortSentMessageData.flags, updateShortSentMessageData.id, updateShortSentMessageData.pts, updateShortSentMessageData.ptsCount, updateShortSentMessageData.date, updateShortSentMessageData.media, updateShortSentMessageData.entities, updateShortSentMessageData.ttlPeriod)
                 let (mediaValue, _, nonPremium, hasSpoiler, _, _) = textMediaAndExpirationTimerFromApiMedia(apiMedia, currentMessage.id.peerId)
@@ -347,6 +359,26 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
                 updatedId = currentMessage.id
             }
             
+            // Fork (Donutgram): a sticker sent with "Send stickers anonymously" comes back without its set. The set is
+            // kept for the file the server made, which a published scheduled message or a quick reply shares.
+            if messageId != nil, let originalFile = currentMessage.media.first as? TelegramMediaFile, let sentFile = media.first as? TelegramMediaFile, sentFile.isSticker {
+                let originalReference = originalFile.attributes.compactMap { attribute -> StickerPackReference? in
+                    if case let .Sticker(_, reference, _) = attribute {
+                        return reference
+                    }
+                    return nil
+                }.first
+                let sentHasReference = sentFile.attributes.contains { attribute in
+                    if case let .Sticker(_, reference, _) = attribute {
+                        return reference != nil
+                    }
+                    return false
+                }
+                if let originalReference = originalReference, !sentHasReference {
+                    BananaAnonymousStickers.save(originalReference, accountPeerId: accountPeerId, file: sentFile)
+                }
+            }
+
             for attribute in currentMessage.attributes {
                 if let attribute = attribute as? OutgoingMessageInfoAttribute {
                     bubbleUpEmojiOrStickersets = attribute.bubbleUpEmojiOrStickersets
@@ -467,7 +499,7 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
         }
         for file in sentStickers {
             if let entry = CodableEntry(RecentMediaItem(file)) {
-                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: 20)
+                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: BananaMediaTweaks.recentStickersLimit)
             }
         }
         for file in sentGifs {
@@ -666,7 +698,7 @@ func applyUpdateGroupMessages(postbox: Postbox, stateManager: AccountStateManage
         
         for file in sentStickers {
             if let entry = CodableEntry(RecentMediaItem(file)) {
-                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: 20)
+                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: BananaMediaTweaks.recentStickersLimit)
             }
         }
         for file in sentGifs {

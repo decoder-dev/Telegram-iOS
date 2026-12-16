@@ -50,6 +50,13 @@ public struct NetworkStatusTitle: Equatable {
 public final class ChatListTitleView: UIView, NavigationBarTitleView, NavigationBarTitleTransitionNode {
     private let context: AccountContext
     public let titleNode: ImmediateTextNode
+    public var titleTextAlpha: CGFloat = 1.0 {
+        didSet {
+            self.titleNode.alpha = self.titleTextAlpha * (self.buttonView.isHighlighted ? 0.4 : 1.0)
+            // The status sticker belongs to the title: it fades out with it while the large title is shown.
+            self.titleCredibilityIconView?.alpha = (self.title.activity ? 0.0 : 1.0) * self.titleTextAlpha
+        }
+    }
     private let lockView: ChatListTitleLockView
     private weak var lockSnapshotView: UIView?
     private let activityIndicator: ActivityIndicator
@@ -215,7 +222,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
                 
                 self.lockView.updateTheme(self.theme)
                 
-                self.activityIndicator.type = .custom(self.theme.rootController.navigationBar.primaryTextColor, 22.0, 1.5, false)
+                self.activityIndicator.type = Self.networkActivityIndicatorType(theme: self.theme)
                 self.proxyNode.theme = self.theme
             }
         }
@@ -229,6 +236,11 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         }
     }
     
+    /// Keep the chat-list network status on the themed ring across iOS versions and theme changes.
+    private static func networkActivityIndicatorType(theme: PresentationTheme) -> ActivityIndicatorType {
+        return .custom(theme.rootController.navigationBar.buttonColor, 22.0, 1.5, true)
+    }
+
     public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer) {
         self.context = context
         self.theme = theme
@@ -244,7 +256,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         self.titleNode.isOpaque = false
         self.titleNode.isUserInteractionEnabled = false
         
-        self.activityIndicator = ActivityIndicator(type: .custom(theme.rootController.navigationBar.primaryTextColor, 22.0, 1.5, false), speed: .slow)
+        self.activityIndicator = ActivityIndicator(type: Self.networkActivityIndicatorType(theme: theme), speed: .slow)
         let activityIndicatorSize = self.activityIndicator.measure(CGSize(width: 100.0, height: 100.0))
         self.activityIndicator.frame = CGRect(origin: CGPoint(), size: activityIndicatorSize)
         
@@ -281,12 +293,12 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
                 if highlighted && !strongSelf.lockView.isHidden && strongSelf.activityIndicator.isHidden {
                     strongSelf.titleNode.layer.removeAnimation(forKey: "opacity")
                     strongSelf.lockView.layer.removeAnimation(forKey: "opacity")
-                    strongSelf.titleNode.alpha = 0.4
+                    strongSelf.titleNode.alpha = 0.4 * strongSelf.titleTextAlpha
                     strongSelf.lockView.alpha = 0.4
                 } else {
-                    if !strongSelf.titleNode.alpha.isEqual(to: 1.0) {
-                        strongSelf.titleNode.alpha = 1.0
-                        strongSelf.titleNode.layer.animateAlpha(from: 0.4, to: 1.0, duration: 0.2)
+                    if !strongSelf.titleNode.alpha.isEqual(to: strongSelf.titleTextAlpha) {
+                        strongSelf.titleNode.alpha = strongSelf.titleTextAlpha
+                        strongSelf.titleNode.layer.animateAlpha(from: 0.4 * strongSelf.titleTextAlpha, to: strongSelf.titleTextAlpha, duration: 0.2)
                     }
                     if !strongSelf.lockView.alpha.isEqual(to: 1.0) {
                         strongSelf.lockView.alpha = 1.0
@@ -339,7 +351,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         return availableSize
     }
     
-    public func updateLayoutInternal(size: CGSize, transition: ContainedViewLayoutTransition) -> CGRect {
+    public func updateLayoutInternal(size: CGSize, transition: ContainedViewLayoutTransition, centerTitle: Bool = false) -> CGRect {
         self.validLayout = size
         
         var indicatorPadding: CGFloat = 0.0
@@ -348,13 +360,16 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         if !self.activityIndicator.isHidden {
             indicatorPadding = indicatorSize.width + 6.0
         }
-        var maxTitleWidth = size.width - indicatorPadding
+        let statusPadding: CGFloat = centerTitle && self.title.peerStatus != nil && !self.title.activity ? 24.0 : 0.0
+        // The passcode lock is drawn 18 pt left of the title, so a centered title is centered together with it, as in the stories header.
+        let lockPadding: CGFloat = centerTitle && !self.lockView.isHidden ? 18.0 : 0.0
+        var maxTitleWidth = size.width - indicatorPadding - lockPadding - statusPadding
         var proxyPadding: CGFloat = 0.0
         if !self.proxyNode.isHidden {
             maxTitleWidth -= 25.0
             proxyPadding += 39.0
         }
-        if !self.lockView.isHidden {
+        if !self.lockView.isHidden && !centerTitle {
             maxTitleWidth -= 10.0
         }
         
@@ -362,9 +377,9 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         
         let combinedHeight = titleSize.height
         
-        let combinedWidth = titleSize.width
+        let combinedWidth = lockPadding + titleSize.width + statusPadding
         
-        var titleContentRect = CGRect(origin: CGPoint(x: indicatorPadding + floor((size.width - combinedWidth - indicatorPadding) / 2.0), y: floor((size.height - combinedHeight) / 2.0)), size: titleSize)
+        var titleContentRect = CGRect(origin: CGPoint(x: indicatorPadding + lockPadding + floor((size.width - combinedWidth - indicatorPadding) / 2.0), y: floor((size.height - combinedHeight) / 2.0)), size: titleSize)
         
         titleContentRect.origin.x = min(titleContentRect.origin.x, size.width - proxyPadding - titleContentRect.width)
         
@@ -431,7 +446,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
                 containerSize: CGSize(width: 22.0, height: 22.0)
             )
             titleCredibilityIconTransition.setFrame(view: titleCredibilityIconView, frame: CGRect(origin: CGPoint(x: titleFrame.maxX + 2.0, y: floorToScreenPixels(titleFrame.midY - titleIconSize.height / 2.0)), size: titleIconSize))
-            titleCredibilityIconView.alpha = self.title.activity ? 0.0 : 1.0
+            titleCredibilityIconView.alpha = (self.title.activity ? 0.0 : 1.0) * self.titleTextAlpha
         } else {
             if let titleCredibilityIconView = self.titleCredibilityIconView {
                 self.titleCredibilityIconView = nil

@@ -137,6 +137,7 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
     public let micButtonBackgroundView: GlassBackgroundView
     public let micButtonTintMaskView: UIImageView
     public let micButton: ChatTextInputMediaRecordingButton
+    public var stopPressed: (() -> Void)?
     public let stopButtonIcon: GlassBackgroundView.ContentImageView
     public let stopButton: HighlightTrackingButton
     
@@ -205,6 +206,7 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         self.stopButton = HighlightTrackingButton()
         self.micButtonBackgroundView.contentView.addSubview(self.stopButton)
         self.stopButton.isHidden = true
+        self.stopButton.accessibilityLabel = strings.VoiceOver_Chat_Stop
         
         self.sendContainerNode = ASDisplayNode()
         self.sendContainerNode.layer.allowsGroupOpacity = true
@@ -227,6 +229,7 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         self.expandMediaInputButtonIcon.setMonochromaticEffect(tintColor: theme.chat.inputPanel.panelControlColor)
         
         super.init()
+        self.stopButton.addTarget(self, action: #selector(self.stopButtonPressed), for: .touchUpInside)
         
         self.isAccessibilityElement = true
         self.accessibilityTraits = [.button, .notEnabled]
@@ -254,6 +257,7 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         self.micButton.layer.allowsGroupOpacity = true
         self.view.addSubview(self.micButtonBackgroundView)
         self.micButtonBackgroundView.contentView.addSubview(self.micButton)
+        self.micButtonBackgroundView.contentView.addSubview(self.stopButton)
             
         self.addSubnode(self.sendContainerNode)
         self.sendContainerNode.view.addSubview(self.sendButtonBackgroundView)
@@ -277,6 +281,10 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         self.slowmodeProgressTimer?.invalidate()
     }
     
+    @objc private func stopButtonPressed() {
+        self.stopPressed?()
+    }
+
     override public func didLoad() {
         super.didLoad()
         
@@ -290,8 +298,8 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
             strongSelf.sendButtonLongPressed?(strongSelf, recognizer)
         }
         
-        self.micButtonPointerInteraction = PointerInteraction(view: self.micButton, style: .circle(36.0))
-        self.sendButtonPointerInteraction = PointerInteraction(view: self.sendButton.view, customInteractionView: self.sendButtonBackgroundView, style: .lift)
+        self.micButtonPointerInteraction = PointerInteraction(view: self.micButton, style: .circle(40.0))
+        self.sendButtonPointerInteraction = PointerInteraction(view: self.sendButton.view, customInteractionView: self.sendButtonBackgroundView, style: .circle(40.0))
     }
     
     public func updateTheme(theme: PresentationTheme, wallpaper: TelegramWallpaper) {
@@ -315,15 +323,11 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
     public func updateLayout(size: CGSize, isMediaInputExpanded: Bool, showTitle: Bool, currentMessageEffectId: Int64?, transition: ContainedViewLayoutTransition, interfaceState: ChatPresentationInterfaceState) -> CGSize {
         self.validLayout = size
         
-        var innerSize = size
-        innerSize.width = 40.0 + 3.0 * 2.0
+        // Keep a 40-point control around the send icon. A paid-send button also reserves room for its title.
+        var resultSize = size
         
-        let defaultGlassTintColor: GlassBackgroundView.TintColor
-        if case .clear = interfaceState.preferredGlassType {
-            defaultGlassTintColor = .init(kind: .clear)
-        } else {
-            defaultGlassTintColor = .init(kind: .panel)
-        }
+        let composerFillColor = interfaceState.theme.chat.inputPanel.inputBackgroundColor
+        let defaultGlassTintColor: GlassBackgroundView.TintColor = .init(kind: .custom(style: .default, color: composerFillColor))
         
         var starsAmount: Int64?
         if let sendPaidMessageStars = interfaceState.sendPaidMessageStars, interfaceState.interfaceState.editMessage == nil {
@@ -366,23 +370,20 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
             let textSize = self.textNode.updateLayout(size: CGSize(width: 100.0, height: 100.0), animated: transition.isAnimated)
             let buttonInset: CGFloat = 14.0
             if showTitle {
-                innerSize.width = textSize.width + buttonInset * 2.0
+                resultSize.width = textSize.width + buttonInset * 2.0
             }
-            transition.updateFrame(node: self.textNode, frame: CGRect(origin: CGPoint(x: showTitle ? 5.0 + 7.0 : floorToScreenPixels((innerSize.width - textSize.width) / 2.0), y: floorToScreenPixels((size.height - textSize.height) / 2.0)), size: textSize))
+            transition.updateFrame(node: self.textNode, frame: CGRect(origin: CGPoint(x: showTitle ? 5.0 + 7.0 : floorToScreenPixels((resultSize.width - textSize.width) / 2.0), y: floorToScreenPixels((size.height - textSize.height) / 2.0)), size: textSize))
         } else {
             self.textNode.isHidden = true
         }
     
         transition.updateFrame(view: self.micButtonBackgroundView, frame: CGRect(origin: CGPoint(), size: size))
-        // While recording, the recording blob stands in for this button. On iOS 26 the circle is system glass, which
-        // does not follow its view's alpha (the panel's fade-out leaves it on screen, under the translucent blob), so
-        // it is dissolved through the glass itself.
-        let isRecording = interfaceState.inputTextPanelState.mediaRecordingState != nil
-        self.micButtonBackgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark:  interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: true, isVisible: !isRecording, transition: ComponentTransition(transition))
+        self.micButtonBackgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: ComponentTransition(transition))
         
         transition.updatePosition(layer: self.micButton.layer, position: CGRect(origin: CGPoint(), size: size).center)
         transition.updateBounds(layer: self.micButton.layer, bounds: CGRect(origin: CGPoint(), size: size))
         self.micButton.layoutItems()
+        self.stopButton.frame = CGRect(origin: CGPoint(), size: size)
         
         if self.stopButtonIcon.image == nil {
             self.stopButtonIcon.image = generateImage(CGSize(width: 14.0, height: 14.0), rotatedContext: { size, context in
@@ -414,7 +415,9 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         transition.updateFrame(view: self.stopButton, frame: CGRect(origin: CGPoint(), size: size))
         
         var sendSlowmodeTimerTimestamp: (duration: Int32, timestamp: Int32)?
-        if let slowmodeState = interfaceState.slowmodeState {
+        // The slow-mode countdown gates new sends only; saving an edit is not a send (the send path
+        // already skips slow mode for `editMessage`), so the Apply button must stay usable.
+        if let slowmodeState = interfaceState.slowmodeState, interfaceState.interfaceState.editMessage == nil {
             switch slowmodeState.variant {
             case .pendingMessages:
                 break
@@ -423,7 +426,10 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
             }
         }
         
-        let sendButtonBackgroundFrame = CGRect(origin: CGPoint(), size: innerSize).insetBy(dx: 3.0, dy: 3.0)
+        // Fill the returned size as a circle (or titled pill). Same rule as micBackgroundView:
+        // the visible disc is the node size — no extra inset padding.
+        let sendButtonBackgroundSize = CGSize(width: showTitle ? resultSize.width : min(33.0, resultSize.width), height: min(33.0, resultSize.height))
+        let sendButtonBackgroundFrame = sendButtonBackgroundSize.centered(in: CGRect(origin: CGPoint(), size: resultSize))
         // Corner radius = min(width, height) / 2: a true capsule whatever the frame. The stretchable image
         // must be generated at that diameter — a fixed one (it was 34) reads as a rounded rect the moment
         // the frame's shorter side differs from it.
@@ -526,17 +532,17 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
             })
         }
         
-        transition.updateFrame(layer: self.sendButton.layer, frame: CGRect(origin: CGPoint(), size: innerSize))
-        let sendContainerFrame = CGRect(origin: CGPoint(), size: innerSize)
+        transition.updateFrame(layer: self.sendButton.layer, frame: CGRect(origin: CGPoint(), size: resultSize))
+        let sendContainerFrame = CGRect(origin: CGPoint(), size: resultSize)
         transition.updatePosition(node: self.sendContainerNode, position: sendContainerFrame.center)
         transition.updateBounds(node: self.sendContainerNode, bounds: CGRect(origin: CGPoint(), size: sendContainerFrame.size))
         
-        let backgroundSize = CGSize(width: innerSize.width, height: 40.0)
-        let backgroundFrame = CGRect(origin: CGPoint(x: showTitle ? 5.0 + UIScreenPixel : floorToScreenPixels((size.width - backgroundSize.width) / 2.0), y: floorToScreenPixels((size.height - backgroundSize.height) / 2.0)), size: backgroundSize)
+        let backgroundSize = CGSize(width: resultSize.width, height: 40.0)
+        let backgroundFrame = CGRect(origin: CGPoint(x: showTitle ? 5.0 + UIScreenPixel : floorToScreenPixels((resultSize.width - backgroundSize.width) / 2.0), y: floorToScreenPixels((size.height - backgroundSize.height) / 2.0)), size: backgroundSize)
         
         transition.updateFrame(view: self.expandMediaInputButton, frame: CGRect(origin: CGPoint(), size: size))
         transition.updateFrame(view: self.expandMediaInputButtonBackgroundView, frame: CGRect(origin: CGPoint(), size: size))
-        self.expandMediaInputButtonBackgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: true, transition: ComponentTransition(transition))
+        self.expandMediaInputButtonBackgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: ComponentTransition(transition))
         if let image = self.expandMediaInputButtonIcon.image {
             let expandIconFrame = CGRect(origin: CGPoint(x: floor((size.width - image.size.width) * 0.5), y: floor((size.height - image.size.height) * 0.5)), size: image.size)
             self.expandMediaInputButtonIcon.center = expandIconFrame.center
@@ -566,7 +572,7 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
             })
         }
         
-        return innerSize
+        return resultSize
     }
     
     private func updateSlowmodeProgress() {

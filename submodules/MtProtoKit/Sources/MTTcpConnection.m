@@ -155,380 +155,179 @@ static bool MTGenerateGreaseValues(uint8_t grease[8]) {
     return true;
 }
 
-typedef enum {
-    HelloGenerationCommandInvalid = 0,
-    HelloGenerationCommandString = 1,
-    HelloGenerationCommandZero = 2,
-    HelloGenerationCommandRandom = 3,
-    HelloGenerationCommandDomain = 4,
-    HelloGenerationCommandGrease = 5,
-    HelloGenerationCommandKey = 6,
-    HelloGenerationCommandPushLengthPosition = 7,
-    HelloGenerationCommandPopLengthPosition = 8,
-    HelloGenerationCommandMlKemKey = 9,
-    HelloGenerationCommandBeginChoice = 10,
-    HelloGenerationCommandBeginAlternative = 11,
-    HelloGenerationCommandEndAlternative = 12,
-    HelloGenerationCommandEndChoice = 13
-} HelloGenerationCommand;
+#pragma mark - Chrome FakeTLS ClientHello (TSPU / JA3 bypass)
+//
+// Byte layout matches TDLib mtproto/TlsInit.cpp non-Darwin (Chrome) template: fixed cipher list,
+// permuted extensions, ECH 0xfe0d, ML-KEM-768 + X25519 key shares, GREASE, padding ≥513 B.
+// MTProxy still overwrites bytes [11, 43) with HMAC-SHA256(secret, record) ^ timestamp.
 
 typedef struct {
-    NSUInteger position;
-} HelloParseState;
+    NSMutableData *data;
+    NSMutableArray<NSNumber *> *scopeStack;
+} MTTlsHelloBuilder;
 
-static HelloGenerationCommand parseCommand(NSString *string, HelloParseState *state) {
-    while (state->position < string.length) {
-        unichar c = [string characterAtIndex:state->position];
-        state->position += 1;
-        if (c == '\n' || c == '\r' || c == ' ') {
-            continue;
-        } else if (c == 'S') {
-            return HelloGenerationCommandString;
-        } else if (c == 'Z') {
-            return HelloGenerationCommandZero;
-        } else if (c == 'R') {
-            return HelloGenerationCommandRandom;
-        } else if (c == 'D') {
-            return HelloGenerationCommandDomain;
-        } else if (c == 'G') {
-            return HelloGenerationCommandGrease;
-        } else if (c == 'K') {
-            return HelloGenerationCommandKey;
-        } else if (c == 'M') {
-            return HelloGenerationCommandMlKemKey;
-        } else if (c == '[') {
-            return HelloGenerationCommandPushLengthPosition;
-        } else if (c == ']') {
-            return HelloGenerationCommandPopLengthPosition;
-        } else if (c == '<') {
-            return HelloGenerationCommandBeginChoice;
-        } else if (c == '(') {
-            return HelloGenerationCommandBeginAlternative;
-        } else if (c == ')') {
-            return HelloGenerationCommandEndAlternative;
-        } else if (c == '>') {
-            return HelloGenerationCommandEndChoice;
-        } else {
-            return HelloGenerationCommandInvalid;
-        }
-    }
-    return HelloGenerationCommandInvalid;
+static void MTTlsHelloAppend(MTTlsHelloBuilder *builder, const void *bytes, NSUInteger length) {
+    [builder->data appendBytes:bytes length:length];
 }
 
-static bool parseSpace(NSString *string, HelloParseState *state) {
-    bool seenSpace = false;
-    while (state->position < string.length) {
-        unichar c = [string characterAtIndex:state->position];
-        if (c == ' ') {
-            seenSpace = true;
-            state->position += 1;
-        } else {
-            return seenSpace;
-        }
-    }
-    return seenSpace;
+static void MTTlsHelloBeginScope(MTTlsHelloBuilder *builder) {
+    [builder->scopeStack addObject:@(builder->data.length)];
+    uint8_t zeroBytes[2] = { 0, 0 };
+    MTTlsHelloAppend(builder, zeroBytes, 2);
 }
 
+static bool MTTlsHelloEndScope(MTTlsHelloBuilder *builder) {
+    if (builder->scopeStack.count == 0) {
+        return false;
+    }
+    NSUInteger position = (NSUInteger)[builder->scopeStack.lastObject unsignedIntegerValue];
+    [builder->scopeStack removeLastObject];
+    if (builder->data.length < position + 2) {
+        return false;
+    }
+    uint16_t blockLength = (uint16_t)(builder->data.length - position - 2);
+    if (blockLength >= (1 << 14)) {
+        return false;
+    }
+    ((uint8_t *)builder->data.mutableBytes)[position] = (uint8_t)((blockLength >> 8) & 0xff);
+    ((uint8_t *)builder->data.mutableBytes)[position + 1] = (uint8_t)(blockLength & 0xff);
+    return true;
+}
 
-static bool parseHexByte(unichar c, uint8_t *output) {
-    if (c >= '0' && c <= '9') {
-        *output = (uint8_t)(c - '0');
-    } else if (c >= 'a' && c <= 'f') {
-        *output = (uint8_t)(c - 'a' + 10);
-    } else if (c >= 'A' && c <= 'F') {
-        *output = (uint8_t)(c - 'A' + 10);
-    } else {
+static bool MTTlsHelloAppendGrease(MTTlsHelloBuilder *builder, uint8_t grease[8], int index) {
+    if (index < 0 || index >= 8) {
+        return false;
+    }
+    uint8_t value = grease[index];
+    MTTlsHelloAppend(builder, &value, 1);
+    MTTlsHelloAppend(builder, &value, 1);
+    return true;
+}
+
+static bool MTTlsHelloAppendRandom(MTTlsHelloBuilder *builder, NSUInteger length) {
+    if (length == 0) {
+        return true;
+    }
+    NSMutableData *randomData = [[NSMutableData alloc] initWithLength:length];
+    if (!MTFillRandomBytes((uint8_t *)randomData.mutableBytes, randomData.length)) {
+        return false;
+    }
+    [builder->data appendData:randomData];
+    return true;
+}
+
+static bool MTTlsHelloAppendKey(MTTlsHelloBuilder *builder, id<EncryptionProvider> provider) {
+    NSMutableData *key = [[NSMutableData alloc] initWithLength:32];
+    generate_public_key((unsigned char *)key.mutableBytes, provider);
+    [builder->data appendData:key];
+    return true;
+}
+
+static bool MTTlsHelloAppendMlKemKey(MTTlsHelloBuilder *builder) {
+    NSMutableData *key = [[NSMutableData alloc] initWithLength:1184];
+    if (!generate_ml_kem_public_key((uint8_t *)key.mutableBytes)) {
+        return false;
+    }
+    [builder->data appendData:key];
+    return true;
+}
+
+static void MTShuffleExtensionParts(NSMutableArray<NSMutableData *> *parts) {
+    for (NSUInteger i = parts.count; i > 1; i--) {
+        NSUInteger j = arc4random_uniform((uint32_t)i);
+        [parts exchangeObjectAtIndex:j withObjectAtIndex:(i - 1)];
+    }
+}
+
+static bool MTTlsHelloBuildServerNameExtension(MTTlsHelloBuilder *builder, NSData *domain) {
+    static const uint8_t extensionType[] = { 0x00, 0x00 };
+    MTTlsHelloAppend(builder, extensionType, sizeof(extensionType));
+    MTTlsHelloBeginScope(builder);
+    MTTlsHelloBeginScope(builder);
+    static const uint8_t hostNameType[] = { 0x00 };
+    MTTlsHelloAppend(builder, hostNameType, sizeof(hostNameType));
+    MTTlsHelloBeginScope(builder);
+    [builder->data appendData:domain];
+    if (!MTTlsHelloEndScope(builder)) {
+        return false;
+    }
+    if (!MTTlsHelloEndScope(builder)) {
+        return false;
+    }
+    if (!MTTlsHelloEndScope(builder)) {
         return false;
     }
     return true;
 }
 
-static NSData *parseHexStringArgument(NSString *string, HelloParseState *state) {
-    if (state->position >= string.length) {
+static bool MTTlsHelloBuildEchExtension(MTTlsHelloBuilder *builder, id<EncryptionProvider> provider) {
+    static const uint8_t extensionType[] = { 0xfe, 0x0d };
+    MTTlsHelloAppend(builder, extensionType, sizeof(extensionType));
+    MTTlsHelloBeginScope(builder);
+    static const uint8_t echHeader[] = { 0x00, 0x00, 0x01, 0x00, 0x01 };
+    MTTlsHelloAppend(builder, echHeader, sizeof(echHeader));
+    if (!MTTlsHelloAppendRandom(builder, 1)) {
+        return false;
+    }
+    static const uint8_t keyShareLength[] = { 0x00, 0x20 };
+    MTTlsHelloAppend(builder, keyShareLength, sizeof(keyShareLength));
+    if (!MTTlsHelloAppendKey(builder, provider)) {
+        return false;
+    }
+    MTTlsHelloBeginScope(builder);
+    uint32_t echPayloadLength = arc4random_uniform(4) * 32 + 144;
+    if (!MTTlsHelloAppendRandom(builder, echPayloadLength)) {
+        return false;
+    }
+    if (!MTTlsHelloEndScope(builder)) {
+        return false;
+    }
+    if (!MTTlsHelloEndScope(builder)) {
+        return false;
+    }
+    return true;
+}
+
+static bool MTTlsHelloBuildCombinedKeyShareExtension(MTTlsHelloBuilder *builder, uint8_t grease[8], id<EncryptionProvider> provider) {
+    static const uint8_t prefix[] = { 0x00, 0x33, 0x04, 0xef, 0x04, 0xed };
+    MTTlsHelloAppend(builder, prefix, sizeof(prefix));
+    if (!MTTlsHelloAppendGrease(builder, grease, 4)) {
+        return false;
+    }
+    static const uint8_t middle[] = { 0x00, 0x01, 0x00, 0x11, 0xec, 0x04, 0xc0 };
+    MTTlsHelloAppend(builder, middle, sizeof(middle));
+    if (!MTTlsHelloAppendMlKemKey(builder)) {
+        return false;
+    }
+    if (!MTTlsHelloAppendKey(builder, provider)) {
+        return false;
+    }
+    static const uint8_t keyShare[] = { 0x00, 0x1d, 0x00, 0x20 };
+    MTTlsHelloAppend(builder, keyShare, sizeof(keyShare));
+    if (!MTTlsHelloAppendKey(builder, provider)) {
+        return false;
+    }
+    return true;
+}
+
+static bool MTTlsHelloApplyPadding(MTTlsHelloBuilder *builder) {
+    if (builder->data.length >= 513) {
+        return true;
+    }
+    NSUInteger paddingLength = 513 - builder->data.length;
+    static const uint8_t paddingType[] = { 0x00, 0x15 };
+    MTTlsHelloAppend(builder, paddingType, sizeof(paddingType));
+    MTTlsHelloBeginScope(builder);
+    NSMutableData *zeros = [[NSMutableData alloc] initWithLength:paddingLength];
+    [builder->data appendData:zeros];
+    return MTTlsHelloEndScope(builder);
+}
+
+static NSMutableData *MTCreateChromeClientHello(NSString *domain, id<EncryptionProvider> provider) {
+    NSData *domainData = [domain dataUsingEncoding:NSUTF8StringEncoding];
+    if (domainData == nil || domainData.length == 0 || domainData.length > 253) {
         return nil;
     }
-    if ([string characterAtIndex:state->position] != '"') {
-        return nil;
-    }
-    state->position += 1;
-
-    NSMutableData *data = [[NSMutableData alloc] init];
-
-    while (state->position < string.length) {
-        unichar c = [string characterAtIndex:state->position];
-        state->position += 1;
-        if (c == '\\') {
-            if (state->position >= string.length) {
-                return nil;
-            }
-            unichar escapeType = [string characterAtIndex:state->position];
-            state->position += 1;
-
-            if (escapeType == 'x' || escapeType == 'X') {
-                if (state->position + 1 >= string.length) {
-                    return nil;
-                }
-                unichar d1 = [string characterAtIndex:state->position];
-                state->position += 1;
-                unichar d0 = [string characterAtIndex:state->position];
-                state->position += 1;
-
-                uint8_t value1 = 0;
-                uint8_t value0 = 0;
-                if (!parseHexByte(d1, &value1) || !parseHexByte(d0, &value0)) {
-                    return nil;
-                }
-                uint8_t byteValue = (uint8_t)((value1 << 4) | value0);
-                [data appendBytes:&byteValue length:1];
-            } else {
-                return nil;
-            }
-        } else if (c == '"') {
-            if (state->position < string.length && [string characterAtIndex:state->position] == '\n') {
-                state->position += 1;
-            }
-            return data;
-        } else if (c == '\n') {
-            return data;
-        } else {
-            return nil;
-        }
-    }
-
-    return data;
-}
-
-static bool parseIntArgument(NSString *string, HelloParseState *state, int *output) {
-    if (state->position >= string.length) {
-        return false;
-    }
-
-    int value = 0;
-    bool hasDigit = false;
-    while (state->position < string.length) {
-        unichar c = [string characterAtIndex:state->position];
-        if (c >= '0' && c <= '9') {
-            value = value * 10 + (c - '0');
-            hasDigit = true;
-            state->position += 1;
-        } else if (c == '\n') {
-            state->position += 1;
-            break;
-        } else {
-            break;
-        }
-    }
-
-    if (!hasDigit) {
-        return false;
-    }
-
-    if (output != NULL) {
-        *output = value;
-    }
-
-    return true;
-}
-
-static bool executeGenerationCodeRecursive(NSString *code, HelloParseState *state, uint8_t grease[8], NSData *domain, id<EncryptionProvider> provider, NSMutableData *resultData, NSMutableArray<NSNumber *> *lengthStack) {
-    while (true) {
-        HelloGenerationCommand command = parseCommand(code, state);
-        if (command == HelloGenerationCommandInvalid) {
-            break;
-        }
-
-        switch (command) {
-            case HelloGenerationCommandString: {
-                if (!parseSpace(code, state)) {
-                    return false;
-                }
-                NSData *data = parseHexStringArgument(code, state);
-                if (data == nil) {
-                    return false;
-                }
-                [resultData appendData:data];
-                break;
-            }
-            case HelloGenerationCommandZero: {
-                if (!parseSpace(code, state)) {
-                    return false;
-                }
-                int zeroLength = 0;
-                if (!parseIntArgument(code, state, &zeroLength)) {
-                    return false;
-                }
-                if (zeroLength < 0) {
-                    return false;
-                }
-                NSMutableData *zeros = [[NSMutableData alloc] initWithLength:(NSUInteger)zeroLength];
-                [resultData appendData:zeros];
-                break;
-            }
-            case HelloGenerationCommandRandom: {
-                if (!parseSpace(code, state)) {
-                    return false;
-                }
-                int randomLength = 0;
-                if (!parseIntArgument(code, state, &randomLength)) {
-                    return false;
-                }
-                if (randomLength < 0) {
-                    return false;
-                }
-                NSMutableData *randomData = [[NSMutableData alloc] initWithLength:(NSUInteger)randomLength];
-                if (!MTFillRandomBytes((uint8_t *)randomData.mutableBytes, randomData.length)) {
-                    return false;
-                }
-                [resultData appendData:randomData];
-                break;
-            }
-            case HelloGenerationCommandDomain: {
-                [resultData appendData:domain];
-                break;
-            }
-            case HelloGenerationCommandGrease: {
-                if (!parseSpace(code, state)) {
-                    return false;
-                }
-                int greaseIndex = 0;
-                if (!parseIntArgument(code, state, &greaseIndex)) {
-                    return false;
-                }
-                if (greaseIndex < 0 || greaseIndex >= 8) {
-                    return false;
-                }
-                uint8_t value = grease[greaseIndex];
-                [resultData appendBytes:&value length:1];
-                [resultData appendBytes:&value length:1];
-                break;
-            }
-            case HelloGenerationCommandKey: {
-                NSMutableData *key = [[NSMutableData alloc] initWithLength:32];
-                generate_public_key((unsigned char *)key.mutableBytes, provider);
-                [resultData appendData:key];
-                break;
-            }
-            case HelloGenerationCommandMlKemKey: {
-                NSMutableData *key = [[NSMutableData alloc] initWithLength:1184];
-                if (!generate_ml_kem_public_key((uint8_t *)key.mutableBytes)) {
-                    return false;
-                }
-                [resultData appendData:key];
-                break;
-            }
-            case HelloGenerationCommandPushLengthPosition: {
-                NSUInteger lengthPosition = resultData.length;
-                uint8_t zeroBytes[2] = { 0, 0 };
-                [resultData appendBytes:zeroBytes length:2];
-                [lengthStack addObject:@(lengthPosition)];
-                break;
-            }
-            case HelloGenerationCommandPopLengthPosition: {
-                if (lengthStack.count == 0) {
-                    return false;
-                }
-                NSUInteger position = (NSUInteger)[lengthStack.lastObject unsignedIntegerValue];
-                [lengthStack removeLastObject];
-                if (resultData.length < position + 2) {
-                    return false;
-                }
-                uint16_t blockLength = (uint16_t)(resultData.length - position - 2);
-                ((uint8_t *)resultData.mutableBytes)[position] = (uint8_t)((blockLength >> 8) & 0xff);
-                ((uint8_t *)resultData.mutableBytes)[position + 1] = (uint8_t)(blockLength & 0xff);
-                break;
-            }
-            case HelloGenerationCommandBeginChoice: {
-                NSMutableArray<NSMutableData *> *alternatives = [[NSMutableArray alloc] init];
-                while (true) {
-                    HelloGenerationCommand nextCommand = parseCommand(code, state);
-                    if (nextCommand == HelloGenerationCommandEndChoice) {
-                        break;
-                    }
-                    if (nextCommand != HelloGenerationCommandBeginAlternative) {
-                        return false;
-                    }
-                    NSMutableData *altData = [[NSMutableData alloc] init];
-                    NSMutableArray<NSNumber *> *altLengthStack = [[NSMutableArray alloc] init];
-                    if (!executeGenerationCodeRecursive(code, state, grease, domain, provider, altData, altLengthStack)) {
-                        return false;
-                    }
-                    if (altLengthStack.count != 0) {
-                        return false;
-                    }
-                    [alternatives addObject:altData];
-                }
-                if (alternatives.count == 0) {
-                    return false;
-                }
-                uint32_t choiceIndex = arc4random_uniform((uint32_t)alternatives.count);
-                [resultData appendData:alternatives[choiceIndex]];
-                break;
-            }
-            case HelloGenerationCommandEndAlternative: {
-                // signals end of current alternative — return to caller
-                return true;
-            }
-            case HelloGenerationCommandBeginAlternative:
-            case HelloGenerationCommandEndChoice: {
-                // should not be encountered directly at this level
-                return false;
-            }
-            default: {
-                return false;
-            }
-        }
-    }
-
-    return true;
-}
-
-static NSMutableData *executeGenerationCode(id<EncryptionProvider> provider, NSData *domain) {
-    NSString *code = @"S \"\\x16\\x03\\x01\"\n"
-                      "[\n"
-                      "S \"\\x01\\x00\"\n"
-                      "[\n"
-                      "S \"\\x03\\x03\"\n"
-                      "Z 32\n"
-                      "S \"\\x20\"\n"
-                      "R 32\n"
-                      "<\n"
-                      "( S \"\\x00\\x1c\" G 0 S \"\\x13\\x02\\x13\\x01\\x13\\x03\\xc0\\x2c\\xc0\\x30\\xc0\\x2b\\xcc\\xa9\\xc0\\x2f\\xcc\\xa8\\xc0\\x0a\\xc0\\x09\\xc0\\x14\\xc0\\x13\" )\n"
-                      "( S \"\\x00\\x2a\" G 0 S \"\\x13\\x02\\x13\\x03\\x13\\x01\\xc0\\x2c\\xc0\\x2b\\xcc\\xa9\\xc0\\x30\\xc0\\x2f\\xcc\\xa8\\xc0\\x0a\\xc0\\x09\\xc0\\x14\\xc0\\x13\\x00\\x9d\\x00\\x9c\\x00\\x35\\x00\\x2f\\xc0\\x08\\xc0\\x12\\x00\\x0a\" )\n"
-                      ">\n"
-                      "S \"\\x01\\x00\"\n"
-                      "[\n"
-                      "G 2\n"
-                      "S \"\\x00\\x00\\x00\\x00\"\n"
-                      "[\n"
-                      "[\n"
-                      "S \"\\x00\"\n"
-                      "[\n"
-                      "D\n"
-                      "]\n"
-                      "]\n"
-                      "]\n"
-                      "S \"\\x00\\x17\\x00\\x00\\xff\\x01\\x00\\x01\\x00\\x00\\x0a\\x00\\x0e\\x00\\x0c\"\n"
-                      "G 4\n"
-                      "S \"\\x11\\xec\\x00\\x1d\\x00\\x17\\x00\\x18\\x00\\x19\\x00\\x0b\\x00\\x02\\x01\\x00\"\n"
-                      "<\n"
-                      "( S \"\\x00\\x10\\x00\\x0b\\x00\\x09\\x08\\x68\\x74\\x74\\x70\\x2f\\x31\\x2e\\x31\" )\n"
-                      "( S \"\\x00\\x10\\x00\\x0e\\x00\\x0c\\x02\\x68\\x32\\x08\\x68\\x74\\x74\\x70\\x2f\\x31\\x2e\\x31\" )\n"
-                      ">\n"
-                      "S \"\\x00\\x05\\x00\\x05\\x01\\x00\\x00\\x00\\x00\\x00\\x0d\\x00\\x16\\x00\\x14\\x04\\x03\\x08\\x04\\x04\\x01\\x05\\x03\\x08\\x05\\x08\\x05\\x05\\x01\\x08\\x06\\x06\\x01\\x02\\x01\\x00\\x12\\x00\\x00\\x00\\x33\\x04\\xef\\x04\\xed\"\n"
-                      "G 4\n"
-                      "S \"\\x00\\x01\\x00\\x11\\xec\\x04\\xc0\"\n"
-                      "M\n"
-                      "K\n"
-                      "S \"\\x00\\x1d\\x00\\x20\"\n"
-                      "K\n"
-                      "S \"\\x00\\x2d\\x00\\x02\\x01\\x01\\x00\\x2b\\x00\\x07\\x06\"\n"
-                      "G 6\n"
-                      "S \"\\x03\\x04\\x03\\x03\\x00\\x1b\\x00\\x03\\x02\\x00\\x01\"\n"
-                      "G 3\n"
-                      "S \"\\x00\\x01\\x00\"\n"
-                      "]\n"
-                      "]\n"
-                      "]\n";
 
     uint8_t grease[8];
     if (!MTGenerateGreaseValues(grease)) {
@@ -536,43 +335,145 @@ static NSMutableData *executeGenerationCode(id<EncryptionProvider> provider, NSD
     }
 
     NSMutableData *resultData = [[NSMutableData alloc] init];
-    NSMutableArray<NSNumber *> *lengthStack = [[NSMutableArray alloc] init];
+    NSMutableArray<NSNumber *> *scopeStack = [[NSMutableArray alloc] init];
+    MTTlsHelloBuilder builder = { .data = resultData, .scopeStack = scopeStack };
 
-    HelloParseState state = { .position = 0 };
+    static const uint8_t recordHeader[] = { 0x16, 0x03, 0x01 };
+    MTTlsHelloAppend(&builder, recordHeader, sizeof(recordHeader));
+    MTTlsHelloBeginScope(&builder);
 
-    if (!executeGenerationCodeRecursive(code, &state, grease, domain, provider, resultData, lengthStack)) {
+    static const uint8_t handshakePrefix[] = { 0x01, 0x00 };
+    MTTlsHelloAppend(&builder, handshakePrefix, sizeof(handshakePrefix));
+    MTTlsHelloBeginScope(&builder);
+
+    static const uint8_t clientVersion[] = { 0x03, 0x03 };
+    MTTlsHelloAppend(&builder, clientVersion, sizeof(clientVersion));
+
+    NSMutableData *clientRandomPlaceholder = [[NSMutableData alloc] initWithLength:32];
+    [resultData appendData:clientRandomPlaceholder];
+
+    static const uint8_t sessionIdLength[] = { 0x20 };
+    MTTlsHelloAppend(&builder, sessionIdLength, sizeof(sessionIdLength));
+    if (!MTTlsHelloAppendRandom(&builder, 32)) {
         return nil;
     }
 
-    if (lengthStack.count != 0) {
+    static const uint8_t cipherSuitesLength[] = { 0x00, 0x20 };
+    MTTlsHelloAppend(&builder, cipherSuitesLength, sizeof(cipherSuitesLength));
+    if (!MTTlsHelloAppendGrease(&builder, grease, 0)) {
         return nil;
     }
+    static const uint8_t cipherSuites[] = {
+        0x13, 0x01, 0x13, 0x02, 0x13, 0x03, 0xc0, 0x2b, 0xc0, 0x2f, 0xc0, 0x2c, 0xc0, 0x30,
+        0xcc, 0xa9, 0xcc, 0xa8, 0xc0, 0x13, 0xc0, 0x14, 0x00, 0x9c, 0x00, 0x9d, 0x00, 0x2f, 0x00, 0x35
+    };
+    MTTlsHelloAppend(&builder, cipherSuites, sizeof(cipherSuites));
 
-    NSUInteger baseLength = resultData.length;
-    if (baseLength < 513) {
-        uint8_t paddingType[2] = { 0x00, 0x15 };
-        [resultData appendBytes:paddingType length:2];
+    static const uint8_t compressionMethods[] = { 0x01, 0x00 };
+    MTTlsHelloAppend(&builder, compressionMethods, sizeof(compressionMethods));
 
-        uint16_t paddingLength = (uint16_t)(513 - baseLength);
-        uint8_t paddingLengthBytes[2] = { (uint8_t)((paddingLength >> 8) & 0xff), (uint8_t)(paddingLength & 0xff) };
-        [resultData appendBytes:paddingLengthBytes length:2];
+    MTTlsHelloBeginScope(&builder);
+    if (!MTTlsHelloAppendGrease(&builder, grease, 2)) {
+        return nil;
+    }
+    static const uint8_t firstGreaseExtension[] = { 0x00, 0x00 };
+    MTTlsHelloAppend(&builder, firstGreaseExtension, sizeof(firstGreaseExtension));
 
-        if (paddingLength > 0) {
-            NSMutableData *zeros = [[NSMutableData alloc] initWithLength:paddingLength];
-            [resultData appendData:zeros];
+    NSMutableArray<NSMutableData *> *extensionParts = [[NSMutableArray alloc] init];
+    {
+        NSMutableData *part = [[NSMutableData alloc] init];
+        MTTlsHelloBuilder partBuilder = { .data = part, .scopeStack = [[NSMutableArray alloc] init] };
+        if (!MTTlsHelloBuildServerNameExtension(&partBuilder, domainData)) {
+            return nil;
         }
+        [extensionParts addObject:part];
+    }
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){ 0x00, 0x05, 0x00, 0x05, 0x01, 0x00, 0x00, 0x00, 0x00 } length:9]];
+    {
+        NSMutableData *part = [[NSMutableData alloc] init];
+        static const uint8_t supportedGroupsPrefix[] = { 0x00, 0x0a, 0x00, 0x0c, 0x00, 0x0a };
+        [part appendBytes:supportedGroupsPrefix length:sizeof(supportedGroupsPrefix)];
+        uint8_t g = grease[4];
+        [part appendBytes:&g length:1];
+        [part appendBytes:&g length:1];
+        static const uint8_t supportedGroupsSuffix[] = { 0x11, 0xec, 0x00, 0x1d, 0x00, 0x17, 0x00, 0x18 };
+        [part appendBytes:supportedGroupsSuffix length:sizeof(supportedGroupsSuffix)];
+        [extensionParts addObject:part];
+    }
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){ 0x00, 0x0b, 0x00, 0x02, 0x01, 0x00 } length:6]];
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){
+        0x00, 0x0d, 0x00, 0x18, 0x00, 0x16, 0x09, 0x04, 0x09, 0x05, 0x09, 0x06, 0x04, 0x03, 0x08, 0x04,
+        0x04, 0x01, 0x05, 0x03, 0x08, 0x05, 0x05, 0x01, 0x08, 0x06, 0x06, 0x01
+    } length:28]];
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){
+        0x00, 0x10, 0x00, 0x0e, 0x00, 0x0c, 0x02, 0x68, 0x32, 0x08, 0x68, 0x74, 0x74, 0x70, 0x2f, 0x31, 0x2e, 0x31
+    } length:18]];
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){ 0x00, 0x12, 0x00, 0x00 } length:4]];
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){ 0x00, 0x17, 0x00, 0x00 } length:4]];
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){ 0x00, 0x1b, 0x00, 0x03, 0x02, 0x00, 0x02 } length:7]];
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){ 0x00, 0x23, 0x00, 0x00 } length:4]];
+    {
+        NSMutableData *part = [[NSMutableData alloc] init];
+        static const uint8_t supportedVersionsPrefix[] = { 0x00, 0x2b, 0x00, 0x07, 0x06 };
+        [part appendBytes:supportedVersionsPrefix length:sizeof(supportedVersionsPrefix)];
+        uint8_t g = grease[6];
+        [part appendBytes:&g length:1];
+        [part appendBytes:&g length:1];
+        static const uint8_t supportedVersionsSuffix[] = { 0x03, 0x04, 0x03, 0x03 };
+        [part appendBytes:supportedVersionsSuffix length:sizeof(supportedVersionsSuffix)];
+        [extensionParts addObject:part];
+    }
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){ 0x00, 0x2d, 0x00, 0x02, 0x01, 0x01 } length:6]];
+    {
+        NSMutableData *part = [[NSMutableData alloc] init];
+        MTTlsHelloBuilder partBuilder = { .data = part, .scopeStack = [[NSMutableArray alloc] init] };
+        if (!MTTlsHelloBuildCombinedKeyShareExtension(&partBuilder, grease, provider)) {
+            return nil;
+        }
+        [extensionParts addObject:part];
+    }
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){ 0x44, 0xcd, 0x00, 0x05, 0x00, 0x03, 0x02, 0x68, 0x32 } length:9]];
+    {
+        NSMutableData *part = [[NSMutableData alloc] init];
+        MTTlsHelloBuilder partBuilder = { .data = part, .scopeStack = [[NSMutableArray alloc] init] };
+        if (!MTTlsHelloBuildEchExtension(&partBuilder, provider)) {
+            return nil;
+        }
+        [extensionParts addObject:part];
+    }
+    [extensionParts addObject:[NSMutableData dataWithBytes:(uint8_t[]){ 0xff, 0x01, 0x00, 0x01, 0x00 } length:5]];
+
+    MTShuffleExtensionParts(extensionParts);
+    for (NSMutableData *part in extensionParts) {
+        [resultData appendData:part];
+    }
+
+    if (!MTTlsHelloAppendGrease(&builder, grease, 3)) {
+        return nil;
+    }
+    static const uint8_t trailingGrease[] = { 0x00, 0x01, 0x00 };
+    MTTlsHelloAppend(&builder, trailingGrease, sizeof(trailingGrease));
+
+    if (!MTTlsHelloApplyPadding(&builder)) {
+        return nil;
+    }
+    if (!MTTlsHelloEndScope(&builder)) {
+        return nil;
+    }
+    if (!MTTlsHelloEndScope(&builder)) {
+        return nil;
+    }
+    if (!MTTlsHelloEndScope(&builder)) {
+        return nil;
+    }
+    if (scopeStack.count != 0) {
+        return nil;
+    }
+    if (resultData.length < 513) {
+        return nil;
     }
 
     return resultData;
-}
-
-static NSMutableData *MTCreateSafariClientHello(NSString *domain, id<EncryptionProvider> provider) {
-    NSData *domainData = [domain dataUsingEncoding:NSUTF8StringEncoding];
-    if (domainData == nil || domainData.length == 0 || domainData.length > 0xffff) {
-        return nil;
-    }
-
-    return executeGenerationCode(provider, domainData);
 }
 
 
@@ -823,10 +724,13 @@ struct ctr_state {
     bool _useIntermediateFormat;
     
     int32_t _datacenterTag;
+    NSInteger _datacenterId;
+    bool _isTestingEnvironment;
     
     uint8_t _quickAckByte;
     
     MTTimer *_responseTimeoutTimer;
+    MTTimer *_setupTimeoutTimer;
     
     bool _readingPartialData;
     NSData *_packetHead;
@@ -858,7 +762,9 @@ struct ctr_state {
     
     MTMetaDisposable *_resolveDisposable;
     
+    bool _forceLocalDNS;
     bool _readyToSendData;
+    bool _tlsHashMismatch;
     NSMutableArray<MTTcpSendData *> *_pendingDataQueue;
     NSMutableData *_receivedDataBuffer;
     MTTcpReceiveData *_pendingReceiveData;
@@ -867,11 +773,13 @@ struct ctr_state {
 @property (nonatomic) int64_t packetHeadDecodeToken;
 @property (nonatomic, strong) id packetProgressToken;
 
-@property (nonatomic, copy) id<MTTcpConnectionInterface> _Nonnull (^ _Nullable makeTcpConnectionInterface)(id<MTTcpConnectionInterfaceDelegate> _Nonnull delegate, dispatch_queue_t _Nonnull delegateQueue);
+@property (nonatomic, copy) id<MTTcpConnectionInterface> _Nullable (^ _Nullable makeTcpConnectionInterface)(id<MTTcpConnectionInterfaceDelegate> _Nonnull delegate, dispatch_queue_t _Nonnull delegateQueue, NSInteger datacenterId, bool isMedia, bool isTestingEnvironment);
 
 @end
 
 @implementation MTTcpConnection
+
+@synthesize tlsHashMismatch = _tlsHashMismatch;
 
 + (MTQueue *)tcpQueue
 {
@@ -880,6 +788,32 @@ struct ctr_state {
     dispatch_once(&onceToken, ^
     {
         queue = [[MTQueue alloc] initWithName:"org.mtproto.tcpQueue"];
+    });
+    return queue;
+}
+
+/// Where a socket is closed, so that closing one does not stop every other connection.
+///
+/// `tcpQueue` above is a `dispatch_once` singleton: one serial queue shared by every MTProto
+/// connection in the process, and also the delegate queue of every socket. Tearing a socket down
+/// on it blocks all of them — sends, reads, reconnects — because `-[GCDAsyncSocket disconnect]`
+/// is a `dispatch_sync` onto that socket's own queue, and the close path there blocks on
+/// `performSelector:onThread:waitUntilDone:YES` against `+[GCDAsyncSocket cfstreamThread]`, the
+/// single run-loop thread every socket in the app shares. On iOS the CFStreams are created for
+/// every connection, not only TLS ones, so every close takes that hop.
+///
+/// A tester's crash report caught the pile-up: three threads inside `-[GCDAsyncSocket
+/// closeWithError:]` at once, two of them waiting on the CFStream thread, which was itself inside
+/// CFNetwork. Concurrent rather than serial, since each teardown blocks its own thread and
+/// serialising them here would only rebuild the queue this moves the work off. The name is
+/// deliberate: if teardowns pile up again they are identifiable by thread name in the next report.
++ (dispatch_queue_t)tcpSocketTeardownQueue
+{
+    static dispatch_queue_t queue = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^
+    {
+        queue = dispatch_queue_create("org.mtproto.tcpSocketTeardownQueue", DISPATCH_QUEUE_CONCURRENT);
     });
     return queue;
 }
@@ -900,6 +834,7 @@ struct ctr_state {
         _encryptionProvider = context.encryptionProvider;
         
         _scheme = scheme;
+        _forceLocalDNS = context.forceLocalDNS;
         
         _interface = interface;
         _usageCalculationInfo = usageCalculationInfo;
@@ -938,6 +873,9 @@ struct ctr_state {
         
         _resolveDisposable = [[MTMetaDisposable alloc] init];
         
+        _datacenterId = datacenterId;
+        _isTestingEnvironment = context.isTestingEnvironment;
+        
         if (context.isTestingEnvironment) {
             if (scheme.address.preferForMedia) {
                 _datacenterTag = -(int32_t)(10000 + datacenterId);
@@ -960,21 +898,38 @@ struct ctr_state {
 
 - (void)dealloc
 {
-    GCDAsyncSocket *socket = _socket;
-    socket.delegate = nil;
+    // `resetDelegate`, not `socket.delegate = nil`. `_socket` is an
+    // `id<MTTcpConnectionInterface>` and the concrete type behind it is
+    // `MTGcdAsyncSocketTcpConnectionInterface`, which has no `delegate` property — assigning
+    // through a `GCDAsyncSocket *` local compiled, but sent `setDelegate:` to an object that does
+    // not implement it. Unreachable while the connection had already been closed, since messaging
+    // nil is a no-op; a connection deallocated without a close would have raised.
+    id<MTTcpConnectionInterface> socket = _socket;
+    [socket resetDelegate];
     _socket = nil;
     
     MTTimer *responseTimeoutTimer = _responseTimeoutTimer;
+    MTTimer *setupTimeoutTimer = _setupTimeoutTimer;
     
     MTMetaDisposable *resolveDisposable = _resolveDisposable;
     
     [[MTTcpConnection tcpQueue] dispatchOnQueue:^
     {
         [responseTimeoutTimer invalidate];
+        [setupTimeoutTimer invalidate];
         
-        [socket disconnect];
         [resolveDisposable dispose];
     }];
+
+    // Off `tcpQueue` for the same reason `closeAndNotifyWithError:` is — see
+    // `tcpSocketTeardownQueue`. This is the path a connection that was never explicitly closed
+    // takes, which is how the probing connections in `MTProxyConnectivity` end, and it blocked
+    // every MTProto connection in the process exactly as the other one did.
+    if (socket != nil) {
+        dispatch_async([MTTcpConnection tcpSocketTeardownQueue], ^{
+            [socket disconnect];
+        });
+    }
 }
 
 - (void)setUsageCalculationInfo:(MTNetworkUsageCalculationInfo *)usageCalculationInfo {
@@ -997,8 +952,18 @@ struct ctr_state {
 {
     [[MTTcpConnection tcpQueue] dispatchOnQueue:^
     {
+        if (_closed) {
+            return;
+        }
+        _tlsHashMismatch = false;
         if (_socket == nil)
         {
+            // A TCP timeout alone does not bound DNS or SOCKS/FakeTLS handshakes.
+            __weak MTTcpConnection *setupWeakSelf = self;
+            _setupTimeoutTimer = [[MTTimer alloc] initWithTimeout:30.0 repeat:false completion:^{
+                [setupWeakSelf closeAndNotifyWithError:true];
+            } queue:[MTTcpConnection tcpQueue].nativeQueue];
+            [_setupTimeoutTimer start];
             // The injected interface must be paired with `_isWebProxy`, because the WEB
             // carrier ignores the address it is handed. Derived contexts copy the factory
             // while deliberately carrying DIFFERENT proxy settings - MTBackupAddressSignals
@@ -1007,7 +972,7 @@ struct ctr_state {
             // the carrier to the relay's own backend instead of the address they asked for.
             id<MTTcpConnectionInterface> injected = nil;
             if (_makeTcpConnectionInterface) {
-                injected = _makeTcpConnectionInterface(self, [[MTTcpConnection tcpQueue] nativeQueue]);
+                injected = _makeTcpConnectionInterface(self, [[MTTcpConnection tcpQueue] nativeQueue], _datacenterId, _scheme.address.preferForMedia, _isTestingEnvironment);
             }
             bool injectedIsWebProxyCarrier = injected != nil
                 && [injected respondsToSelector:@selector(isWebProxyCarrier)]
@@ -1064,10 +1029,14 @@ struct ctr_state {
                 }
                 
                 if (isHostname) {
-                    int32_t port = _socksPort;
-                    resolveSignal = [[MTDNS resolveHostnameUniversal:_socksIp port:port] map:^id(NSString *resolvedIp) {
-                        return [[MTTcpConnectionData alloc] initWithIp:resolvedIp port:port isSocks:true];
-                    }];
+                    if (_forceLocalDNS) {
+                        int32_t port = _socksPort;
+                        resolveSignal = [[MTDNS resolveHostnameNative:_socksIp port:port] map:^id(NSString *resolvedIp) {
+                            return [[MTTcpConnectionData alloc] initWithIp:resolvedIp port:port isSocks:true];
+                        }];
+                    } else {
+                        resolveSignal = [MTSignal single:[[MTTcpConnectionData alloc] initWithIp:_socksIp port:_socksPort isSocks:true]];
+                    }
                 } else {
                     resolveSignal = [MTSignal single:[[MTTcpConnectionData alloc] initWithIp:_socksIp port:_socksPort isSocks:true]];
                 }
@@ -1082,10 +1051,14 @@ struct ctr_state {
                 }
                 
                 if (isHostname) {
-                    int32_t port = _mtpPort;
-                    resolveSignal = [[MTDNS resolveHostnameUniversal:_mtpIp port:port] map:^id(NSString *resolvedIp) {
-                        return [[MTTcpConnectionData alloc] initWithIp:resolvedIp port:port isSocks:false];
-                    }];
+                    if (_forceLocalDNS) {
+                        int32_t port = _mtpPort;
+                        resolveSignal = [[MTDNS resolveHostnameNative:_mtpIp port:port] map:^id(NSString *resolvedIp) {
+                            return [[MTTcpConnectionData alloc] initWithIp:resolvedIp port:port isSocks:false];
+                        }];
+                    } else {
+                        resolveSignal = [MTSignal single:[[MTTcpConnectionData alloc] initWithIp:_mtpIp port:_mtpPort isSocks:false]];
+                    }
                 } else {
                     resolveSignal = [MTSignal single:[[MTTcpConnectionData alloc] initWithIp:_mtpIp port:_mtpPort isSocks:false]];
                 }
@@ -1095,7 +1068,7 @@ struct ctr_state {
             [_resolveDisposable setDisposable:[resolveSignal startWithNextStrict:^(MTTcpConnectionData *connectionData) {
                 [[MTTcpConnection tcpQueue] dispatchOnQueue:^{
                     __strong MTTcpConnection *strongSelf = weakSelf;
-                    if (strongSelf == nil || connectionData == nil) {
+                    if (strongSelf == nil || strongSelf->_closed || connectionData == nil) {
                         return;
                     }
                     if (![connectionData.ip respondsToSelector:@selector(characterAtIndex:)]) {
@@ -1112,12 +1085,12 @@ struct ctr_state {
                             if (strongSelf->_socksUsername.length == 0) {
                                 MTLog(@"[MTTcpConnection#%" PRIxPTR " connecting to %@:%d via %@:%d]", (intptr_t)strongSelf, strongSelf->_scheme.address.ip, (int)strongSelf->_scheme.address.port, strongSelf->_socksIp, (int)strongSelf->_socksPort);
                             } else {
-                                MTLog(@"[MTTcpConnection#%" PRIxPTR " connecting to %@:%d via %@:%d using %@:%@]", (intptr_t)strongSelf, strongSelf->_scheme.address.ip, (int)strongSelf->_scheme.address.port, strongSelf->_socksIp, (int)strongSelf->_socksPort, strongSelf->_socksUsername, strongSelf->_socksPassword);
+                                MTLog(@"[MTTcpConnection#%" PRIxPTR " connecting to %@:%d via %@:%d with authentication]", (intptr_t)strongSelf, strongSelf->_scheme.address.ip, (int)strongSelf->_scheme.address.port, strongSelf->_socksIp, (int)strongSelf->_socksPort);
                             }
                         } else if (strongSelf->_mtpIp != nil && strongSelf->_isWebProxy) {
                             MTLog(@"[MTTcpConnection#%" PRIxPTR " connecting via WEB proxy %@:%d]", (intptr_t)strongSelf, strongSelf->_mtpIp, (int)strongSelf->_mtpPort);
                         } else if (strongSelf->_mtpIp != nil) {
-                            MTLog(@"[MTTcpConnection#%" PRIxPTR " connecting to %@:%d via mtp://%@:%d:%@]", (intptr_t)strongSelf, strongSelf->_scheme.address.ip, (int)strongSelf->_scheme.address.port, strongSelf->_mtpIp, (int)strongSelf->_mtpPort, strongSelf->_mtpSecret);
+                            MTLog(@"[MTTcpConnection#%" PRIxPTR " connecting to %@:%d via mtp://%@:%d]", (intptr_t)strongSelf, strongSelf->_scheme.address.ip, (int)strongSelf->_scheme.address.port, strongSelf->_mtpIp, (int)strongSelf->_mtpPort);
                         } else {
                             MTLog(@"[MTTcpConnection#%" PRIxPTR " connecting to %@:%d]", (intptr_t)strongSelf, strongSelf->_scheme.address.ip, (int)strongSelf->_scheme.address.port);
                         }
@@ -1129,7 +1102,7 @@ struct ctr_state {
                     } else if (strongSelf->_socksIp == nil) {
                         if (strongSelf->_mtpIp != nil && [strongSelf->_mtpSecret isKindOfClass:[MTProxySecretType2 class]]) {
                             MTProxySecretType2 *secret = (MTProxySecretType2 *)(strongSelf->_mtpSecret);
-                            NSMutableData *helloData = MTCreateSafariClientHello(secret.domain, strongSelf->_encryptionProvider);
+                            NSMutableData *helloData = MTCreateChromeClientHello(secret.domain, strongSelf->_encryptionProvider);
                             if (helloData == nil || helloData.length < 513) {
                                 [strongSelf closeAndNotifyWithError:true];
                                 return;
@@ -1154,7 +1127,26 @@ struct ctr_state {
                             _helloRandom = [[NSData alloc] initWithBytes:cHMAC length:CC_SHA256_DIGEST_LENGTH];
                             memcpy(((uint8_t *)helloData.mutableBytes) + 11, cHMAC, CC_SHA256_DIGEST_LENGTH);
 
-                            [strongSelf->_socket writeData:helloData];
+                            // TCP-split the FakeTLS ClientHello so a DPI midbox that waits for a
+                            // complete record does not see SNI/ECH in the first segment. HMAC was
+                            // already taken over the full record; fragments must concatenate to
+                            // those exact bytes (never emit a second TLS record header).
+                            static const NSUInteger kFakeTlsHelloFirstFragment = 5;
+                            static const NSTimeInterval kFakeTlsHelloFragmentDelay = 0.03;
+                            if (helloData.length > kFakeTlsHelloFirstFragment) {
+                                NSData *part0 = [helloData subdataWithRange:NSMakeRange(0, kFakeTlsHelloFirstFragment)];
+                                NSData *part1 = [helloData subdataWithRange:NSMakeRange(kFakeTlsHelloFirstFragment, helloData.length - kFakeTlsHelloFirstFragment)];
+                                [strongSelf->_socket writeData:part0];
+                                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kFakeTlsHelloFragmentDelay * NSEC_PER_SEC)), [MTTcpConnection tcpQueue].nativeQueue, ^{
+                                    __strong MTTcpConnection *innerSelf = strongSelf;
+                                    if (innerSelf == nil || innerSelf->_closed) {
+                                        return;
+                                    }
+                                    [innerSelf->_socket writeData:part1];
+                                });
+                            } else {
+                                [strongSelf->_socket writeData:helloData];
+                            }
                             [strongSelf->_socket readDataToLength:5 withTimeout:-1 tag:MTTcpSocksReceiveHelloResponse];
                         } else {
                             strongSelf->_readyToSendData = true;
@@ -1200,10 +1192,23 @@ struct ctr_state {
         if (!_closed)
         {
             _closed = true;
-            
-            [_socket disconnect];
-            [_socket resetDelegate];
+            [_resolveDisposable dispose];
+            [_setupTimeoutTimer invalidate];
+            _setupTimeoutTimer = nil;
+            [_responseTimeoutTimer invalidate];
+            _responseTimeoutTimer = nil;
+
+            // Detach first, then close off this queue. Nothing here may touch the socket again,
+            // and the close itself blocks — see `tcpSocketTeardownQueue`. The block holds the only
+            // remaining reference, so the socket lives exactly as long as its own teardown.
+            id<MTTcpConnectionInterface> socket = _socket;
             _socket = nil;
+            if (socket != nil) {
+                dispatch_async([MTTcpConnection tcpSocketTeardownQueue], ^{
+                    [socket disconnect];
+                    [socket resetDelegate];
+                });
+            }
             
             if (_connectionClosed)
                 _connectionClosed();
@@ -1497,11 +1502,23 @@ struct ctr_state {
     req.Version = 5;
     req.Cmd = 1;
     req.Reserved = 0;
-    req.AddrType = 1;
     
     struct in_addr ip4;
-    inet_aton(_scheme.address.ip.UTF8String, &ip4);
-    req.DestAddr.IPv4 = ip4;
+    struct in6_addr ip6;
+
+    if (inet_aton(_scheme.address.ip.UTF8String, &ip4) == 1) {
+        req.DestAddr.IPv4 = ip4;
+        req.AddrType = 1;
+    } else if (inet_pton(AF_INET6, _scheme.address.ip.UTF8String, &ip6) == 1) {
+        req.DestAddr.IPv6 = ip6;
+        req.AddrType = 4;
+    } else {
+        NSUInteger domainLen = MIN(_scheme.address.ip.length, (NSUInteger)255);
+        [_scheme.address.ip getCString:req.DestAddr.Domain maxLength:sizeof(req.DestAddr.Domain) encoding:NSASCIIStringEncoding];
+        req.DestAddr.DomainLen = (uint8_t)domainLen;
+        req.AddrType = 3;
+    }
+    
     req.DestPort = _scheme.address.port;
     
     NSMutableData *reqData = [[NSMutableData alloc] init];
@@ -1658,6 +1675,8 @@ struct ctr_state {
         
         return;
     } else if (tag == MTTcpSocksReceiveBindAddrPort) {
+        [_setupTimeoutTimer invalidate];
+        _setupTimeoutTimer = nil;
         if (_connectionOpened)
             _connectionOpened();
         id<MTTcpConnectionDelegate> delegate = _delegate;
@@ -1781,12 +1800,15 @@ struct ctr_state {
         
         if (![[[NSData alloc] initWithBytes:cHMAC length:CC_SHA256_DIGEST_LENGTH] isEqualToData:currentHelloResponseRandom]) {
             if (MTLogEnabled()) {
-                MTLog(@"***** %s: invalid hello response random", __PRETTY_FUNCTION__);
+                MTLog(@"***** %s: invalid hello response random (FakeTLS HMAC mismatch)", __PRETTY_FUNCTION__);
             }
+            _tlsHashMismatch = true;
             [self closeAndNotifyWithError:true];
             return;
         }
         
+        [_setupTimeoutTimer invalidate];
+        _setupTimeoutTimer = nil;
         _readyToSendData = true;
         [self sendDataIfNeeded];
         
@@ -2083,6 +2105,17 @@ struct ctr_state {
              
 - (void)connectionInterfaceDidConnect
 {
+    // Same guard the two read callbacks already carry. The socket's delegate callbacks are dispatched
+    // onto `tcpQueue` and can therefore land behind a close that is already queued there; without
+    // this, a connection that has already reported itself closed would report itself opened again.
+    if (_closed)
+        return;
+
+    if (_socksIp == nil && ![_mtpSecret isKindOfClass:[MTProxySecretType2 class]]) {
+        [_setupTimeoutTimer invalidate];
+        _setupTimeoutTimer = nil;
+    }
+    
     if (_socksIp != nil) {
         
     } else {

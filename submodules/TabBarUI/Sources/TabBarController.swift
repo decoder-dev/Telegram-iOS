@@ -102,10 +102,12 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     
     private var theme: PresentationTheme
     private var strings: PresentationStrings
+    private var contentFontSize: CGFloat
     
-    public init(theme: PresentationTheme, strings: PresentationStrings) {
+    public init(theme: PresentationTheme, strings: PresentationStrings, contentFontSize: CGFloat = 17.0) {
         self.theme = theme
         self.strings = strings
+        self.contentFontSize = contentFontSize
         
         super.init(navigationBarPresentationData: nil)
         
@@ -132,6 +134,15 @@ open class TabBarControllerImpl: ViewController, TabBarController {
             self.theme = theme
             if self.isNodeLoaded {
                 self.tabBarControllerNode.updateTheme(theme)
+            }
+        }
+    }
+    
+    public func updateContentFontSize(_ contentFontSize: CGFloat) {
+        if self.contentFontSize != contentFontSize {
+            self.contentFontSize = contentFontSize
+            if self.isNodeLoaded {
+                self.tabBarControllerNode.updateContentFontSize(contentFontSize)
             }
         }
     }
@@ -166,7 +177,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     }
     
     override open func loadDisplayNode() {
-        self.displayNode = TabBarControllerNode(theme: self.theme, strings: self.strings, itemSelected: { [weak self] index, longTap, itemNodes in
+        self.displayNode = TabBarControllerNode(theme: self.theme, strings: self.strings, contentFontSize: self.contentFontSize, itemSelected: { [weak self] index, longTap, itemNodes in
             if let strongSelf = self {
                 if longTap, let controller = strongSelf.controllers[index] as? TabBarContainedController {
                     controller.presentTabBarPreviewingController(sourceNodes: itemNodes)
@@ -463,7 +474,18 @@ open class TabBarControllerImpl: ViewController, TabBarController {
             }
         }
         self.controllers = controllers
-        
+
+        // `_selectedIndex` is only ever clamped by its own setter, against the controller list as
+        // it stood at the time. Assigning a shorter list here can leave it pointing past the end:
+        // the branch above skips its remap precisely when the index is already stale, and a nil
+        // `selectedIndex` argument then leaves it untouched. Nothing reads it out of bounds today
+        // — `updateSelectedIndex` checks — but `selectedIndex` is public and callers do subscript
+        // `controllers` with it (AuthorizedApplicationContext does, on the launch and
+        // account-switch path). Clamp it here so the invariant holds at the source.
+        if let selectedIndex = self._selectedIndex, selectedIndex >= self.controllers.count {
+            self._selectedIndex = self.controllers.isEmpty ? nil : self.controllers.count - 1
+        }
+
         let tabBarItems = self.controllers.map({ TabBarNodeItem(item: $0.tabBarItem, contextActionType: $0.tabBarItemContextActionType) })
         
         self.tabBarControllerNode.updateTabBarItems(items: tabBarItems)

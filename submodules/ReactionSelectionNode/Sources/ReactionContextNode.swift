@@ -127,8 +127,18 @@ private let largeCircleSize: CGFloat = 16.0
 private let smallCircleSize: CGFloat = 8.0
 
 private final class ExpandItemView: UIView {
+    enum Style {
+        case inlineArrow
+        case externalSmile
+    }
+    
     private let arrowView: UIImageView
     let tintView: UIView
+    private var style: Style = .inlineArrow
+    /// Style/theme actually applied, so repeated layout passes skip the tinted-image render.
+    private var appliedStyle: Style?
+    private var appliedTheme: PresentationTheme?
+    private let highlightView = UIView()
     
     override init(frame: CGRect) {
         self.tintView = UIView()
@@ -136,9 +146,15 @@ private final class ExpandItemView: UIView {
         
         self.arrowView = UIImageView()
         self.arrowView.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReactionExpandArrow"), color: .white)
+        self.arrowView.contentMode = .scaleAspectFit
         
         super.init(frame: frame)
         
+        self.highlightView.backgroundColor = UIColor.white.withAlphaComponent(0.12)
+        self.highlightView.alpha = 0.0
+        self.highlightView.isUserInteractionEnabled = false
+        
+        self.addSubview(self.highlightView)
         self.addSubview(self.arrowView)
     }
     
@@ -146,16 +162,90 @@ private final class ExpandItemView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
     
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if case .externalSmile = self.style {
+            // Generous hit target matching iMessage Tapbacks emoji control.
+            return self.bounds.insetBy(dx: -10.0, dy: -10.0).contains(point)
+        }
+        return super.point(inside: point, with: event)
+    }
+    
+    func setHighlighted(_ highlighted: Bool, animated: Bool) {
+        guard case .externalSmile = self.style else {
+            return
+        }
+        let alpha: CGFloat = highlighted ? 1.0 : 0.0
+        let scale: CGFloat = highlighted ? 0.92 : 1.0
+        let animations = {
+            self.highlightView.alpha = alpha
+            self.transform = CGAffineTransform(scaleX: scale, y: scale)
+        }
+        if animated {
+            UIView.animate(withDuration: 0.18, delay: 0.0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseInOut], animations: animations)
+        } else {
+            animations()
+        }
+    }
+    
+    func updateStyle(_ style: Style, theme: PresentationTheme) {
+        self.style = style
+        // updateLayout calls this on every pass; re-rendering the tinted glyph and rewriting the
+        // shadow/border layer properties each time is pure waste when nothing changed.
+        if self.appliedStyle == style, self.appliedTheme === theme {
+            return
+        }
+        self.appliedStyle = style
+        self.appliedTheme = theme
+        switch style {
+        case .inlineArrow:
+            self.layer.borderWidth = 0.0
+            self.layer.shadowOpacity = 0.0
+            self.highlightView.isHidden = true
+            self.arrowView.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReactionExpandArrow"), color: .white)
+            self.backgroundColor = theme.chat.inputMediaPanel.panelContentControlVibrantOverlayColor.mixedWith(theme.contextMenu.backgroundColor.withMultipliedAlpha(0.4), alpha: 0.5)
+        case .externalSmile:
+            // Separate iMessage-style emoji control under the reaction pill: a Messages surface
+            // (#FFFFFF / #2C2C2E) carrying a secondary-gray glyph, not a primary-contrast control.
+            self.highlightView.isHidden = false
+            self.highlightView.backgroundColor = theme.overallDarkAppearance ? UIColor(white: 1.0, alpha: 0.12) : UIColor(white: 0.0, alpha: 0.08)
+            self.arrowView.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Smile"), color: theme.list.itemSecondaryTextColor)
+            if theme.overallDarkAppearance {
+                self.backgroundColor = UIColor(rgb: 0x2C2C2E, alpha: 0.92)
+            } else {
+                self.backgroundColor = UIColor(rgb: 0xFFFFFF, alpha: 0.94)
+            }
+            self.layer.borderWidth = UIScreenPixel
+            self.layer.borderColor = (theme.overallDarkAppearance ? UIColor.white.withAlphaComponent(0.12) : UIColor.black.withAlphaComponent(0.08)).cgColor
+            self.layer.shadowColor = UIColor.black.cgColor
+            self.layer.shadowOpacity = theme.overallDarkAppearance ? 0.45 : 0.22
+            self.layer.shadowRadius = 10.0
+            self.layer.shadowOffset = CGSize(width: 0.0, height: 3.0)
+            self.layer.masksToBounds = false
+        }
+    }
+    
     func updateTheme(theme: PresentationTheme) {
-        self.backgroundColor = theme.chat.inputMediaPanel.panelContentControlVibrantOverlayColor.mixedWith(theme.contextMenu.backgroundColor.withMultipliedAlpha(0.4), alpha: 0.5)
+        self.updateStyle(self.style, theme: theme)
     }
     
     func update(size: CGSize, transition: ContainedViewLayoutTransition) {
         transition.updateCornerRadius(layer: self.layer, cornerRadius: size.width / 2.0)
         transition.updateCornerRadius(layer: self.tintView.layer, cornerRadius: size.width / 2.0)
+        transition.updateCornerRadius(layer: self.highlightView.layer, cornerRadius: size.width / 2.0)
+        transition.updateFrame(view: self.highlightView, frame: CGRect(origin: CGPoint(), size: size))
         
         if let image = self.arrowView.image {
-            transition.updateFrame(view: self.arrowView, frame: CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - image.size.width) / 2.0), y: floorToScreenPixels(size.height - size.width + (size.width - image.size.height) / 2.0 + 1.0)), size: image.size))
+            let iconSize: CGSize
+            switch self.style {
+            case .inlineArrow:
+                iconSize = image.size
+                transition.updateFrame(view: self.arrowView, frame: CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - iconSize.width) / 2.0), y: floorToScreenPixels(size.height - size.width + (size.width - iconSize.height) / 2.0 + 1.0)), size: iconSize))
+            case .externalSmile:
+                let maxSide = min(15.0, min(size.width, size.height) - 10.0)
+                let aspect = image.size.width > 0.0 ? (image.size.height / image.size.width) : 1.0
+                iconSize = CGSize(width: maxSide, height: floor(maxSide * aspect))
+                transition.updateFrame(view: self.arrowView, frame: CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - iconSize.width) / 2.0), y: floorToScreenPixels((size.height - iconSize.height) / 2.0)), size: iconSize))
+            }
         }
     }
 }
@@ -249,13 +339,24 @@ private final class TitleLabelView: UIView {
 public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     private struct ItemLayout {
         var itemSize: CGFloat
+        var itemSpacing: CGFloat
+        var sideInset: CGFloat
+        var containerHeight: CGFloat
+        /// Number of items the scroll content is laid out for. For the Tapbacks pill this is the
+        /// full reaction list even though only `tapbacksMaxVisibleItems` of them fit the capsule.
         var visibleItemCount: Int
         
         init(
             itemSize: CGFloat,
+            itemSpacing: CGFloat,
+            sideInset: CGFloat,
+            containerHeight: CGFloat,
             visibleItemCount: Int
         ) {
             self.itemSize = itemSize
+            self.itemSpacing = itemSpacing
+            self.sideInset = sideInset
+            self.containerHeight = containerHeight
             self.visibleItemCount = visibleItemCount
         }
     }
@@ -352,6 +453,11 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     private var disappearingVisibleItemNodes: [Int: ReactionItemNode] = [:]
     private var visibleItemMaskNodes: [Int: ASDisplayNode] = [:]
     private let expandItemView: ExpandItemView?
+    private let usesExternalExpandButton: Bool
+    public var usesTapbacksStyle: Bool {
+        return self.usesExternalExpandButton
+    }
+    private let reactionStyle: Style
     
     private let title: String?
     private let reactionsLocked: Bool
@@ -399,9 +505,304 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     public private(set) var isAnimatingOutToReaction: Bool = false
     
     private var contentTopInset: CGFloat = 0.0
-    public var contentHeight: CGFloat {
-        return self.contentTopInset + self.currentContentHeight
+    /// Vertical band the external Tapbacks smile occupies below the pill, or 0 when there is no such
+    /// button. `calculateBackgroundFrame` reserves it so the pill is lifted off the anchored message
+    /// by exactly this much — otherwise the button would be drawn over the message's top edge.
+    private var tapbacksSmileAllowance: CGFloat {
+        if self.usesExternalExpandButton && self.expandItemView != nil {
+            return Self.tapbacksSmileGap + Self.tapbacksSmileSize
+        }
+        return 0.0
     }
+    public var contentHeight: CGFloat {
+        // Pill + gap + secondary smile control (Tapbacks proportions). The allowance is kept while
+        // the bottom picker is open too, otherwise the anchored message jumps by that amount.
+        return self.contentTopInset + self.currentContentHeight + self.tapbacksSmileAllowance
+    }
+    
+    /// The Tapbacks emoji picker docks to the bottom of the container instead of expanding the pill in place.
+    private var isTapbacksBottomPickerActive: Bool {
+        return self.usesExternalExpandButton && self.isExpanded
+    }
+    
+    /// iMessage Tapbacks-scale metrics for the glass reaction pill + external smile.
+    private static let tapbacksItemSize: CGFloat = 32.0
+    private static let tapbacksItemSpacing: CGFloat = 4.0
+    private static let tapbacksSideInset: CGFloat = 8.0
+    private static let tapbacksVerticalInset: CGFloat = 10.0
+    private static let tapbacksRowHeight: CGFloat = 32.0
+    private static let tapbacksSmileSize: CGFloat = 30.0
+    private static let tapbacksSmileGap: CGFloat = 6.0
+    /// Matches the pill's own side inset so the smile's trailing edge lines up with the reaction row's.
+    private static let tapbacksSmileTrailingInset: CGFloat = ReactionContextNode.tapbacksSideInset
+    private static let tapbacksMaxVisibleItems: Int = 7
+    private static let tapbacksPickerCornerRadius: CGFloat = 20.0
+    /// Gap left above the fully expanded sheet, below the safe-area top.
+    private static let tapbacksPickerExpandedTopGap: CGFloat = 16.0
+    private static let tapbacksPickerFlickVelocity: CGFloat = 300.0
+    private static let tapbacksPickerDismissVelocity: CGFloat = 800.0
+    /// How far below the resting stop the sheet has to be left before releasing closes it.
+    private static let tapbacksPickerDismissDistance: CGFloat = 40.0
+    /// Smallest gain that justifies a second stop at all.
+    private static let tapbacksPickerMinimumExpansion: CGFloat = 80.0
+    
+    /// The docked sheet is a Messages surface (`#FFFFFF` / `#1C1C1E`) kept translucent so the frosted
+    /// blur reads through it; `contextMenu.backgroundColor` is the Telegram panel tint (`#F9F9F9` /
+    /// `#252525`) and tracks neither.
+    private var tapbacksPickerBackgroundColor: UIColor {
+        return self.presentationData.theme.list.itemBlocksBackgroundColor.withMultipliedAlpha(0.9)
+    }
+    
+    /// How much of the container's bottom edge is covered by a keyboard the sheet has to stay clear
+    /// of — which is only ever one the sheet's own search field raised.
+    ///
+    /// `containerKeyboardHeight` is the host's whole-container input height, and that is not the same
+    /// question. Arriving at a message's context menu from a chat with the keyboard (or Telegram's
+    /// own emoji/sticker panel) still up is the ordinary case, and it reports a height here even
+    /// though the menu is drawn *over* it: dimmed, invisible, and covering nothing. Taking that at
+    /// face value docked the sheet a whole keyboard's height up the screen, hanging in the middle of
+    /// the chat on its square bottom corners with the home-indicator gutter dropped as well.
+    ///
+    /// The sheet is only ever underneath a keyboard when it has asked to be, which is exactly what
+    /// `wantsDisplayBelowKeyboard` reports and `reportedWantsDisplayBelowKeyboard` records. Search
+    /// activation is checked alongside it because the two settle a layout pass apart, and the sheet
+    /// should not step down and back up in between.
+    private var tapbacksPickerKeyboardOverlap: CGFloat {
+        guard self.isReactionSearchActive || self.reportedWantsDisplayBelowKeyboard else {
+            return 0.0
+        }
+        return self.containerKeyboardHeight
+    }
+    
+    /// The edge the sheet docks its bottom to: the keyboard's top when the search field has raised
+    /// one, the container's bottom otherwise.
+    private func tapbacksPickerDockBottom(size: CGSize) -> CGFloat {
+        return size.height - self.tapbacksPickerKeyboardOverlap
+    }
+    
+    /// Gutter kept inside the sheet below the grid. It exists to clear the home indicator, so a
+    /// keyboard standing exactly there replaces it rather than adding to it.
+    private func tapbacksPickerBottomGutter(insets: UIEdgeInsets) -> CGFloat {
+        return self.tapbacksPickerKeyboardOverlap > 0.0 ? 0.0 : insets.bottom
+    }
+    
+    /// Resting height of the iMessage-style bottom sheet: header + a comfortable emoji grid + the
+    /// home indicator gutter, clamped so it never eats the anchored message on short screens.
+    private func tapbacksPickerCollapsedHeight(size: CGSize, insets: UIEdgeInsets) -> CGFloat {
+        let available = max(1.0, self.tapbacksPickerDockBottom(size: size) - insets.top)
+        var gridHeight = min(max(240.0, floor(size.height * 0.38)), 340.0)
+        // With the search keyboard up there is much less room; keep the header and some grid on
+        // screen rather than letting the sheet run off the top of the container.
+        gridHeight = min(gridHeight, max(120.0, available - EmojiStatusSelectionComponent.bottomDockHeaderHeight - self.tapbacksPickerBottomGutter(insets: insets)))
+        return EmojiStatusSelectionComponent.bottomDockHeaderHeight + gridHeight + self.tapbacksPickerBottomGutter(insets: insets)
+    }
+    
+    /// The stop the grabber drags the sheet up to. It stays clear of the status bar so it is still
+    /// obvious what the sheet is sitting on top of, and so there is somewhere to tap to get out.
+    ///
+    /// A screen with too little to gain has no second stop at all: landing on a height the eye
+    /// cannot tell from the resting one is worse than the drag simply not expanding.
+    private func tapbacksPickerExpandedHeight(size: CGSize, insets: UIEdgeInsets) -> CGFloat {
+        let collapsed = self.tapbacksPickerCollapsedHeight(size: size, insets: insets)
+        let available = self.tapbacksPickerDockBottom(size: size) - insets.top - Self.tapbacksPickerExpandedTopGap
+        if available < collapsed + Self.tapbacksPickerMinimumExpansion {
+            return collapsed
+        }
+        return available
+    }
+    
+    /// Where to lay the sheet out: the stop it is resting at, moved by however far the grabber drag
+    /// has taken it.
+    ///
+    /// Between the two stops the drag changes the sheet's height, so more of the grid comes into
+    /// view as it rises; above the top stop that is damped hard, since there is nowhere left to go.
+    /// Below the resting stop the sheet stops shrinking and slides down the screen instead, one to
+    /// one with the finger — a sheet on its way out should look like it is leaving, and shrinking
+    /// it there would drop grid rows a few at a time instead.
+    private func tapbacksPickerGeometry(size: CGSize, insets: UIEdgeInsets) -> (height: CGFloat, bottomOverscroll: CGFloat) {
+        let collapsed = self.tapbacksPickerCollapsedHeight(size: size, insets: insets)
+        let expanded = self.tapbacksPickerExpandedHeight(size: size, insets: insets)
+        let resting = self.tapbacksPickerIsExpanded ? expanded : collapsed
+        // Dragging up is a negative translation and has to make the sheet taller.
+        let rawHeight = resting - self.tapbacksPickerDragOffset
+        if rawHeight > expanded {
+            // Rubber band above the top stop, clamped at the safe-area edge. Damping alone only
+            // slows the stretch down, it does not bound it: a long drag still walked the header —
+            // grabber, close button and all — up behind the status bar or the Dynamic Island. The
+            // stretch may eat the gap the expanded stop deliberately leaves above itself, and stops
+            // there. `max` keeps the clamp from *shrinking* the sheet on a screen so short that the
+            // resting height already exceeds that gap.
+            let ceiling = max(expanded, self.tapbacksPickerDockBottom(size: size) - insets.top)
+            return (min(ceiling, expanded + (rawHeight - expanded) * 0.15), 0.0)
+        } else if rawHeight < collapsed {
+            return (collapsed, collapsed - rawHeight)
+        } else {
+            return (rawHeight, 0.0)
+        }
+    }
+    
+    /// Drags the Tapbacks sheet between its two stops. Only the 44pt header drags — the recognizer
+    /// fails anywhere else, so the emoji grid below keeps its own scrolling untouched.
+    private final class TapbacksSheetPanGestureRecognizer: UIPanGestureRecognizer {
+        var headerHeight: CGFloat = 0.0
+        
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            if let touch = touches.first, let view = self.view, touch.location(in: view).y > self.headerHeight {
+                self.state = .failed
+                return
+            }
+            super.touchesBegan(touches, with: event)
+        }
+    }
+    
+    @objc private func tapbacksPickerPanGesture(_ recognizer: UIPanGestureRecognizer) {
+        guard self.isTapbacksBottomPickerActive, let (size, insets, anchorRect, isCoveredByInput, centerAligned) = self.validLayout else {
+            // The sheet went away underneath the gesture. Drop the offsets so neither a later
+            // layout nor a later drag can pick up a stale one.
+            self.tapbacksPickerDragOffset = 0.0
+            self.tapbacksPickerDragStartOffset = 0.0
+            return
+        }
+        let collapsed = self.tapbacksPickerCollapsedHeight(size: size, insets: insets)
+        let expanded = self.tapbacksPickerExpandedHeight(size: size, insets: insets)
+        
+        switch recognizer.state {
+        case .began:
+            // Caught mid-settle, the drag has to start from where the sheet is on screen rather
+            // than from the stop it was animating to, or the first movement snaps it to that stop.
+            // `size.height - top` inverts the layout for both the resized and the slid-down range,
+            // which is every position a settle animation can be passing through.
+            let resting = self.tapbacksPickerIsExpanded ? expanded : collapsed
+            var startOffset: CGFloat = 0.0
+            if let componentView = self.reactionSelectionComponentHost?.view,
+               componentView.layer.animation(forKey: "position") != nil || componentView.layer.animation(forKey: "bounds") != nil,
+               let presentation = componentView.layer.presentation() {
+                startOffset = resting - (self.tapbacksPickerDockBottom(size: size) - presentation.frame.minY)
+            }
+            self.tapbacksPickerDragStartOffset = startOffset
+            self.tapbacksPickerDragOffset = startOffset
+        case .changed:
+            let offset = self.tapbacksPickerDragStartOffset + recognizer.translation(in: self.view).y
+            // Pan delivers at up to 120Hz and a finger often lands on the same device pixel twice.
+            // Re-laying the sheet out is the expensive half of the drag, so skip a move nobody can
+            // see rather than paying for it.
+            guard abs(offset - self.tapbacksPickerDragOffset) >= UIScreenPixel else {
+                return
+            }
+            self.tapbacksPickerDragOffset = offset
+            // Lay this node out directly instead of going through `requestLayout`, which re-runs the
+            // whole context menu — actions stack, extracted content, backdrop, every container in
+            // the navigation controller — none of which moves while the sheet is dragged. Same
+            // shortcut `updateExtension` takes for the pill's stretch.
+            self.updateLayout(size: size, insets: insets, anchorRect: anchorRect, centerAligned: centerAligned, isCoveredByInput: isCoveredByInput, isAnimatingOut: false, transition: .immediate)
+        case .cancelled:
+            // Interrupted rather than released — by a call banner, a rotation, the system taking
+            // the touch. That is not a decision, so the sheet returns to the stop it came from.
+            guard self.tapbacksPickerDragOffset != 0.0 else {
+                return
+            }
+            self.tapbacksPickerDragOffset = 0.0
+            self.requestLayout(.animated(duration: 0.4, curve: .spring))
+        case .ended:
+            let translation = self.tapbacksPickerDragStartOffset + recognizer.translation(in: self.view).y
+            let velocity = recognizer.velocity(in: self.view).y
+            let wasExpanded = self.tapbacksPickerIsExpanded
+            let currentHeight = (wasExpanded ? expanded : collapsed) - translation
+            self.tapbacksPickerDragOffset = 0.0
+            
+            // A screen too short for a second stop leaves the sheet one height and a way out.
+            let canExpand = expanded > collapsed
+            
+            // A decisive flick wins outright; a slow drag settles to whichever stop it ended nearer.
+            let shouldExpand: Bool
+            if !canExpand {
+                shouldExpand = false
+            } else if velocity < -Self.tapbacksPickerFlickVelocity {
+                shouldExpand = true
+            } else if velocity > Self.tapbacksPickerFlickVelocity {
+                shouldExpand = false
+            } else {
+                shouldExpand = abs(currentHeight - expanded) < abs(currentHeight - collapsed)
+            }
+            
+            // Left well below the resting stop, or thrown down hard from it: the sheet closes back
+            // to the reaction pill, the same thing its close button does.
+            //
+            // A hard flick from the *top* stop lands on the resting stop instead, which is how a
+            // sheet with two detents behaves everywhere else — the next stop down is what the flick
+            // is asking for, and it takes a second one to close. Being dragged bodily past the
+            // resting stop is unambiguous either way, so distance still closes it from up there.
+            let flickedAwayFromRestingStop = !wasExpanded && velocity > Self.tapbacksPickerDismissVelocity
+            if !shouldExpand, flickedAwayFromRestingStop || (currentHeight < collapsed - Self.tapbacksPickerDismissDistance) {
+                self.collapse()
+                return
+            }
+            
+            if shouldExpand != wasExpanded {
+                if self.hapticFeedback == nil {
+                    self.hapticFeedback = HapticFeedback()
+                }
+                self.hapticFeedback?.tap()
+            }
+            self.tapbacksPickerIsExpanded = shouldExpand
+            self.requestLayout(.animated(duration: 0.4, curve: .spring))
+        default:
+            break
+        }
+    }
+    
+    /// The grid inside the bottom sheet is a flat surface, not the round context-menu panel: drop
+    /// the warped edge rows and the panel's own backdrop, and the "clear recent" cross that would
+    /// otherwise sit in the section header where iMessage puts nothing.
+    private func tapbacksPickerContent(_ emojiContent: EmojiPagerContentComponent) -> EmojiPagerContentComponent {
+        // Rebuilding this on every layout pass would defeat the component's identity check and force
+        // a deep comparison of every emoji pack, so the derived content is cached per source.
+        if let cache = self.tapbacksPickerContentCache, cache.source === emojiContent {
+            return cache.result
+        }
+        
+        var result = emojiContent
+        if result.warpContentsOnEdges || !result.hideBackground {
+            result = result.withUpdatedBackdrop(warpContentsOnEdges: false, hideBackground: true)
+        }
+        if result.contentItemGroups.contains(where: { $0.hasClear }) {
+            let updatedGroups = result.contentItemGroups.map { group -> EmojiPagerContentComponent.ItemGroup in
+                if !group.hasClear {
+                    return group
+                }
+                return EmojiPagerContentComponent.ItemGroup(
+                    supergroupId: group.supergroupId,
+                    groupId: group.groupId,
+                    title: group.title,
+                    subtitle: group.subtitle,
+                    badge: group.badge,
+                    actionButtonTitle: group.actionButtonTitle,
+                    isFeatured: group.isFeatured,
+                    isPremiumLocked: group.isPremiumLocked,
+                    isEmbedded: group.isEmbedded,
+                    hasClear: false,
+                    hasEdit: group.hasEdit,
+                    collapsedLineCount: group.collapsedLineCount,
+                    displayPremiumBadges: group.displayPremiumBadges,
+                    headerItem: group.headerItem,
+                    fillWithLoadingPlaceholders: group.fillWithLoadingPlaceholders,
+                    customTintColor: group.customTintColor,
+                    items: group.items
+                )
+            }
+            result = result.withUpdatedItemGroups(
+                panelItemGroups: result.panelItemGroups,
+                contentItemGroups: updatedGroups,
+                itemContentUniqueId: result.itemContentUniqueId,
+                emptySearchResults: result.emptySearchResults,
+                searchState: result.searchState
+            )
+        }
+        self.tapbacksPickerContentCache = (emojiContent, result)
+        return result
+    }
+    
+    private var tapbacksPickerContentCache: (source: EmojiPagerContentComponent, result: EmojiPagerContentComponent)?
     
     private var currentContentHeight: CGFloat = 46.0
     public private(set) var isExpanded: Bool = false
@@ -433,6 +834,25 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     private let stableEmptyResultEmojiDisposable = MetaDisposable()
     
     private var horizontalExpandRecognizer: UIPanGestureRecognizer?
+    /// Which stop the Tapbacks bottom sheet is resting at, and how far the grabber drag has moved
+    /// it from there. Both reset every time the sheet opens, so it always starts collapsed.
+    private var tapbacksPickerIsExpanded: Bool = false
+    private var tapbacksPickerDragOffset: CGFloat = 0.0
+    /// Where the sheet actually was when the current drag started, as an offset from its resting
+    /// stop. Non-zero only when the drag interrupted the settle animation.
+    private var tapbacksPickerDragStartOffset: CGFloat = 0.0
+    /// Last answer handed to `requestUpdateOverlayWantsToBeBelowKeyboard`. That call has no
+    /// short-circuit of its own — it re-lays out every container in the navigation controller — and
+    /// the pager fires it on any content update, so it is only worth making when the answer moved.
+    private var reportedWantsDisplayBelowKeyboard: Bool = false
+    /// Height of a keyboard currently covering the container, or zero. Set by the host before
+    /// `updateLayout`.
+    ///
+    /// Only the bottom-docked Tapbacks sheet reads it. Its own search field raises a keyboard over
+    /// the very strip of screen the sheet sits on, and that keyboard is drawn *above* the context
+    /// menu (see `wantsDisplayBelowKeyboard`) because it would otherwise be behind the menu's dim.
+    /// So the sheet has to dock to the keyboard's top edge rather than the container's bottom.
+    public var containerKeyboardHeight: CGFloat = 0.0
     private var horizontalExpandStartLocation: CGPoint?
     private var horizontalExpandDistance: CGFloat = 0.0
     
@@ -443,6 +863,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     
     public let alwaysAllowPremiumReactions: Bool
     private var hideExpandedTopPanel: Bool = false
+    private var hideExpandedTopPanelBeforeExpand: Bool?
     private var hasPremium: Bool?
     private var hasPremiumDisposable: Disposable?
     
@@ -495,9 +916,19 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         case glass(isTinted: Bool)
     }
     
-    public init(context: AccountContext, animationCache: AnimationCache, presentationData: PresentationData, style: Style = .legacy, items: [ReactionContextItem], selectedItems: Set<AnyHashable>, title: String? = nil, reactionsLocked: Bool, alwaysAllowPremiumReactions: Bool, allPresetReactionsAreAvailable: Bool, getEmojiContent: ((AnimationCache, MultiAnimationRenderer) -> Signal<EmojiPagerContentComponent, NoError>)?, isExpandedUpdated: @escaping (ContainedViewLayoutTransition) -> Void, requestLayout: @escaping (ContainedViewLayoutTransition) -> Void, requestUpdateOverlayWantsToBeBelowKeyboard: @escaping (ContainedViewLayoutTransition) -> Void) {
+    public init(context: AccountContext, animationCache: AnimationCache, presentationData: PresentationData, style: Style = .legacy, usesTapbacksLayout: Bool = false, items: [ReactionContextItem], selectedItems: Set<AnyHashable>, title: String? = nil, reactionsLocked: Bool, alwaysAllowPremiumReactions: Bool, allPresetReactionsAreAvailable: Bool, getEmojiContent: ((AnimationCache, MultiAnimationRenderer) -> Signal<EmojiPagerContentComponent, NoError>)?, isExpandedUpdated: @escaping (ContainedViewLayoutTransition) -> Void, requestLayout: @escaping (ContainedViewLayoutTransition) -> Void, requestUpdateOverlayWantsToBeBelowKeyboard: @escaping (ContainedViewLayoutTransition) -> Void) {
         self.context = context
         self.presentationData = presentationData
+        self.reactionStyle = style
+        // Tapbacks (external smile + bottom-docked picker) is opt-in rather than implied by .glass:
+        // the story viewer and the video-chat bar were already .glass before Tapbacks existed, and
+        // they have no room for a floating button or a bottom sheet.
+        switch style {
+        case .glass:
+            self.usesExternalExpandButton = usesTapbacksLayout
+        case .legacy:
+            self.usesExternalExpandButton = false
+        }
         self.items = items
         self.selectedItems = selectedItems
         self.getEmojiContent = getEmojiContent
@@ -587,9 +1018,14 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         if getEmojiContent != nil && !self.reactionsLocked {
             let expandItemView = ExpandItemView()
             self.expandItemView = expandItemView
-            
-            self.contentContainer.view.addSubview(expandItemView)
-            self.contentTintContainer.view.addSubview(expandItemView.tintView)
+            if self.usesExternalExpandButton {
+                expandItemView.updateStyle(.externalSmile, theme: presentationData.theme)
+                // Parent views assigned after super.init below.
+            } else {
+                expandItemView.updateStyle(.inlineArrow, theme: presentationData.theme)
+                self.contentContainer.view.addSubview(expandItemView)
+                self.contentTintContainer.view.addSubview(expandItemView.tintView)
+            }
         } else {
             self.expandItemView = nil
         }
@@ -612,6 +1048,13 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         
         self.addSubnode(self.contentContainer)
         self.addSubnode(self.previewingItemContainer)
+        
+        if self.usesExternalExpandButton, let expandItemView = self.expandItemView {
+            // Sibling of the glass pill — mirrors iMessage's emoji control under Tapbacks.
+            self.view.addSubview(expandItemView)
+            self.view.insertSubview(expandItemView.tintView, belowSubview: expandItemView)
+            expandItemView.tintView.isHidden = true
+        }
         
         if let titleLabelView = self.titleLabelView {
             titleLabelView.action = { [weak self] in
@@ -704,7 +1147,8 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                 if !strongSelf.canBeExpanded {
                     strongSelf.canBeExpanded = true
                     
-                    if !strongSelf.isEmojiOnly {
+                    // Glass/Tapbacks mode uses the external smile button — skip stretch-to-expand pan.
+                    if !strongSelf.isEmojiOnly && !strongSelf.usesExternalExpandButton {
                         let horizontalExpandRecognizer = UIPanGestureRecognizer(target: strongSelf, action: #selector(strongSelf.horizontalExpandGesture(_:)))
                         strongSelf.view.addGestureRecognizer(horizontalExpandRecognizer)
                         strongSelf.horizontalExpandRecognizer = horizontalExpandRecognizer
@@ -720,35 +1164,70 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                         emojiTransition = ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)).withUserData(contentAnimation)
                     }
                     
+                    // The docked Tapbacks sheet keeps its own chrome and geometry here too — falling
+                    // back to the inline-panel defaults would strip the frosted sheet on every
+                    // emoji-content refresh.
+                    // Keyed off the style, not the live expanded flag: while the sheet animates away
+                    // the flag is already false but the view is still on screen, and flipping it back
+                    // to the round-panel content would re-warp the grid mid-dismissal.
+                    let isBottomDocked = strongSelf.usesExternalExpandButton
+                    
                     var hideTopPanel = false
                     if strongSelf.isReactionSearchActive {
                         hideTopPanel = true
                     } else if strongSelf.alwaysAllowPremiumReactions || strongSelf.hideExpandedTopPanel {
                         hideTopPanel = true
                     }
+                    // Docked Tapbacks sheet has no Telegram pack strip — keep the 42pt band collapsed.
+                    if isBottomDocked {
+                        hideTopPanel = true
+                    }
                     
+                    var pickerDockStyle: EmojiStatusSelectionComponent.BottomDockStyle?
+                    var pickerDismiss: (() -> Void)?
+                    if isBottomDocked {
+                        pickerDockStyle = EmojiStatusSelectionComponent.BottomDockStyle(
+                            cornerRadius: ReactionContextNode.tapbacksPickerCornerRadius,
+                            isDark: strongSelf.presentationData.theme.overallDarkAppearance,
+                            // Same gutter the layout pass uses, not the raw safe-area inset: with the
+                            // search keyboard up there is no home indicator to clear, and an emoji
+                            // refresh landing here would otherwise reintroduce a strip of empty sheet
+                            // between the grid and the keyboard.
+                            bottomInset: strongSelf.tapbacksPickerBottomGutter(insets: strongSelf.validLayout?.1 ?? UIEdgeInsets())
+                        )
+                        pickerDismiss = {
+                            guard let strongSelf = self else {
+                                return
+                            }
+                            strongSelf.collapse()
+                        }
+                    }
                     let _ = reactionSelectionComponentHost.update(
                         transition: emojiTransition,
                         component: AnyComponent(EmojiStatusSelectionComponent(
                             theme: strongSelf.presentationData.theme,
                             strings: strongSelf.presentationData.strings,
                             deviceMetrics: DeviceMetrics.iPhone13,
-                            emojiContent: emojiContent,
+                            emojiContent: isBottomDocked ? strongSelf.tapbacksPickerContent(emojiContent) : emojiContent,
                             color: nil,
-                            backgroundColor: .clear,
+                            backgroundColor: isBottomDocked ? strongSelf.tapbacksPickerBackgroundColor : .clear,
                             separatorColor: strongSelf.presentationData.theme.list.itemPlainSeparatorColor.withMultipliedAlpha(0.5),
                             hideTopPanel: hideTopPanel,
-                            disableTopPanel: strongSelf.alwaysAllowPremiumReactions || strongSelf.hideExpandedTopPanel,
+                            // Must agree with the layout pass below, otherwise an emoji-content refresh
+                            // pops the Telegram pack panel back into the docked sheet.
+                            disableTopPanel: strongSelf.alwaysAllowPremiumReactions || strongSelf.hideExpandedTopPanel || isBottomDocked,
+                            bottomDockStyle: pickerDockStyle,
                             hideTopPanelUpdated: { hideTopPanel, transition in
                                 guard let strongSelf = self else {
                                     return
                                 }
                                 strongSelf.isReactionSearchActive = hideTopPanel
                                 strongSelf.requestLayout(transition.containedViewLayoutTransition)
-                            }
+                            },
+                            dismiss: pickerDismiss
                         )),
                         environment: {},
-                        containerSize: CGSize(width: componentView.bounds.width, height: strongSelf.emojiContentHeight)
+                        containerSize: CGSize(width: componentView.bounds.width, height: isBottomDocked && !componentView.bounds.height.isZero ? componentView.bounds.height : strongSelf.emojiContentHeight)
                     )
                 }
             })
@@ -844,7 +1323,26 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
     
+    private func updateOverlayWantsToBeBelowKeyboardIfNeeded(_ transition: ContainedViewLayoutTransition) {
+        let value = self.wantsDisplayBelowKeyboard()
+        guard value != self.reportedWantsDisplayBelowKeyboard else {
+            return
+        }
+        self.reportedWantsDisplayBelowKeyboard = value
+        self.requestUpdateOverlayWantsToBeBelowKeyboard(transition)
+    }
+    
     public func wantsDisplayBelowKeyboard() -> Bool {
+        // The Tapbacks sheet used to answer `true` for as long as it was open, which put the whole
+        // context menu in the navigation controller's below-keyboard container. That container is
+        // laid out at full screen height — it is the same layout, only a different parent — so a
+        // sheet docked to the bottom ended up drawn behind a keyboard sitting on the very strip of
+        // screen it occupies. With the chat's field still first responder from before the long
+        // press, which is the usual case, the keyboard covered the emoji grid outright.
+        //
+        // Opening the sheet dismisses the keyboard instead (see `expand()`). What is left is the
+        // stock rule below: only the search field, once it has raised a keyboard of its own, asks
+        // to sit under it — and it has to, or the user would be typing into a hidden field.
         if let emojiView = self.reactionSelectionComponentHost?.findTaggedView(tag: EmojiPagerContentComponent.Tag(id: AnyHashable("emoji"))) as? EmojiPagerContentComponent.View {
             return emojiView.wantsDisplayBelowKeyboard()
         } else if let stickersView = self.reactionSelectionComponentHost?.findTaggedView(tag: EmojiPagerContentComponent.Tag(id: AnyHashable("stickers"))) as? EmojiPagerContentComponent.View {
@@ -858,7 +1356,11 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         var contentSize = contentSize
         contentSize.width = max(46.0, contentSize.width)
         contentSize.height = self.contentTopInset + self.currentContentHeight
-        
+        // Position the pill as if it were this much taller, then hand back the pill-sized frame: the
+        // smile hangs in the reserved band between the pill's bottom edge and the anchored message.
+        let smileAllowance = self.tapbacksSmileAllowance
+        contentSize.height += smileAllowance
+
         let sideInset: CGFloat
         // The right side's own inset (iPhone Duo's side strip makes them differ); equal insets give `sideInset`.
         let rightSideInset: CGFloat
@@ -884,7 +1386,11 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             isLeftAligned = false
         }
         rect.origin.x = max(sideInset, rect.origin.x)
-        rect.origin.y = max(insets.top + sideInset, rect.origin.y)
+        // `sideInset` carries the container's horizontal safe area, so reusing it as the vertical
+        // floor let a side inset push the pill down onto the anchored message. Only the constant
+        // part of it is a vertical margin.
+        let topMargin: CGFloat = self.forceTailToRight ? 0.0 : 11.0
+        rect.origin.y = max(insets.top + topMargin, rect.origin.y)
         rect.origin.x = min(containerSize.width - contentSize.width - rightSideInset, rect.origin.x)
         
         let rightEdge = containerSize.width - rightSideInset
@@ -908,9 +1414,11 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             cloudSourcePoint = max(rect.minX + 46.0 / 2.0, anchorRect.minX)
         }
         
+        rect.size.height -= smileAllowance
+
         var visualRect = rect
         visualRect.size.height += self.extensionDistance
-        
+
         return (rect, visualRect, isLeftAligned, cloudSourcePoint)
     }
     
@@ -923,17 +1431,17 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             return
         }
         
-        let sideInset: CGFloat = 6.0
-        let itemSpacing: CGFloat = 8.0
+        let sideInset: CGFloat = itemLayout.sideInset
+        let itemSpacing: CGFloat = itemLayout.itemSpacing
         let itemSize: CGFloat = itemLayout.itemSize
         
-        let containerHeight: CGFloat = 46.0
+        let containerHeight: CGFloat = itemLayout.containerHeight
         var contentHeight: CGFloat = containerHeight
         if self.highlightedReaction != nil {
             contentHeight = floor(contentHeight * 0.9)
         }
         
-        let totalVisibleCount: CGFloat = CGFloat(min(7, self.items.count))
+        let totalVisibleCount: CGFloat = CGFloat(min(self.usesExternalExpandButton ? Self.tapbacksMaxVisibleItems : 7, self.items.count))
         let totalVisibleWidth: CGFloat = totalVisibleCount * itemSize + (totalVisibleCount - 1.0) * itemSpacing
         
         let selectedItemSize = floor(itemSize * 1.5)
@@ -946,7 +1454,9 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         if self.highlightedReaction != nil {
             visibleBounds = visibleBounds.insetBy(dx: remainingItemSize - selectedItemSize, dy: 0.0)
         }
-        let appearBounds = visibleBounds.insetBy(dx: 16.0, dy: 0.0)
+        // The Tapbacks pill scrolls, so items just past the capsule edge must already exist by the
+        // time they scroll in; the legacy bar instead waits until an item is well inside the bar.
+        let appearBounds = self.usesExternalExpandButton ? visibleBounds.insetBy(dx: -itemSize, dy: 0.0) : visibleBounds.insetBy(dx: 16.0, dy: 0.0)
         
         let highlightedReactionIndex: Int?
         if let highlightedReaction = self.highlightedReaction {
@@ -1093,6 +1603,34 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                     }
                     self.visibleItemNodes[i] = itemNode
                     
+                    let item = self.items[i]
+                    let accessibilityLabel: String?
+                    switch item {
+                    case let .reaction(reaction, _):
+                        if case let .builtin(emoji) = reaction.reaction.rawValue {
+                            accessibilityLabel = emoji
+                        } else {
+                            accessibilityLabel = nil
+                        }
+                    case let .staticEmoji(emoji):
+                        accessibilityLabel = emoji
+                    case .premium:
+                        accessibilityLabel = nil
+                    }
+                    if let accessibilityLabel {
+                        let area = AccessibilityAreaNode()
+                        area.accessibilityLabel = accessibilityLabel
+                        area.accessibilityTraits = .button
+                        area.accessibilityIdentifier = "message-reaction.\(accessibilityLabel)"
+                        area.activate = { [weak self] in
+                            guard let self, !self.isExpanded, !self.isCollapsing else {
+                                return false
+                            }
+                            self.performReactionTap(item)
+                            return true
+                        }
+                        itemNode.addSubnode(area)
+                    }
                     self.scrollNode.addSubnode(itemNode)
                                         
                     if let maskNode = maskNode {
@@ -1156,7 +1694,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                         }
                     }
                     
-                    if !self.reactionsLocked && self.getEmojiContent != nil && i == itemLayout.visibleItemCount - 1 {
+                    if !self.usesExternalExpandButton && !self.reactionsLocked && self.getEmojiContent != nil && i == itemLayout.visibleItemCount - 1 {
                         itemFrame.origin.x -= (1.0 - compressionFactor) * selectionItemFrame.width * 0.5
                         selectionItemFrame.origin.x -= (1.0 - compressionFactor) * selectionItemFrame.width * 0.5
                         itemNode.isUserInteractionEnabled = false
@@ -1178,6 +1716,11 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                         }
                     })
                     itemNode.updateLayout(size: itemFrame.size, isExpanded: false, largeExpanded: false, isPreviewing: isPreviewing, transition: itemTransition)
+                    if let area = itemNode.subnodes?.first(where: { $0 is AccessibilityAreaNode }) {
+                        area.isAccessibilityElement = itemNode.isUserInteractionEnabled && !self.isExpanded
+                        area.frame = CGRect(origin: .zero, size: itemFrame.size)
+                        area.accessibilityTraits = isSelected ? [.button, .selected] : .button
+                    }
                     
                     if let selectionView = itemNode.selectionView, let selectionTintView = itemNode.selectionTintView {
                         let cornerRadius = min(selectionItemFrame.width, selectionItemFrame.height) / 2.0
@@ -1194,7 +1737,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                         itemNode.appear(animated: !self.context.sharedContext.currentPresentationData.with({ $0 }).reduceMotion && !self.reduceMotion)
                     }
                     
-                    if !self.reactionsLocked, self.getEmojiContent != nil, i == itemLayout.visibleItemCount - 1, let itemNode = itemNode as? ReactionNode {
+                    if !self.usesExternalExpandButton, !self.reactionsLocked, self.getEmojiContent != nil, i == itemLayout.visibleItemCount - 1, let itemNode = itemNode as? ReactionNode {
                         let itemScale: CGFloat = 0.001 * (1.0 - compressionFactor) + normalItemScale * compressionFactor
                         let alphaFraction = min(compressionFactor, 0.2) / 0.2
                         transition.updateSublayerTransformScale(node: itemNode, scale: itemScale)
@@ -1218,7 +1761,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             }
         }
         
-        if let expandItemView = self.expandItemView {
+        if let expandItemView = self.expandItemView, !self.usesExternalExpandButton {
             let expandItemSize: CGFloat
             let expandTintOffset: CGFloat
             if self.highlightedReaction != nil {
@@ -1271,46 +1814,73 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     
     private func updateLayout(size: CGSize, insets: UIEdgeInsets, anchorRect: CGRect, centerAligned: Bool, isCoveredByInput: Bool, isAnimatingOut: Bool, forceUpdate: Bool = false, transition: ContainedViewLayoutTransition, animateInFromAnchorRect: CGRect?, animateOutToAnchorRect: CGRect?, animateReactionHighlight: Bool = false) {
         if let expandItemView = self.expandItemView {
-            expandItemView.updateTheme(theme: self.presentationData.theme)
+            switch self.reactionStyle {
+            case .glass:
+                expandItemView.updateStyle(.externalSmile, theme: self.presentationData.theme)
+            case .legacy:
+                expandItemView.updateStyle(.inlineArrow, theme: self.presentationData.theme)
+            }
         }
         
         self.validLayout = (size, insets, anchorRect, isCoveredByInput, centerAligned)
         
         let externalSideInset: CGFloat = 4.0
-        let sideInset: CGFloat = 6.0
-        let itemSpacing: CGFloat = 8.0
-        var itemSize: CGFloat = 36.0
-        let verticalInset: CGFloat = 13.0
-        let rowHeight: CGFloat = 30.0
+        let sideInset: CGFloat
+        let itemSpacing: CGFloat
+        var itemSize: CGFloat
+        let verticalInset: CGFloat
+        let rowHeight: CGFloat
+        if self.usesExternalExpandButton {
+            // Balanced Tapbacks proportions: ~52pt pill, 32pt emoji, secondary 30pt smile.
+            sideInset = Self.tapbacksSideInset
+            itemSpacing = Self.tapbacksItemSpacing
+            itemSize = Self.tapbacksItemSize
+            verticalInset = Self.tapbacksVerticalInset
+            rowHeight = Self.tapbacksRowHeight
+        } else {
+            sideInset = 6.0
+            itemSpacing = 8.0
+            itemSize = 36.0
+            verticalInset = 13.0
+            rowHeight = 30.0
+        }
         
         var itemCount: Int
+        var scrollableItemCount: Int
         var visibleContentWidth: CGFloat
         var completeContentWidth: CGFloat
         
         if !self.reactionsLocked && self.getEmojiContent != nil {
-            let totalItemSlotCount = self.items.count + 1
+            // Inline expand steals one slot; external (iMessage) smile control sits outside the pill.
+            let totalItemSlotCount = self.items.count + (self.usesExternalExpandButton ? 0 : 1)
             
             var maxRowItemCount = Int(floor((size.width - sideInset * 2.0 - externalSideInset * 2.0 - itemSpacing) / (itemSize + itemSpacing)))
             
-            if maxRowItemCount < 8 {
-                itemSize = floor((size.width - sideInset * 2.0 - externalSideInset * 2.0 - itemSpacing - 8 * itemSpacing) / 8.0)
+            let preferredMaxVisible = self.usesExternalExpandButton ? Self.tapbacksMaxVisibleItems : 8
+            if maxRowItemCount < preferredMaxVisible {
+                itemSize = floor((size.width - sideInset * 2.0 - externalSideInset * 2.0 - itemSpacing - CGFloat(preferredMaxVisible) * itemSpacing) / CGFloat(preferredMaxVisible))
                 maxRowItemCount = Int(floor((size.width - sideInset * 2.0 - externalSideInset * 2.0 - itemSpacing) / (itemSize + itemSpacing)))
             }
             
-            maxRowItemCount = min(maxRowItemCount, 8)
+            maxRowItemCount = min(maxRowItemCount, preferredMaxVisible)
             itemCount = min(totalItemSlotCount, maxRowItemCount)
-            if self.isExpanded {
+            if self.isExpanded && !self.usesExternalExpandButton {
                 itemCount = maxRowItemCount
             }
             
+            // The Tapbacks capsule stays at `itemCount` slots wide, but its scroll content covers
+            // every reaction so the row can be swiped like iMessage's.
+            scrollableItemCount = self.usesExternalExpandButton ? max(itemCount, totalItemSlotCount) : itemCount
+            
             let minVisibleItemCount: CGFloat = CGFloat(itemCount)
-            completeContentWidth = CGFloat(itemCount) * itemSize + (CGFloat(itemCount) - 1.0) * itemSpacing + sideInset * 2.0
+            completeContentWidth = floor(CGFloat(scrollableItemCount) * itemSize + max(0.0, CGFloat(scrollableItemCount) - 1.0) * itemSpacing + sideInset * 2.0)
             visibleContentWidth = floor(minVisibleItemCount * itemSize + (minVisibleItemCount - 1.0) * itemSpacing + sideInset * 2.0)
             if visibleContentWidth > size.width - sideInset * 2.0 {
                 visibleContentWidth = size.width - sideInset * 2.0
             }
         } else {
             itemCount = self.items.count
+            scrollableItemCount = itemCount
             completeContentWidth = floor(CGFloat(itemCount) * itemSize + (CGFloat(itemCount) - 1.0) * itemSpacing + sideInset * 2.0)
             
             let minVisibleItemCount = min(CGFloat(self.items.count), 6.5)
@@ -1344,6 +1914,12 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         }
         
         let contentHeight = verticalInset * 2.0 + rowHeight
+        // Only the Tapbacks pill derives its collapsed height from the row metrics. The legacy bar
+        // has always been a fixed 46pt (its item layout below still hardcodes that), so adopting
+        // 13*2+30 = 56 here would leave every non-glass reaction bar 10pt taller than its contents.
+        if self.usesExternalExpandButton, !self.isExpanded {
+            self.currentContentHeight = contentHeight
+        }
         
         var backgroundInsets = insets
         backgroundInsets.left += sideInset
@@ -1354,11 +1930,15 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         
         self.itemLayout = ItemLayout(
             itemSize: itemSize,
-            visibleItemCount: itemCount
+            itemSpacing: itemSpacing,
+            sideInset: sideInset,
+            containerHeight: self.usesExternalExpandButton ? contentHeight : 46.0,
+            visibleItemCount: scrollableItemCount
         )
         
         var scrollFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: actualBackgroundFrame.size)
-        if self.isExpanded {
+        let tapbacksBottomPickerActive = self.isTapbacksBottomPickerActive
+        if self.isExpanded && !tapbacksBottomPickerActive {
             if self.alwaysAllowPremiumReactions || self.hideExpandedTopPanel {
                 scrollFrame.origin.y += 0.0
             } else {
@@ -1380,6 +1960,66 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         transition.updateFrame(node: self.scrollNode, frame: scrollFrame, beginWithCurrentState: true)
         transition.updateFrame(node: self.previewingItemContainer, frame: visualBackgroundFrame, beginWithCurrentState: true)
         self.scrollNode.view.contentSize = CGSize(width: completeContentWidth, height: scrollFrame.size.height)
+        
+        if self.usesExternalExpandButton {
+            // iMessage lets the reaction row be swiped when it overflows the capsule; bouncing is
+            // only enabled in that case so a short row still feels like a solid pill.
+            let canScrollHorizontally = completeContentWidth > scrollFrame.width + 0.5
+            self.scrollNode.view.isScrollEnabled = true
+            self.scrollNode.view.alwaysBounceHorizontal = false
+            self.scrollNode.view.alwaysBounceVertical = false
+            self.scrollNode.view.bounces = canScrollHorizontally
+            
+            let maxContentOffsetX = max(0.0, completeContentWidth - scrollFrame.width)
+            if self.scrollNode.view.contentOffset.x > maxContentOffsetX {
+                self.scrollNode.view.contentOffset = CGPoint(x: maxContentOffsetX, y: 0.0)
+            }
+        }
+        
+        if self.usesExternalExpandButton, let expandItemView = self.expandItemView {
+            let expandItemSize: CGFloat = self.highlightedReaction != nil ? floor(Self.tapbacksSmileSize * 0.94) : Self.tapbacksSmileSize
+            // Secondary control under the trailing edge — slightly smaller than reaction glyphs.
+            let expandFrame = CGRect(
+                origin: CGPoint(
+                    x: visualBackgroundFrame.maxX - expandItemSize - Self.tapbacksSmileTrailingInset,
+                    y: visualBackgroundFrame.maxY + Self.tapbacksSmileGap
+                ),
+                size: CGSize(width: expandItemSize, height: expandItemSize)
+            )
+            // The smile belongs to the pill: while the picker is docked at the bottom the pill is faded
+            // out, so the smile has to go with it instead of floating over empty space.
+            // animateOut already runs its own fade and then re-enters updateLayout with .immediate —
+            // writing the alpha back to 1.0 here would pop the button opaque mid-dismissal.
+            if !self.isAnimatingOut {
+                transition.updateAlpha(layer: expandItemView.layer, alpha: self.isExpanded ? 0.0 : 1.0)
+            }
+            transition.updateFrame(view: expandItemView, frame: expandFrame)
+            expandItemView.update(size: expandFrame.size, transition: transition)
+            self.view.bringSubviewToFront(expandItemView)
+        }
+        
+        if self.usesExternalExpandButton {
+            // The pill keeps its capsule shape in both states — expanding docks the picker at the
+            // bottom rather than growing the pill in place.
+            let pillRadius = min(visualBackgroundFrame.height, visualBackgroundFrame.width) / 2.0
+            transition.updateCornerRadius(layer: self.contentContainer.layer, cornerRadius: pillRadius)
+            self.contentContainer.clipsToBounds = true
+            transition.updateCornerRadius(layer: self.contentTintContainer.layer, cornerRadius: pillRadius)
+            self.contentTintContainer.clipsToBounds = true
+        }
+        
+        if self.usesExternalExpandButton {
+            transition.updateAlpha(node: self.backgroundNode, alpha: tapbacksBottomPickerActive ? 0.0 : 1.0)
+            // Hide only once the fade has actually played — setting isHidden in the same pass takes
+            // effect immediately and would drop the reactions in one frame while the capsule fades.
+            transition.updateAlpha(node: self.scrollNode, alpha: tapbacksBottomPickerActive ? 0.0 : 1.0, completion: { [weak self] completed in
+                guard let self, completed, tapbacksBottomPickerActive, self.isTapbacksBottomPickerActive else {
+                    return
+                }
+                self.scrollNode.isHidden = true
+                self.mirrorContentScrollView.isHidden = true
+            })
+        }
         
         self.updateScrolling(transition: transition)
         
@@ -1417,9 +2057,31 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                 } else if self.alwaysAllowPremiumReactions || self.hideExpandedTopPanel {
                     hideTopPanel = true
                 }
+                if tapbacksBottomPickerActive {
+                    hideTopPanel = true
+                }
                 
                 if forceUpdate {
                     componentTransition = componentTransition.withUserData(PagerComponentForceUpdate())
+                }
+                
+                let pickerContainerWidth = tapbacksBottomPickerActive ? size.width : actualBackgroundFrame.width
+                let pickerGeometry: (height: CGFloat, bottomOverscroll: CGFloat) = tapbacksBottomPickerActive
+                    ? self.tapbacksPickerGeometry(size: size, insets: insets)
+                    : (height: self.emojiContentHeight, bottomOverscroll: 0.0)
+                let pickerContainerHeight = pickerGeometry.height
+                
+                var pickerDockStyle: EmojiStatusSelectionComponent.BottomDockStyle?
+                var pickerDismiss: (() -> Void)?
+                if tapbacksBottomPickerActive {
+                    pickerDockStyle = EmojiStatusSelectionComponent.BottomDockStyle(
+                        cornerRadius: Self.tapbacksPickerCornerRadius,
+                        isDark: self.presentationData.theme.overallDarkAppearance,
+                        bottomInset: self.tapbacksPickerBottomGutter(insets: insets)
+                    )
+                    pickerDismiss = { [weak self] in
+                        self?.collapse()
+                    }
                 }
                 
                 let _ = reactionSelectionComponentHost.update(
@@ -1428,31 +2090,60 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                         theme: self.presentationData.theme,
                         strings: self.presentationData.strings,
                         deviceMetrics: DeviceMetrics.iPhone13,
-                        emojiContent: emojiContent,
+                        emojiContent: tapbacksBottomPickerActive ? self.tapbacksPickerContent(emojiContent) : emojiContent,
                         color: nil,
-                        backgroundColor: .clear,
+                        backgroundColor: tapbacksBottomPickerActive ? self.tapbacksPickerBackgroundColor : .clear,
                         separatorColor: self.presentationData.theme.list.itemPlainSeparatorColor.withMultipliedAlpha(0.5),
                         hideTopPanel: hideTopPanel,
-                        disableTopPanel: self.alwaysAllowPremiumReactions,
+                        // Must agree with the emoji-content refresh above (hideExpandedTopPanel
+                        // included), otherwise the two passes disagree and the grid jumps by the
+                        // top panel's height while the picker is open.
+                        disableTopPanel: self.alwaysAllowPremiumReactions || self.hideExpandedTopPanel || tapbacksBottomPickerActive,
+                        bottomDockStyle: pickerDockStyle,
                         hideTopPanelUpdated: { [weak self] hideTopPanel, transition in
                             guard let strongSelf = self else {
                                 return
                             }
                             strongSelf.isReactionSearchActive = hideTopPanel
                             strongSelf.requestLayout(transition.containedViewLayoutTransition)
-                        }
+                        },
+                        dismiss: pickerDismiss
                     )),
                     environment: {},
                     forceUpdate: forceUpdate,
-                    containerSize: CGSize(width: actualBackgroundFrame.width, height: self.emojiContentHeight)
+                    containerSize: CGSize(width: pickerContainerWidth, height: pickerContainerHeight)
                 )
                 if let componentView = reactionSelectionComponentHost.view {
                     var animateIn = false
+                    let pickerParentView: UIView = tapbacksBottomPickerActive ? self.view : self.contentContainer.view
+                    if componentView.superview !== pickerParentView {
+                        componentView.removeFromSuperview()
+                    }
                     if componentView.superview == nil {
-                        componentView.layer.cornerRadius = 26.0
+                        componentView.layer.cornerRadius = tapbacksBottomPickerActive ? Self.tapbacksPickerCornerRadius : 26.0
+                        if tapbacksBottomPickerActive {
+                            // Bottom sheet: only the top edge is rounded, the sheet runs off-screen below.
+                            componentView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+                        }
                         componentView.clipsToBounds = true
                         
-                        self.contentContainer.view.insertSubview(componentView, belowSubview: self.scrollNode.view)
+                        if tapbacksBottomPickerActive {
+                            if let expandItemView = self.expandItemView {
+                                self.view.insertSubview(componentView, belowSubview: expandItemView)
+                            } else {
+                                self.view.addSubview(componentView)
+                            }
+                            // The grabber in the sheet header is the affordance for this; it is a
+                            // plain view with no interaction of its own, so the drag lives here.
+                            // Re-parenting can bring an already-equipped view back through here.
+                            if !(componentView.gestureRecognizers?.contains(where: { $0 is TapbacksSheetPanGestureRecognizer }) ?? false) {
+                                let panRecognizer = TapbacksSheetPanGestureRecognizer(target: self, action: #selector(self.tapbacksPickerPanGesture(_:)))
+                                panRecognizer.headerHeight = EmojiStatusSelectionComponent.bottomDockHeaderHeight
+                                componentView.addGestureRecognizer(panRecognizer)
+                            }
+                        } else {
+                            self.contentContainer.view.insertSubview(componentView, belowSubview: self.scrollNode.view)
+                        }
                         self.contentContainer.view.mask = nil
                         for (_, itemNode) in self.visibleItemNodes {
                             itemNode.isHidden = true
@@ -1462,7 +2153,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                                 selectionTintView.isHidden = true
                             }
                         }
-                        if let emojiView = reactionSelectionComponentHost.findTaggedView(tag: EmojiPagerContentComponent.Tag(id: AnyHashable("emoji"))) as? EmojiPagerContentComponent.View {
+                        if !tapbacksBottomPickerActive, let emojiView = reactionSelectionComponentHost.findTaggedView(tag: EmojiPagerContentComponent.Tag(id: AnyHashable("emoji"))) as? EmojiPagerContentComponent.View {
                             var initialPositionAndFrame: [EngineMedia.Id: (frame: CGRect, cornerRadius: CGFloat, frameIndex: Int, placeholder: UIImage)] = [:]
                             for (_, itemNode) in self.visibleItemNodes {
                                 guard let itemNode = itemNode as? ReactionNode else {
@@ -1505,7 +2196,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                             topPanelView.animateIn()
                         }
                         
-                        if let expandItemView = self.expandItemView {
+                        if let expandItemView = self.expandItemView, !tapbacksBottomPickerActive {
                             expandItemView.alpha = 0.0
                             expandItemView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, completion: { [weak self] _ in
                                 guard let strongSelf = self else {
@@ -1519,27 +2210,41 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                             expandItemView.tintView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2)
                             expandItemView.tintView.layer.animateScale(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
                         }
+                        // The Tapbacks path leaves the hiding to the scrollNode fade above, so the
+                        // reactions cross-fade into the docked picker instead of blinking out.
                         animateIn = true
                     }
                     
-                    let componentFrame = CGRect(origin: CGPoint(), size: actualBackgroundFrame.size)
+                    let componentFrame: CGRect
+                    if tapbacksBottomPickerActive {
+                        componentFrame = CGRect(
+                            origin: CGPoint(x: 0.0, y: self.tapbacksPickerDockBottom(size: size) - pickerContainerHeight + pickerGeometry.bottomOverscroll),
+                            size: CGSize(width: pickerContainerWidth, height: pickerContainerHeight)
+                        )
+                    } else {
+                        componentFrame = CGRect(origin: CGPoint(), size: actualBackgroundFrame.size)
+                    }
                     
-                    componentTransition.setFrame(view: componentView, frame: CGRect(origin: componentFrame.origin, size: CGSize(width: componentFrame.width, height: componentFrame.height)))
+                    componentTransition.setFrame(view: componentView, frame: componentFrame)
                     
                     if animateIn {
-                        var animationOffsetY: CGFloat = 0.0
-                        if self.isEmojiOnly {
-                            animationOffsetY += 54.0
-                        } else if self.alwaysAllowPremiumReactions {
-                            animationOffsetY += 4.0
-                        } else if self.isMessageEffects {
-                            animationOffsetY += 54.0
-                            transition.animatePositionAdditive(layer: self.backgroundNode.vibrantExpandedContentContainer.layer, offset: CGPoint(x: 0.0, y: -animationOffsetY + floorToScreenPixels(self.animateFromExtensionDistance / 2.0)))
+                        if tapbacksBottomPickerActive {
+                            transition.animatePositionAdditive(layer: componentView.layer, offset: CGPoint(x: 0.0, y: pickerContainerHeight))
                         } else {
-                            animationOffsetY += 46.0 + 54.0 - 4.0
+                            var animationOffsetY: CGFloat = 0.0
+                            if self.isEmojiOnly {
+                                animationOffsetY += 54.0
+                            } else if self.alwaysAllowPremiumReactions {
+                                animationOffsetY += 4.0
+                            } else if self.isMessageEffects {
+                                animationOffsetY += 54.0
+                                transition.animatePositionAdditive(layer: self.backgroundNode.vibrantExpandedContentContainer.layer, offset: CGPoint(x: 0.0, y: -animationOffsetY + floorToScreenPixels(self.animateFromExtensionDistance / 2.0)))
+                            } else {
+                                animationOffsetY += 46.0 + 54.0 - 4.0
+                            }
+                            
+                            transition.animatePositionAdditive(layer: componentView.layer, offset: CGPoint(x: 0.0, y: -animationOffsetY + floorToScreenPixels(self.animateFromExtensionDistance / 2.0)))
                         }
-                        
-                        transition.animatePositionAdditive(layer: componentView.layer, offset: CGPoint(x: 0.0, y: -animationOffsetY + floorToScreenPixels(self.animateFromExtensionDistance / 2.0)))
                     }
                 }
             }
@@ -1549,7 +2254,9 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                 self.scrollNode.isHidden = false
                 self.mirrorContentScrollView.isHidden = false
                 
-                if let expandItemView = self.expandItemView {
+                // The external Tapbacks smile fades with the pill in the layout pass above; only the
+                // inline arrow needs the scale-back-in counterpart of its expand animation.
+                if let expandItemView = self.expandItemView, !self.usesExternalExpandButton {
                     expandItemView.alpha = 1.0
                     expandItemView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                     expandItemView.layer.animateScale(from: 0.0, to: 1.0, duration: 0.2, removeOnCompletion: false)
@@ -1571,7 +2278,10 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                         selectionTintView.isHidden = false
                     }
                 }
-                transition.updatePosition(layer: componentView.layer, position: componentView.layer.position.offsetBy(dx: 0.0, dy: -30.0))
+                // The bottom-docked picker leaves the way it arrived — downwards, not up into the screen.
+                let dismissOffsetY: CGFloat = componentView.superview === self.view ? componentView.bounds.height : -30.0
+                componentView.isUserInteractionEnabled = false
+                transition.updatePosition(layer: componentView.layer, position: componentView.layer.position.offsetBy(dx: 0.0, dy: dismissOffsetY))
                 transition.updateAlpha(layer: componentView.layer, alpha: 0.0, completion: { _ in
                     componentView.removeFromSuperview()
                 })
@@ -1647,6 +2357,26 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                 let proposedHeight: CGFloat = CGFloat(numRows) * emojiContentLayout.itemSize + CGFloat(numRows - 1) * emojiContentLayout.itemSpacing + emojiContentLayout.itemSpacing * 2.0 + 5.0
                 self.emojiContentHeight = min(300.0, proposedHeight)
             }
+        }
+        
+        // The pill's grid metrics describe a capsule seven 32pt reactions wide. The docked sheet is
+        // full-width, so reusing them would centre a narrow column of small emoji in it; there the
+        // keyboard derives its own iMessage-like grid from the available width instead.
+        // Keyed off the style rather than the live expanded flag, to match the styling the sheet is
+        // built with — in Tapbacks the grid only ever appears docked, and a content refresh arriving
+        // while it animates away must not re-impose the capsule metrics on it.
+        let contentCustomLayout: EmojiPagerContentComponent.CustomLayout? = self.usesExternalExpandButton ? nil : emojiContentLayout
+        
+        // The vibrancy mirror is drawn into the pill's tint mask. The docked sheet lives at the
+        // bottom of the container with its own frosted backdrop, so that copy would land inside the
+        // capsule instead of behind the grid.
+        let contentExternalBackground: EmojiPagerContentComponent.ExternalBackground?
+        if self.usesExternalExpandButton || self.backgroundNode.backgroundTintMaskContainer.isHidden {
+            contentExternalBackground = nil
+        } else {
+            contentExternalBackground = EmojiPagerContentComponent.ExternalBackground(
+                effectContainerView: self.backgroundNode.vibrantExpandedContentContainer
+            )
         }
         
         emojiContent.inputInteractionHolder.inputInteraction = EmojiPagerContentComponent.InputInteraction(
@@ -1806,7 +2536,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                 guard let strongSelf = self else {
                     return
                 }
-                strongSelf.requestUpdateOverlayWantsToBeBelowKeyboard(transition.containedViewLayoutTransition)
+                strongSelf.updateOverlayWantsToBeBelowKeyboardIfNeeded(transition.containedViewLayoutTransition)
             },
             updateSearchQuery: { [weak self] query in
                 guard let self else {
@@ -2442,10 +3172,8 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             },
             chatPeerId: nil,
             peekBehavior: nil,
-            customLayout: emojiContentLayout,
-            externalBackground: self.backgroundNode.backgroundTintMaskContainer.isHidden ? nil : EmojiPagerContentComponent.ExternalBackground(
-                effectContainerView: self.backgroundNode.vibrantExpandedContentContainer
-            ),
+            customLayout: contentCustomLayout,
+            externalBackground: contentExternalBackground,
             externalExpansionView: self.view,
             customContentView: nil,
             useOpaqueTheme: false,
@@ -2475,7 +3203,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                 guard let itemNode = self.visibleItemNodes[i] else {
                     continue
                 }
-                if let itemLayout = self.itemLayout, !self.reactionsLocked, self.getEmojiContent != nil, i == itemLayout.visibleItemCount - 1 {
+                if let itemLayout = self.itemLayout, !self.usesExternalExpandButton, !self.reactionsLocked, self.getEmojiContent != nil, i == itemLayout.visibleItemCount - 1 {
                     itemNode.appear(animated: false)
                     continue
                 }
@@ -2501,17 +3229,22 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             
             if let expandItemView = self.expandItemView {
                 let itemDelay: Double
-                if let animateInInfo = self.animateInInfo {
+                if self.usesExternalExpandButton {
+                    // Pop the smile control slightly after the pill settles.
+                    itemDelay = mainCircleDelay + 0.18
+                } else if let animateInInfo = self.animateInInfo {
                     let distance = abs(expandItemView.frame.center.x - animateInInfo.centerX)
                     let distanceNorm = distance / animateInInfo.width
-                    let adjustedDistanceNorm = distanceNorm//listViewAnimationCurveSystem(distanceNorm)
+                    let adjustedDistanceNorm = distanceNorm
                     itemDelay = mainCircleDelay + adjustedDistanceNorm * 0.3
                 } else {
                     itemDelay = mainCircleDelay + Double(8) * 0.06
                 }
                 
-                expandItemView.layer.animateSpring(from: 0.01 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.4, delay: itemDelay)
-                expandItemView.tintView.layer.animateSpring(from: 0.01 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.4, delay: itemDelay)
+                expandItemView.layer.animateSpring(from: 0.01 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.45, delay: itemDelay)
+                if !self.usesExternalExpandButton {
+                    expandItemView.tintView.layer.animateSpring(from: 0.01 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.45, delay: itemDelay)
+                }
             }
         } else {
             for i in 0 ..< self.items.count {
@@ -2993,6 +3726,23 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     }
     
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if self.isTapbacksBottomPickerActive {
+            // The picker is docked to the bottom of self.view, outside contentContainer, so the
+            // contentContainer branch below would never reach it. Anything outside the picker must
+            // fall through to the host (tapping away dismisses).
+            if let componentView = self.reactionSelectionComponentHost?.view, componentView.superview === self.view {
+                return componentView.hitTest(self.view.convert(point, to: componentView), with: event)
+            }
+            return nil
+        }
+        
+        if self.usesExternalExpandButton, let expandItemView = self.expandItemView, !self.isExpanded, expandItemView.alpha > 0.01 {
+            let expandPoint = self.view.convert(point, to: expandItemView)
+            if expandItemView.point(inside: expandPoint, with: event) {
+                return expandItemView
+            }
+        }
+        
         if !self.isExpanded, let titleLabelView = self.titleLabelView {
             if let result = titleLabelView.hitTest(self.view.convert(point, to: titleLabelView), with: event) {
                 return result
@@ -3017,7 +3767,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                     recognizer.state = .cancelled
                     return
                 }
-                if !itemNode.isAnimationLoaded {
+                if !itemNode.canSelectReaction {
                     recognizer.state = .cancelled
                     return
                 }
@@ -3083,36 +3833,42 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             if self.isExpanded || self.isCollapsing {
                 return
             }
-            if let expandItemView = self.expandItemView, expandItemView.bounds.contains(self.view.convert(point, to: self.expandItemView)) {
-                self.animateFromExtensionDistance = self.contentTopInset * 2.0 + self.extensionDistance
-                self.contentTopInset = 0.0
-                self.currentContentHeight = self.emojiContentHeight
-                self.isExpanded = true
-                self.longPressRecognizer?.isEnabled = false
-                self.isExpandedUpdated(.animated(duration: 0.4, curve: .spring))
-            } else if let reaction = self.reaction(at: point) {
-                switch reaction {
-                case let .reaction(reactionItem, icon):
-                    if case .custom = reactionItem.updateMessageReaction, let hasPremium = self.hasPremium, !hasPremium, !self.allPresetReactionsAreAvailable {
-                        self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
-                    } else if self.reactionsLocked {
-                        self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
-                    } else if case .locked = icon {
-                        self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
-                    } else {
-                        self.reactionSelected?(reactionItem.updateMessageReaction, false)
-                    }
-                case let .staticEmoji(emoji):
-                    self.emojiSelected?(emoji)
-                case .premium:
-                    self.premiumReactionsSelected?(nil)
+            if let expandItemView = self.expandItemView {
+                let expandPoint = self.view.convert(point, to: expandItemView)
+                if expandItemView.point(inside: expandPoint, with: nil) {
+                    expandItemView.setHighlighted(true, animated: false)
+                    expandItemView.setHighlighted(false, animated: true)
+                    self.expand()
+                    return
                 }
+            }
+            if let reaction = self.reaction(at: point) {
+                self.performReactionTap(reaction)
             }
         default:
             break
         }
     }
     
+    private func performReactionTap(_ reaction: ReactionContextItem) {
+        switch reaction {
+        case let .reaction(reactionItem, icon):
+            if case .custom = reactionItem.updateMessageReaction, let hasPremium = self.hasPremium, !hasPremium, !self.allPresetReactionsAreAvailable {
+                self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
+            } else if self.reactionsLocked {
+                self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
+            } else if case .locked = icon {
+                self.premiumReactionsSelected?(reactionItem.stillAnimation._parse())
+            } else {
+                self.reactionSelected?(reactionItem.updateMessageReaction, false)
+            }
+        case let .staticEmoji(emoji):
+            self.emojiSelected?(emoji)
+        case .premium:
+            self.premiumReactionsSelected?(nil)
+        }
+    }
+
     public func hasSpaceInTheBottom(insets: UIEdgeInsets, height: CGFloat) -> Bool {
         if self.backgroundNode.frame.maxY < self.bounds.height - insets.bottom - height {
             return true
@@ -3129,13 +3885,36 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         
         self.longPressRecognizer?.isEnabled = false
         
+        Logger.shared.log("Tapbacks", "expand: items=\(self.items.count) externalSmile=\(self.usesExternalExpandButton) emojiContent=\(self.getEmojiContent != nil)")
+        if self.usesExternalExpandButton {
+            // The sheet docks to the bottom of the screen, which is where the keyboard lives. The
+            // first responder here is the chat's own input field, left over from before the long
+            // press — outside this node's hierarchy, so it takes the window to reach it. iMessage
+            // puts the keyboard away when its emoji sheet opens; so does this.
+            self.view.window?.endEditing(true)
+        }
+        
+        // The bottom sheet always opens at its resting height, whatever the last drag left behind.
+        self.tapbacksPickerIsExpanded = false
+        self.tapbacksPickerDragOffset = 0.0
+        
         self.animateFromExtensionDistance = self.contentTopInset * 2.0 + self.extensionDistance
         self.extensionDistance = 0.0
         self.visibleExtensionDistance = 0.0
         self.contentTopInset = 0.0
-        self.currentContentHeight = self.emojiContentHeight
+        if self.usesExternalExpandButton {
+            // iMessage Tapbacks: keep the pill compact; emoji picker docks to the bottom.
+            self.hideExpandedTopPanelBeforeExpand = self.hideExpandedTopPanel
+            self.hideExpandedTopPanel = true
+            self.currentContentHeight = Self.tapbacksVerticalInset * 2.0 + Self.tapbacksRowHeight
+        } else {
+            self.currentContentHeight = self.emojiContentHeight
+        }
         self.isExpanded = true
         self.isExpandedUpdated(.animated(duration: 0.4, curve: .spring))
+        if self.usesExternalExpandButton {
+            self.updateOverlayWantsToBeBelowKeyboardIfNeeded(.animated(duration: 0.4, curve: .spring))
+        }
     }
     
     public func collapse() {
@@ -3145,20 +3924,43 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         self.hapticFeedback?.tap()
         
         self.view.endEditing(true)
-        self.longPressRecognizer?.isEnabled = false
-        
+
+        // Non-Tapbacks styles collapse on their way out, and callers (e.g. the sticker peek) rely on
+        // collapse() disarming the preview even when the node was never expanded — so this has to stay
+        // ahead of the guard, as it was before Tapbacks.
+        if !self.usesExternalExpandButton {
+            self.longPressRecognizer?.isEnabled = false
+        }
+
         guard self.isExpanded else {
             return
         }
+
+        // Tapbacks collapses back to a live pill rather than to a dismissing menu, so the
+        // long-press preview has to come back with it; every other style is on its way out.
+        self.longPressRecognizer?.isEnabled = self.usesExternalExpandButton && !self.allPresetReactionsAreAvailable
+        
+        self.tapbacksPickerIsExpanded = false
+        self.tapbacksPickerDragOffset = 0.0
         
         self.animateFromExtensionDistance = 0.0
         self.extensionDistance = 0.0
         self.visibleExtensionDistance = 0.0
         self.contentTopInset = self.titleLabelHeight ?? 0.0
-        self.currentContentHeight = 46.0
+        self.currentContentHeight = self.usesExternalExpandButton
+            ? (Self.tapbacksVerticalInset * 2.0 + Self.tapbacksRowHeight)
+            : 46.0
+        if let hideExpandedTopPanelBeforeExpand = self.hideExpandedTopPanelBeforeExpand {
+            self.hideExpandedTopPanel = hideExpandedTopPanelBeforeExpand
+            self.hideExpandedTopPanelBeforeExpand = nil
+        }
+        Logger.shared.log("Tapbacks", "collapse")
         self.isExpanded = false
         self.isCollapsing = true
         self.isExpandedUpdated(.animated(duration: 0.4, curve: .spring))
+        if self.usesExternalExpandButton {
+            self.updateOverlayWantsToBeBelowKeyboardIfNeeded(.animated(duration: 0.4, curve: .spring))
+        }
         
         self.emojiSearchDisposable.set(nil)
         self.emojiSearchState.set(.single(EmojiSearchState(result: nil, isSearching: false)))
@@ -3239,8 +4041,16 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             }
         }
         if let closestItem = closestItem, let closestItemNode = self.visibleItemNodes[closestItem.index] as? ReactionNode {
-            if let expandItemView = self.expandItemView, expandItemView.frame.insetBy(dx: -20.0, dy: -20.0).contains(scrollPoint) {
-                return nil
+            if let expandItemView = self.expandItemView {
+                let expandFrameInView: CGRect
+                if self.usesExternalExpandButton {
+                    expandFrameInView = expandItemView.frame
+                } else {
+                    expandFrameInView = self.view.convert(expandItemView.frame, from: expandItemView.superview)
+                }
+                if expandFrameInView.insetBy(dx: -20.0, dy: -20.0).contains(point) {
+                    return nil
+                }
             }
             return closestItemNode.item
         }
@@ -3269,7 +4079,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     public func reaction(at point: CGPoint) -> ReactionContextItem? {
         let itemNode = self.reactionItemNode(at: point)
         if let itemNode = itemNode as? ReactionNode {
-            if !itemNode.isAnimationLoaded {
+            if !itemNode.canSelectReaction {
                 return nil
             }
             return .reaction(item: itemNode.item, icon: itemNode.icon)

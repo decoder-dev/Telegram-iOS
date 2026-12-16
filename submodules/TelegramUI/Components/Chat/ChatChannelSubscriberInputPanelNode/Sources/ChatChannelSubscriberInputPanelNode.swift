@@ -36,6 +36,7 @@ private enum SubscriberAction: Equatable, Hashable {
     case openChannel
     case openGroup
     case openChat
+    case discuss
     case addToNews
     case addedToNews
     case addedToChats(muted: Bool)
@@ -65,6 +66,8 @@ private func titleAndColorForAction(_ action: SubscriberAction, theme: Presentat
             return (strings.SavedMessages_OpenGroup, theme.chat.inputPanel.panelControlAccentColor)
         case .openChat:
             return (strings.SavedMessages_OpenChat, theme.chat.inputPanel.panelControlAccentColor)
+        case .discuss:
+            return (strings.PeerInfo_ButtonDiscuss, theme.chat.inputPanel.panelControlAccentColor)
         case .addToNews:
             return (strings.Channel_AddToNews, theme.chat.inputPanel.panelControlAccentColor)
         case .addedToNews:
@@ -127,7 +130,7 @@ private func actionForPeer(context: AccountContext, peer: EnginePeer, interfaceS
                 isBroadcast = true
             }
             // Before the participation switch below: a light join (in_news, not joined) shows the News states.
-            switch newsChannelBarAction(isBroadcast: isBroadcast, isInNews: channel.flags.contains(.isInNews), participation: participation, isMuted: isMuted, featureEnabled: isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }), pending: pending) {
+            switch newsChannelBarAction(isBroadcast: isBroadcast, isInNews: channel.flags.contains(.isInNews), participation: participation, isMuted: isMuted, featureEnabled: isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium), pending: pending) {
             case .addToNews:
                 return .addToNews
             case .addedToNews:
@@ -162,6 +165,10 @@ private func actionForPeer(context: AccountContext, peer: EnginePeer, interfaceS
                         return .join
                     }
                 case .member:
+                    // Extras channel bottom button (Donutgram): "Discuss" opens the linked group.
+                    if case let .broadcast(info) = channel.info, case .peer = interfaceState.chatLocation, info.flags.contains(.hasDiscussionGroup), ArenaSettings.shared.channelBottomButtonDiscusses {
+                        return .discuss
+                    }
                     if isMuted {
                         return .unmuteNotifications
                     } else {
@@ -177,8 +184,6 @@ private func actionForPeer(context: AccountContext, peer: EnginePeer, interfaceS
         }
     }
 }
-
-private let badgeFont = Font.regular(14.0)
 
 private final class ChannelNewsContextReferenceContentSource: ContextReferenceContentSource {
     private let controller: ViewController
@@ -396,6 +401,14 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
             if let context = self.context, let presentationInterfaceState = self.presentationInterfaceState, let peer = presentationInterfaceState.renderedPeer?.peer {
                 self.actionDisposable.set(context.engine.peers.togglePeerMuted(peerId: peer.id, threadId: nil).startStrict())
             }
+        case .discuss:
+            self.actionDisposable.set((context.engine.data.get(TelegramEngine.EngineData.Item.Peer.LinkedDiscussionPeerId(id: peer.id))
+            |> deliverOnMainQueue).startStrict(next: { [weak self] linkedDiscussionPeerId in
+                guard let self, case let .known(value) = linkedDiscussionPeerId, let discussionPeerId = value else {
+                    return
+                }
+                self.interfaceInteraction?.navigateToChat(discussionPeerId)
+            }))
         case .hidePinnedMessages, .unpinMessages:
             self.interfaceInteraction?.unpinAllMessages()
         case .openChannel, .openGroup, .openChat:
@@ -485,6 +498,7 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
             switch result {
             case .joined:
                 didJoin = true
+                forkOfferFolderAfterJoin(context: context, peerId: peer.id)
                 if isAddToChats {
                     // The answer arrives before the joined channel is stored.
                     strongSelf.addToChatsRequest?.answer(at: CACurrentMediaTime())

@@ -1464,6 +1464,7 @@
 "Map.ETAHours_many" = "%@ h";
 
 "ChangePhone.ErrorOccupied" = "The number %@ is already connected to a Telegram account. Please delete that account before migrating to the new number.";
+"ChangePhone.PaymentRequired" = "Telegram requires payment to send a verification SMS to this number. Your current number and session are still active.";
 
 "AccessDenied.LocationTracking" = "Telegram needs access to your location to show you on the map.\n\nPlease go to Settings > Privacy > Location Services and set it to ON.";
 
@@ -3220,8 +3221,8 @@ Unused sets are archived when you add more.";
 
 "MediaPicker.LivePhotoDescription" = "The live photo will be sent as a GIF.";
 
-"Settings.Appearance" = "Appearance";
-"Appearance.Title" = "Appearance";
+"Settings.Appearance" = "Customization";
+"Appearance.Title" = "Customization";
 "Appearance.Preview" = "CHAT PREVIEW";
 "Appearance.ColorTheme" = "COLOR THEME";
 "Appearance.ThemeDayClassic" = "Day Classic";
@@ -5122,7 +5123,7 @@ Sorry for the inconvenience.";
 "Appearance.TextSizeSetting" = "Text Size";
 "Appearance.TextSize.Automatic" = "System";
 "Appearance.TextSize.Title" = "Text Size";
-"Appearance.TextSize.UseSystem" = "User System Text Size";
+"Appearance.TextSize.UseSystem" = "Use System Text Size";
 "Appearance.TextSize.Apply" = "Set";
 
 "Shortcut.SwitchAccount" = "Switch Account";
@@ -8942,7 +8943,7 @@ Sorry for the inconvenience.";
 
 "DataUsage.TopSectionAll" = "All";
 "DataUsage.TopSectionMobile" = "Mobile";
-"DataUsage.TopSectionWifi" = "Wifi";
+"DataUsage.TopSectionWifi" = "Wi-Fi";
 
 "Translation.Language.en" = "English";
 "Translation.Language.ar" = "Arabic";
@@ -9514,8 +9515,8 @@ Sorry for the inconvenience.";
 
 "ArchiveSettings.Title" = "Archive Settings";
 
-"ArchiveSettings.UnmutedChatsHeader" = "UNMUTED CHATS";
-"ArchiveSettings.UnmutedChatsFooter" = "Keep archived chats in the Archive even if they are unmuted and get a new message.";
+"ArchiveSettings.UnmutedChatsHeader" = "ARCHIVED CHATS";
+"ArchiveSettings.UnmutedChatsFooter" = "Chats moved to Archive are muted automatically. Keep them in the Archive even if you unmute one and it gets a new message.";
 "ArchiveSettings.FolderChatsHeader" = "CHATS FROM FOLDERS";
 "ArchiveSettings.FolderChatsFooter" = "Keep archived chats from folders in the Archive even if they are unmuted and get a new message.";
 
@@ -9525,6 +9526,28 @@ Sorry for the inconvenience.";
 "ArchiveSettings.KeepArchived" = "Always Keep Archived";
 "ArchiveSettings.AutomaticallyArchive" = "Automatically Archive";
 "ArchiveSettings.TooltipPremiumRequired" = "This setting is available only to the subscribers of [Telegram Premium]().";
+
+"ArchiveLock.PasswordSection" = "PASSWORD";
+"ArchiveLock.LockArchive" = "Lock Archive";
+"ArchiveLock.LockNow" = "Lock Now";
+"ArchiveLock.Footer" = "When enabled, opening Archive requires a password. Archived chats are muted and hidden from folders, search, and frequent contacts.";
+"ArchiveLock.EnterTitle" = "Archive Password";
+"ArchiveLock.EnterText" = "Enter the password to open Archive";
+"ArchiveLock.Unlock" = "Unlock";
+"ArchiveLock.PasswordPlaceholder" = "Password";
+"ArchiveLock.SetTitle" = "Set Archive Password";
+"ArchiveLock.SetText" = "Archived chats stay muted and hidden from folders";
+"ArchiveLock.Continue" = "Continue";
+"ArchiveLock.ConfirmTitle" = "Confirm Password";
+"ArchiveLock.ConfirmText" = "Re-enter the Archive password";
+"ArchiveLock.RemoveTitle" = "Remove Archive Password";
+"ArchiveLock.RemoveText" = "Enter the current password to disable the lock";
+"ArchiveLock.Remove" = "Remove";
+"ArchiveLock.IncorrectPassword" = "Incorrect password. %d attempts left.";
+"ArchiveLock.PasswordsDoNotMatch" = "Passwords did not match. Try again.";
+"ArchiveLock.SetPassword" = "Set Archive Password";
+"ArchiveLock.RemovePassword" = "Remove Archive Password";
+"ArchiveLock.LockArchiveAction" = "Lock Archive";
 
 "NotificationSettings.Stories.ShowAll" = "Show All Notifications";
 "NotificationSettings.Stories.ShowImportant" = "Show Important Notifications";
@@ -9713,6 +9736,7 @@ Sorry for the inconvenience.";
 "Story.Editor.TooltipVideoSavedToPhotos" = "Video saved to Photos.";
 
 "Story.Editor.Uploading" = "Uploading...";
+"Story.Editor.UploadFailed" = "The upload failed. Please try again.";
 
 "Story.Editor.Tool.Enhance" = "Enhance";
 "Story.Editor.Tool.Brightness" = "Brightness";
@@ -17120,6 +17144,35 @@ Error: %8$@";
 "Notification.GramTransferUnknown.WithFiat" = "Someone sent you %1$@ (%2$@)";
 "Notification.GramTransfer.UnknownUser" = "UNKNOWN USER";
 
+
+// BananaGram-specific strings retained during the Telegram 13 import.
+"Settings.LogoutConfirmationTextWithWallets" = "This will cancel all your Secret Chats and **delete wallet backups holding %@**. You will lose access to these funds if you haven't saved their recovery phrases.\n\nYou can use Telegram on all your devices at once and use several accounts in the same app.";
+"Call.SystemStartErrorMessage" = "An error occurred";
+"SocksProxySetup.ProxyStatusNotTested" = "not tested";
+"SocksProxySetup.ProxyWeb" = "WEB";
+"Conversation.UnsupportedMedia.Title" = "Unsupported message";
+"Conversation.UnsupportedMedia.Text" = "Update Telegram to view this message";
+"Conversation.UnsupportedMedia.Action" = "Update";
+"Premium.Purchase.Pending" = "Purchase Pending";
+"Premium.Purchase.PendingInfo" = "Your purchase is awaiting confirmation. You can leave this screen. Premium will activate when the purchase is confirmed.";
+"StorageManagement.ClearConfirmationTitle" = "Clear Cache";
+"Camera.CollageReorderHint" = "Hold and drag tiles to reorder them";
+"Camera.CollageRemoveHint" = "Tap to remove grid";
+"RichText.Menu.List.Detail" = "Toggle Block";
+"RichText.Menu.Table.CompactOn" = "Compact";
+"RichText.Menu.Table.CompactOff" = "Remove Compact";
+"RichText.Menu.Table.AddColumnLeft" = "Add Column Left";
+"RichText.Menu.Table.AddColumnRight" = "Add Column Right";
+"RichText.Menu.Table.DeleteColumn" = "Delete Column";
+"RichText.Menu.Table.AddRowAbove" = "Add Row Above";
+"RichText.Menu.Table.AddRowBelow" = "Add Row Below";
+"RichText.Menu.Table.DeleteRow" = "Delete Row";
+"RichText.Menu.Table.MergeCells" = "Merge Cells";
+"RichText.Menu.Table.SplitCell" = "Split Cell";
+"RichText.PlaceholderQuoteAuthor" = "Add author";
+"RichText.PlaceholderCaption" = "Add caption";
+"RichText.PlaceholderCodeLanguage" = "Language";
+"RichText.PlaceholderDetailTitle" = "Title";
 "Chat.ViewStyle" = "VIEW STYLE";
 "News.Time.Now" = "now";
 "News.Time.Seconds" = "%@s";

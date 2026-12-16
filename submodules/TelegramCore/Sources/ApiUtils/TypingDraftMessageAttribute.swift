@@ -7,6 +7,12 @@ public final class TypingDraftMessageAttribute: MessageAttribute {
     public let keepOnStop: Bool
     public let isStopped: Bool
 
+    public var id: Int64 { self.randomId }
+
+    public convenience init(id: Int64 = 0, canStop: Bool = false, keepOnStop: Bool = false) {
+        self.init(randomId: id, canStop: canStop, keepOnStop: keepOnStop, isStopped: false)
+    }
+
     public init(randomId: Int64, canStop: Bool, keepOnStop: Bool, isStopped: Bool) {
         self.randomId = randomId
         self.canStop = canStop
@@ -20,8 +26,8 @@ public final class TypingDraftMessageAttribute: MessageAttribute {
     // write and short-circuits the comparison first.
     public init(decoder: PostboxDecoder) {
         self.randomId = decoder.decodeInt64ForKey("id", orElse: 0)
-        self.canStop = decoder.decodeBoolForKey("cs", orElse: false)
-        self.keepOnStop = decoder.decodeBoolForKey("ks", orElse: false)
+        self.canStop = decoder.decodeBoolForKey("cs", orElse: decoder.decodeBoolForKey("canStop", orElse: false))
+        self.keepOnStop = decoder.decodeBoolForKey("ks", orElse: decoder.decodeBoolForKey("keepOnStop", orElse: false))
         self.isStopped = decoder.decodeBoolForKey("st", orElse: false)
     }
 

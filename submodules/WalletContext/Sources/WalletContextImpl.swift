@@ -136,6 +136,17 @@ actor WalletContextImpl {
     var runtimeObservationId = UUID()
     var observationTask: Task<Void, Never>?
     var serverStateRetryTask: Task<Void, Never>?
+    /// Consecutive failed server state requests; the retry delay doubles with it so a server that keeps refusing is
+    /// not asked every five seconds for as long as the app is open.
+    var serverStateRetryFailureCount = 0
+    var serverStateLastFailureTimestamp: CFAbsoluteTime = 0.0
+    /// The last failed request was refused by the server (4xx), not lost on the way: asked again it will be refused
+    /// again, so with no wallet screen open it is left alone for `serverStateIdleRefusalCooldown`.
+    var serverStateLastFailureWasRefusal = false
+    /// Where the last refusal of the server state is kept across launches. A device log shows the app relaunched
+    /// several times an hour, each launch starting the backoff again from 20 s for both accounts while the server
+    /// answered every request with the same 400.
+    let serverStateRefusalDefaultsKey: String
             
     var pollingTask: Task<Void, Never>?
     var pollingTaskId: UUID?
@@ -219,7 +230,33 @@ actor WalletContextImpl {
         self.runtime = WalletEngineRuntime(engine: engine, storage: storage, logger: logger)
         self.storedStateWriter = WalletStoredStateWriter(engine: engine)
         self.streamingURLProvider = WalletStreamingURLProvider(engine: engine, logger: logger)
+        let refusalDefaultsKey = "wallet.serverStateRefusedAt.\(storageNamespace)"
+        self.serverStateRefusalDefaultsKey = refusalDefaultsKey
+        let refusedAt = UserDefaults.standard.double(forKey: refusalDefaultsKey)
+        if refusedAt > 0.0, CFAbsoluteTimeGetCurrent() - refusedAt < WalletContextImpl.serverStateRefusalMemory {
+            self.serverStateRetryFailureCount = WalletContextImpl.serverStateMaximumFailureCount
+            self.serverStateLastFailureTimestamp = refusedAt
+            self.serverStateLastFailureWasRefusal = true
+        }
         self.currentState = initialState
+    }
+
+    /// The failure count the backoff stops growing at.
+    static let serverStateMaximumFailureCount = 6
+    /// How long a refused server state request is left alone while no wallet screen is open. A device log (8 Nov,
+    /// build 4505) shows the 15-minute cap still asking every ~11 minutes per account for two days, every answer the
+    /// same 400; opening a wallet screen asks again at once (the short on-screen cooldown).
+    static let serverStateIdleRefusalCooldown: TimeInterval = 6.0 * 60.0 * 60.0
+    /// How long a remembered refusal holds the next launch back.
+    static let serverStateRefusalMemory: CFAbsoluteTime = WalletContextImpl.serverStateIdleRefusalCooldown
+
+    /// A request the server answered and refused (4xx: no wallet for this account, the method unavailable, a flood
+    /// wait) will be refused again; only a network failure is worth retrying soon.
+    static func isServerStateRefusal(_ error: Error) -> Bool {
+        guard case let .requestFailed(code, _)? = error as? WalletGetStateError else {
+            return false
+        }
+        return code >= 400 && code < 500
     }
 
     func shutdown() async {
@@ -361,6 +398,11 @@ actor WalletContextImpl {
             self.scheduleCardStickerSave(immediate: true)
         } else if previousWalletCount == 0 && self.walletScreenCount > 0 && self.cardStickerSaveSchedule.pending == nil {
             self.scheduleCardStickerSave(immediate: false)
+        }
+        if previousWalletCount == 0 && self.walletScreenCount > 0, self.serverStateLastFailureWasRefusal {
+            // A wallet screen asks again on its short cooldown: drop the idle retry that waits out the refusal.
+            self.serverStateRetryTask?.cancel()
+            self.serverStateRetryTask = nil
         }
         self.pendingScreenSynchronizationScope.formUnion(openedScope)
         self.pendingScreenSynchronizationScope.formIntersection(self.visibleScreenSynchronizationScope)
@@ -507,8 +549,35 @@ actor WalletContextImpl {
             && self.currentState.activeOperation?.defersServerWalletState != true
     }
 
+    /// How long to leave a refused server state request alone: 5 s doubling to 160 s while a wallet screen is
+    /// open, four times that (15 minutes at most) when nobody is looking. A device log shows the wallet
+    /// asking the server about its state 764 times in 38 hours for an account the server refuses, up to
+    /// 148 times an hour, because every foreground, network or account event restarted the request
+    /// ahead of the retry delay.
+    func serverStateCooldown() -> TimeInterval {
+        let base = Double(min(5 * (1 << max(0, self.serverStateRetryFailureCount - 1)), 300))
+        if self.walletScreenCount > 0 {
+            return base
+        }
+        if self.serverStateLastFailureWasRefusal {
+            return WalletContextImpl.serverStateIdleRefusalCooldown
+        }
+        return min(base * 4.0, 900.0)
+    }
+
+    private func serverStateRetryDelay(now: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()) -> TimeInterval {
+        let elapsed = max(0.0, now - self.serverStateLastFailureTimestamp)
+        return max(0.0, self.serverStateCooldown() - elapsed)
+    }
+
     func requestServerWalletState(forceRefreshAfterCurrent: Bool = false) {
         guard self.canUseNetworkRuntime else { return }
+        if !forceRefreshAfterCurrent,
+           self.serverStateRetryFailureCount > 0,
+           self.serverStateRetryDelay() > 0.5 {
+            self.scheduleServerStateRetry()
+            return
+        }
         if self.serverStateTask != nil {
             if forceRefreshAfterCurrent {
                 self.serverStateRefreshRequested = true
@@ -583,10 +652,14 @@ actor WalletContextImpl {
             }
             self.serverStateRetryTask?.cancel()
             self.serverStateRetryTask = nil
+            self.serverStateRetryFailureCount = 0
+            self.serverStateLastFailureWasRefusal = false
+            UserDefaults.standard.removeObject(forKey: self.serverStateRefusalDefaultsKey)
             self.applyServerWalletState(value, forceActivation: promotedReplacement, balanceOverlayRevision: balanceOverlayRevision)
         } catch is CancellationError {
         } catch {
             self.logger.error("wallet_state_failed", error)
+            let serverRefused = WalletContextImpl.isServerStateRefusal(error)
             if !self.isShutdown,
                self.serverStateMutationRevision == revision,
                self.latestWalletStateRevision == walletStateRevision,
@@ -594,13 +667,23 @@ actor WalletContextImpl {
                case .wallet = self.currentState.phase {
                 self.replaceState(
                     phase: self.currentState.phase,
-                    balance: .stale(previous: self.currentState.balance.currentValue, error: .network,
+                    balance: .stale(previous: self.currentState.balance.currentValue, error: serverRefused ? .unavailable : .network,
                         lastSuccessfulAt: self.balanceLastSuccessfulAt),
                     transactions: self.currentState.transactions,
                     pendingTransfers: self.currentState.pendingTransfers,
                     activeOperation: self.currentState.activeOperation
                 )
             }
+            let failedAt = CFAbsoluteTimeGetCurrent()
+            if serverRefused {
+                self.serverStateRetryFailureCount = WalletContextImpl.serverStateMaximumFailureCount
+                self.serverStateLastFailureWasRefusal = true
+                UserDefaults.standard.set(failedAt, forKey: self.serverStateRefusalDefaultsKey)
+            } else {
+                self.serverStateRetryFailureCount = min(self.serverStateRetryFailureCount + 1, WalletContextImpl.serverStateMaximumFailureCount)
+                self.serverStateLastFailureWasRefusal = false
+            }
+            self.serverStateLastFailureTimestamp = failedAt
             self.scheduleServerStateRetry()
         }
     }
@@ -1563,7 +1646,9 @@ actor WalletContextImpl {
     }
 
     private func performServerStateRetryDelay() async {
-        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        // A foreground or account change can reschedule the retry partway through its cooldown.
+        let delaySeconds = self.serverStateRetryDelay()
+        try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000.0))
         guard !Task.isCancelled,
               !self.isShutdown else {
             return

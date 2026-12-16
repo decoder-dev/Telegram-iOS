@@ -405,6 +405,98 @@ public struct NetworkInitializationArguments {
 private let cloudDataContext = Atomic<CloudDataContext?>(value: nil)
 #endif
 
+// Installs the factory MtProtoKit should use when the WebSocket transport is NOT in play. This is
+// the NetworkFramework TCP experiment when it is enabled for this account, and otherwise nil —
+// which makes MTTcpConnection use its own default `MTGcdAsyncSocketTcpConnectionInterface`.
+// `applyWebSocketTransport` needs this because it also runs as a *live* settings re-apply (see
+// Account.swift): turning the WebSocket toggle back off must restore whatever the account was
+// using before, not silently disable NetworkFramework for the rest of the session.
+func setDefaultTcpConnectionInterface(context: MTContext, useNetworkFramework: Bool) {
+    // A build where the WebSocket toggle is simply off logged nothing at all, so "feature disabled"
+    // and "feature never reached" looked identical in a device log. Naming the chosen factory on
+    // every apply separates them.
+    Logger.shared.log("Network", "tcp connection factory: \(useNetworkFramework ? "NetworkFramework" : "default socket")")
+    if useNetworkFramework, #available(iOS 12.0, macOS 14.0, *) {
+        context.makeTcpConnectionInterface = { delegate, delegateQueue, _, _, _ in
+            return NetworkFrameworkTcpConnectionInterface(delegate: delegate, delegateQueue: delegateQueue)
+        }
+    } else {
+        context.makeTcpConnectionInterface = nil
+    }
+}
+
+// Applies (or, when disabled, undoes) the WebSocket `MTTcpConnectionInterface` factory on `context`.
+// WebSocket transport intentionally takes precedence over the NetworkFramework TCP experiment
+// whenever it's enabled; when it is not, the factory reverts to whatever the account would use
+// otherwise via `setDefaultTcpConnectionInterface`. This runs both at `initializedNetwork` time and
+// as a live re-apply of the settings toggle on an already-running Network (see Account.swift's
+// `proxySettings` subscription), so it must be safe to call repeatedly and in either direction.
+func applyWebSocketTransport(context: MTContext, webSocketTransportEnabled: Bool, webSocketFallbackToDirect: Bool, hasActiveProxyServer: Bool, useNetworkFramework: Bool, fallbackCoordinator: inout MTWebSocketFallbackCoordinator?) {
+    // WebSocket transport must stay OFF whenever a SOCKS/MTProxy server is active. MtProtoKit's
+    // obfuscated-transport init (MTTcpConnection.m) derives its AES key as SHA256(prekey + secret)
+    // when a proxy secret is configured, matching the MTProxy wire protocol; with no secret it uses
+    // the raw prekey directly. Telegram's /apiws WS endpoint only understands the latter ("standard"
+    // no-secret) form. Dialing /apiws with secret-hashed bytes — or bypassing the user's chosen
+    // proxy server's address entirely by dialing Telegram's WS host directly — would silently break
+    // both the proxy and the WS transport at once, so an active proxy takes precedence and disables
+    // WS transport instead of racing it. This gate is deliberately type-agnostic (it tests only for
+    // *an* active server), so the fork's `web` proxy carrier is covered by it too.
+    guard webSocketTransportEnabled, !hasActiveProxyServer else {
+        if webSocketTransportEnabled && hasActiveProxyServer {
+            Logger.shared.log("Network", "[WS] factory NOT selected: a proxy server is active, falling back to direct TCP")
+        }
+        setDefaultTcpConnectionInterface(context: context, useNetworkFramework: useNetworkFramework)
+        return
+    }
+    if #available(iOS 12.0, macOS 14.0, *) {
+        Logger.shared.log("Network", "[WS] factory selected: websocket (fallbackToDirect=\(webSocketFallbackToDirect))")
+        // One coordinator per Network: shared across every reconnect attempt and settings
+        // re-apply so "N consecutive total endpoint failures" is not reset when the user
+        // toggles proxy or fallback. See MTWebSocketConnectionInterface.swift.
+        if webSocketFallbackToDirect, fallbackCoordinator == nil {
+            fallbackCoordinator = MTWebSocketFallbackCoordinator()
+        }
+        let activeFallbackCoordinator = webSocketFallbackToDirect ? fallbackCoordinator : nil
+        context.makeTcpConnectionInterface = { delegate, delegateQueue, datacenterId, isMedia, isTestingEnv in
+            let decision = activeFallbackCoordinator?.shouldAttemptWebSocket()
+            if let decision = decision, !decision.allowed {
+                // WebSocket has failed repeatedly and the coordinator is holding this connection on
+                // direct transport. Returning nil would make MTTcpConnection fall through to
+                // GCDAsyncSocket; with Network.framework always-on, hand back the same raw-TCP
+                // interface the account uses when WebSocket is off. The fallback is not permanent —
+                // the coordinator lets a probe through periodically, so a device that moves to a
+                // network where WebSocket works picks it up again.
+                if useNetworkFramework {
+                    return NetworkFrameworkTcpConnectionInterface(delegate: delegate, delegateQueue: delegateQueue)
+                }
+                return nil
+            }
+            return MTWebSocketConnectionInterface(delegate: delegate, delegateQueue: delegateQueue, datacenterId: datacenterId, isMediaConnection: isMedia, isTestingEnvironment: isTestingEnv, fallbackCoordinator: activeFallbackCoordinator, probeToken: decision?.probeToken)
+        }
+    } else {
+        setDefaultTcpConnectionInterface(context: context, useNetworkFramework: useNetworkFramework)
+    }
+}
+
+extension Network {
+    func updateWebSocketTransportSettings(webSocketTransportEnabled: Bool, webSocketFallbackToDirect: Bool, hasActiveProxyServer: Bool) {
+        applyWebSocketTransport(
+            context: self.context,
+            webSocketTransportEnabled: webSocketTransportEnabled,
+            webSocketFallbackToDirect: webSocketFallbackToDirect,
+            hasActiveProxyServer: hasActiveProxyServer,
+            useNetworkFramework: self.usesNetworkFrameworkTcpConnection,
+            fallbackCoordinator: &self.webSocketFallbackCoordinator
+        )
+        self.baseTcpConnectionInterfaceFactory = self.context.makeTcpConnectionInterface
+        if self.currentWebProxyActive {
+            self.context.makeTcpConnectionInterface = { delegate, delegateQueue, _, _, _ in
+                return WebProxyTransport.shared.makeConnectionInterface(delegate: delegate, delegateQueue: delegateQueue)
+            }
+        }
+    }
+}
+
 func networkEngineRustDisabled(appConfiguration: AppConfiguration) -> Bool {
     guard let data = appConfiguration.data, let value = data["mtproto_engine_rust_disabled"] else {
         return false
@@ -550,8 +642,10 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
             apiEnvironment.disableUpdates = supplementary
             apiEnvironment = apiEnvironment.withUpdatedLangPackCode(languageCode ?? "en")
             
-            if let effectiveActiveServer = proxySettings?.effectiveActiveServer {
-                apiEnvironment = apiEnvironment.withUpdatedSocksProxySettings(effectiveActiveServer.mtProxySettings)
+            if let effectiveActiveServer = proxySettings?.effectiveActiveServer, let mtProxySettings = effectiveActiveServer.mtProxySettings {
+                apiEnvironment = apiEnvironment.withUpdatedSocksProxySettings(mtProxySettings)
+            } else if let activeServer = proxySettings?.effectiveActiveServer, activeServer.connection.isWebProxy || activeServer.connection.isVlessProxy {
+                apiEnvironment = apiEnvironment.withUpdatedSocksProxySettings(ProxyServerSettings.managedBootstrapProxySettings)
             }
             
             apiEnvironment = apiEnvironment.withUpdatedNetworkSettings((networkSettings ?? NetworkSettings.defaultSettings).mtNetworkSettings)
@@ -577,34 +671,37 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
             let useTempAuthKeys: Bool = true
             
             let context = MTContext(serialization: serialization, encryptionProvider: arguments.encryptionProvider, apiEnvironment: apiEnvironment, isTestingEnvironment: testingEnvironment, useTempAuthKeys: useTempAuthKeys)
+            context.forceLocalDNS = proxySettings?.useLocalDNSForProxyHosts ?? false
             context.refreshesTemporaryKeys = !supplementary
             
-            if let networkSettings = networkSettings {
-                let useNetworkFramework: Bool
-                if let customValue = networkSettings.useNetworkFramework {
-                    useNetworkFramework = customValue
-                } else if arguments.useBetaFeatures {
-                    useNetworkFramework = true
-                } else {
-                    useNetworkFramework = false
-                }
-                
-                if useNetworkFramework {
-                    if #available(iOS 12.0, macOS 14.0, *) {
-                        context.makeTcpConnectionInterface = { delegate, delegateQueue in
-                            return NetworkFrameworkTcpConnectionInterface(delegate: delegate, delegateQueue: delegateQueue)
-                        }
-                    }
-                }
-            }
-
+            // Default on.
+            //
+            // The socket transport this replaces blocks a dispatch worker inside `connect(2)`
+            // until the kernel gives up — around seventy-five seconds, whatever timeout
+            // MTTcpConnection passed — and on iOS creates a CFStream per connection scheduled on
+            // one process-wide run-loop thread that every close then blocks on. A tester's
+            // watchdog report caught eleven threads parked in `connect(2)` and three inside
+            // `-[GCDAsyncSocket closeWithError:]` at the same moment. `NWConnection` has neither:
+            // `cancel()` aborts an in-flight connect, and nothing here can block a thread.
+            //
+            // Always on. `networkSettingsWithMigrations` rewrites any stored opt-out to true on every
+            // account load, so fresh installs and upgrades both land here. There is no debug toggle
+            // to turn it off anymore.
+            let useNetworkFrameworkTcpConnection = true
+            
+            // Both branches are covered by applyWebSocketTransport: it installs the WebSocket factory
+            // when the toggle is on and no proxy server is active, and otherwise falls through to
+            // setDefaultTcpConnectionInterface with the same `useNetworkFramework` value.
+            var webSocketFallbackCoordinator: MTWebSocketFallbackCoordinator?
+            applyWebSocketTransport(context: context, webSocketTransportEnabled: true, webSocketFallbackToDirect: proxySettings?.webSocketFallbackToDirect ?? true, hasActiveProxyServer: proxySettings?.effectiveActiveServer != nil, useNetworkFramework: useNetworkFrameworkTcpConnection, fallbackCoordinator: &webSocketFallbackCoordinator)
             let baseTcpConnectionInterfaceFactory = context.makeTcpConnectionInterface
             let isAppExtension = Bundle.main.bundlePath.hasSuffix(".appex")
             let initialActiveServer = proxySettings?.effectiveActiveServer
-            let initialWebProxyConfiguration = initialActiveServer?.webProxyConfiguration
+            let initialUsesWebProxyCarrier = initialActiveServer?.usesWebProxyCarrier == true
+            let initialWebProxyConfiguration = initialUsesWebProxyCarrier ? initialActiveServer?.webProxyConfiguration : nil
             WebProxyTransport.shared.apply(configuration: isAppExtension ? nil : initialWebProxyConfiguration)
-            if initialActiveServer?.isWebProxy == true {
-                context.makeTcpConnectionInterface = { delegate, delegateQueue in
+            if initialUsesWebProxyCarrier {
+                context.makeTcpConnectionInterface = { delegate, delegateQueue, _, _, _ in
                     return WebProxyTransport.shared.makeConnectionInterface(delegate: delegate, delegateQueue: delegateQueue)
                 }
             }
@@ -635,12 +732,15 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
             var wrappedAdditionalSource: MTSignal?
             #if os(iOS)
             if #available(iOS 10.0, *), !supplementary, arguments.isICloudEnabled {
-                var cloudDataContextValue: CloudDataContext?
-                if let value = cloudDataContext.with({ $0 }) {
-                    cloudDataContextValue = value
-                } else {
-                    cloudDataContextValue = makeCloudDataContext(encryptionProvider: arguments.encryptionProvider)
-                    let _ = cloudDataContext.swap(cloudDataContextValue)
+                // Read-and-conditionally-write as a single atomic op: `initializedNetwork` runs on a
+                // fresh queue per call and is invoked once per account, so two accounts initializing
+                // concurrently could otherwise both observe `nil` and race to create their own
+                // `CloudDataContext`, silently discarding one via the second `swap`.
+                let cloudDataContextValue: CloudDataContext? = cloudDataContext.modify { current in
+                    if let current {
+                        return current
+                    }
+                    return makeCloudDataContext(encryptionProvider: arguments.encryptionProvider)
                 }
                 
                 if let cloudDataContext = cloudDataContextValue {
@@ -749,7 +849,25 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
                 useExperimentalFeatures = false
             }
             
-            let network = Network(queue: queue, datacenterId: datacenterId, context: context, engine: engine, switchingEngine: switchingEngine, engineFactory: arguments.networkEngineFactory, rustEngineDisabled: rustEngineDisabled, rustEngineWaitsForWebProxy: rustEngineWaitsForWebProxy, mainSession: mainSession, mainSessionDelegate: mainSessionDelegate, telemetry: telemetry, _connectionStatus: connectionStatus, basePath: basePath, appDataDisposable: appDataDisposable, encryptionProvider: arguments.encryptionProvider, useRequestTimeoutTimers: useRequestTimeoutTimers, useBetaFeatures: arguments.useBetaFeatures, useExperimentalFeatures: useExperimentalFeatures, baseTcpConnectionInterfaceFactory: baseTcpConnectionInterfaceFactory, isAppExtension: isAppExtension, initialWebProxyActive: initialActiveServer?.isWebProxy == true)
+            let network = Network(queue: queue, datacenterId: datacenterId, context: context, engine: engine, switchingEngine: switchingEngine, engineFactory: arguments.networkEngineFactory, rustEngineDisabled: rustEngineDisabled, rustEngineWaitsForWebProxy: rustEngineWaitsForWebProxy, mainSession: mainSession, mainSessionDelegate: mainSessionDelegate, telemetry: telemetry, _connectionStatus: connectionStatus, basePath: basePath, appDataDisposable: appDataDisposable, encryptionProvider: arguments.encryptionProvider, useRequestTimeoutTimers: useRequestTimeoutTimers, useBetaFeatures: arguments.useBetaFeatures, useExperimentalFeatures: useExperimentalFeatures, baseTcpConnectionInterfaceFactory: baseTcpConnectionInterfaceFactory, isAppExtension: isAppExtension, initialWebProxyActive: initialUsesWebProxyCarrier)
+            
+            // Keep the main connection paused until the managed endpoint is ready.
+            // The shared environment also has a closed local route for download workers.
+            if let active = proxySettings?.effectiveActiveServer, (active.connection.isWebProxy || active.connection.isVlessProxy),
+               active.mtProxySettings == nil {
+                network.markWebProxyBootstrapPausedAtInit()
+            }
+            
+            network.usesNetworkFrameworkTcpConnection = useNetworkFrameworkTcpConnection
+            network.webSocketFallbackCoordinator = webSocketFallbackCoordinator
+            network.supersededDisposable.set((keychain.isCurrent
+            |> map { !$0 }
+            |> distinctUntilChanged).start(next: { [weak network] isSuperseded in
+                if isSuperseded {
+                    Logger.shared.log("Network", "\(accountId) superseded by a newer network, pausing it")
+                }
+                network?.isSuperseded.set(isSuperseded)
+            }))
             
             if let data = appConfiguration.data, let notifyInterval = data["upload_premium_speedup_notify_period"] as? Double {
                 network.updateNetworkSpeedLimitedEventNotifyInterval(value: notifyInterval)
@@ -923,7 +1041,8 @@ public final class Network: NSObject {
     /// `network_telemetry_enabled` was set when the network started (always set in Debug builds).
     public let telemetry: NetworkTelemetry?
     private let useRequestTimeoutTimers: Bool
-    private let baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue) -> MTTcpConnectionInterface)?
+    private var baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue, Int, Bool, Bool) -> MTTcpConnectionInterface?)?
+    private var currentWebProxyActive: Bool
     private let isAppExtension: Bool
     private let webProxyLeaseToken = UUID()
     private let webProxyActive: ValuePromise<Bool>
@@ -932,6 +1051,11 @@ public final class Network: NSObject {
     private var livenessMonitor: NetworkLivenessMonitor?
     public let useBetaFeatures: Bool
     public let useExperimentalFeatures: Bool
+    /// Whether this account resolved to the NetworkFramework TCP experiment at init time. Needed so
+    /// the live "WebSocket Transport" re-apply can restore the right non-WebSocket factory.
+    var usesNetworkFrameworkTcpConnection: Bool = false
+    /// Shared across every WebSocket connection and settings re-apply for this account's Network.
+    var webSocketFallbackCoordinator: MTWebSocketFallbackCoordinator?
     
     private let appDataDisposable: Disposable
     
@@ -955,13 +1079,90 @@ public final class Network: NSObject {
     }
     private let networkSpeedLimitedEventPipe = ValuePipe<NetworkSpeedLimitedEvent>()
     private let networkSpeedLimitedEventState = Atomic<NetworkSpeedLimitedEventState>(value: NetworkSpeedLimitedEventState())
+    /// While a WEB proxy sidecar is bootstrapping or its carrier is down, MtProto stays paused
+    /// instead of dialing a stale loopback or falling through to direct DC.
+    private var webProxyBootstrapPaused = false
+    
+    var isWebProxyBootstrapPaused: Bool {
+        return self.webProxyBootstrapPaused
+    }
     
     public func dropConnectionStatus() {
         _connectionStatus.set(.single(.waitingForNetwork))
     }
     
+    /// Tears down and rebuilds MtProtoKit's transport so that a changed
+    /// `MTContext.makeTcpConnectionInterface` takes effect now instead of on the next natural
+    /// reconnect — `MTTcpConnection` captures the factory when it is constructed, so replacing it on
+    /// the context alone leaves every live connection on the old transport.
+    ///
+    /// `pause()`/`resume()` are the only public way in to `resetTransport`, and `MTProtoStatePaused`
+    /// is a single flag rather than a counter, so an unconditional `resume()` would wake a connection
+    /// the app had deliberately paused. The current `shouldKeepConnection` value decides instead:
+    /// when it is false the connection stays paused, exactly as the subscription in `init` left it.
+    func rebuildTransport() {
+        let _ = (self.shouldKeepConnection.get()
+        |> take(1)
+        |> deliverOn(self.queue)).start(next: { [weak self] shouldKeepConnection in
+            guard let strongSelf = self else {
+                return
+            }
+            strongSelf.mainSession.setPaused(true)
+            if shouldKeepConnection, !strongSelf.webProxyBootstrapPaused {
+                strongSelf.mainSession.setPaused(false)
+            }
+        })
+    }
+    
+    /// Called from `initializedNetwork` on the Network queue before the instance is published,
+    /// so `shouldKeepConnection=true` cannot resume onto a direct DC while the sidecar is starting.
+    func markWebProxyBootstrapPausedAtInit() {
+        self.webProxyBootstrapPaused = true
+        Logger.shared.log("Network", "WEB proxy bootstrap: held at Network init until sidecar ready")
+    }
+    
+    /// Hold off MtProto dials while the WEB sidecar publishes its loopback port (first enable).
+    func pauseForWebProxyBootstrap() {
+        let _ = (self.shouldKeepConnection.get()
+        |> take(1)
+        |> deliverOn(self.queue)).start(next: { [weak self] _ in
+            guard let strongSelf = self else {
+                return
+            }
+            if !strongSelf.webProxyBootstrapPaused {
+                strongSelf.webProxyBootstrapPaused = true
+                Logger.shared.log("Network", "WEB proxy bootstrap: pausing until sidecar ready")
+                strongSelf.mainSession.setPaused(true)
+            }
+        })
+    }
+    
+    /// Resume after WEB sidecar ready if bootstrap pause was active.
+    func resumeIfWebProxyBootstrapPaused() {
+        let _ = (self.shouldKeepConnection.get()
+        |> take(1)
+        |> deliverOn(self.queue)).start(next: { [weak self] shouldKeepConnection in
+            guard let strongSelf = self else {
+                return
+            }
+            if strongSelf.webProxyBootstrapPaused {
+                strongSelf.webProxyBootstrapPaused = false
+                Logger.shared.log("Network", "WEB proxy bootstrap: sidecar ready, resuming")
+                if shouldKeepConnection {
+                    strongSelf.mainSession.setPaused(false)
+                }
+            }
+        })
+    }
+    
     public let shouldKeepConnection = Promise<Bool>(false)
     private let shouldKeepConnectionDisposable = MetaDisposable()
+    /// Set once another network for the same account record has taken over the keychain. Such a
+    /// network can never persist anything ("couldn't set … — not current"), yet it kept its
+    /// connections and workers alive: logs showed it for as long as the app ran, after account
+    /// switches that start a second load of the same account before the first one was discarded.
+    fileprivate let isSuperseded = ValuePromise<Bool>(false, ignoreRepeated: true)
+    fileprivate let supersededDisposable = MetaDisposable()
     
     public let shouldExplicitelyKeepWorkerConnections = Promise<Bool>(false)
     public let shouldKeepBackgroundDownloadConnections = Promise<Bool>(false)
@@ -995,7 +1196,7 @@ public final class Network: NSObject {
         return self.engine.kind
     }
     
-    fileprivate init(queue: Queue, datacenterId: Int, context: MTContext, engine: NetworkEngine, switchingEngine: SwitchingNetworkEngine?, engineFactory: NetworkEngineFactory?, rustEngineDisabled: Bool, rustEngineWaitsForWebProxy: Bool, mainSession: NetworkEngineSession, mainSessionDelegate: NetworkMainSessionDelegate, telemetry: NetworkTelemetry?, _connectionStatus: Promise<ConnectionStatus>, basePath: String, appDataDisposable: Disposable, encryptionProvider: EncryptionProvider, useRequestTimeoutTimers: Bool, useBetaFeatures: Bool, useExperimentalFeatures: Bool, baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue) -> MTTcpConnectionInterface)?, isAppExtension: Bool, initialWebProxyActive: Bool) {
+    fileprivate init(queue: Queue, datacenterId: Int, context: MTContext, engine: NetworkEngine, switchingEngine: SwitchingNetworkEngine?, engineFactory: NetworkEngineFactory?, rustEngineDisabled: Bool, rustEngineWaitsForWebProxy: Bool, mainSession: NetworkEngineSession, mainSessionDelegate: NetworkMainSessionDelegate, telemetry: NetworkTelemetry?, _connectionStatus: Promise<ConnectionStatus>, basePath: String, appDataDisposable: Disposable, encryptionProvider: EncryptionProvider, useRequestTimeoutTimers: Bool, useBetaFeatures: Bool, useExperimentalFeatures: Bool, baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue, Int, Bool, Bool) -> MTTcpConnectionInterface?)?, isAppExtension: Bool, initialWebProxyActive: Bool) {
         self.encryptionProvider = encryptionProvider
         
         self.queue = queue
@@ -1016,6 +1217,7 @@ public final class Network: NSObject {
         self.basePath = basePath
         self.useRequestTimeoutTimers = useRequestTimeoutTimers
         self.baseTcpConnectionInterfaceFactory = baseTcpConnectionInterfaceFactory
+        self.currentWebProxyActive = initialWebProxyActive
         self.isAppExtension = isAppExtension
         self.webProxyActive = ValuePromise<Bool>(initialWebProxyActive, ignoreRepeated: true)
         self.useBetaFeatures = useBetaFeatures
@@ -1141,14 +1343,21 @@ public final class Network: NSObject {
         }
         #endif
 
-        let shouldKeepConnectionSignal = self.shouldKeepConnection.get()
+        let shouldKeepConnectionSignal = combineLatest(queue: queue, self.shouldKeepConnection.get(), self.isSuperseded.get())
+        |> map { shouldKeepConnection, isSuperseded -> Bool in
+            return shouldKeepConnection && !isSuperseded
+        }
         |> distinctUntilChanged |> deliverOn(queue)
         self.shouldKeepConnectionDisposable.set(shouldKeepConnectionSignal.start(next: { [weak self] value in
             if let strongSelf = self {
                 strongSelf.livenessMonitor?.setResumed(value)
                 if value {
-                    Logger.shared.log("Network", "Resume network connection")
-                    strongSelf.mainSession.setPaused(false)
+                    if strongSelf.webProxyBootstrapPaused {
+                        Logger.shared.log("Network", "Skip resume: WEB proxy bootstrap still paused")
+                    } else {
+                        Logger.shared.log("Network", "Resume network connection")
+                        strongSelf.mainSession.setPaused(false)
+                    }
                 } else {
                     Logger.shared.log("Network", "Pause network connection")
                     strongSelf.mainSession.setPaused(true)
@@ -1178,18 +1387,22 @@ public final class Network: NSObject {
     }
 
     func updateProxySettings(_ activeServer: ProxyServerSettings?) {
-        let webConfiguration = activeServer?.webProxyConfiguration
+        // A WEB proxy reached through the sidecar is plain TCP to its loopback, so the carrier
+        // is configured and demanded only while MTProto actually depends on it.
+        let usesWebProxyCarrier = activeServer?.usesWebProxyCarrier == true
+        self.currentWebProxyActive = usesWebProxyCarrier
+        let webConfiguration = usesWebProxyCarrier ? activeServer?.webProxyConfiguration : nil
         WebProxyTransport.shared.apply(configuration: self.isAppExtension ? nil : webConfiguration)
-        self.webProxyActive.set(activeServer?.isWebProxy == true)
-        if activeServer?.isWebProxy == true {
-            self.context.makeTcpConnectionInterface = { delegate, delegateQueue in
+        self.webProxyActive.set(usesWebProxyCarrier)
+        if usesWebProxyCarrier {
+            self.context.makeTcpConnectionInterface = { delegate, delegateQueue, _, _, _ in
                 return WebProxyTransport.shared.makeConnectionInterface(delegate: delegate, delegateQueue: delegateQueue)
             }
         } else {
             self.context.makeTcpConnectionInterface = self.baseTcpConnectionInterfaceFactory
         }
 
-        let updated = activeServer?.mtProxySettings
+        let updated = activeServer?.mtProxySettings ?? (activeServer?.connection.isVlessProxy == true ? ProxyServerSettings.managedBootstrapProxySettings : nil)
         self.context.updateApiEnvironment { environment in
             let current = environment?.socksProxySettings
             let updateNetwork: Bool
@@ -1217,6 +1430,7 @@ public final class Network: NSObject {
     deinit {
         self.livenessMonitor?.stop()
         self.shouldKeepConnectionDisposable.dispose()
+        self.supersededDisposable.dispose()
         self.isUserOnlineDisposable.dispose()
         self.webProxyCarrierDemandDisposable.dispose()
         WebProxyTransport.shared.setCarrierDemand(self.webProxyLeaseToken, wanted: false)
@@ -1303,9 +1517,27 @@ public final class Network: NSObject {
     
     private func makeWorker(datacenterId: Int, isCdn: Bool, isMedia: Bool, tag: MediaResourceFetchTag?, continueInBackground: Bool = false) -> Download {
         let queue = Queue.mainQueue()
-        let shouldKeepWorkerConnection: Signal<Bool, NoError> = combineLatest(queue: queue, self.shouldKeepConnection.get(), self.shouldExplicitelyKeepWorkerConnections.get(), self.shouldKeepBackgroundDownloadConnections.get())
-        |> map { shouldKeepConnection, shouldExplicitelyKeepWorkerConnections, shouldKeepBackgroundDownloadConnections -> Bool in
-            return shouldKeepConnection || shouldExplicitelyKeepWorkerConnections || (continueInBackground && shouldKeepBackgroundDownloadConnections)
+        let shouldKeepWorkerConnection: Signal<Bool, NoError> = combineLatest(queue: queue, self.shouldKeepConnection.get(), self.shouldExplicitelyKeepWorkerConnections.get(), self.shouldKeepBackgroundDownloadConnections.get(), self.isSuperseded.get())
+        |> map { shouldKeepConnection, shouldExplicitelyKeepWorkerConnections, shouldKeepBackgroundDownloadConnections, isSuperseded -> (keep: Bool, isSuperseded: Bool) in
+            if isSuperseded {
+                return (false, true)
+            }
+            return (shouldKeepConnection || shouldExplicitelyKeepWorkerConnections || (continueInBackground && shouldKeepBackgroundDownloadConnections), false)
+        }
+        // Workers are paused whenever the app leaves the foreground and resumed when it comes back, and every pause tears a
+        // transport down. A day's log has 4,355 resumes and 4,173 pauses: the app is left and re-entered some 550 times, each
+        // time dropping and re-handshaking about eight worker connections (6,500 WebSocket handshakes, most of them DC2).
+        // Most of those trips are a glance at another app, so a `false` only takes effect if it lasts; a `true` inside the
+        // window cancels it (mapToSignal disposes the pending inner signal). A superseded instance still stops at once.
+        |> mapToSignal { state -> Signal<Bool, NoError> in
+            if state.keep {
+                return .single(true)
+            } else if state.isSuperseded {
+                return .single(false)
+            } else {
+                return .single(false)
+                |> delay(8.0, queue: Queue.concurrentDefaultQueue())
+            }
         }
         |> distinctUntilChanged
         return Download(queue: self.queue, engine: self.engine, datacenterId: datacenterId, isMedia: isMedia, isCdn: isCdn, context: self.context, masterDatacenterId: self.datacenterId, usageInfo: usageCalculationInfo(basePath: self.basePath, category: (tag as? TelegramMediaResourceFetchTag)?.statsCategory), shouldKeepConnection: shouldKeepWorkerConnection, isUserOnline: self.isUserOnline.get(), useRequestTimeoutTimers: self.useRequestTimeoutTimers)
@@ -1527,11 +1759,14 @@ class Keychain: NSObject, MTKeychain {
     let get: (String) -> Data?
     let set: (String, Data) -> Void
     let remove: (String) -> Void
+    /// False once another instance of the same account has taken over the keychain.
+    let isCurrent: Signal<Bool, NoError>
     
-    init(get: @escaping (String) -> Data?, set: @escaping (String, Data) -> Void, remove: @escaping (String) -> Void) {
+    init(get: @escaping (String) -> Data?, set: @escaping (String, Data) -> Void, remove: @escaping (String) -> Void, isCurrent: Signal<Bool, NoError> = .single(true)) {
         self.get = get
         self.set = set
         self.remove = remove
+        self.isCurrent = isCurrent
     }
     
     func setObject(_ object: Any!, forKey aKey: String!, group: String!) {

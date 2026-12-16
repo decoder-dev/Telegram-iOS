@@ -5,6 +5,7 @@
 #import <LegacyComponents/TGStringUtils.h>
 
 #import <Photos/Photos.h>
+#import <MobileCoreServices/MobileCoreServices.h>
 #import <LegacyComponents/UIImage+TG.h>
 
 #import <LegacyComponents/TGPhotoEditorUtils.h>
@@ -257,8 +258,82 @@
     return [self imageDataForAsset:asset allowNetworkAccess:allowNetworkAccess convertToJpeg:true];
 }
 
+// Sending a RAW asset as a document must deliver the original bytes:
+// requestImageDataForAsset returns a rendered JPEG while PHImageFileURLKey still
+// points at the original file, which produced e.g. a .DNG document containing JPEG
+// data (upstream issue #1050).
++ (SSignal *)_originalRawDataSignalForAsset:(TGMediaAsset *)asset allowNetworkAccess:(bool)allowNetworkAccess
+{
+    if (asset.backingAsset == nil)
+        return nil;
+
+    PHAssetResource *rawResource = nil;
+    for (PHAssetResource *resource in [PHAssetResource assetResourcesForAsset:asset.backingAsset])
+    {
+        NSString *resourceUTI = resource.uniformTypeIdentifier;
+        if (resourceUTI != nil && UTTypeConformsTo((__bridge CFStringRef)resourceUTI, CFSTR("public.camera-raw-image")))
+        {
+            rawResource = resource;
+            break;
+        }
+    }
+    if (rawResource == nil)
+        return nil;
+
+    return [[SSignal alloc] initWithGenerator:^id<SDisposable>(SSubscriber *subscriber)
+    {
+        PHAssetResourceRequestOptions *options = [[PHAssetResourceRequestOptions alloc] init];
+        if (allowNetworkAccess)
+        {
+            options.networkAccessAllowed = true;
+            options.progressHandler = ^(double progress)
+            {
+                [subscriber putNext:@(progress)];
+            };
+        }
+
+        NSMutableData *assetData = [[NSMutableData alloc] init];
+        PHAssetResourceDataRequestID token = [[PHAssetResourceManager defaultManager] requestDataForAssetResource:rawResource options:options dataReceivedHandler:^(NSData * _Nonnull chunk)
+        {
+            [assetData appendData:chunk];
+        } completionHandler:^(NSError * _Nullable error)
+        {
+            if (error != nil || assetData.length == 0)
+            {
+                [subscriber putError:@true];
+                return;
+            }
+
+            TGMediaAssetImageData *data = [[TGMediaAssetImageData alloc] init];
+            data.fileURL = nil;
+            data.fileName = rawResource.originalFilename;
+            data.fileUTI = rawResource.uniformTypeIdentifier;
+            data.imageData = assetData;
+
+            if (allowNetworkAccess)
+                [subscriber putNext:@(1.0f)];
+
+            [subscriber putNext:data];
+            [subscriber putCompletion];
+        }];
+
+        return [[SBlockDisposable alloc] initWithBlock:^
+        {
+            if (token != PHInvalidAssetResourceDataRequestID)
+                [[PHAssetResourceManager defaultManager] cancelDataRequest:token];
+        }];
+    }];
+}
+
 + (SSignal *)imageDataForAsset:(TGMediaAsset *)asset allowNetworkAccess:(bool)allowNetworkAccess convertToJpeg:(bool)convertToJpeg
 {
+    if (!convertToJpeg)
+    {
+        SSignal *rawSignal = [self _originalRawDataSignalForAsset:asset allowNetworkAccess:allowNetworkAccess];
+        if (rawSignal != nil)
+            return rawSignal;
+    }
+
     SSignal *(^requestDataSignal)(bool) = ^SSignal *(bool networkAccessAllowed)
     {
         return [[SSignal alloc] initWithGenerator:^id<SDisposable>(SSubscriber *subscriber)
@@ -776,15 +851,26 @@
                             [subscriber putNext:[[AVPlayerItem alloc] initWithURL:fileUrl]];
                             [subscriber putCompletion];
                         } else {
-                            [[PHAssetResourceManager defaultManager] writeDataForAssetResource:videoResource toFile:fileUrl options:nil completionHandler:^(NSError * _Nullable error)
+                            NSURL *partialUrl = [fileUrl URLByAppendingPathExtension:@"partial"];
+                            [[NSFileManager defaultManager] removeItemAtURL:partialUrl error:nil];
+                            [[PHAssetResourceManager defaultManager] writeDataForAssetResource:videoResource toFile:partialUrl options:nil completionHandler:^(NSError * _Nullable error)
                              {
                                 if (error == nil)
                                 {
-                                    [subscriber putNext:[[AVPlayerItem alloc] initWithURL:fileUrl]];
-                                    [subscriber putCompletion];
+                                    [[NSFileManager defaultManager] removeItemAtURL:fileUrl error:nil];
+                                    if ([[NSFileManager defaultManager] moveItemAtURL:partialUrl toURL:fileUrl error:nil])
+                                    {
+                                        [subscriber putNext:[[AVPlayerItem alloc] initWithURL:fileUrl]];
+                                        [subscriber putCompletion];
+                                    }
+                                    else
+                                    {
+                                        [subscriber putError:nil];
+                                    }
                                 }
                                 else
                                 {
+                                    [[NSFileManager defaultManager] removeItemAtURL:partialUrl error:nil];
                                     [subscriber putError:nil];
                                 }
                             }];
@@ -867,9 +953,11 @@
                 {
                     PHLivePhotoRequestOptions *requestOptions = [[PHLivePhotoRequestOptions alloc] init];
                     requestOptions.networkAccessAllowed = networkAccessAllowed;
+                    // Opportunistic delivery calls the handler twice (degraded, then final); each call
+                    // started a write to the same file.
+                    requestOptions.deliveryMode = PHImageRequestOptionsDeliveryModeHighQualityFormat;
                     if (networkAccessAllowed)
                     {
-                        requestOptions.deliveryMode = PHImageRequestOptionsDeliveryModeHighQualityFormat;
                         requestOptions.progressHandler = ^(double progress, __unused NSError *error, __unused BOOL *stop, __unused NSDictionary *info)
                         {
                             [subscriber putNext:@(progress)];
@@ -880,6 +968,9 @@
                     {
                         bool cancelled = [info[PHImageCancelledKey] boolValue];
                         if (cancelled)
+                            return;
+                        
+                        if ([info[PHImageResultIsDegradedKey] boolValue])
                             return;
                         
                         if (livePhoto == nil && !networkAccessAllowed)
@@ -903,15 +994,30 @@
                             
                             if (videoResource != nil)
                             {
-                                [[PHAssetResourceManager defaultManager] writeDataForAssetResource:videoResource toFile:fileUrl options:nil completionHandler:^(NSError * _Nullable error)
+                                // Written beside the final name and moved into place: the cache check above
+                                // treats an existing file as complete, so a write interrupted by a kill or a
+                                // failure left a truncated video that was then uploaded.
+                                NSURL *partialUrl = [fileUrl URLByAppendingPathExtension:@"partial"];
+                                [[NSFileManager defaultManager] removeItemAtURL:partialUrl error:nil];
+                                [[PHAssetResourceManager defaultManager] writeDataForAssetResource:videoResource toFile:partialUrl options:nil completionHandler:^(NSError * _Nullable error)
                                 {
                                     if (error == nil)
                                     {
-                                        [subscriber putNext:[[AVURLAsset alloc] initWithURL:fileUrl options:nil]];
-                                        [subscriber putCompletion];
+                                        [[NSFileManager defaultManager] removeItemAtURL:fileUrl error:nil];
+                                        NSError *moveError = nil;
+                                        if ([[NSFileManager defaultManager] moveItemAtURL:partialUrl toURL:fileUrl error:&moveError])
+                                        {
+                                            [subscriber putNext:[[AVURLAsset alloc] initWithURL:fileUrl options:nil]];
+                                            [subscriber putCompletion];
+                                        }
+                                        else
+                                        {
+                                            [subscriber putError:nil];
+                                        }
                                     }
                                     else
                                     {
+                                        [[NSFileManager defaultManager] removeItemAtURL:partialUrl error:nil];
                                         [subscriber putError:nil];
                                     }
                                 }];

@@ -6,6 +6,7 @@ import SwiftSignalKit
 import Postbox
 import TelegramCore
 import TelegramPresentationData
+import TelegramUIPreferences
 import AccountContext
 import RadialStatusNode
 import PhotoResources
@@ -251,6 +252,7 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
     private var contextAndMedia: (AccountContext, AnyMediaReference)?
     
     private var fetchDisposable = MetaDisposable()
+    private let mediaClipboardDisposable = MetaDisposable()
     private let statusDisposable = MetaDisposable()
     private let dataDisposable = MetaDisposable()
     private let recognitionDisposable = MetaDisposable()
@@ -339,6 +341,7 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
     }
     
     deinit {
+        self.mediaClipboardDisposable.dispose()
         //self.fetchDisposable.dispose()
         self.statusDisposable.dispose()
         self.dataDisposable.dispose()
@@ -464,7 +467,17 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
         self.translateToLanguage = translateToLanguage
         self.peerIsCopyProtected = peerIsCopyProtected
         self.isSecret = isSecret
-        self.imageNode.captureProtected = message.id.peerId.namespace == Namespaces.Peer.SecretChat || message.isCopyProtected() || peerIsCopyProtected || isSecret || message.paidContent != nil
+        // Donutgram: Screenshots in Protected Chats.
+        let copyProtectionBlocksCapture = (message.isCopyProtected() || peerIsCopyProtected) && !ForkProtectedScreenshotSettings.allow
+        var captureProtected = message.id.peerId.namespace == Namespaces.Peer.SecretChat || copyProtectionBlocksCapture || isSecret || message.paidContent != nil
+        // AyuGram: Screenshots in Secret Chats & for Secret Media.
+        if ForkSecretScreenshotSettings.allow {
+            let secretChatOrMedia = message.id.peerId.namespace == Namespaces.Peer.SecretChat || isSecret || message.autoclearAttribute != nil || message.autoremoveAttribute != nil
+            if secretChatOrMedia {
+                captureProtected = copyProtectionBlocksCapture || message.paidContent != nil
+            }
+        }
+        self.imageNode.captureProtected = captureProtected
         self.updateFooter(animated: false)
         
         var title: String?
@@ -766,7 +779,10 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
                             })
                         })
                     })))
-                    
+                }
+                
+                let saveRestricted = (message.isCopyProtected() || self.peerIsCopyProtected) && !ForkBypassDownloadRestrictionsSettings.enabled
+                if !saveRestricted && message.paidContent == nil, let media = self.contextAndMedia?.1 {
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Gallery_SaveImage, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Download"), color: theme.actionSheet.primaryTextColor) }, action: { [weak self] _, f in
                         f(.default)
                                                 
@@ -781,6 +797,22 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
                             controller.present(UndoOverlayController(presentationData: strongSelf.presentationData, content: .mediaSaved(text: strongSelf.presentationData.strings.Gallery_ImageSaved), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
                         })
                     })))
+
+                    items.append(.action(ContextMenuActionItem(text: (ForkPresentationLanguage.prefersRussianStrings ? "Копировать фото" : "Copy photo"), icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor) }, action: { [weak self] _, f in
+                        f(.default)
+                        guard let self else {
+                            return
+                        }
+                        self.mediaClipboardDisposable.set((bananaMediaClipboardImage(context: context, mediaReference: media)
+                        |> deliverOnMainQueue).start(next: { [weak self] image in
+                            guard let self, let controller = self.galleryController(), let image else {
+                                return
+                            }
+                            UIPasteboard.general.image = image
+                            controller.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: (ForkPresentationLanguage.prefersRussianStrings ? "Фото скопировано" : "Photo copied")), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                        }))
+                    })))
+
                 }
             }
             

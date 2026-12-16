@@ -79,7 +79,7 @@ final class AttachmentFileSearchItem: ItemListControllerSearch {
                 current.updateTheme(self.presentationData.theme)
                 return current
             } else {
-                return AttachmentFileSearchNavigationContentNode(theme: self.presentationData.theme, strings: self.presentationData.strings, cancel: self.cancel, focus: self.focus, updateActivity: { _ in
+                return AttachmentFileSearchNavigationContentNode(theme: self.presentationData.theme, strings: self.presentationData.strings, contentFontSize: self.presentationData.listsFontSize.baseDisplaySize, cancel: self.cancel, focus: self.focus, updateActivity: { _ in
                 })
             }
         default:
@@ -162,6 +162,7 @@ private final class AttachmentFileSearchItemNode: ItemListControllerSearchNode {
                     SearchInputPanelComponent(
                         theme: self.presentationData.theme,
                         strings: self.presentationData.strings,
+                        fontSize: self.presentationData.listsFontSize,
                         metrics: layout.metrics,
                         safeInsets: layout.safeInsets,
                         placeholder: self.presentationData.strings.Attachment_FilesSearchPlaceholder,
@@ -333,16 +334,16 @@ private enum AttachmentFileSearchEntry: Comparable, Identifiable {
             let isStoryMusic = mode.isAudio
             let isDownloadList = mode.isAudio
             
-            return ListMessageItem(presentationData: ChatPresentationData(presentationData: presentationData), systemStyle: .glass, context: interaction.context, chatLocation: .peer(id: EnginePeer.Id(0)), interaction: itemInteraction, message: message, selection: .none, displayHeader: false, isDownloadList: isDownloadList, isStoryMusic: isStoryMusic, isAttachMusic: true, displayFileInfo: displayFileInfo, displayBackground: true, style: .blocks, sectionId: section)
+            return ListMessageItem(presentationData: ChatPresentationData(presentationData: presentationData), systemStyle: .legacy, context: interaction.context, chatLocation: .peer(id: EnginePeer.Id(0)), interaction: itemInteraction, message: message, selection: .none, displayHeader: false, isDownloadList: isDownloadList, isStoryMusic: isStoryMusic, isAttachMusic: true, displayFileInfo: displayFileInfo, displayBackground: true, style: .blocks, sectionId: section)
         case let .showMore(text, section):
-            return ItemListPeerActionItem(presentationData: ItemListPresentationData(presentationData), style: .blocks, systemStyle: .glass, icon: PresentationResourcesItemList.downArrowImage(presentationData.theme), title: text, sectionId: section, editing: false, action: {
+            return ItemListPeerActionItem(presentationData: ItemListPresentationData(presentationData), style: .blocks, systemStyle: .legacy, icon: PresentationResourcesItemList.downArrowImage(presentationData.theme), title: text, sectionId: section, editing: false, action: {
                 interaction.expandSection(section)
             })
         }
     }
 }
 
-struct AttachmentFileSearchContainerTransition {
+private struct AttachmentFileSearchContainerTransition {
     let deletions: [ListViewDeleteItem]
     let insertions: [ListViewInsertItem]
     let updates: [ListViewUpdateItem]
@@ -350,6 +351,14 @@ struct AttachmentFileSearchContainerTransition {
     let isEmpty: Bool
     let query: String
     let crossfade: Bool
+    let entries: [AttachmentFileSearchEntry]
+}
+
+private func isAccessibilitySubtreeFocused(in view: UIView) -> Bool {
+    if view.isAccessibilityElement && view.accessibilityElementIsFocused() {
+        return true
+    }
+    return view.subviews.contains(where: { isAccessibilitySubtreeFocused(in: $0) })
 }
 
 private func attachmentFileSearchContainerPreparedRecentTransition(
@@ -372,7 +381,7 @@ private func attachmentFileSearchContainerPreparedRecentTransition(
     let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, nameSortOrder: nameSortOrder, nameDisplayOrder: nameDisplayOrder, interaction: interaction, mode: mode), directionHint: nil) }
     let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, nameSortOrder: nameSortOrder, nameDisplayOrder: nameDisplayOrder, interaction: interaction, mode: mode), directionHint: nil) }
     
-    return AttachmentFileSearchContainerTransition(deletions: deletions, insertions: insertions, updates: updates, isSearching: isSearching, isEmpty: isEmpty, query: query, crossfade: crossfade)
+    return AttachmentFileSearchContainerTransition(deletions: deletions, insertions: insertions, updates: updates, isSearching: isSearching, isEmpty: isEmpty, query: query, crossfade: crossfade, entries: toEntries)
 }
 
 
@@ -390,6 +399,7 @@ public final class AttachmentFileSearchContainerNode: SearchDisplayControllerCon
     private let emptyResultsTextNode: ImmediateTextNode
     
     private var enqueuedTransitions: [(AttachmentFileSearchContainerTransition, Bool)] = []
+    private var displayedEntries: [AttachmentFileSearchEntry] = []
     private var validLayout: (ContainerViewLayout, CGFloat)?
     
     private let searchQuery = Promise<String?>()
@@ -447,7 +457,7 @@ public final class AttachmentFileSearchContainerNode: SearchDisplayControllerCon
         
         self.emptyResultsTitleNode = ImmediateTextNode()
         self.emptyResultsTitleNode.displaysAsynchronously = false
-        self.emptyResultsTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.ChatList_Search_NoResults, font: Font.semibold(17.0), textColor: self.presentationData.theme.list.freeTextColor)
+        self.emptyResultsTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.ChatList_Search_NoResults, font: Font.semibold(self.presentationData.listsFontSize.baseDisplaySize), textColor: self.presentationData.theme.list.freeTextColor)
         self.emptyResultsTitleNode.textAlignment = .center
         self.emptyResultsTitleNode.isHidden = true
         
@@ -800,9 +810,30 @@ public final class AttachmentFileSearchContainerNode: SearchDisplayControllerCon
             }
             
             let isSearching = transition.isSearching
+            var focusedEntryId: AttachmentFileSearchEntryId?
+            if UIAccessibility.isVoiceOverRunning {
+                for itemNode in self.listNode.visibleItemNodes() {
+                    guard let index = itemNode.index, self.displayedEntries.indices.contains(index) else {
+                        continue
+                    }
+                    if isAccessibilitySubtreeFocused(in: itemNode.view) {
+                        focusedEntryId = self.displayedEntries[index].stableId
+                        break
+                    }
+                }
+            }
             self.listNode.transaction(deleteIndices: transition.deletions, insertIndicesAndItems: transition.insertions, updateIndicesAndItems: transition.updates, options: options, updateSizeAndInsets: nil, updateOpaqueState: nil, completion: { [weak self] _ in
                 guard let strongSelf = self else {
                     return
+                }
+                strongSelf.displayedEntries = transition.entries
+                if let focusedEntryId, let index = transition.entries.firstIndex(where: { $0.stableId == focusedEntryId }) {
+                    for itemNode in strongSelf.listNode.visibleItemNodes() {
+                        if itemNode.index == index, !isAccessibilitySubtreeFocused(in: itemNode.view) {
+                            UIAccessibility.post(notification: .layoutChanged, argument: firstAccessibilityElement(in: itemNode.view) ?? itemNode.view)
+                            break
+                        }
+                    }
                 }
                 
                 let containerTransition = ContainedViewLayoutTransition.animated(duration: 0.3, curve: .easeInOut)
@@ -955,8 +986,6 @@ private func matchStringTokens(_ tokens: [EngineRawValueBoxKey], with other: [En
     return false
 }
 
-private let searchBarFont = Font.regular(17.0)
-
 private final class AttachmentFileSearchNavigationContentNode: NavigationBarContentNode, ItemListControllerSearchNavigationContentNode {
     private struct Params: Equatable {
         let size: CGSize
@@ -972,6 +1001,7 @@ private final class AttachmentFileSearchNavigationContentNode: NavigationBarCont
     
     private var theme: PresentationTheme
     private let strings: PresentationStrings
+    private let contentFontSize: CGFloat
     
     private let cancel: () -> Void
     
@@ -994,9 +1024,10 @@ private final class AttachmentFileSearchNavigationContentNode: NavigationBarCont
             }
         }
     }
-    init(theme: PresentationTheme, strings: PresentationStrings, cancel: @escaping () -> Void, focus: @escaping () -> Void, updateActivity: @escaping( @escaping (Bool) -> Void) -> Void) {
+    init(theme: PresentationTheme, strings: PresentationStrings, contentFontSize: CGFloat, cancel: @escaping () -> Void, focus: @escaping () -> Void, updateActivity: @escaping( @escaping (Bool) -> Void) -> Void) {
         self.theme = theme
         self.strings = strings
+        self.contentFontSize = contentFontSize
         
         self.cancel = cancel
         
@@ -1026,7 +1057,8 @@ private final class AttachmentFileSearchNavigationContentNode: NavigationBarCont
             fieldStyle: .inlineNavigation,
             forceSeparator: false,
             displayBackground: false,
-            cancelText: nil
+            cancelText: nil,
+            contentFontSize: contentFontSize
         )
         
         super.init()
@@ -1084,7 +1116,7 @@ private final class AttachmentFileSearchNavigationContentNode: NavigationBarCont
             keyboard: theme.rootController.keyboardColor
         )
         
-        self.searchBar.updateThemeAndStrings(theme: searchBarTheme, presentationTheme: theme, strings: self.strings)
+        self.searchBar.updateThemeAndStrings(theme: searchBarTheme, presentationTheme: theme, strings: self.strings, contentFontSize: self.contentFontSize)
         if let params = self.params {
             let _ = self.updateLayout(size: params.size, leftInset: params.leftInset, rightInset: params.rightInset, transition: .immediate)
         }
@@ -1094,7 +1126,7 @@ private final class AttachmentFileSearchNavigationContentNode: NavigationBarCont
     func updatePlaceholder() {
         let placeholderText: String
         placeholderText = self.strings.Common_Search
-        self.searchBar.placeholderString = NSAttributedString(string: placeholderText, font: searchBarFont, textColor: self.theme.rootController.navigationSearchBar.inputPlaceholderTextColor)
+        self.searchBar.placeholderString = NSAttributedString(string: placeholderText, font: Font.regular(self.contentFontSize), textColor: self.theme.rootController.navigationSearchBar.inputPlaceholderTextColor)
     }
     
     override var nominalHeight: CGFloat {
@@ -1106,8 +1138,10 @@ private final class AttachmentFileSearchNavigationContentNode: NavigationBarCont
         
         let transition = ComponentTransition(transition)
         
-        let backgroundFrame = CGRect(origin: CGPoint(x: leftInset + 16.0, y: 6.0), size: CGSize(width: size.width - 16.0 * 2.0 - leftInset - rightInset - 44.0 - 8.0, height: 44.0))
-        let closeFrame = CGRect(origin: CGPoint(x: size.width - 16.0 - rightInset - 44.0, y: backgroundFrame.minY), size: CGSize(width: 44.0, height: 44.0))
+        let sideInset = PresentationLayoutMetrics.listHorizontalInset
+        let controlSize = PresentationLayoutMetrics.minimumInteractiveSize
+        let backgroundFrame = CGRect(origin: CGPoint(x: leftInset + sideInset, y: 6.0), size: CGSize(width: size.width - sideInset * 2.0 - leftInset - rightInset - controlSize - 8.0, height: controlSize))
+        let closeFrame = CGRect(origin: CGPoint(x: size.width - sideInset - rightInset - controlSize, y: backgroundFrame.minY), size: CGSize(width: controlSize, height: controlSize))
         
         transition.setFrame(view: self.backgroundContainer, frame: CGRect(origin: CGPoint(), size: size))
         self.backgroundContainer.update(size: size, isDark: self.theme.overallDarkAppearance, transition: transition)
@@ -1149,7 +1183,7 @@ private final class AttachmentFileSearchNavigationContentNode: NavigationBarCont
         }
         self.iconView.isHidden = self.activity
         
-        let searchBarFrame = CGRect(origin: CGPoint(x: 36.0, y: 0.0), size: CGSize(width: backgroundFrame.width - 36.0 - 4.0, height: 44.0))
+        let searchBarFrame = CGRect(origin: CGPoint(x: 36.0, y: 0.0), size: CGSize(width: backgroundFrame.width - 36.0 - 4.0, height: controlSize))
         transition.setFrame(view: self.searchBar.view, frame: searchBarFrame)
         self.searchBar.updateLayout(boundingSize: searchBarFrame.size, leftInset: 0.0, rightInset: 0.0, transition: transition.containedViewLayoutTransition)
         

@@ -702,7 +702,7 @@ static NSData *encryptRSAModernPadding(id<EncryptionProvider> encryptionProvider
                 [tmpAesIv appendData:newNonce0_4];
                 
                 NSData *answerWithHash = MTAesDecrypt(((MTServerDhParamsOkMessage *)serverDhParamsMessage).encryptedResponse, tmpAesKey, tmpAesIv);
-                if (answerWithHash == nil || answerWithHash.length < 20) {
+                if (answerWithHash == nil || answerWithHash.length < 24) {
                     if (MTLogEnabled()) {
                         MTLog(@"[MTDatacenterAuthMessageService#%p couldn't decrypt DH params]", self);
                     }

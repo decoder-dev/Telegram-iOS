@@ -3,7 +3,6 @@ import UIKit
 import Display
 import AsyncDisplayKit
 import TelegramPresentationData
-import LegacyComponents
 import ComponentFlow
 
 public final class SliderComponent: Component {
@@ -165,7 +164,7 @@ public final class SliderComponent: Component {
         private var nativeSliderView: SliderView?
         private let nativeTrackBackgroundView = UIView()
         private let nativeTrackForegroundView = UIView()
-        private var sliderView: TGPhotoEditorSliderView?
+        private var sliderView: EditorStyleSliderView?
         
         private var component: SliderComponent?
         private weak var state: EmptyComponentState?
@@ -313,11 +312,11 @@ public final class SliderComponent: Component {
                     }
                 }
                 
-                let sliderView: TGPhotoEditorSliderView
+                let sliderView: EditorStyleSliderView
                 if let current = self.sliderView {
                     sliderView = current
                 } else {
-                    sliderView = TGPhotoEditorSliderView()
+                    sliderView = EditorStyleSliderView()
                     sliderView.enablePanHandling = true
                     sliderView.dotSize = 5.0
                     sliderView.disablesInteractiveTransitionGestureRecognizer = true
@@ -335,7 +334,7 @@ public final class SliderComponent: Component {
                     sliderView.isOpaque = false
                     
                     sliderView.frame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: size)
-                    sliderView.hitTestEdgeInsets = UIEdgeInsets(top: -sliderView.frame.minX, left: 0.0, bottom: 0.0, right: -sliderView.frame.minX)
+                    sliderView.expandedHitTestEdgeInsets = UIEdgeInsets(top: -sliderView.frame.minX, left: 0.0, bottom: 0.0, right: -sliderView.frame.minX)
                     
                     
                     sliderView.disablesInteractiveTransitionGestureRecognizer = true
@@ -413,7 +412,7 @@ public final class SliderComponent: Component {
                 }
                 
                 transition.setFrame(view: sliderView, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: availableSize.width, height: 44.0)))
-                sliderView.hitTestEdgeInsets = UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: 0.0)
+                sliderView.expandedHitTestEdgeInsets = UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: 0.0)
             }
             
             return size

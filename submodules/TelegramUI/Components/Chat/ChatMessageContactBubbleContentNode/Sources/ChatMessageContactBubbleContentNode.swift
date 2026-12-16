@@ -328,7 +328,7 @@ public class ChatMessageContactBubbleContentNode: ChatMessageBubbleContentNode {
                     avatarPlaceholderColor = item.presentationData.theme.theme.chat.message.outgoing.mediaPlaceholderColor
                 }
                 
-                let (messageButtonWidth, messageContinueLayout) = makeMessageButtonLayout(constrainedSize.width, 10.0, nil, false, item.presentationData.strings.Conversation_ContactMessage.uppercased(), mainColor, false, false)
+                let (messageButtonWidth, messageContinueLayout) = makeMessageButtonLayout(constrainedSize.width, 10.0, nil, false, item.presentationData.strings.Conversation_ContactMessage.uppercased(), mainColor, false, false, item.presentationData.fontSize.baseDisplaySize)
                 
                 let addTitle: String
                 if !canMessage && !canAdd  {
@@ -340,7 +340,7 @@ public class ChatMessageContactBubbleContentNode: ChatMessageBubbleContentNode {
                         addTitle = item.presentationData.strings.Conversation_ContactAddContactLong
                     }
                 }
-                let (addButtonWidth, addContinueLayout) = makeAddButtonLayout(constrainedSize.width, 10.0, nil, false, addTitle.uppercased(), mainColor, false, false)
+                let (addButtonWidth, addContinueLayout) = makeAddButtonLayout(constrainedSize.width, 10.0, nil, false, addTitle.uppercased(), mainColor, false, false, item.presentationData.fontSize.baseDisplaySize)
                 
                 
                 let showAddButton = !(!canAdd && canMessage)
@@ -480,7 +480,7 @@ public class ChatMessageContactBubbleContentNode: ChatMessageBubbleContentNode {
                             }
                             
                             var pattern: MessageInlineBlockBackgroundView.Pattern?
-                            if let contactPeer, let backgroundEmojiId = contactPeer.backgroundEmojiId {
+                            if !ArenaSettings.shared.hidesPremiumReplyEmoji, let contactPeer, let backgroundEmojiId = contactPeer.backgroundEmojiId {
                                 pattern = MessageInlineBlockBackgroundView.Pattern(
                                     context: item.context,
                                     fileId: backgroundEmojiId,

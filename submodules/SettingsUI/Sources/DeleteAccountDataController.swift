@@ -15,6 +15,7 @@ import InviteLinksUI
 import CountrySelectionUI
 import PhoneInputNode
 import UndoUI
+import TelegramUIPreferences
 
 private struct DeleteAccountDataArguments {
     let context: AccountContext
@@ -123,7 +124,7 @@ private enum DeleteAccountDataEntry: ItemListNodeEntry, Equatable {
             case let .info(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
             case .phone:
-                return DeleteAccountPhoneItem(theme: presentationData.theme, strings: presentationData.strings, value: (nil, nil, ""), sectionId: self.section, selectCountryCode: {
+                return DeleteAccountPhoneItem(theme: presentationData.theme, strings: presentationData.strings, fontSize: 17.0, value: (nil, nil, ""), sectionId: self.section, selectCountryCode: {
                     arguments.selectCountryCode()
                 }, updated: { _ in
                     
@@ -451,6 +452,7 @@ func deleteAccountDataController(context: AccountContext, mode: DeleteAccountDat
                     }
                     
                     let accountId = context.account.id
+                    let accountPeerId = context.account.peerId
                     let accountManager = context.sharedContext.accountManager
                     let _ = (context.engine.auth.deleteAccount(reason: "Manual", password: password)
                     |> deliverOnMainQueue).start(error: { _ in
@@ -466,6 +468,7 @@ func deleteAccountDataController(context: AccountContext, mode: DeleteAccountDat
                         dismissImpl?()
                                                 
                         let presentGlobalController = context.sharedContext.presentGlobalController
+                        ArchivePasswordKeychain.clear(peerId: accountPeerId)
                         let _ = logoutFromAccount(id: accountId, accountManager: accountManager, alreadyLoggedOutRemotely: false).start(completed: {
                             Queue.mainQueue().after(0.1) {
                                 presentGlobalController(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: presentationData.strings.DeleteAccount_Success, timeout: nil, customUndoText: nil), elevatedLayout: true, animateInAsReplacement: false, action: { _ in return false }), nil)

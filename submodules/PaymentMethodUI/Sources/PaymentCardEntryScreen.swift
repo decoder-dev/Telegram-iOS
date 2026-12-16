@@ -12,6 +12,7 @@ import PrefixSectionGroupComponent
 import TextInputComponent
 import CreditCardInputComponent
 import Markdown
+import TelegramPresentationData
 
 public final class ScrollChildEnvironment: Equatable {
     public let insets: UIEdgeInsets
@@ -157,10 +158,11 @@ private final class PaymentCardEntryScreenContentComponent: CombinedComponent {
         let infoText = Child(MultilineTextComponent.self)
         
         return { context in
-            let sideInset: CGFloat = 16.0
+            let sideInset: CGFloat = PresentationLayoutMetrics.listHorizontalInset
             
             let scrollEnvironment = context.environment[ScrollChildEnvironment.self].value
             let environment = context.environment[ViewControllerComponentContainer.Environment.self].value
+            let fontSize = context.component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let updateModelKey = context.component.updateModelKey
             
             var size = CGSize(width: context.availableSize.width, height: scrollEnvironment.insets.top)
@@ -207,7 +209,7 @@ private final class PaymentCardEntryScreenContentComponent: CombinedComponent {
                         PrefixSectionGroupComponent.Item(
                             prefix: AnyComponentWithIdentity(
                                 id: "numberLabel",
-                                component: AnyComponent(Text(text: "Number", font: Font.regular(17.0), color: environment.theme.list.itemPrimaryTextColor))
+                                component: AnyComponent(Text(text: "Number", font: Font.regular(fontSize), color: environment.theme.list.itemPrimaryTextColor))
                             ),
                             content: AnyComponentWithIdentity(
                                 id: "numberInput",
@@ -218,6 +220,7 @@ private final class PaymentCardEntryScreenContentComponent: CombinedComponent {
                                     errorTextColor: environment.theme.list.itemDestructiveColor,
                                     placeholder: "Card Number",
                                     placeholderColor: environment.theme.list.itemPlaceholderTextColor,
+                                    fontSize: fontSize,
                                     updated: { value in
                                         updateModelKey(\.number, value)
                                     }
@@ -227,7 +230,7 @@ private final class PaymentCardEntryScreenContentComponent: CombinedComponent {
                         PrefixSectionGroupComponent.Item(
                             prefix: AnyComponentWithIdentity(
                                 id: "nameLabel",
-                                component: AnyComponent(Text(text: "Name", font: Font.regular(17.0), color: environment.theme.list.itemPrimaryTextColor))
+                                component: AnyComponent(Text(text: "Name", font: Font.regular(fontSize), color: environment.theme.list.itemPrimaryTextColor))
                             ),
                             content: AnyComponentWithIdentity(
                                 id: "nameInput",
@@ -236,6 +239,7 @@ private final class PaymentCardEntryScreenContentComponent: CombinedComponent {
                                     textColor: environment.theme.list.itemPrimaryTextColor,
                                     placeholder: "Cardholder",
                                     placeholderColor: environment.theme.list.itemPlaceholderTextColor,
+                                    fontSize: fontSize,
                                     updated: { value in
                                         updateModelKey(\.name, value)
                                     }
@@ -245,7 +249,7 @@ private final class PaymentCardEntryScreenContentComponent: CombinedComponent {
                         PrefixSectionGroupComponent.Item(
                             prefix: AnyComponentWithIdentity(
                                 id: "expiresLabel",
-                                component: AnyComponent(Text(text: "Expires", font: Font.regular(17.0), color: environment.theme.list.itemPrimaryTextColor))
+                                component: AnyComponent(Text(text: "Expires", font: Font.regular(fontSize), color: environment.theme.list.itemPrimaryTextColor))
                             ),
                             content: AnyComponentWithIdentity(
                                 id: "expiresInput",
@@ -256,6 +260,7 @@ private final class PaymentCardEntryScreenContentComponent: CombinedComponent {
                                     errorTextColor: environment.theme.list.itemDestructiveColor,
                                     placeholder: "MM/YY",
                                     placeholderColor: environment.theme.list.itemPlaceholderTextColor,
+                                    fontSize: fontSize,
                                     updated: { value in
                                         updateModelKey(\.expiration, value)
                                     }
@@ -265,7 +270,7 @@ private final class PaymentCardEntryScreenContentComponent: CombinedComponent {
                         PrefixSectionGroupComponent.Item(
                             prefix: AnyComponentWithIdentity(
                                 id: "cvvLabel",
-                                component: AnyComponent(Text(text: "CVV", font: Font.regular(17.0), color: environment.theme.list.itemPrimaryTextColor))
+                                component: AnyComponent(Text(text: "CVV", font: Font.regular(fontSize), color: environment.theme.list.itemPrimaryTextColor))
                             ),
                             content: AnyComponentWithIdentity(
                                 id: "cvvInput",
@@ -274,6 +279,7 @@ private final class PaymentCardEntryScreenContentComponent: CombinedComponent {
                                     textColor: environment.theme.list.itemPrimaryTextColor,
                                     placeholder: "123",
                                     placeholderColor: environment.theme.list.itemPlaceholderTextColor,
+                                    fontSize: fontSize,
                                     updated: { value in
                                         updateModelKey(\.code, value)
                                     }

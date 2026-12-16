@@ -79,6 +79,7 @@ private final class SheetContent: CombinedComponent {
             let theme = environment.theme.withModalBlocksBackground()
             let strings = environment.strings
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let fontSize = presentationData.listsFontSize.baseDisplaySize
             
             let sideInset: CGFloat = 16.0
             var contentSize = CGSize(width: context.availableSize.width, height: 18.0)
@@ -238,7 +239,7 @@ private final class SheetContent: CombinedComponent {
             }
             
             let title = title.update(
-                component: Text(text: titleString, font: Font.bold(17.0), color: theme.list.itemPrimaryTextColor),
+                component: Text(text: titleString, font: Font.bold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), color: theme.list.itemPrimaryTextColor),
                 availableSize: CGSize(width: constrainedTitleWidth, height: context.availableSize.height),
                 transition: .immediate
             )
@@ -332,11 +333,12 @@ private final class SheetContent: CombinedComponent {
                             simple: true
                         ),
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         customLayout: TabSelectorComponent.CustomLayout(
-                            font: Font.medium(14.0),
+                            font: Font.medium(floor(fontSize * 14.0 / 17.0)),
                             spacing: 10.0
                         ),
+                        fontSize: fontSize,
                         items: [
                             TabSelectorComponent.Item(
                                 id: AnyHashable(0),
@@ -377,8 +379,8 @@ private final class SheetContent: CombinedComponent {
                 contentSize.height += currencyToggle.size.height + 29.0
             }
             
-            let amountFont = Font.regular(13.0)
-            let boldAmountFont = Font.semibold(13.0)
+            let amountFont = Font.regular(floor(fontSize * 13.0 / 17.0))
+            let boldAmountFont = Font.semibold(floor(fontSize * 13.0 / 17.0))
             let amountTextColor = theme.list.freeTextColor
             let amountMarkdownAttributes = MarkdownAttributes(
                 body: MarkdownAttributeSet(font: amountFont, textColor: amountTextColor),
@@ -526,7 +528,7 @@ private final class SheetContent: CombinedComponent {
             let amountSection = amountSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: amountTitle.uppercased(),
@@ -554,6 +556,7 @@ private final class SheetContent: CombinedComponent {
                                     labelText: amountLabel,
                                     currency: state.currency,
                                     dateTimeFormat: presentationData.dateTimeFormat,
+                                    fontSize: fontSize,
                                     amountUpdated: { [weak state] amount in
                                         state?.amount = amount.flatMap { StarsAmount(value: $0, nanos: 0) }
                                         state?.updated()
@@ -597,14 +600,14 @@ private final class SheetContent: CombinedComponent {
                 let onlyTonSection = onlyTonSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: onlyTonFooter,
                         items: [AnyComponentWithIdentity(
                             id: "switch",
                             component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -697,14 +700,14 @@ private final class SheetContent: CombinedComponent {
                 let timestampSection = timestampSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: timestampFooter,
                         items: [AnyComponentWithIdentity(
                             id: "timestamp",
                             component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -781,14 +784,14 @@ private final class SheetContent: CombinedComponent {
                 let periodSection = periodSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: periodFooter,
                         items: [AnyComponentWithIdentity(
                             id: "timestamp",
                             component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -905,7 +908,7 @@ private final class SheetContent: CombinedComponent {
                 state.cachedTonImage = (generateTintedImage(image: UIImage(bundleImageName: "Ads/TonAbout"), color: theme.list.itemCheckColors.foregroundColor)!, theme)
             }
             
-            let buttonAttributedString = NSMutableAttributedString(string: buttonString, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+            let buttonAttributedString = NSMutableAttributedString(string: buttonString, font: Font.semibold(fontSize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
             if let range = buttonAttributedString.string.range(of: "#"), let starImage = state.cachedStarImage?.0 {
                 buttonAttributedString.addAttribute(.attachment, value: starImage, range: NSRange(range, in: buttonAttributedString.string))
                 buttonAttributedString.addAttribute(.foregroundColor, value: theme.list.itemCheckColors.foregroundColor, range: NSRange(range, in: buttonAttributedString.string))
@@ -935,7 +938,7 @@ private final class SheetContent: CombinedComponent {
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -1055,6 +1058,7 @@ private final class SheetContent: CombinedComponent {
                         component: AnyComponent(DurationMenuComponent(
                             theme: theme,
                             strings: environment.strings,
+                            fontSize: fontSize,
                             value: state.duration,
                             valueUpdated: { [weak state] value in
                                 guard let state else {
@@ -1292,7 +1296,7 @@ private final class StarsWithdrawSheetComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: false,
                     clipsContent: true,
@@ -1685,6 +1689,7 @@ public final class AmountFieldComponent: Component {
     let labelText: String?
     let currency: CurrencyAmount.Currency
     let dateTimeFormat: PresentationDateTimeFormat
+    let fontSize: CGFloat
     let amountUpdated: (Int64?) -> Void
     let tag: AnyObject?
     
@@ -1703,6 +1708,7 @@ public final class AmountFieldComponent: Component {
         labelText: String?,
         currency: CurrencyAmount.Currency,
         dateTimeFormat: PresentationDateTimeFormat,
+        fontSize: CGFloat = 17.0,
         amountUpdated: @escaping (Int64?) -> Void,
         tag: AnyObject? = nil
     ) {
@@ -1720,6 +1726,7 @@ public final class AmountFieldComponent: Component {
         self.labelText = labelText
         self.currency = currency
         self.dateTimeFormat = dateTimeFormat
+        self.fontSize = fontSize
         self.amountUpdated = amountUpdated
         self.tag = tag
     }
@@ -1756,6 +1763,9 @@ public final class AmountFieldComponent: Component {
             return false
         }
         if lhs.currency != rhs.currency {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -1858,7 +1868,7 @@ public final class AmountFieldComponent: Component {
                 }
                 self.didSetValueOnce = true
             }
-            self.textField.font = Font.regular(17.0)
+            self.textField.font = Font.regular(component.fontSize)
             
             self.textField.returnKeyType = .done
             self.textField.autocorrectionType = .no
@@ -1945,7 +1955,6 @@ public final class AmountFieldComponent: Component {
                 self.textField.reloadInputViews()
             }
                         
-            self.component = component
             self.state = state
                        
             let size = CGSize(width: availableSize.width, height: 52.0)
@@ -1990,7 +1999,7 @@ public final class AmountFieldComponent: Component {
                 component: AnyComponent(
                     Text(
                         text: component.placeholderText,
-                        font: Font.regular(17.0),
+                        font: Font.regular(component.fontSize),
                         color: component.placeholderColor
                     )
                 ),
@@ -2013,7 +2022,7 @@ public final class AmountFieldComponent: Component {
                     component: AnyComponent(
                         Text(
                             text: labelText,
-                            font: Font.regular(17.0),
+                            font: Font.regular(component.fontSize),
                             color: component.secondaryColor
                         )
                     ),
@@ -2142,11 +2151,12 @@ private final class BalanceComponent: CombinedComponent {
         let icon = Child(BundleIconComponent.self)
         
         return { context in
+            let fontSize = context.component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             var size = CGSize(width: 0.0, height: 0.0)
             
             let title = title.update(
                 component: MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: context.component.strings.SendStarReactions_Balance, font: Font.regular(14.0), textColor: context.component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: context.component.strings.SendStarReactions_Balance, font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: context.component.theme.list.itemPrimaryTextColor))
                 ),
                 availableSize: context.availableSize,
                 transition: .immediate
@@ -2169,7 +2179,7 @@ private final class BalanceComponent: CombinedComponent {
             }
             let balance = balance.update(
                 component: MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: balanceText, font: Font.medium(15.0), textColor: context.component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: balanceText, font: Font.medium(floor(fontSize * 15.0 / 17.0)), textColor: context.component.theme.list.itemPrimaryTextColor))
                 ),
                 availableSize: context.availableSize,
                 transition: .immediate
@@ -2439,7 +2449,6 @@ private final class MenuComponent: Component {
         }
         
         func update(component: MenuComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            self.component = component
             
             var componentView: ComponentView<Empty>
             var componentTransition = transition
@@ -2488,6 +2497,7 @@ private final class MenuComponent: Component {
 
 private final class MenuButtonComponent: Component {
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let text: String
     let isSelected: Bool
     let width: CGFloat?
@@ -2495,12 +2505,14 @@ private final class MenuButtonComponent: Component {
     
     init(
         theme: PresentationTheme,
+        fontSize: CGFloat = 17.0,
         text: String,
         isSelected: Bool,
         width: CGFloat?,
         action: @escaping () -> Void
     ) {
         self.theme = theme
+        self.fontSize = fontSize
         self.text = text
         self.isSelected = isSelected
         self.width = width
@@ -2509,6 +2521,9 @@ private final class MenuButtonComponent: Component {
 
     static func ==(lhs: MenuButtonComponent, rhs: MenuButtonComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.text != rhs.text {
@@ -2565,7 +2580,6 @@ private final class MenuButtonComponent: Component {
         }
                 
         func update(component: MenuButtonComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            self.component = component
             self.componentState = state
             
             let leftInset: CGFloat = 60.0
@@ -2574,7 +2588,7 @@ private final class MenuButtonComponent: Component {
             let titleSize = self.title.update(
                 transition: transition,
                 component: AnyComponent(
-                    Text(text: component.text, font: Font.regular(17.0), color: component.theme.contextMenu.primaryColor)
+                    Text(text: component.text, font: Font.regular(component.fontSize), color: component.theme.contextMenu.primaryColor)
                 ),
                 environment: {},
                 containerSize: availableSize
@@ -2635,17 +2649,20 @@ private final class MenuButtonComponent: Component {
 private final class DurationMenuComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
+    let fontSize: CGFloat
     let value: Int32
     let valueUpdated: (Int32) -> Void
     
     init(
         theme: PresentationTheme,
         strings: PresentationStrings,
+        fontSize: CGFloat = 17.0,
         value: Int32,
         valueUpdated: @escaping (Int32) -> Void
     ) {
         self.theme = theme
         self.strings = strings
+        self.fontSize = fontSize
         self.value = value
         self.valueUpdated = valueUpdated
     }
@@ -2655,6 +2672,9 @@ private final class DurationMenuComponent: Component {
             return false
         }
         if lhs.strings !== rhs.strings {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.value != rhs.value {
@@ -2688,7 +2708,6 @@ private final class DurationMenuComponent: Component {
         }
                 
         func update(component: DurationMenuComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            self.component = component
             
             let itemHeight: CGFloat = 40.0
             
@@ -2711,6 +2730,7 @@ private final class DurationMenuComponent: Component {
                     component: AnyComponent(
                         MenuButtonComponent(
                             theme: component.theme,
+                            fontSize: component.fontSize,
                             text: repeatString,
                             isSelected: component.value == value,
                             width: self.width,

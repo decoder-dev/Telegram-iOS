@@ -44,6 +44,37 @@ func archiveContextMenuItems(context: AccountContext, group: EngineChatList.Grou
             f(.default)
         })))
         
+        let isPasswordProtected = archiveIsPasswordProtected(peerId: context.account.peerId, settings: settings)
+        if isPasswordProtected {
+            items.append(.action(ContextMenuActionItem(text: ArchiveLockLocalizedString.removePassword, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
+                f(.default)
+                guard let chatListController else {
+                    return
+                }
+                removeArchivePassword(context: context, present: { controller in
+                    chatListController.present(controller, in: .window(.root))
+                }, completion: { _ in })
+            })))
+            if ArchiveLockSession.shared.isUnlocked {
+                items.append(.action(ContextMenuActionItem(text: ArchiveLockLocalizedString.lockArchiveAction, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
+                    ArchiveLockSession.shared.relock()
+                    HiddenAccountsSession.shared.relock()
+                    dismissOpenArchiveControllers(from: chatListController?.navigationController, context: context)
+                    f(.default)
+                })))
+            }
+        } else {
+            items.append(.action(ContextMenuActionItem(text: ArchiveLockLocalizedString.setPassword, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
+                f(.default)
+                guard let chatListController else {
+                    return
+                }
+                setArchivePassword(context: context, present: { controller in
+                    chatListController.present(controller, in: .window(.root))
+                }, completion: { _ in })
+            })))
+        }
+        
         return items
     }
 }
@@ -108,10 +139,11 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
         return combineLatest(
             context.engine.peers.updatedChatListFilters()
             |> take(1),
-            context.engine.peers.getPinnedItemIds(location: location)
+            context.engine.peers.getPinnedItemIds(location: location),
+            isChatListItemPinnedLocally(context: context, location: location, peerId: peerId)
         )
-        |> mapToSignal { filters, pinnedItemIds -> Signal<[ContextMenuItem], NoError> in
-            let isPinned = pinnedItemIds.contains(.peer(peerId))
+        |> mapToSignal { filters, pinnedItemIds, isPinnedLocally -> Signal<[ContextMenuItem], NoError> in
+            let isPinned = pinnedItemIds.contains(.peer(peerId)) || isPinnedLocally
             
             let renderedPeer = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.RenderedPeer(id: peerId))
             
@@ -369,7 +401,7 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
                         if !isCommunity {
                             if isUnread {
                                 items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_MarkAsRead, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
-                                    let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: nil).startStandalone()
+                                    let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: true).startStandalone()
                                     f(.default)
                                 })))
                             } else if !isForum {
@@ -386,7 +418,75 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
                             }
                         }
                         
-                        let archiveEnabled = !isSavedMessages && peerId != EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777000)) && peerId == context.account.peerId
+                        // Ghost exceptions: reads and typing are not hidden in this chat.
+                        let ghostState = ForkGhostModeSettings.current
+                        if !isCommunity && !isSavedMessages && peerId != context.account.peerId && (ghostState.suppressMessageReads || ghostState.suppressOutgoingActivity || ForkGhostModeSettings.isException(accountPeerId: context.account.peerId, peerId: peerId)) {
+                            let isException = ForkGhostModeSettings.isException(accountPeerId: context.account.peerId, peerId: peerId)
+                            let russian = ForkPresentationLanguage.prefersRussianStrings
+                            let title: String
+                            if isException {
+                                title = russian ? "Снова скрывать чтение" : "Hide reads again"
+                            } else {
+                                title = russian ? "Исключение призрака" : "Ghost exception"
+                            }
+                            items.append(.action(ContextMenuActionItem(text: title, icon: { _ in nil }, action: { _, f in
+                                ForkGhostModeSettings.setException(accountPeerId: context.account.peerId, peerId: peerId, !isException)
+                                f(.default)
+                            })))
+                        }
+                        
+                        if BananaDeleteOwnMessages.isGroup(peer) {
+                            let russian = ForkPresentationLanguage.prefersRussianStrings
+                            let title = russian ? "Удалить все мои сообщения" : "Delete all my messages"
+                            items.append(.action(ContextMenuActionItem(text: title, textColor: .destructive, icon: { _ in nil }, action: { _, f in
+                                f(.default)
+                                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                                let text = russian ? "Найдём ваши сообщения и поставим их на удаление у всех. Можно остановить поиск и оставшиеся пакеты; уже поставленное на удаление нельзя отменить." : "Find your messages and queue deletion for everyone. You can stop the search and remaining batches; already queued requests cannot be undone."
+                                chatListController?.present(textAlertController(context: context, title: title, text: text, actions: [
+                                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                                    TextAlertAction(type: .destructiveAction, title: presentationData.strings.Common_Delete, action: {
+                                        let disposable = MetaDisposable()
+                                        var timer: SwiftSignalKit.Timer?
+                                        var content: UndoOverlayContent = .progress(progress: 0, title: title, text: russian ? "Ищу сообщения…" : "Finding messages…", undoText: strings.Common_Cancel)
+                                        let progressController = UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, position: .bottom, action: { action in
+                                            if case .undo = action {
+                                                disposable.dispose()
+                                                timer?.invalidate()
+                                                timer = nil
+                                            }
+                                            return false
+                                        })
+                                        chatListController?.present(progressController, in: .current)
+                                        let progressTimer = SwiftSignalKit.Timer(timeout: 0.25, repeat: true, completion: { [weak progressController] in
+                                            progressController?.content = content
+                                        }, queue: Queue.mainQueue())
+                                        timer = progressTimer
+                                        progressTimer.start()
+                                        disposable.set((BananaDeleteOwnMessages.deleteAll(context: context, peerId: peerId)
+                                        |> deliverOnMainQueue).start(next: { [weak progressController, weak chatListController] progress in
+                                            switch progress {
+                                            case let .searching(found):
+                                                content = .progress(progress: 0, title: title, text: russian ? "Найдено: \(found)" : "Found: \(found)", undoText: strings.Common_Cancel)
+                                            case let .deleting(queued, total):
+                                                content = .progress(progress: CGFloat(queued) / CGFloat(max(1, total)), title: title, text: russian ? "Поставлено на удаление: \(queued) из \(total)" : "Queued: \(queued) of \(total)", undoText: strings.Common_Cancel)
+                                            case let .finished(queued, searchComplete):
+                                                timer?.invalidate()
+                                                timer = nil
+                                                progressController?.dismiss()
+                                                let text = (russian ? "Поставлено на удаление: \(queued)." : "Deletion requests queued: \(queued).") + (searchComplete ? "" : (russian ? " Поиск завершён частично. Попробуйте ещё раз." : " Search stopped before completion. Try again."))
+                                                chatListController?.present(textAlertController(context: context, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]), in: .window(.root))
+                                            }
+                                        }, completed: {
+                                            disposable.dispose()
+                                            timer?.invalidate()
+                                            timer = nil
+                                        }))
+                                    })
+                                ]), in: .window(.root))
+                            })))
+                        }
+                        
+                        let archiveEnabled = !isSavedMessages && peerId != EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777000)) && peerId != context.account.peerId
                         if let group = peerGroup {
                             if archiveEnabled {
                                 let isArchived = group == .archive
@@ -394,6 +494,7 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
                                     if isArchived {
                                         let _ = (context.engine.peers.updatePeersGroupIdInteractively(peerIds: [peerId], groupId: .root)
                                                  |> deliverOnMainQueue).startStandalone(completed: {
+                                            lockArchiveAfterUnarchive(navigationController: chatListController?.navigationController, context: context)
                                             f(.default)
                                         })
                                     } else {
@@ -403,6 +504,7 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
                                         } else {
                                             let _ = (context.engine.peers.updatePeersGroupIdInteractively(peerIds: [peerId], groupId: .archive)
                                                      |> deliverOnMainQueue).startStandalone(completed: {
+                                                clearStaleArchiveNotifications(context: context, peerIds: [peerId])
                                                 f(.default)
                                             })
                                         }
@@ -411,7 +513,7 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
                             }
                             
                             items.append(.action(ContextMenuActionItem(text: isPinned ? strings.ChatList_Context_Unpin : strings.ChatList_Context_Pin, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: isPinned ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { c, f in
-                                let _ = (context.engine.peers.toggleItemPinned(location: location, itemId: .peer(peerId))
+                                let _ = (toggleChatListItemPinned(context: context, location: location, itemId: .peer(peerId))
                                          |> deliverOnMainQueue).startStandalone(next: { result in
                                     switch result {
                                     case .done:
@@ -515,6 +617,7 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
                                             switch result {
                                             case .joined:
                                                 didJoin = true
+                                                forkOfferFolderAfterJoin(context: context, peerId: peerId)
                                             case let .webView(webView):
                                                 if let chatListController = chatListController {
                                                     context.sharedContext.openJoinChatWebView(context: context, parentController: chatListController, updatedPresentationData: nil, webView: webView, chatTitle: EnginePeer(peer).compactDisplayTitle)

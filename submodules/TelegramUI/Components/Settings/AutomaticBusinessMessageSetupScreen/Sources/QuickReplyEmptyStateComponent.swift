@@ -73,14 +73,16 @@ final class QuickReplyEmptyStateComponent: Component {
 
             // Centred in the band between the side insets when they differ (iPhone Duo's side strip); equal insets keep
             // the full width.
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let bandMinX: CGFloat = component.insets.left != component.insets.right ? component.insets.left : 0.0
             let bandWidth: CGFloat = component.insets.left != component.insets.right ? availableSize.width - component.insets.left - component.insets.right : availableSize.width
+            let horizontalContentInset = PresentationLayoutMetrics.listHorizontalInset * 2.0
 
             let buttonSize = self.button.update(
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -105,7 +107,7 @@ final class QuickReplyEmptyStateComponent: Component {
                     }
                 )),
                 environment: {},
-                containerSize: CGSize(width: min(bandWidth - 16.0 * 2.0, 280.0), height: 52.0)
+                containerSize: CGSize(width: min(bandWidth - horizontalContentInset, 280.0), height: 52.0)
             )
             let buttonFrame = CGRect(origin: CGPoint(x: bandMinX + floor((bandWidth - buttonSize.width) * 0.5), y: availableSize.height - component.insets.bottom - 14.0 - buttonSize.height), size: buttonSize)
             if let buttonView = self.button.view {
@@ -132,23 +134,23 @@ final class QuickReplyEmptyStateComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.strings.QuickReplies_EmptyState_Title, font: Font.semibold(17.0), textColor: component.theme.rootController.navigationBar.primaryTextColor)),
+                    text: .plain(NSAttributedString(string: component.strings.QuickReplies_EmptyState_Title, font: Font.semibold(fontSize), textColor: component.theme.rootController.navigationBar.primaryTextColor)),
                     horizontalAlignment: .center
                 )),
                 environment: {},
-                containerSize: CGSize(width: bandWidth - 16.0 * 2.0, height: 100.0)
+                containerSize: CGSize(width: bandWidth - horizontalContentInset, height: 100.0)
             )
             
             let textSize = self.text.update(
                 transition: .immediate,
                 component: AnyComponent(BalancedTextComponent(
-                    text: .plain(NSAttributedString(string: component.strings.QuickReplies_EmptyState_Text, font: Font.regular(15.0), textColor: component.theme.list.itemSecondaryTextColor)),
+                    text: .plain(NSAttributedString(string: component.strings.QuickReplies_EmptyState_Text, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: component.theme.list.itemSecondaryTextColor)),
                     horizontalAlignment: .center,
                     maximumNumberOfLines: 20,
                     lineSpacing: 0.2
                 )),
                 environment: {},
-                containerSize: CGSize(width: bandWidth - 16.0 * 2.0, height: 100.0)
+                containerSize: CGSize(width: bandWidth - horizontalContentInset, height: 100.0)
             )
             
             let topInset: CGFloat = component.insets.top

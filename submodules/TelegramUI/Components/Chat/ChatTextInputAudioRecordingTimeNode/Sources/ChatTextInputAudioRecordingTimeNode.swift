@@ -10,16 +10,20 @@ import ChatPresentationInterfaceState
 private final class ChatTextInputAudioRecordingTimeNodeParameters: NSObject {
     let timestamp: Double
     let theme: PresentationTheme
+    let fontSize: CGFloat
     
-    init(timestamp: Double, theme: PresentationTheme) {
+    init(timestamp: Double, theme: PresentationTheme, fontSize: CGFloat) {
         self.timestamp = timestamp
         self.theme = theme
+        self.fontSize = fontSize
         
         super.init()
     }
+    
+    var textFont: UIFont {
+        return Font.with(size: floor(self.fontSize * 15.0 / 17.0), design: .camera)
+    }
 }
-
-private let textFont = Font.with(size: 15.0, design: .camera)
 
 public final class ChatTextInputAudioRecordingTimeNode: ASDisplayNode {
     private let textNode: TextNode
@@ -92,9 +96,11 @@ public final class ChatTextInputAudioRecordingTimeNode: ASDisplayNode {
     }
     
     private var theme: PresentationTheme
+    private var fontSize: CGFloat
     
-    public init(theme: PresentationTheme) {
+    public init(theme: PresentationTheme, fontSize: CGFloat = 17.0) {
         self.theme = theme
+        self.fontSize = fontSize
         
         self.textNode = TextNode()
         super.init()
@@ -112,16 +118,25 @@ public final class ChatTextInputAudioRecordingTimeNode: ASDisplayNode {
         self.setNeedsDisplay()
     }
     
+    public func updateFontSize(_ fontSize: CGFloat) {
+        guard abs(self.fontSize - fontSize) > .ulpOfOne else {
+            return
+        }
+        self.fontSize = fontSize
+        self.invalidateCalculatedLayout()
+        self.setNeedsDisplay()
+    }
+    
     override public func calculateSizeThatFits(_ constrainedSize: CGSize) -> CGSize {
         let makeLayout = TextNode.asyncLayout(self.textNode)
-        let (size, apply) = makeLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: "0:00:00,00", font: Font.regular(15.0), textColor: theme.chat.inputPanel.primaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: 200.0, height: 100.0), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+        let (size, apply) = makeLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: "0:00:00,00", font: Font.regular(floor(self.fontSize * 15.0 / 17.0)), textColor: theme.chat.inputPanel.primaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: 200.0, height: 100.0), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
         let _ = apply()
         self.textNode.frame = CGRect(origin: CGPoint(x: 0.0, y: 1.0 + UIScreenPixel), size: size.size)
         return size.size
     }
     
     override public func drawParameters(forAsyncLayer layer: _ASDisplayLayer) -> NSObjectProtocol? {
-        return ChatTextInputAudioRecordingTimeNodeParameters(timestamp: self.timestamp, theme: self.theme)
+        return ChatTextInputAudioRecordingTimeNodeParameters(timestamp: self.timestamp, theme: self.theme, fontSize: self.fontSize)
     }
     
     @objc override public class func draw(_ bounds: CGRect, withParameters parameters: Any?, isCancelled: () -> Bool, isRasterizing: Bool) {
@@ -142,7 +157,7 @@ public final class ChatTextInputAudioRecordingTimeNode: ASDisplayNode {
             } else {
                 text = String(format: "%d:%02d,%02d", currentAudioDurationSeconds / 60, currentAudioDurationSeconds % 60, currentAudioDurationMilliseconds)
             }
-            let string = NSAttributedString(string: text, font: textFont, textColor: parameters.theme.chat.inputPanel.primaryTextColor)
+            let string = NSAttributedString(string: text, font: parameters.textFont, textColor: parameters.theme.chat.inputPanel.primaryTextColor)
             string.draw(at: CGPoint())
         }
     }

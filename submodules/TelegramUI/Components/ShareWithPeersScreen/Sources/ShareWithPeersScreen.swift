@@ -1046,6 +1046,8 @@ final class ShareWithPeersScreenComponent: Component {
                 return
             }
             
+            let baseDisplaySize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            
             var isSendAsGroup = false
             if let sendAsPeerId = self.sendAsPeerId, sendAsPeerId.isGroupOrChannel == true {
                 if let selectedPeer = stateValue.sendAsPeers.first(where: { $0.id == sendAsPeerId }) {
@@ -1187,6 +1189,7 @@ final class ShareWithPeersScreenComponent: Component {
                                 style: itemLayout.style,
                                 title: sectionTitle,
                                 actionTitle: (section.id == 1 && !self.selectedPeers.isEmpty) ? environment.strings.Contacts_DeselectAll : nil,
+                                fontSize: baseDisplaySize,
                                 action: { [weak self] in
                                     if let self {
                                         self.selectedPeers = []
@@ -1410,6 +1413,7 @@ final class ShareWithPeersScreenComponent: Component {
                                 subtitle: item.actionTitle,
                                 selectionState: .editing(isSelected: self.selectedCategories.contains(item.id), isTinted: false),
                                 hasNext: i != component.categoryItems.count - 1,
+                                fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                                 action: { [weak self] in
                                     guard let self, let environment = self.environment, let controller = environment.controller() as? ShareWithPeersScreen else {
                                         return
@@ -1513,9 +1517,9 @@ final class ShareWithPeersScreenComponent: Component {
                         self.visibleSectionFooters[section.id] = sectionFooter
                     }
                     
-                    let body = MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)
-                    let bold = MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.freeTextColor)
-                    let link = MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemAccentColor)
+                    let body = MarkdownAttributeSet(font: Font.regular(floor(baseDisplaySize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)
+                    let bold = MarkdownAttributeSet(font: Font.semibold(floor(baseDisplaySize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)
+                    let link = MarkdownAttributeSet(font: Font.regular(floor(baseDisplaySize * 13.0 / 17.0)), textColor: environment.theme.list.itemAccentColor)
                     
                     let footerText: String
                     if let grayListPeers = component.stateContext.stateValue?.grayListPeers, !grayListPeers.isEmpty {
@@ -1832,7 +1836,7 @@ final class ShareWithPeersScreenComponent: Component {
                     let footerSize = sectionFooter.update(
                         transition: sectionFooterTransition,
                         component: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: footerText, font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)),
+                            text: .plain(NSAttributedString(string: footerText, font: Font.regular(floor(baseDisplaySize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)),
                             maximumNumberOfLines: 0,
                             lineSpacing: 0.2
                         )),
@@ -1883,7 +1887,7 @@ final class ShareWithPeersScreenComponent: Component {
                             transition: itemTransition,
                             component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 background: nil,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
@@ -1898,6 +1902,7 @@ final class ShareWithPeersScreenComponent: Component {
                                 accessory: .custom(ListActionItemComponent.CustomAccessory(component: AnyComponentWithIdentity(id: 0, component: AnyComponent(AlbumLabelComponent(
                                     theme: environment.theme,
                                     title: foldersText,
+                                    fontSize: 17.0,
                                     action: { [weak self] sourceView in
                                         guard let self else {
                                             return
@@ -1997,7 +2002,7 @@ final class ShareWithPeersScreenComponent: Component {
                     let footerSize = sectionFooter.update(
                         transition: sectionFooterTransition,
                         component: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: footerText, font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)),
+                            text: .plain(NSAttributedString(string: footerText, font: Font.regular(floor(baseDisplaySize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)),
                             maximumNumberOfLines: 0,
                             lineSpacing: 0.2
                         )),
@@ -2116,7 +2121,7 @@ final class ShareWithPeersScreenComponent: Component {
                     transition: .immediate,
                     component: AnyComponent(
                         MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: environment.strings.Contacts_Search_NoResults, font: Font.semibold(17.0), textColor: environment.theme.list.itemSecondaryTextColor)),
+                            text: .plain(NSAttributedString(string: environment.strings.Contacts_Search_NoResults, font: Font.semibold(baseDisplaySize), textColor: environment.theme.list.itemSecondaryTextColor)),
                             horizontalAlignment: .center
                         )
                     ),
@@ -2127,7 +2132,7 @@ final class ShareWithPeersScreenComponent: Component {
                     transition: .immediate,
                     component: AnyComponent(
                         MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: environment.strings.Contacts_Search_NoResultsQueryDescription(searchQuery).string, font: Font.regular(15.0), textColor: environment.theme.list.itemSecondaryTextColor)),
+                            text: .plain(NSAttributedString(string: environment.strings.Contacts_Search_NoResultsQueryDescription(searchQuery).string, font: Font.regular(floor(baseDisplaySize * 15.0 / 17.0)), textColor: environment.theme.list.itemSecondaryTextColor)),
                             horizontalAlignment: .center,
                             maximumNumberOfLines: 0
                         )
@@ -2335,6 +2340,8 @@ final class ShareWithPeersScreenComponent: Component {
             }
             
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
+            let listsFontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize
+            let baseDisplaySize = listsFontSize.baseDisplaySize
             let themeUpdated = self.environment?.theme !== environment.theme
             
             // iPhone Duo: the list and the header keep to the band beside the side strip (and clear of the status corner
@@ -2600,6 +2607,7 @@ final class ShareWithPeersScreenComponent: Component {
                     subtitle: nil,
                     selectionState: .editing(isSelected: false, isTinted: false),
                     hasNext: true,
+                    fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                     action: {},
                     secondaryAction: {}
                 )),
@@ -2646,9 +2654,9 @@ final class ShareWithPeersScreenComponent: Component {
                         
             var footersTotalHeight: CGFloat = 0.0
             if case let .stories(editing, _) = component.stateContext.subject {
-                let body = MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)
-                let bold = MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.freeTextColor)
-                let link = MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemAccentColor)
+                let body = MarkdownAttributeSet(font: Font.regular(floor(baseDisplaySize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)
+                let bold = MarkdownAttributeSet(font: Font.semibold(floor(baseDisplaySize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)
+                let link = MarkdownAttributeSet(font: Font.regular(floor(baseDisplaySize * 13.0 / 17.0)), textColor: environment.theme.list.itemAccentColor)
                 
                 let footerInset: CGFloat = 7.0
                 if hasCategories {
@@ -2893,17 +2901,17 @@ final class ShareWithPeersScreenComponent: Component {
                     List([
                         AnyComponentWithIdentity(
                             id: "title",
-                            component: AnyComponent(Text(text: title, font: Font.semibold(17.0), color: environment.theme.rootController.navigationBar.primaryTextColor))
+                            component: AnyComponent(Text(text: title, font: Font.semibold(baseDisplaySize), color: environment.theme.rootController.navigationBar.primaryTextColor))
                         ),
                         AnyComponentWithIdentity(
                             id: "subtitle",
-                            component: AnyComponent(Text(text: subtitle, font: Font.regular(13.0), color: environment.theme.rootController.navigationBar.secondaryTextColor))
+                            component: AnyComponent(Text(text: subtitle, font: Font.regular(floor(baseDisplaySize * 13.0 / 17.0)), color: environment.theme.rootController.navigationBar.secondaryTextColor))
                         )
                     ],
                     centerAlignment: true)
                 )
             } else {
-                titleComponent = AnyComponent(Text(text: title, font: Font.semibold(17.0), color: environment.theme.rootController.navigationBar.primaryTextColor))
+                titleComponent = AnyComponent(Text(text: title, font: Font.semibold(baseDisplaySize), color: environment.theme.rootController.navigationBar.primaryTextColor))
             }
             
             let navigationTitleSize = self.navigationTitle.update(
@@ -3008,7 +3016,7 @@ final class ShareWithPeersScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: environment.theme.list.itemCheckColors.fillColor,
                             foreground: environment.theme.list.itemCheckColors.foregroundColor,
                             pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -3265,6 +3273,20 @@ final class ShareWithPeersScreenComponent: Component {
             
             let scrollContentHeight = max(topInset + itemLayout.contentHeight + containerInset + bottomPanelHeight, availableSize.height - containerInset)
             
+            if case .stories = component.stateContext.subject {
+                // The settings do not fit the available height (e.g. iPhone SE with a
+                // full set of options). Story posting normally disables scrolling in
+                // favor of the dismiss pan gesture (see the early layout pass above),
+                // but when the content overflows the screen the bottom rows would be
+                // permanently unreachable — make the screen scrollable instead
+                // (upstream issue #2329). On the next layout without overflow the early
+                // pass restores the dismiss gesture.
+                if scrollContentHeight > availableSize.height - containerInset + 1.0, !self.scrollView.isScrollEnabled {
+                    self.scrollView.isScrollEnabled = true
+                    self.dismissPanGesture?.isEnabled = false
+                }
+            }
+
             transition.setFrame(view: self.scrollContentView, frame: CGRect(origin: CGPoint(x: 0.0, y: topInset + containerInset), size: CGSize(width: contentWidth, height: itemLayout.contentHeight)))
             
             transition.setPosition(view: self.backgroundView, position: CGPoint(x: availableSize.width / 2.0, y: availableSize.height / 2.0))
@@ -3642,15 +3664,18 @@ final class HeaderContextReferenceContentSource: ContextReferenceContentSource {
 private final class AlbumLabelComponent: Component {
     let theme: PresentationTheme
     let title: String
+    let fontSize: CGFloat
     let action: (UIView) -> Void
     
     init(
         theme: PresentationTheme,
         title: String,
+        fontSize: CGFloat = 17.0,
         action: @escaping (UIView) -> Void
     ) {
         self.theme = theme
         self.title = title
+        self.fontSize = fontSize
         self.action = action
     }
     
@@ -3659,6 +3684,9 @@ private final class AlbumLabelComponent: Component {
             return false
         }
         if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -3699,7 +3727,7 @@ private final class AlbumLabelComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.regular(17.0), textColor: component.theme.list.itemSecondaryTextColor))
+                    text: .plain(NSAttributedString(string: component.title, font: Font.regular(component.fontSize), textColor: component.theme.list.itemSecondaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - rightTextInset, height: height)

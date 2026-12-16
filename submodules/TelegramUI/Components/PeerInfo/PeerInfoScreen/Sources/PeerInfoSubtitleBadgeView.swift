@@ -20,6 +20,9 @@ final class PeerInfoSubtitleBadgeView: HighlightTrackingButton {
         self.backgroundView.isUserInteractionEnabled = false
         
         super.init(frame: CGRect())
+
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = [.button]
         
         self.addSubview(self.backgroundView)
         
@@ -63,10 +66,12 @@ final class PeerInfoSubtitleBadgeView: HighlightTrackingButton {
         self.action()
     }
     
-    func update(title: String, fillColor: UIColor, foregroundColor: UIColor) -> CGSize {
+    func update(title: String, fillColor: UIColor, foregroundColor: UIColor, fontSize: CGFloat) -> CGSize {
+        self.accessibilityLabel = title
+
         let labelSize = self.labelView.update(
             transition: .immediate,
-            component: AnyComponent(Text(text: title, font: Font.regular(11.0), color: foregroundColor)),
+            component: AnyComponent(Text(text: title, font: Font.regular(floor(fontSize * 11.0 / 17.0)), color: foregroundColor)),
             environment: {},
             containerSize: CGSize(width: 100.0, height: 100.0)
         )
@@ -80,6 +85,7 @@ final class PeerInfoSubtitleBadgeView: HighlightTrackingButton {
         if let labelComponentView = self.labelView.view {
             if labelComponentView.superview == nil {
                 labelComponentView.isUserInteractionEnabled = false
+                labelComponentView.accessibilityElementsHidden = true
                 self.addSubview(labelComponentView)
             }
             labelComponentView.frame = CGRect(origin: CGPoint(x: floor((size.width - labelSize.width) * 0.5), y: floor((size.height - labelSize.height) * 0.5)), size: labelSize)

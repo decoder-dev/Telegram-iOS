@@ -68,6 +68,8 @@ public final class ChatListHeaderComponent: Component {
 
     public let leftInset: CGFloat
     public let rightInset: CGFloat
+    /// Captured at init, so that toggling the setting makes the component unequal and the header is laid out again.
+    public let centeredTitle: Bool
     public let primaryContent: Content?
     public let secondaryContent: Content?
     public let secondaryTransition: CGFloat
@@ -113,12 +115,13 @@ public final class ChatListHeaderComponent: Component {
     ) {
         self.leftInset = leftInset
         self.rightInset = rightInset
+        self.centeredTitle = BananaChatListHeader.current.centersTitle
         self.trailingButtonsInset = trailingButtonsInset
         self.primaryContent = primaryContent
         self.secondaryContent = secondaryContent
         self.secondaryTransition = secondaryTransition
         self.context = context
-        self.storySubscriptions = storySubscriptions
+        self.storySubscriptions = BananaChatListHeader.current.hidesStories ? nil : storySubscriptions
         self.storiesIncludeHidden = storiesIncludeHidden
         self.storiesFraction = storiesFraction
         self.storiesUnlocked = storiesUnlocked
@@ -136,6 +139,9 @@ public final class ChatListHeaderComponent: Component {
             return false
         }
         if lhs.rightInset != rhs.rightInset {
+            return false
+        }
+        if lhs.centeredTitle != rhs.centeredTitle {
             return false
         }
         if lhs.trailingButtonsInset != rhs.trailingButtonsInset {
@@ -255,6 +261,12 @@ public final class ChatListHeaderComponent: Component {
             }
         }
 
+        public func updateTitleTextAlpha(_ alpha: CGFloat) {
+            let titleAlpha: CGFloat = self.component?.primaryContent?.chatListTitle?.activity == true ? 1.0 : alpha
+            self.findTitleView()?.titleTextAlpha = titleAlpha
+            self.storyPeerListView()?.titleTextAlpha = titleAlpha
+        }
+
         public func findTitleView() -> ChatListTitleView? {
             return (self.navigationBarView?.primaryTitleView as? ChatListTitleComponent.View)?.titleView
         }
@@ -303,6 +315,7 @@ public final class ChatListHeaderComponent: Component {
                     strings: component.strings,
                     title: chatListTitle,
                     sideContentFraction: isSecondary ? 0.0 : (1.0 - component.storiesFraction),
+                    centered: component.centeredTitle,
                     openStatusSetup: component.openStatusSetup,
                     toggleIsLocked: component.toggleIsLocked
                 )))
@@ -353,7 +366,8 @@ public final class ChatListHeaderComponent: Component {
                     secondaryContent: secondaryContent,
                     secondaryTransition: component.secondaryTransition,
                     sideColumnLength: component.sideColumnLength,
-                    openSideColumnOverflow: component.openSideColumnOverflow
+                    openSideColumnOverflow: component.openSideColumnOverflow,
+                    titleFontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 )),
                 environment: {},
                 containerSize: availableSize
@@ -458,6 +472,9 @@ public final class ChatListHeaderComponent: Component {
                     environment: {},
                     containerSize: CGSize(width: centeredContentFrame.width, height: ChatListNavigationBar.storiesScrollHeight)
                 )
+            } else if let storyPeerList = self.storyPeerList {
+                self.storyPeerList = nil
+                storyPeerList.view?.removeFromSuperview()
             }
 
             if let storyPeerList = self.storyPeerList, let storyPeerListComponentView = storyPeerList.view as? StoryPeerListComponent.View {

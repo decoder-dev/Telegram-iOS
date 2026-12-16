@@ -1014,9 +1014,10 @@ final class AvatarEditorScreenComponent: Component {
             }
             contentHeight += 17.0
             
-            let body = MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)
-            let bold = MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.freeTextColor)
-            let link = MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemAccentColor)
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            let body = MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)
+            let bold = MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)
+            let link = MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemAccentColor)
             
             let backgroundTitleSize = self.backgroundTitleView.update(
                 transition: transition,
@@ -1091,6 +1092,7 @@ final class AvatarEditorScreenComponent: Component {
                     ColorPickerComponent(
                         theme: environment.theme,
                         strings: environment.strings,
+                        fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize,
                         isVisible: state.editingColor,
                         bottomInset: colorPickerBottomInset,
                         colors: state.selectedBackground.colors,
@@ -1352,7 +1354,7 @@ final class AvatarEditorScreenComponent: Component {
             
             var buttonContents: [AnyComponentWithIdentity<Empty>] = []
             buttonContents.append(AnyComponentWithIdentity(id: AnyHashable(buttonText), component: AnyComponent(
-                Text(text: buttonText, font: Font.semibold(17.0), color: theme.list.itemCheckColors.foregroundColor)
+                Text(text: buttonText, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), color: theme.list.itemCheckColors.foregroundColor)
             )))
             if !component.context.isPremium && isLocked {
                 buttonContents.append(AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(LottieComponent(
@@ -1372,7 +1374,7 @@ final class AvatarEditorScreenComponent: Component {
                 component: AnyComponent(
                     ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: theme.list.itemCheckColors.fillColor,
                             foreground: theme.list.itemCheckColors.foregroundColor,
                             pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)

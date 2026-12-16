@@ -15,6 +15,7 @@ import SwiftSignalKit
 import TelegramCore
 import OpenSSLEncryptionProvider
 import WidgetItemsUtils
+import TelegramUIPreferences
 
 import GeneratedSources
 
@@ -64,6 +65,10 @@ private func rootPathForBasePath(_ appGroupPath: String) -> String {
     return appGroupPath + "/telegram-data"
 }
 
+private func widgetAppIsLocked(rootPath: String) -> Bool {
+    return isAppLockedFailClosed(rootPath: rootPath)
+}
+
 @available(iOS 14.0, *)
 private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderContext, completion: @escaping (Timeline<SimpleEntry>) -> ()) {
     if context.isPreview {
@@ -91,6 +96,11 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
     }
     
     let rootPath = rootPathForBasePath(appGroupUrl.path)
+    
+    if widgetAppIsLocked(rootPath: rootPath) {
+        completion(Timeline(entries: [SimpleEntry(date: entryDate, contents: .locked)], policy: .atEnd))
+        return
+    }
     
     EngineTempBox.initializeShared(basePath: rootPath, processType: "widget", launchSpecificId: Int64.random(in: Int64.min ... Int64.max))
     
@@ -128,9 +138,9 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
         }
     }
     
-    var friendsByAccount: [Signal<[ParsedPeer], NoError>] = []
+    var friendsByAccount: [(Int64, Signal<[ParsedPeer], NoError>)] = []
     for (accountId, items) in itemsByAccount {
-        friendsByAccount.append(accountTransaction(rootPath: rootPath, id: AccountRecordId(rawValue: accountId), encryptionParameters: encryptionParameters, isReadOnly: true, useCopy: false, transaction: { postbox, transaction -> [ParsedPeer] in
+        friendsByAccount.append((accountId, accountTransaction(rootPath: rootPath, id: AccountRecordId(rawValue: accountId), encryptionParameters: encryptionParameters, isReadOnly: true, useCopy: false, transaction: { postbox, transaction -> [ParsedPeer] in
             guard let state = transaction.getState() as? AuthorizedAccountState else {
                 return []
             }
@@ -194,10 +204,24 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
         })
         |> `catch` { _ -> Signal<[ParsedPeer], NoError> in
             return .single([])
-        })
+        }))
     }
     
-    let _ = combineLatest(friendsByAccount).start(next: { allPeers in
+    // A widget configured before its account was hidden still names that account's chats: the chat picker leaves hidden
+    // accounts out (`WidgetIntentHandler`), but the configuration stays. Their chats are left out here too.
+    let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: false)
+    let hiddenAccounts = accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.hiddenAccountsSettings])
+    |> take(1)
+    |> map { sharedData -> HiddenAccountsSettings in
+        return sharedData.entries[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings]?.get(HiddenAccountsSettings.self) ?? .default
+    }
+    
+    let _ = (hiddenAccounts
+    |> mapToSignal { hiddenAccounts -> Signal<[[ParsedPeer]], NoError> in
+        return combineLatest(friendsByAccount.filter { !hiddenAccounts.isHidden($0.0) }.map { $0.1 })
+    }).start(next: { allPeers in
+        // The account manager has to stay open until its read is done.
+        let _ = accountManager
         var orderedPeers: [ParsedPeer] = []
         
         outer: for (accountId, peerId) in itemOrder {
@@ -258,6 +282,7 @@ struct SimpleEntry: TimelineEntry {
         case recent
         case preview
         case peers(ParsedPeers)
+        case locked
     }
     
     let date: Date
@@ -268,6 +293,7 @@ enum PeersWidgetData {
     case empty
     case preview
     case peers(ParsedPeers)
+    case locked
 }
 
 @available(iOSApplicationExtension 14.0, iOS 14.0, *)
@@ -657,6 +683,8 @@ struct WidgetView: View {
                 formatter.timeStyle = .short
                 text = self.presentationData.widgetUpdatedTodayAt.replacingOccurrences(of: "{}", with: formatter.string(from: date))
             }
+        case .locked:
+            text = self.presentationData.generalLockedTitle
         default:
             text = self.presentationData.widgetLongTapToEdit
         }
@@ -870,6 +898,8 @@ func getWidgetData(contents: SimpleEntry.Contents) -> PeersWidgetData {
         return .preview
     case let .peers(peers):
         return .peers(peers)
+    case .locked:
+        return .locked
     }
 }
 

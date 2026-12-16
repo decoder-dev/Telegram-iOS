@@ -147,6 +147,8 @@ class VoiceChatParticipantStatusNode: ASDisplayNode {
     private var iconNodes: [ASImageNode]
     private let textNode: TextNode
     
+    var listsFontBaseSize: CGFloat = 17.0
+    
     private var currentParams: (CGSize, VoiceChatParticipantItem.ParticipantText)?
     
     override init() {
@@ -871,6 +873,10 @@ class VoiceChatParticipantItemNode: ItemListRevealOptionsItemNode {
                               
             let constrainedWidth = params.width - leftInset - 12.0 - rightInset - 30.0 - titleIconsWidth
             let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: constrainedWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            
+            let listsFontBaseSize = 17.0
+            self?.statusNode.listsFontBaseSize = listsFontBaseSize
+            self?.expandedStatusNode.listsFontBaseSize = listsFontBaseSize
             
             let expandedWidth = min(params.width - leftInset - rightInset, params.availableHeight - 30.0)
             let (statusLayout, statusApply) = makeStatusLayout(CGSize(width: params.width - leftInset - 8.0 - rightInset - 30.0, height: CGFloat.greatestFiniteMagnitude), item.text, false)

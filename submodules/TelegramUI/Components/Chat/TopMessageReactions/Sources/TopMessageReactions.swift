@@ -14,7 +14,7 @@ public func peerMessageAllowedReactions(context: AccountContext, message: Engine
         return .single((.all, false))
     }
     
-//    if message.containsSecretMedia {
+//    if message.shouldDrawSecretMediaBlur {
 //        return .single((AllowedReactions.set(Set()), false))
 //    }
     
@@ -362,7 +362,12 @@ public func topMessageReactions(context: AccountContext, message: EngineRawMessa
                         continue
                     }
                 case .all:
-                    break
+                    // Fork: "Recent Emoji in Reactions" (Customization). Off keeps the reaction bar
+                    // on the standard set. A channel that explicitly allows a custom reaction still
+                    // gets it — that is the `.set` branch above, which this deliberately skips.
+                    if !ForkExtrasHotFlags.useRecentEmojiInReactions {
+                        continue
+                    }
                 }
                 
                 if existingIds.contains(.custom(file.fileId.id)) {
@@ -452,7 +457,7 @@ public func topMessageReactions(context: AccountContext, message: EngineRawMessa
             }
         }
         
-        if allowedReactionsAndFiles.areStarsEnabled {
+        if allowedReactionsAndFiles.areStarsEnabled && !ForkMessageVisibility.hidePaidReactions {
             result.removeAll(where: { $0.reaction.rawValue == .stars })
             if let reaction = availableReactions.reactions.first(where: { $0.value == .stars }) {
                 if let centerAnimation = reaction.centerAnimation, let aroundAnimation = reaction.aroundAnimation {

@@ -315,7 +315,7 @@ private final class TwoFactorAuthSplashScreenNode: ViewControllerTracingNode {
             transition: ComponentTransition(transition),
             component: AnyComponent(ButtonComponent(
                 background: ButtonComponent.Background(
-                    style: .glass,
+                    style: .legacy,
                     color: self.presentationData.theme.list.itemCheckColors.fillColor,
                     foreground: self.presentationData.theme.list.itemCheckColors.foregroundColor,
                     pressedColor: self.presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -325,7 +325,7 @@ private final class TwoFactorAuthSplashScreenNode: ViewControllerTracingNode {
                     id: AnyHashable("button"),
                     component: AnyComponent(Text(
                         text: self.buttonText,
-                        font: Font.semibold(17.0),
+                        font: Font.semibold(self.presentationData.listsFontSize.baseDisplaySize),
                         color: self.presentationData.theme.list.itemCheckColors.foregroundColor
                     ))
                 ),

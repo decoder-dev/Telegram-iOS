@@ -20,7 +20,7 @@ import CameraScreen
 import MediaEditorScreen
 import LegacyComponents
 import LegacyMediaPickerUI
-import LegacyCamera
+import ShareController
 import AvatarNode
 import LocalMediaResources
 import ImageCompression
@@ -28,9 +28,13 @@ import TextFormat
 import MediaEditor
 import PeerInfoScreen
 import PeerInfoStoryGridScreen
+import TelegramUIPreferences
 import ShareWithPeersScreen
 import ChatEmptyNode
 import NewsScreen
+import AnvaThreadsScreen
+import AlertUI
+import PresentationDataUtils
 
 private class DetailsChatPlaceholderNode: ASDisplayNode, NavigationDetailsPlaceholderNode {
     private var presentationData: PresentationData
@@ -77,6 +81,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     public var rootTabController: TabBarController?
     
     public var contactsController: ContactsController?
+    public var anvaThreadsController: AnvaThreadsScreen?
     public var callListController: CallListController?
     public var chatListController: ChatListController?
     public var accountSettingsController: PeerInfoScreen?
@@ -90,6 +95,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     private var applicationInFocusDisposable: Disposable?
     private var storyUploadEventsDisposable: Disposable?
+    private var contactsTabDisposable: Disposable?
+    private var currentShowContactsTab = true
+    private var currentShowCallsTab = false
+    private var currentShowNewsTab = false
+    private var hideTabBarDisposable: Disposable?
+    private weak var hiddenTabSettingsController: PeerInfoScreenImpl?
+    /// Loaded once for the account and shared by the Settings tab and every Settings screen pushed while the tab bar is
+    /// hidden, each of which used to load it again.
+    private let settingsSharedData = PeerInfoSettingsSharedData()
     
     override public var minimizedContainer: MinimizedContainer? {
         didSet {
@@ -113,10 +127,14 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 strongSelf.detailsPlaceholderNode?.updatePresentationData(presentationData)
                 
                 let previousTheme = strongSelf.presentationData.theme
+                let previousFontSize = strongSelf.presentationData.listsFontSize.baseDisplaySize
                 strongSelf.presentationData = presentationData
                 if previousTheme !== presentationData.theme {
                     (strongSelf.rootTabController as? TabBarControllerImpl)?.updateTheme(theme: presentationData.theme)
                     strongSelf.rootTabController?.statusBar.statusBarStyle = presentationData.theme.rootController.statusBarStyle.style
+                }
+                if previousFontSize != presentationData.listsFontSize.baseDisplaySize {
+                    (strongSelf.rootTabController as? TabBarControllerImpl)?.updateContentFontSize(presentationData.listsFontSize.baseDisplaySize)
                 }
             }
         })
@@ -133,8 +151,17 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 guard let self else {
                     return
                 }
-                let (stableId, id) = event
-                moveStorySource(engine: self.context.engine, peerId: self.context.account.peerId, from: Int64(stableId), to: Int64(id))
+                switch event {
+                case let .completed(stableId, id):
+                    moveStorySource(engine: self.context.engine, peerId: self.context.account.peerId, from: Int64(stableId), to: Int64(id))
+                case .failed:
+                    let strings = self.context.sharedContext.currentPresentationData.with { $0 }.strings
+                    let text = ForkPresentationLanguage.prefersRussianStrings ? "Не удалось загрузить историю. Попробуйте ещё раз." : strings.Story_Editor_UploadFailed
+                    let alert = textAlertController(context: self.context, title: nil, text: text, actions: [
+                        TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
+                    ])
+                    self.context.sharedContext.mainWindow?.present(alert, on: .root)
+                }
             })
         }
     }
@@ -148,6 +175,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.presentationDataDisposable?.dispose()
         self.applicationInFocusDisposable?.dispose()
         self.storyUploadEventsDisposable?.dispose()
+        self.contactsTabDisposable?.dispose()
+        self.hideTabBarDisposable?.dispose()
     }
     
     public func getContactsController() -> ViewController? {
@@ -159,14 +188,17 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     public func getSettingsController() -> ViewController? {
+        if let settings = self.hiddenTabSettingsController { return settings }
         return self.accountSettingsController
     }
     
     public func getPrivacySettings() -> Promise<AccountPrivacySettings?>? {
+        if let settings = self.hiddenTabSettingsController { return settings.privacySettings }
         return self.accountSettingsController?.privacySettings
     }
     
     public func getNotificationExceptions() -> Promise<NotificationExceptionsList?>? {
+        if let settings = self.hiddenTabSettingsController { return settings.notificationExceptions }
         return self.accountSettingsController?.notificationExceptions
     }
     
@@ -197,7 +229,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     public func addRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
-        let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
+        self.currentShowCallsTab = showCallsTab
+        self.currentShowNewsTab = showNewsTab
+        self.currentShowContactsTab = self.context.sharedContext.immediateForkExtrasSettings.showContactsTab
+        let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings, contentFontSize: self.presentationData.listsFontSize.baseDisplaySize)
         tabBarController.navigationPresentation = .master
         let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild)
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
@@ -213,7 +248,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         contactsController.switchToChatsController = {  [weak self] in
             self?.openChatsController(activateSearch: false)
         }
-        controllers.append(contactsController)
+        if self.currentShowContactsTab {
+            controllers.append(contactsController)
+        }
         
         if showCallsTab {
             controllers.append(callListController)
@@ -232,19 +269,34 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             sharedContext.switchingData = (nil, nil, nil)
         }
         
-        let accountSettingsController = PeerInfoScreenImpl(context: self.context, updatedPresentationData: nil, peerId: self.context.account.peerId, avatarInitiallyExpanded: false, isOpenedFromChat: false, reactionSourceMessageId: nil, callMessages: [], isSettings: true)
-        accountSettingsController.tabBarItemDebugTapAction = { [weak self] in
-            guard let strongSelf = self else {
+        let accountSettingsController = PeerInfoScreenImpl(context: self.context, updatedPresentationData: nil, peerId: self.context.account.peerId, avatarInitiallyExpanded: false, isOpenedFromChat: false, reactionSourceMessageId: nil, callMessages: [], isSettings: true, settingsSharedData: self.settingsSharedData)
+        let accountId = self.context.account.id.int64
+        accountSettingsController.tabBarItemDebugTapAction = {
+            // 10 rapid taps on Settings → reveal the secret Archive folder and the accounts this one hides (listed in
+            // Settings). This account's Archive password is still required to open either. With nothing hidden the gesture does nothing at all rather
+            // than buzzing with no visible effect. After the duress passcode it does nothing either, until the real one.
+            if HiddenAccountsSession.shared.isRevealBlocked {
                 return
             }
-            strongSelf.pushViewController(debugController(sharedContext: strongSelf.context.sharedContext, context: strongSelf.context))
+            var revealed = false
+            if ArchiveLockSession.shared.isPasswordConfigured || ArchiveLockSession.shared.isSavedMessagesLocked {
+                ArchiveLockSession.shared.reveal()
+                revealed = true
+            }
+            if HiddenAccountsSession.shared.reveal(ownerAccountId: accountId) {
+                revealed = true
+            }
+            guard revealed else {
+                return
+            }
+            let generator = UIImpactFeedbackGenerator(style: .medium)
+            generator.impactOccurred()
         }
         accountSettingsController.parentController = self
         controllers.append(accountSettingsController)
                 
-        let chatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
-        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : chatsIndex)
-        
+        let initialIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
+        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : initialIndex)
         self.contactsController = contactsController
         self.callListController = callListController
         self.newsController = newsController
@@ -252,14 +304,42 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.accountSettingsController = accountSettingsController
         self.rootTabController = tabBarController
         self.pushViewController(tabBarController, animated: false)
+        self.preloadNewsIfAvailable()
+        self.contactsTabDisposable?.dispose()
+        self.contactsTabDisposable = (forkExtrasSettings(accountManager: self.context.sharedContext.accountManager)
+        |> map { $0.showContactsTab }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).start(next: { [weak self] showContacts in
+            guard let self else { return }
+            self.currentShowContactsTab = showContacts
+            self.updateRootControllers(showCallsTab: self.currentShowCallsTab, showNewsTab: self.currentShowNewsTab)
+        })
+        self.hideTabBarDisposable?.dispose()
+        var appliedHideTabBar = false
+        self.hideTabBarDisposable = (forkExtrasSettings(accountManager: self.context.sharedContext.accountManager)
+        |> map { ForkExtrasHotFlags.hidesTabBar($0.hideTabBar, isPad: UIDevice.current.userInterfaceIdiom == .pad) }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] hidden in
+            if !appliedHideTabBar {
+                appliedHideTabBar = true
+                if !hidden {
+                    return
+                }
+            }
+            (self?.rootTabController as? TabBarControllerImpl)?.updateIsTabBarHidden(hidden, transition: .animated(duration: 0.25, curve: .easeInOut))
+        })
     }
         
     public func updateRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
+        self.currentShowCallsTab = showCallsTab
+        self.currentShowNewsTab = showNewsTab
         guard let rootTabController = self.rootTabController as? TabBarControllerImpl else {
             return
         }
         var controllers: [ViewController] = []
-        controllers.append(self.contactsController!)
+        if self.currentShowContactsTab {
+            controllers.append(self.contactsController!)
+        }
         if showCallsTab {
             controllers.append(self.callListController!)
         }
@@ -268,13 +348,23 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             controllers.append(newsController)
         }
         controllers.append(self.accountSettingsController!)
-
-        // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
-        var selectedIndex: Int?
-        if let currentController = rootTabController.currentController, !controllers.contains(where: { $0 === currentController }) {
-            selectedIndex = controllers.firstIndex(where: { $0 === self.chatListController })
-        }
+        
+        let selected = rootTabController.currentController
+        let selectedIndex = controllers.firstIndex(where: { $0 === selected }) ?? controllers.firstIndex(where: { $0 === self.chatListController })
         rootTabController.setControllers(controllers, selectedIndex: selectedIndex)
+        self.preloadNewsIfAvailable()
+    }
+
+    private func preloadNewsIfAvailable() {
+        guard self.currentShowNewsTab, let newsController = self.newsController, !newsController.isNodeLoaded else {
+            return
+        }
+        DispatchQueue.main.async { [weak self, weak newsController] in
+            guard let self, let newsController, self.currentShowNewsTab, self.newsController === newsController else {
+                return
+            }
+            newsController.preloadCachedFeed()
+        }
     }
     
     public func openChatsController(activateSearch: Bool, filter: ChatListSearchFilter = .chats, query: String? = nil) {
@@ -299,12 +389,84 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.chatListController?.activateCompose()
     }
     
+    public func openAnvaBotNewThread(botPeerId: EnginePeer.Id? = nil, sharedLink: URL? = nil, sharedPhotos: [UIImage] = []) {
+        guard let rootTabController = self.rootTabController, let anvaThreadsController = self.anvaThreadsController else { return }
+        self.popToRoot(animated: false)
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === anvaThreadsController }) { rootTabController.selectedIndex = index }
+        anvaThreadsController.openBotNewThread(botPeerId: botPeerId, sharedLink: sharedLink, presentPhotoPreview: sharedPhotos.isEmpty ? nil : { chat in
+            (chat as? ChatControllerImpl)?.displayPasteMenu(sharedPhotos.map { .image($0) }, isFromSystemShare: true)
+        })
+    }
+
     public func openRootCamera() {
         guard let controller = self.viewControllers.last as? ViewController else {
             return
         }
         controller.view.endEditing(true)
-        presentedLegacyShortcutCamera(context: self.context, saveCapturedMedia: false, saveEditedPhotos: false, mediaGrouping: true, parentController: controller)
+
+        var returnToCameraImpl: (() -> Void)?
+        let cameraScreen = self.context.sharedContext.makeCameraScreen(
+            context: self.context,
+            mode: .sticker,
+            cameraHolder: nil,
+            transitionIn: nil,
+            transitionOut: { _ in nil },
+            completion: { [weak self, weak controller] result, commit in
+                guard let self, let controller else {
+                    returnToCameraImpl?()
+                    return
+                }
+                var didPresentShare = false
+                let _ = (self.context.sharedContext.legacyCameraCapturedMediaSignals(
+                    fromCameraScreenResult: result,
+                    initialCaption: NSAttributedString(),
+                    sendPaidMessageStars: 0,
+                    timer: nil
+                )
+                |> deliverOnMainQueue).start(next: { [weak self, weak controller] signals in
+                    guard let self, let controller else {
+                        return
+                    }
+                    didPresentShare = true
+                    commit()
+                    let context = self.context
+                    controller.present(context.sharedContext.makeShareController(context: context, params: ShareControllerParams(subject: .fromExternal(1, { peerIds, _, _, _, account, _ in
+                        guard let account = account as? ShareControllerAppAccountContext else {
+                            return .single(.done)
+                        }
+                        return legacyAssetPickerEnqueueMessages(context: context, account: account.context.account, signals: signals)
+                        |> `catch` { _ -> Signal<[LegacyAssetPickerEnqueueMessage], ShareControllerError> in
+                            return .single([])
+                        }
+                        |> mapToSignal { messages -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                            let resultSignals = peerIds.map({ peerId in
+                                return enqueueMessages(account: account.context.account, peerId: peerId, messages: messages.map { $0.message })
+                                |> castError(ShareControllerError.self)
+                                |> mapToSignal { _ -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                                    return .complete()
+                                }
+                            })
+                            return combineLatest(resultSignals)
+                            |> mapToSignal { _ -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                                return .complete()
+                            }
+                            |> then(.single(ShareControllerExternalStatus.done))
+                        }
+                    }), showInChat: nil, externalShare: false)), in: .window(.root))
+                }, completed: {
+                    if !didPresentShare {
+                        returnToCameraImpl?()
+                    }
+                })
+            },
+            transitionedOut: nil
+        )
+        controller.push(cameraScreen)
+        returnToCameraImpl = { [weak cameraScreen] in
+            if let cameraScreen = cameraScreen as? CameraScreen {
+                cameraScreen.returnFromEditor()
+            }
+        }
     }
     
     public func openAppIcon() {
@@ -326,6 +488,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     @discardableResult
     public func openStoryCamera(mode: StoryCameraMode, customTarget: Stories.PendingTarget?, resumeLiveStream: Bool, transitionIn: StoryCameraTransitionIn?, transitionedIn: @escaping () -> Void, transitionOut: @escaping (Stories.PendingTarget?, Bool) -> StoryCameraTransitionOut?) -> StoryCameraTransitionInCoordinator? {
+        if ForkStoryCreationSettings.disabled {
+            return nil
+        }
         guard let controller = self.viewControllers.last as? ViewController else {
             return nil
         }
@@ -667,15 +832,63 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             var chatListController: ChatListControllerImpl?
             
             if externalState.isPeerArchived {
-                var viewControllers = self.viewControllers
-                
-                let archiveController = ChatListControllerImpl(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false)
-                if !externalState.isForcedTarget {
-                    externalState.transitionOut = archiveController.storyCameraTransitionOut()
+                let proceedWithArchive: () -> Void = {
+                    var viewControllers = self.viewControllers
+                    
+                    let archiveController = ChatListControllerImpl(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false)
+                    if !externalState.isForcedTarget {
+                        externalState.transitionOut = archiveController.storyCameraTransitionOut()
+                    }
+                    chatListController = archiveController
+                    viewControllers.insert(archiveController, at: 1)
+                    self.setViewControllers(viewControllers, animated: false)
+                    
+                    if let chatListController {
+                        let _ = (chatListController.hasPendingStories
+                        |> filter { $0 }
+                        |> take(1)
+                        |> timeout(0.5, queue: .mainQueue(), alternate: .single(true))
+                        |> deliverOnMainQueue).startStandalone(completed: { [weak chatListController] in
+                            guard let chatListController else {
+                                return
+                            }
+                            
+                            if let targetPeerId {
+                                chatListController.scrollToStories(peerId: targetPeerId)
+                            }
+                            Queue.mainQueue().justDispatch {
+                                commit({})
+                            }
+                        })
+                    } else {
+                        Queue.mainQueue().justDispatch {
+                            commit({})
+                        }
+                    }
                 }
-                chatListController = archiveController
-                viewControllers.insert(archiveController, at: 1)
-                self.setViewControllers(viewControllers, animated: false)
+                
+                // A password-protected archive must be revealed (Settings × 10) before its folder
+                // opens for stories. Without a password `isRevealed` is always true.
+                guard ArchiveLockSession.shared.isRevealed else {
+                    Queue.mainQueue().justDispatch {
+                        commit({})
+                    }
+                    return
+                }
+                
+                ensureArchiveUnlocked(context: context, present: { [weak self] controller in
+                    (self?.viewControllers.last as? ViewController)?.present(controller, in: .window(.root))
+                }, completion: { result in
+                    switch result {
+                    case .cancelled:
+                        Queue.mainQueue().justDispatch {
+                            commit({})
+                        }
+                    case .unlocked, .notProtected:
+                        proceedWithArchive()
+                    }
+                })
+                return
             } else {
                 chatListController = self.chatListController as? ChatListControllerImpl
                 if !externalState.isForcedTarget {
@@ -687,7 +900,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 let _ = (chatListController.hasPendingStories
                 |> filter { $0 }
                 |> take(1)
-                |> timeout(externalState.isPeerArchived ? 0.5 : 0.25, queue: .mainQueue(), alternate: .single(true))
+                |> timeout(0.25, queue: .mainQueue(), alternate: .single(true))
                 |> deliverOnMainQueue).startStandalone(completed: { [weak chatListController] in
                     guard let chatListController else {
                         return
@@ -825,6 +1038,18 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
         if let index = rootTabController.controllers.firstIndex(where: { $0 is ContactsController }) {
             rootTabController.selectedIndex = index
+        } else {
+            let contacts = ContactsController(context: self.context)
+            contacts.switchToChatsController = { [weak self, weak contacts] in
+                guard let self else { return }
+                self.openChatsController(activateSearch: false)
+                // A purposeful action happens inside the newly opened chat. Remove only
+                // the standalone contacts screen, retaining the chat above it.
+                if let contacts, self.viewControllers.contains(where: { $0 === contacts }) {
+                    self.setViewControllers(self.viewControllers.filter { $0 !== contacts }, animated: false)
+                }
+            }
+            self.pushViewController(contacts, animated: true)
         }
     }
         
@@ -834,6 +1059,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         }
         
         self.popToRoot(animated: false)
+        if ForkExtrasHotFlags.hidesTabBar(self.context.sharedContext.immediateForkExtrasSettings.hideTabBar, isPad: UIDevice.current.userInterfaceIdiom == .pad) {
+            // Push a fresh settings screen so Back returns to Chats even while tabs are hidden.
+            let settings = PeerInfoScreenImpl(context: self.context, updatedPresentationData: nil, peerId: self.context.account.peerId, avatarInitiallyExpanded: false, isOpenedFromChat: false, reactionSourceMessageId: nil, callMessages: [], isSettings: true, settingsSharedData: self.settingsSharedData)
+            settings.parentController = self
+            self.hiddenTabSettingsController = settings
+            self.pushViewController(settings, animated: true)
+            if edit { settings.activateEdit() }
+            return
+        }
     
         if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {
             rootTabController.selectedIndex = index

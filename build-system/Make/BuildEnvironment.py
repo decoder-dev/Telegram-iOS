@@ -39,7 +39,9 @@ def run_executable_with_output(path, arguments, use_clean_env=True, decode=True,
         stderr_assignment = subprocess.STDOUT
 
     if print_command:
-        print('Running {} {}'.format(executable_path, arguments))
+        # Argument lists can contain credentials. Keep diagnostics to the
+        # executable name rather than echoing potentially sensitive values.
+        print('Running {}'.format(executable_path))
 
     process = subprocess.Popen(
         [executable_path] + arguments,
@@ -53,15 +55,14 @@ def run_executable_with_output(path, arguments, use_clean_env=True, decode=True,
     else:
         output_data, _ = process.communicate()
 
-    output_string = output_data.decode('utf-8')
-
     if check_result:
         if process.returncode != 0:
-            print('Command {} {} finished with non-zero return code and output:\n{}'.format(executable_path, arguments, output_string))
+            # A failing command may include secrets in its arguments or output.
+            print('Command {} failed with exit status {}'.format(executable_path, process.returncode))
             sys.exit(1)
 
     if decode:
-        return output_string
+        return output_data.decode('utf-8')
     else:
         return output_data
 
@@ -101,14 +102,23 @@ def call_executable(arguments, use_clean_environment=True, check_result=True):
     resolved_arguments = [executable_path] + arguments[1:]
 
     if check_result:
-        subprocess.check_call(resolved_arguments, env=resolved_env)
+        try:
+            subprocess.check_call(resolved_arguments, env=resolved_env)
+        except subprocess.CalledProcessError as error:
+            # The default exception includes every argument, including credentials.
+            # Suppress the original exception's traceback as well as its message.
+            raise RuntimeError('Command {} failed with exit status {}'.format(
+                executable_path, error.returncode)) from None
     else:
         subprocess.call(resolved_arguments, env=resolved_env)
 
 
 def check_run_system(command):
-    if os.system(command) != 0:
-        print('Command failed: {}'.format(command))
+    result = os.system(command)
+    if result != 0:
+        # Commands may contain credentials (for example, an App Center API
+        # token). Never echo the command into CI logs on failure.
+        print('Command failed with exit status {}'.format(result))
         sys.exit(1)
 
 

@@ -104,7 +104,11 @@ public final class PeerInfoNavigationItems {
             // The bar's close (X) in the back slot, which runs the item's action (`navigationBarContent`).
             item = UIBarButtonItem(title: "___close", style: .plain, target: nil, action: nil)
             item.accessibilityLabel = resources.cancel
-        case .done, .selectionDone:
+        case .done:
+            // Use the bar's standard tint in the editor's classic navigation row.
+            item = self.imageItem(UIImage(systemName: "checkmark"), label: resources.done)
+            item.staysInRow = true
+        case .selectionDone:
             item = UIBarButtonItem(title: "___done", style: .done, target: nil, action: nil)
             item.accessibilityLabel = resources.done
             // iPhone Duo: in the row, where the Edit it replaces is (a text button, `peerInfoNavigationButtonIsIcon`).

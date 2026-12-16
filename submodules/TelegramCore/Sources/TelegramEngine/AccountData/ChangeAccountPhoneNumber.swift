@@ -33,6 +33,7 @@ public enum RequestChangeAccountPhoneNumberVerificationError {
     case limitExceeded
     case phoneNumberOccupied
     case phoneBanned
+    case paymentRequired
     case generic
 }
 
@@ -115,8 +116,10 @@ func _internal_requestChangeAccountPhoneNumberVerification(account: Account, api
                 } else {
                     return .single(ChangeAccountPhoneNumberData(type: SentAuthorizationCodeType(apiType: type), hash: phoneCodeHash, timeout: codeTimeout, nextType: parsedNextType))
                 }
-            case .sentCodeSuccess, .sentCodePaymentRequired:
-                return .never()
+            case .sentCodePaymentRequired:
+                return .fail(.paymentRequired)
+            case .sentCodeSuccess:
+                return .fail(.generic)
             }
         }
 }
@@ -192,8 +195,10 @@ private func internalResendChangeAccountPhoneNumberVerification(account: Account
             } else {
                 return .single(ChangeAccountPhoneNumberData(type: SentAuthorizationCodeType(apiType: type), hash: phoneCodeHash, timeout: codeTimeout, nextType: parsedNextType))
             }
-        case .sentCodeSuccess, .sentCodePaymentRequired:
-            return .never()
+        case .sentCodePaymentRequired:
+            return .fail(.paymentRequired)
+        case .sentCodeSuccess:
+            return .fail(.generic)
         }
     }
 }

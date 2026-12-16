@@ -27,15 +27,20 @@ private final class ContextMenuActionItem: Component, ContextMenuItemWithAction 
     typealias EnvironmentType = ContextMenuActionItemEnvironment
     
     let title: String
+    let fontSize: CGFloat
     let action: () -> ContextMenuPerformActionResult
     
-    init(title: String, action: @escaping () -> ContextMenuPerformActionResult) {
+    init(title: String, fontSize: CGFloat = 17.0, action: @escaping () -> ContextMenuPerformActionResult) {
         self.title = title
+        self.fontSize = fontSize
         self.action = action
     }
     
     static func ==(lhs: ContextMenuActionItem, rhs: ContextMenuActionItem) -> Bool {
         if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -67,7 +72,7 @@ private final class ContextMenuActionItem: Component, ContextMenuItemWithAction 
             let titleSize = self.titleView.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.regular(17.0), textColor: contextEnvironment.theme.contextMenu.primaryColor))
+                    text: .plain(NSAttributedString(string: component.title, font: Font.regular(component.fontSize), textColor: contextEnvironment.theme.contextMenu.primaryColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 100.0)
@@ -349,6 +354,7 @@ private final class TimeSelectionControlComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
     let dateTimeFormat: PresentationDateTimeFormat
+    let fontSize: CGFloat
     let bottomInset: CGFloat
     let screenCornerRadii: CornerRadii
     let apply: (Int32) -> Void
@@ -358,6 +364,7 @@ private final class TimeSelectionControlComponent: Component {
         theme: PresentationTheme,
         strings: PresentationStrings,
         dateTimeFormat: PresentationDateTimeFormat,
+        fontSize: CGFloat,
         bottomInset: CGFloat,
         screenCornerRadii: CornerRadii,
         apply: @escaping (Int32) -> Void,
@@ -366,6 +373,7 @@ private final class TimeSelectionControlComponent: Component {
         self.theme = theme
         self.strings = strings
         self.dateTimeFormat = dateTimeFormat
+        self.fontSize = fontSize
         self.bottomInset = bottomInset
         self.screenCornerRadii = screenCornerRadii
         self.apply = apply
@@ -424,6 +432,7 @@ private final class TimeSelectionControlComponent: Component {
                     theme: component.theme,
                     strings: component.strings,
                     dateTimeFormat: component.dateTimeFormat,
+                    fontSize: component.fontSize,
                     safeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: component.bottomInset, right: 0.0),
                     leadingAction: ChatTimerPickerContentComponent.LeadingAction(
                         icon: .back,
@@ -501,6 +510,7 @@ final class EmojiStatusPreviewScreenComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
     let dateTimeFormat: PresentationDateTimeFormat
+    let fontSize: CGFloat
     let bottomInset: CGFloat
     let screenCornerRadii: CornerRadii
     let item: EmojiStatusComponent
@@ -510,6 +520,7 @@ final class EmojiStatusPreviewScreenComponent: Component {
         theme: PresentationTheme,
         strings: PresentationStrings,
         dateTimeFormat: PresentationDateTimeFormat,
+        fontSize: CGFloat,
         bottomInset: CGFloat,
         screenCornerRadii: CornerRadii,
         item: EmojiStatusComponent,
@@ -518,6 +529,7 @@ final class EmojiStatusPreviewScreenComponent: Component {
         self.theme = theme
         self.strings = strings
         self.dateTimeFormat = dateTimeFormat
+        self.fontSize = fontSize
         self.bottomInset = bottomInset
         self.screenCornerRadii = screenCornerRadii
         self.item = item
@@ -532,6 +544,9 @@ final class EmojiStatusPreviewScreenComponent: Component {
             return false
         }
         if lhs.dateTimeFormat != rhs.dateTimeFormat {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.bottomInset != rhs.bottomInset {
@@ -654,6 +669,7 @@ final class EmojiStatusPreviewScreenComponent: Component {
                     theme: component.theme,
                     strings: component.strings,
                     dateTimeFormat: component.dateTimeFormat,
+                    fontSize: component.fontSize,
                     bottomInset: component.bottomInset,
                     screenCornerRadii: component.screenCornerRadii,
                     apply: { [weak self] timestamp in

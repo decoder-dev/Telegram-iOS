@@ -30,7 +30,7 @@ source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVe
  --gitCodesigningType development --gitCodesigningUseCurrent --target //submodules/TextFormat:TextFormatTests
 ```
 
-The first app-side `ios_unit_test` is `//submodules/TextFormat:TextFormatTests` (the mention/date link codecs). An `ios_unit_test` here needs an `ios_test_runner` pinned to a real device/OS (e.g. `iPhone 17` / `26.5`) — the default runner picks an invalid device and the test process exits 15. **Run new targets via `--target`, not the default suite:** `Tests/AllTests` currently references a dangling `//submodules/TgVoipWebrtc:TgCallsTests`, so the default would fail to build until that suite is repaired.
+The first app-side `ios_unit_test` is `//submodules/TextFormat:TextFormatTests` (the mention/date link codecs). An `ios_unit_test` here needs an `ios_test_runner` pinned to a real device/OS (e.g. `iPhone 17` / `26.5`) — the default runner picks an invalid device and the test process exits 15. **Run new targets via `--target`, not the default suite.** `Tests/AllTests` now references the three real suites (`MTWebSocketTransportTests`, `MessageSavingStoreTests`, `TextFormatTests`) — the earlier dangling `//submodules/TgVoipWebrtc:TgCallsTests` label was removed 2026-09-05.
 
 Pure C++ units have host `cc_test`s that bypass Make.py entirely (macOS build, no codesigning):
 `./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TgVoipWebrtc:streaming_audio_renderer_test --test_output=all`
@@ -44,7 +44,8 @@ stack overflow (a remote DoS: the block is highlighted on receipt). `SyntaxHighl
 (128; ~1.1 KiB of stack per level, measured) caps it and degrades gracefully to plain text at the cap.
 Upstream `TelegramMessenger/libprisma` does **not** fix this (checked at HEAD 07ff1fcc, 2026-09-21):
 the recursion has no bound there and the regenerated `grammars.dat` still ships the cycle, so pulling
-upstream is not a substitute for the cap. They follow a plain `CHECK_TRUE` + `main()` pattern, are listed
+upstream is not a substitute for the cap. `//third-party/webrtc:neteq_normal_test` (CVE-2026-9119, NetEq in our
+WebRTC fork) is another; its header gives the ASan flags it needs. They follow a plain `CHECK_TRUE` + `main()` pattern, are listed
 explicitly in `submodules/TgVoipWebrtc/BUILD` (group sources are not globbed), and must be added to the
 `exclude:` list in `tgcalls/Package.swift` so SwiftPM does not compile their `main()`. The first run compiles
 WebRTC for the host (~2.5 min); later runs take seconds. Note the binary is version-stamped and
@@ -74,6 +75,11 @@ written), shows the address without the login part, and accepting a prompt recor
 (`noteLoginPartConfirmed`) so the opener does not ask a second time. The check stays out of `parseUrl`,
 whose `concealed` flag also makes the shared-links list title a link with its whole address instead of
 its host.
+
+`//submodules/LegacyMediaPickerUI:LegacyMediaPickerUITests` (ported from upstream 13.1.3) is an app-side
+`ios_unit_test`, run via `--target`. It pins `DocumentPickerPresentation`: a Files picker that the system drops
+while the app resigns active for Face ID ("Unlock with Face ID" on for Files) counts as lost, and the invisible
+host over the chat finishes as a cancellation instead of taking every touch.
 
 ### Updating the running simulator after a rebuild (whole-`.app` copy)
 
@@ -275,7 +281,7 @@ would each key a database with material only one of them persisted).
 - Core launch and application extensions code is in `Telegram/` directory
 - Most code is organized into libraries in `submodules/`
 - External code is located in `third-party/`
-- App-side unit tests are minimal: the first `ios_unit_test` (`//submodules/TextFormat:TextFormatTests`) was added 2026-06-19 (run via `Make.py test --target` — see Build). `//submodules/Postbox:PostboxTests` (added 2026-09-18) covers `SqliteValueBox` and individual Postbox tables directly against an in-memory value box, using `@testable import Postbox`; add new Postbox regression tests under `submodules/Postbox/Tests/`. `//submodules/TelegramCallsUI:TelegramCallsUITests` (added 2026-09-18) drives `SharedCallAudioContext` through a fake `ManagedAudioSession` (the protocol is implementable from outside since `ManagedAudioSessionControl` gained a public closure initializer); creating the context builds a real tgcalls audio device, which is fine in the simulator test process. `//submodules/TelegramAudio:TelegramAudioTests` (added 2026-09-22) covers pure `ManagedAudioSessionType` helpers such as `voiceMessageRecording(beginWithTone:pauseMusicOnRecording:)`, the mapping the voice recorder uses for the Data & Storage "Pause Music While Recording" toggle, and the **holder-precedence policy of the real `ManagedAudioSessionImpl`** (it is constructible in the test process; push with `manualActivate` and never touch the control, so the process's `AVAudioSession` is left alone). The load-bearing rule pinned there: a `.voiceCall` holder is never displaced, not even temporarily, by a recording that mixes with other audio, because deactivating it makes `PresentationCall` drop its audio-session control. The recorder itself (`ManagedAudioRecorder`) needs a live `MediaManager` and real audio units, so keep session-policy decisions in testable helpers rather than in it. `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests` (added 2026-09-22) covers the legacy composer's Text Size metrics (`ChatTextInputFontMetrics.swift`) against a real `ChatInputTextView` measurement; linking the panel into a test bundle needed `MediaPlayer` declared on `LegacyComponents`. `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests` (added 2026-09-24) covers `peerInfoMessageChatDestination`, the chat that shared-media "View in Chat" opens. It is the chat the media tab *lists* — neither the peer the profile describes (a secret chat's profile describes the user, so use `data.chatPeer`) nor the chat the message is stored in (a supergroup's tab lists its pre-migration basic group's messages, which open in the supergroup). A user's profile opened from a channel's direct messages lists that channel's thread, which is opened directly: `navigateToForumThread` addresses a topic by an Int32 message id and cannot reach a monoforum thread keyed by a user id. `//Telegram/NotificationService:NotificationServiceTests` (added 2026-09-24) covers the notification service extension's naming of the recipient account when several are signed in (`NotificationRecipientAccount.swift`). On iOS 15+ the system draws a communication notification's title from the sender `INPerson`'s `displayName` and hides `content.subtitle` (measured on 18.6 and 27), so anything the title must show goes into the sender's name. `NotificationContent` is private, so keep such decisions in testable helpers. `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests` (added 2026-09-24) covers `EditableTokenListPeerAlias`, the one decision a chat picker's token (e.g. Add Chats for a folder) uses for both its title and its avatar, so a Saved Messages token draws the Saved Messages icon rather than the account's photo; `PresentationStrings` cannot be built in a test process (it asserts without the app bundle's `PresentationStrings.data`), so the alias is strings-free and the title stays in `ContactMultiselectionController`. `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests` (added 2026-09-25) covers `avatarGalleryUserEntries`, the one builder both user-gallery paths use: slot 0 is drawn from the peer record's current photo, but `photos.getUserPhotos` keeps its order when an older photo is made the main one again (the server swaps a copy under a **new photo id** into that photo's place), so the current photo is looked up in the list and moved to the front (a personal photo moves the contact's current public photo instead, and a current photo the list does not contain gets its own slot) rather than drawn over whatever the list starts with, which showed it twice and hid that photo. Because of the new id, `_internal_updatePeerPhotoExisting` copies the chosen photo's downloaded sizes to the returned photo's files; the returned photo's sizes and its `photo_small`/`photo_big` ("a"/"c") are byte-identical to the chosen photo's (measured in the sim media cache). The result's user list does not carry the new photo for the account itself, so the same transaction also sets `TelegramUser.photo` from the returned photo; without that the record changed only in a later transaction and every avatar downloaded the photo again. `//submodules/MediaPlayer:UniversalMediaPlayerTests` (added 2026-09-26) drives a real `ChunkMediaPlayerV2` (wait for `MediaPlayerNode.videoLayer`, which the node creates asynchronously, before constructing it) from an `.externalParts` promise. With no parts the player stays buffering, so the clock only moves on a seek; a part backed by an empty `TempBox` file lets it run, because buffering is decided from part times alone. It pins the end of playback: the player keeps a 0.1 s end tolerance for HLS chunks that do not line up with the declared duration (`ChunkMediaPlayerV2.endTolerance`; do not remove it), so a video no longer than that is at its end from position 0 and is not played — its clock never moves, even on a later `play()`. Looping one would seek to where the clock already is, and that no-op `seek` re-runs the end check synchronously until the stack overflows. The RichTextEditor SwiftPM package keeps its own suite (`swift test` / `Scripts/iostest.sh`). MtProtoKit's suite (`//submodules/MtProtoKit:MtProtoKitTests`) also runs on macOS: `swift test` in `submodules/MtProtoKit` (the package's test target puts the module's private headers on its search path). Most modules still have no tests.
+- App-side unit tests are minimal: the first `ios_unit_test` (`//submodules/TextFormat:TextFormatTests`) was added 2026-06-19 (run via `Make.py test --target` — see Build). `//submodules/Postbox:PostboxTests` (added 2026-09-18) covers `SqliteValueBox` and individual Postbox tables directly against an in-memory value box, using `@testable import Postbox`; add new Postbox regression tests under `submodules/Postbox/Tests/`. `//submodules/TelegramCallsUI:TelegramCallsUITests` (added 2026-09-18) drives `SharedCallAudioContext` through a fake `ManagedAudioSession` (the protocol is implementable from outside since `ManagedAudioSessionControl` gained a public closure initializer); creating the context builds a real tgcalls audio device, which is fine in the simulator test process. `//submodules/TelegramAudio:TelegramAudioTests` (added 2026-09-22) covers pure `ManagedAudioSessionType` helpers such as `voiceMessageRecording(beginWithTone:pauseMusicOnRecording:)`, the mapping the voice recorder uses for the Data & Storage "Pause Music While Recording" toggle, and the **holder-precedence policy of the real `ManagedAudioSessionImpl`** (it is constructible in the test process; push with `manualActivate` and never touch the control, so the process's `AVAudioSession` is left alone). The load-bearing rule pinned there: a `.voiceCall` holder is never displaced, not even temporarily, by a recording that mixes with other audio, because deactivating it makes `PresentationCall` drop its audio-session control. The recorder itself (`ManagedAudioRecorder`) needs a live `MediaManager` and real audio units, so keep session-policy decisions in testable helpers rather than in it. `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests` (added 2026-09-22) covers the legacy composer's Text Size metrics (`ChatTextInputFontMetrics.swift`) against a real `ChatInputTextView` measurement; linking the panel into a test bundle needed `MediaPlayer` declared on `LegacyComponents`. `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests` (added 2026-09-24) covers `peerInfoMessageChatDestination`, the chat that shared-media "View in Chat" opens. It is the chat the media tab *lists* — neither the peer the profile describes (a secret chat's profile describes the user, so use `data.chatPeer`) nor the chat the message is stored in (a supergroup's tab lists its pre-migration basic group's messages, which open in the supergroup). A user's profile opened from a channel's direct messages lists that channel's thread, which is opened directly: `navigateToForumThread` addresses a topic by an Int32 message id and cannot reach a monoforum thread keyed by a user id. `//Telegram/NotificationService:NotificationServiceTests` (added 2026-09-24) covers the notification service extension's naming of the recipient account when several are signed in (`NotificationRecipientAccount.swift`); with "Show Notifications From All Accounts" off only the current account notifies, so its notifications are not named. On iOS 15+ the system draws a communication notification's title from the sender `INPerson`'s `displayName` and hides `content.subtitle` (measured on 18.6 and 27), so anything the title must show goes into the sender's name. `NotificationContent` is private, so keep such decisions in testable helpers. `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests` (added 2026-09-24) covers `EditableTokenListPeerAlias`, the one decision a chat picker's token (e.g. Add Chats for a folder) uses for both its title and its avatar, so a Saved Messages token draws the Saved Messages icon rather than the account's photo; `PresentationStrings` cannot be built in a test process (it asserts without the app bundle's `PresentationStrings.data`), so the alias is strings-free and the title stays in `ContactMultiselectionController`. `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests` (added 2026-09-25) covers `avatarGalleryUserEntries`, the one builder both user-gallery paths use: slot 0 is drawn from the peer record's current photo, but `photos.getUserPhotos` keeps its order when an older photo is made the main one again (the server swaps a copy under a **new photo id** into that photo's place), so the current photo is looked up in the list and moved to the front (a personal photo moves the contact's current public photo instead, and a current photo the list does not contain gets its own slot) rather than drawn over whatever the list starts with, which showed it twice and hid that photo. Because of the new id, `_internal_updatePeerPhotoExisting` copies the chosen photo's downloaded sizes to the returned photo's files; the returned photo's sizes and its `photo_small`/`photo_big` ("a"/"c") are byte-identical to the chosen photo's (measured in the sim media cache). The result's user list does not carry the new photo for the account itself, so the same transaction also sets `TelegramUser.photo` from the returned photo; without that the record changed only in a later transaction and every avatar downloaded the photo again. `//submodules/MediaPlayer:UniversalMediaPlayerTests` (added 2026-09-26) drives a real `ChunkMediaPlayerV2` (wait for `MediaPlayerNode.videoLayer`, which the node creates asynchronously, before constructing it) from an `.externalParts` promise. With no parts the player stays buffering, so the clock only moves on a seek; a part backed by an empty `TempBox` file lets it run, because buffering is decided from part times alone. It pins the end of playback: the player keeps a 0.1 s end tolerance for HLS chunks that do not line up with the declared duration (`ChunkMediaPlayerV2.endTolerance`; do not remove it), so a video no longer than that is at its end from position 0 and is not played — its clock never moves, even on a later `play()`. Looping one would seek to where the clock already is, and that no-op `seek` re-runs the end check synchronously until the stack overflows. The RichTextEditor SwiftPM package keeps its own suite (`swift test` / `Scripts/iostest.sh`). MtProtoKit's suite (`//submodules/MtProtoKit:MtProtoKitTests`) also runs on macOS: `swift test` in `submodules/MtProtoKit` (the package's test target puts the module's private headers on its search path). Most modules still have no tests.
 
 ## RichTextEditor editor & the `ChatInputContent` composer
 
@@ -314,6 +320,43 @@ A standalone watchOS Telegram client (developed in the separate `~/build/tgwatch
 **Non-obvious invariants** (also in the `.bzl` comments): `AppleBundleInfo`'s public init is banned — use the internal `new_applebundleinfo`; `watch_application` requires BOTH `AppleBundleInfo` (with a non-None `infoplist` File) AND `WatchosApplicationBundleInfo`; the embedded watch app's `CFBundleShortVersionString`/`CFBundleVersion` must exactly equal the host's (sourced from `versions.json['app']` + `--define=buildNumber`); the host does NOT re-sign the embedded watch app, so the worker must sign it; the watch bundle id `ph.telegra.Telegraph.watchkitapp` must track the host `telegram_bundle_id`.
 
 **Status:** verified with **development** signing on `debug_arm64` only. Open follow-ups before App Store shipping: secure timestamp (drop `codesign --timestamp=none`), distribution profile (`get-task-allow=false`), `release_arm64` + `altool --validate-app`, and committing a `Package.resolved` for hermetic remote-SwiftPM resolution.
+
+## Appearance is fixed, not configurable
+
+The fork targets the iOS Messages look, and the pieces that define it are pinned in
+code rather than left to settings. Treat these as invariants — several of them were
+"fixed" more than once because a stored setting silently overrode the default.
+
+- **Four built-in themes, no time-based switching.** Appearance offers Classic White, Classic Black,
+  BananaGram Cream and BananaGram Graphite (`PresentationBuiltinThemeReference.bananaGram*`, built by
+  `makeBananaGramTheme` in `MakePresentationTheme.swift`). `forkNormalizedThemeSettings`
+  (`TelegramPresentationData/Sources/PresentationData.swift`) hands downstream a copy of
+  `PresentationThemeSettings` with `automaticThemeSwitchSetting.force = false` and `trigger = .explicitNone`, so the
+  selected theme is always honoured. Stored settings on disk are never mutated. Any *new* code path that builds
+  a theme from `presentationThemeSettings` must route through it.
+- **Bubble colours follow the selected theme and its accent**; the old `#007AFF` pin was removed.
+- **The BananaGram themes style the chat screen too** (incoming/outgoing bubbles, input bar, send button, scroll-down
+  button, branded pattern wallpaper), not just lists. Accent foregrounds are picked for contrast (white on Cream's dark
+  gold, near-black on Graphite's yellow); `Tests/Branding/test_themes.py` checks the palette against WCAG AA.
+- **Bubble geometry honours saved settings.** `higChatBubbleCorners` clamps the main radius to 4–30,
+  derives its auxiliary radius and preserves the merge setting. The `liquid` redesign restores message tails.
+- **Classic White / Black use the Liquid palette.** `LiquidPresentationTheme.swift` updates their existing
+  presentation roles for lists, messages, reactions and composer controls. Cream, Graphite and Halloween
+  continue to start from the stock theme builders, then apply their own palettes. Stored themes are not migrated.
+- **Settings has a "Customization" row** (`PeerInfoSettingsItems.swift`) that opens the Appearance
+  controller (themes, wallpaper, bubble geometry, app icons).
+- **The call screen follows the theme.** `CallScreenPalette` (`CallScreen/Sources/CallScreenPalette.swift`) holds the three
+  background colour sets (connecting / connected / weak signal) per theme: hand-tuned for Classic White, Classic Black,
+  Cream and Graphite while they keep their own accent, derived from the accent for any other theme. Every colour is held to
+  3:1 against the white text drawn on it (`Tests/Branding/test_themes.py` checks the sets). `CallController` pushes theme
+  changes into the open call, and the in-call status bar takes its connected / speaking gradients from the same palette.
+- **The in-call bar is Liquid Glass.** In `CallStatusBarNode` the avatar, title and timer sit in a `GlassBackgroundView`
+  capsule tinted with the palette's connected colour; the gradient, waves and voice glow stay behind it so the glass
+  refracts them. Private calls also show the caller's avatar, ringed and pulsing with their voice.
+- **Composer controls are 40 pt circles.** The mic, send and attachment buttons all
+  derive their background from a size the caller passes; handing them the input field's
+  height produces ovals. See the comments in `ChatTextInputPanelNode` and
+  `ChatTextInputActionButtonsNode`.
 
 ## The vendored InputDec engine and kernel — this repo owns them (2026-09-15)
 
@@ -1276,46 +1319,18 @@ come from TelegramCore around it. Four facts keep the critical path at one `mess
   fill that closes the hole to the top advances the channel state's `synchronizedUntilMessageId`, so
   the chat's re-subscription after a fill does not wipe it and the poll does not seed a gap hole over it.
 
-## News feed: parked at layer 232 (`TELEGRAM_NEWS_FEED_API`)
+## News feed
 
-Since 2026-10-16 the news feed is parked server-side and the app talks layer 232, whose schema has no feed API:
-no `feed.*` types or methods, no `updateReadFeed`, no `channels.editChannelNews`, `channels.joinChannel` without
-`for_news`, and a `channel` constructor without `in_news`. That constructor keeps `pinned_msg_id` and is still
-`#7ad15240`: a TL constructor id ignores `?true` fields. All News code stays in the app, so the feature comes back
-by defining one compile-time condition, not by restoring code. None of this shows up as a build error:
+The client uses the upstream layer 236 schema for News. `TELEGRAM_NEWS_FEED_API` is defined for TelegramCore
+and its tests in Bazel and SwiftPM. Regenerate the SwiftPM bindings with
+`submodules/TelegramApi/generate-swiftpm.sh` after changing the schema.
 
-- **`TELEGRAM_NEWS_FEED_API` is defined nowhere.** TelegramCore wraps only the lines that use a removed API symbol,
-  or read the removed `in_news` bit, in `#if TELEGRAM_NEWS_FEED_API`. Each `#else` sends nothing and answers with an
-  empty success (an empty For you batch, an empty Added page, a read mark kept local, interests left unchanged), so
-  no context retries. The feed models, contexts, page storage, grouping, caches and read state stay compiled. Code
-  inside an inactive `#if` is not type-checked, which is why the blocks are kept that small.
-- **One gate hides News.** TelegramCore exports `newsFeedApiIsAvailable` (Swift defines are per module, so the app
-  cannot test the condition itself), and `isNewsFeedEnabled(appConfiguration:apiIsAvailable:)` in `NewsFeedSupport`
-  returns false while it is false, before the `dev` flag and the `news_feed_enabled` kill switch. Every News surface
-  outside the News modules reads that gate: the tab (`ApplicationContext` → `TelegramRootController`), the channel
-  bar (Join or Mute/Unmute instead of the island, also for a channel a 233 build stored with `in_news`) and the
-  title's mute badge. `NewsScreen` is still created, like the hidden Calls tab, but never loads, so no feed context
-  starts. There is no `#if` on the app side: a new News entry point must go through the gate.
-- **A raw bit read compiles silently.** The parse of a channel's `flags2` bit 21 is a bit test, not an accessor, so
-  nothing would have caught it; `ParkedNewsFeedApiTests` pins that the parked build ignores it.
-- **Stays on:** the pinned-message skeleton (fed by the constructor's `pinned_msg_id` and by `channelFull`'s), no
-  read state for unjoined channels (below), and the history-open request chain (above).
-
-To bring the feed back:
-
-1. restore its entries in `swift_scheme.tl`, with `in_news`, `for_news` and `editChannelNews` as the server has them;
-2. define the condition for **both** TelegramCore and its tests: `"-DTELEGRAM_NEWS_FEED_API"` in the `copts` of
-   `TelegramCore` and `TelegramCoreTestsLib` in `submodules/TelegramCore/BUILD`, and
-   `.define("TELEGRAM_NEWS_FEED_API")` in the `swiftSettings` of both the `TelegramCore` and `TelegramCoreTests`
-   targets in its `Package.swift`. The tests are their own module. Without the define there, the parked tests
-   (`FeedApiConversionTests`, the `in_news` cases of `ChannelInNewsFlagTests` and `ChannelInNewsLocalChangeTests`)
-   stay compiled out, `ParkedNewsFeedApiTests` skips itself, and bit 21 is tested by nothing;
-3. set `Serialization.currentLayer()` to the server's layer;
-4. run `submodules/TelegramApi/generate-swiftpm.sh`.
+`isNewsFeedEnabled` follows Telegram's `news_feed` server setting. `enabled` opens the tab for every account,
+`premium` requires Premium, and other values keep the tab hidden. The tab, channel actions and title share
+this gate. Simulator QA seeds a separate offline account with the setting enabled and cached posts for both tabs.
 
 ## Opening a post from the News feed: the cached post first
 
-Reachable only while the feed is on (see "News feed: parked at layer 232" above).
 The feed stores every post it shows into the channel's history (inside the hole). Opening a post
 from the feed passes `cachedAnchor: true` in `ChatControllerSubject.message`, which the history
 view turns into `includeAnchorWhileLoading`: a Postbox view opened around a message that is stored

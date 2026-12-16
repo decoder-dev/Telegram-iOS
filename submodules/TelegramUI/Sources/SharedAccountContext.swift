@@ -11,6 +11,7 @@ import TelegramAudio
 import TelegramUIPreferences
 import TelegramStringFormatting
 import AccountContext
+import TelegramAudio
 import DeviceLocationManager
 import ItemListUI
 import LegacyUI
@@ -110,7 +111,6 @@ import CommunityViewScreen
 import PostSuggestionsSettingsScreen
 import ForumSettingsScreen
 import ForumCreateTopicScreen
-import GlassBackgroundComponent
 import AttachmentFileController
 import NewContactScreen
 import PasskeysScreen
@@ -206,6 +206,13 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     private let registeredNotificationTokensDisposable = MetaDisposable()
+    private let hiddenAccountIdsDisposable = MetaDisposable()
+    private let hiddenAccountCallRecentsDisposable = MetaDisposable()
+    private let hiddenAccountLeaveDisposable = MetaDisposable()
+    private let hiddenAccountSwitchDisposable = MetaDisposable()
+    private let hiddenAccountArchiveUnlockDisposable = MetaDisposable()
+    /// The account the app is leaving a locked hidden account for, while that switch is in flight.
+    private var hiddenAccountLeaveTargetId: AccountRecordId?
     
     public let mediaManager: MediaManager
     public let contactDataManager: DeviceContactDataManager?
@@ -301,6 +308,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     private var experimentalUISettingsDisposable: Disposable?
     
+    private var immediateForkExtrasSettingsValue = Atomic<ForkExtrasSettings>(value: ForkExtrasSettings.defaultSettings)
+    public var immediateForkExtrasSettings: ForkExtrasSettings {
+        return self.immediateForkExtrasSettingsValue.with { $0 }
+    }
+    private var forkExtrasSettingsDisposable: Disposable?
+    
     public var presentGlobalController: (ViewController, Any?) -> Void = { _, _ in }
     public var presentCrossfadeController: () -> Void = {}
     
@@ -318,6 +331,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     
     init(mainWindow: Window1?, sharedContainerPath: String, basePath: String, encryptionParameters: EngineValueBoxEncryptionParameters, accountManager: AccountManager<TelegramAccountManagerTypes>, appLockContext: AppLockContext, notificationController: NotificationContainerController?, applicationBindings: TelegramApplicationBindings, initialPresentationDataAndSettings: InitialPresentationDataAndSettings, networkArguments: NetworkInitializationArguments, hasInAppPurchases: Bool, rootPath: String, legacyBasePath: String?, apsNotificationToken: Signal<Data?, NoError>, voipNotificationToken: Signal<Data?, NoError>, firebaseSecretStream: Signal<[String: String], NoError>, setNotificationCall: @escaping (PresentationCall?) -> Void, navigateToChat: @escaping (AccountRecordId, EnginePeer.Id, EngineMessage.Id?, Bool) -> Void, displayUpgradeProgress: @escaping (Float?) -> Void = { _ in }, appDelegate: AppDelegate?, testingEnvironment: Bool = false) {
         assert(Queue.mainQueue().isCurrent())
+
+        // ObjC photo editor/gallery fall back to this Swift toolbar when stickersContext is nil
+        // (Passport camera, signup avatar). Must register before any TGPhotoToolbarViewMake call.
+        registerMediaPickerPhotoToolbarViewFactoryIfNeeded()
 
         precondition(!testHasInstance)
         testHasInstance = true
@@ -349,15 +366,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             guard let data else {
                 return nil
             }
-            let sandbox: Bool
-            #if DEBUG
-            sandbox = true
-            #else
-            sandbox = false
-            #endif
             return AuthorizationCodePushNotificationConfiguration(
                 token: hexString(data),
-                isSandbox: sandbox
+                isSandbox: PushNotificationEnvironment.isSandbox
             )
         })
                 
@@ -373,6 +384,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         self.currentAutomaticMediaDownloadSettings = initialPresentationDataAndSettings.automaticMediaDownloadSettings
         self.currentAutodownloadSettings = Atomic(value: initialPresentationDataAndSettings.autodownloadSettings)
         self.currentMediaInputSettings = Atomic(value: initialPresentationDataAndSettings.mediaInputSettings)
+        BananaAudioPolicy.current = initialPresentationDataAndSettings.mediaInputSettings
         self.currentMediaDisplaySettings = Atomic(value: initialPresentationDataAndSettings.mediaDisplaySettings)
         self.currentStickerSettings = Atomic(value: initialPresentationDataAndSettings.stickerSettings)
         self.currentInAppNotificationSettings = Atomic(value: initialPresentationDataAndSettings.inAppNotificationSettings)
@@ -463,6 +475,11 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     }
                     return next
                 }
+                // Unconditional, not inside `stringsUpdated`: that flag compares against the
+                // value seeded from initialPresentationDataAndSettings, so the very first emission
+                // can match and skip, leaving the override nil for the rest of the session.
+                ForkPresentationLanguage.languageCode = next.strings.primaryComponent.languageCode
+                strongSelf.updateBananaIslandBadge(strongSelf.immediateForkExtrasSettingsValue.with { $0 })
                 if stringsUpdated {
                     updateLegacyLocalization(strings: next.strings)
                 }
@@ -501,6 +518,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             if let strongSelf = self {
                 if let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.mediaInputSettings]?.get(MediaInputSettings.self) {
                     let _ = strongSelf.currentMediaInputSettings.swap(settings)
+                    BananaAudioPolicy.current = settings
                 }
             }
         })
@@ -535,7 +553,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         let immediateExperimentalUISettingsValue = self.immediateExperimentalUISettingsValue
         let _ = immediateExperimentalUISettingsValue.swap(initialPresentationDataAndSettings.experimentalUISettings)
         
-        GlassBackgroundView.useCustomGlassImpl = immediateExperimentalUISettingsValue.with({ $0.fakeGlass })
         ManagedAudioSessionImpl.respectsSystemRecordingInput = immediateExperimentalUISettingsValue.with({ $0.respectSystemMicrophone })
         
         self.experimentalUISettingsDisposable = (self.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.experimentalUISettings])
@@ -544,8 +561,76 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 let _ = immediateExperimentalUISettingsValue.swap(settings)
                 
                 flatBuffers_checkedGet = settings.checkSerializedData
-                GlassBackgroundView.useCustomGlassImpl = settings.fakeGlass
                 ManagedAudioSessionImpl.respectsSystemRecordingInput = settings.respectSystemMicrophone
+            }
+        })
+        
+        let immediateForkExtrasSettingsValue = self.immediateForkExtrasSettingsValue
+        // Install the message-saving bridge *immediately* with defaults. The sharedData
+        // signal below is async (and deliverOnMainQueue); account state sync can delete
+        // messages before it fires — without an eager sink those snapshots were dropped
+        // (settings stayed disabled / append was nil), so View Deleted stayed empty.
+        MessageSavingStore.installBridge()
+        MessageSavingStore.applySettings(immediateForkExtrasSettingsValue.with { $0 })
+        if applicationBindings.isMainApp {
+            MessageSavingStore.scheduleAttachmentCleanup()
+            MessageSavingStore.installNotificationStaging(rootPath: rootPath)
+        }
+        // Eager Core / filter pushdown from current immediate defaults (sharedData signal is async).
+        do {
+            let settings = immediateForkExtrasSettingsValue.with { $0 }
+            // Ghost flags are left alone here: these are defaults, not the user's settings, and
+            // `ForkGhostModeSettings` already starts from the last applied values.
+            Self.pushForkExtrasToEngineStatics(settings, applyAppearance: false, applyGhost: false)
+        }
+        self.forkExtrasSettingsDisposable = (self.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.forkExtrasSettings])
+        |> map { sharedData -> ForkExtrasSettings in
+            return sharedData.entries[ApplicationSpecificSharedDataKeys.forkExtrasSettings]?.get(ForkExtrasSettings.self) ?? .defaultSettings
+        }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).start(next: { [weak self] settings in
+            var settings = settings
+            // One-shot: older builds defaulted proactiveSaveMedia ON, which starts
+            // gallery fetches whenever media is opened — sustained heat under normal use.
+            // Flip it off once; the user can re-enable in Extras → Message Saving.
+            let migrationKey = "Fork.thermalSafety.proactiveSaveMediaOff.v1"
+            if !UserDefaults.standard.bool(forKey: migrationKey) {
+                UserDefaults.standard.set(true, forKey: migrationKey)
+                if settings.proactiveSaveMedia {
+                    settings.proactiveSaveMedia = false
+                    let _ = (updateForkExtrasSettingsInteractively(accountManager: accountManager) { current in
+                        var updated = current
+                        updated.proactiveSaveMedia = false
+                        return updated
+                    }).start()
+                }
+            }
+            if applicationBindings.isMainApp {
+                // Translator keys an older build kept in this (unencrypted) database go to the Keychain.
+                ForkTranslationAPIKeys.migrateFromSettings(settings, accountManager: accountManager)
+            }
+            let _ = immediateForkExtrasSettingsValue.swap(settings)
+            // Single owner of NSE projection (change-gated inside sync).
+            ForkExtrasNotificationBridge.sync(settings)
+            MessageSavingStore.installBridge()
+            MessageSavingStore.applySettings(settings)
+            // PeerNameColors is a plain value type with no live settings reference of its own —
+            // push the saturation setting down to its static property whenever it changes.
+            PeerNameColors.saturationPercent = settings.accentColorSaturation
+            // TelegramAudio has no visibility into ForkExtrasSettings either — same pattern.
+            ManagedAudioSessionImpl.forceBuiltInMic = settings.forceBuiltInMic
+            // Looping silence keeps a build without push notifications alive in the background, so calls reach a locked phone.
+            ForkBackgroundKeepAlive.shared.update(enabled: settings.keepAliveInBackground)
+            self?.pushForkExtrasRuntime(settings)
+            // Fork power saving: re-resolve the energy profile when the switch flips (battery-driven switching
+            // above only re-runs on battery or media-download setting changes).
+            if let strongSelf = self {
+                let mediaSettings = strongSelf.currentAutomaticMediaDownloadSettings
+                if settings.powerSaving || automaticEnergyUsageShouldBeOnNow(settings: mediaSettings) {
+                    strongSelf.energyUsageSettings = EnergyUsageSettings.powerSavingDefault
+                } else {
+                    strongSelf.energyUsageSettings = mediaSettings.energyUsageSettings
+                }
             }
         })
         
@@ -561,7 +646,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             if let strongSelf = self {
                 strongSelf.currentAutomaticMediaDownloadSettings = next
                 
-                if automaticEnergyUsageShouldBeOnNow(settings: next) {
+                if automaticEnergyUsageShouldBeOnNow(settings: next) || strongSelf.immediateForkExtrasSettings.powerSaving {
                     strongSelf.energyUsageSettings = EnergyUsageSettings.powerSavingDefault
                 } else {
                     strongSelf.energyUsageSettings = next.energyUsageSettings
@@ -569,7 +654,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 strongSelf.energyUsageAutomaticDisposable.set((automaticEnergyUsageShouldBeOn(settings: next)
                 |> deliverOnMainQueue).start(next: { value in
                     if let strongSelf = self {
-                        if value {
+                        if value || strongSelf.immediateForkExtrasSettings.powerSaving {
                             strongSelf.energyUsageSettings = EnergyUsageSettings.powerSavingDefault
                         } else {
                             strongSelf.energyUsageSettings = next.energyUsageSettings
@@ -783,9 +868,25 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
                 for id in removedIds {
                     hadUpdates = true
+                    // The account is gone (logged out or removed): its Keychain session copy goes
+                    // with it. Nothing else deleted it, and Keychain items outlive the app itself.
+                    SessionKeychainBackup.delete(accountId: String(id.int64))
+                    // So do its saved deleted messages and media copies, kept outside the account folder. Unless the
+                    // same user is still signed in under another record: they are keyed by the user, not the record.
+                    if self.applicationBindings.isMainApp, let removedPeerId = self.activeAccountsValue?.accounts.first(where: { $0.0 == id })?.1.account.peerId, !self.activeAccountsValue!.accounts.contains(where: { $0.0 != id && $0.1.account.peerId == removedPeerId }) {
+                        MessageSavingStore.eraseAccount(accountPeerId: removedPeerId.toInt64())
+                    }
                     if let index = self.activeAccountsValue?.accounts.firstIndex(where: { $0.0 == id }) {
                         self.activeAccountsValue?.accounts.remove(at: index)
                         self.managedAccountDisposables.set(nil, forKey: id)
+                    }
+                }
+                // Reordering changes existing records; no account is added or removed.
+                for index in self.activeAccountsValue!.accounts.indices {
+                    let accountId = self.activeAccountsValue!.accounts[index].0
+                    if let sortIndex = records[accountId]?.sortIndex, self.activeAccountsValue!.accounts[index].2 != sortIndex {
+                        self.activeAccountsValue!.accounts[index].2 = sortIndex
+                        hadUpdates = true
                     }
                 }
                 var primary: AccountContext?
@@ -802,6 +903,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     self.activeAccountsValue!.primary?.account.postbox.clearCaches()
                     self.activeAccountsValue!.primary?.account.resetCachedData()
                     self.activeAccountsValue!.primary = primary
+                    // The Archive lock session is a single process-wide singleton with no
+                    // account identity of its own — an unlock/reveal on the previous primary
+                    // account must not carry over to the newly selected one, whether the
+                    // change came from a manual account switch or from the previous primary
+                    // being logged out/removed.
+                    ArchiveLockSession.shared.relock()
                 }
                 if self.activeAccountsValue!.currentAuth?.id != authRecord?.0 {
                     hadUpdates = true
@@ -1083,10 +1190,33 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         
         self.updateNotificationTokensRegistration()
         
+        // A new app icon repaints the island that follows it.
+        NotificationCenter.default.addObserver(forName: BananaIslandPalette.iconDidChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
+            guard let self else {
+                return
+            }
+            self.updateBananaIslandBadge(self.immediateForkExtrasSettingsValue.with { $0 })
+        })
+        
         if applicationBindings.isMainApp {
-            self.widgetDataContext = WidgetDataContext(basePath: self.basePath, inForeground: self.applicationBindings.applicationInForeground, activeAccounts: self.activeAccountContexts
-            |> map { _, accounts, _ in
-                return accounts.map { $0.1.account }
+            // The Phone app's Recents outlive the app session too. The stored settings, not the owners in force: they are
+            // read before any account loads, so a call reported on a cold start (VoIP push) already sees them.
+            self.hiddenAccountCallRecentsDisposable.set((hiddenAccountsSettings(accountManager: accountManager)
+            |> map { settings -> Bool in
+                return !settings.owners.isEmpty
+            }
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).startStrict(next: { hasHiddenAccounts in
+                CallKitIntegration.shared?.setKeepsCallsOutOfRecents(hasHiddenAccounts)
+            }))
+            // Widgets and Spotlight outlive the app session, so a hidden account never reaches them.
+            let visibleAccountContexts = combineLatest(self.activeAccountContexts, hiddenAccountsSettings(accountManager: accountManager))
+            |> map { activeAccounts, hiddenSettings -> [AccountContext] in
+                return activeAccounts.accounts.map { $0.1 }.filter { !hiddenSettings.isHidden($0.account.id.int64) }
+            }
+            self.widgetDataContext = WidgetDataContext(basePath: self.basePath, inForeground: self.applicationBindings.applicationInForeground, activeAccounts: visibleAccountContexts
+            |> map { contexts in
+                return contexts.map { $0.account }
             }, presentationData: self.presentationData, appLockContext: self.appLockContext as! AppLockContextImpl)
             
             let enableSpotlight = accountManager.sharedData(keys: Set([ApplicationSpecificSharedDataKeys.intentsSettings]))
@@ -1095,11 +1225,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 return intentsSettings.contacts
             }
             |> distinctUntilChanged
-            self.spotlightDataContext = SpotlightDataContext(appBasePath: applicationBindings.containerPath, accountManager: accountManager, accounts: combineLatest(enableSpotlight, self.activeAccountContexts
-            |> map { _, accounts, _ in
-                return accounts.map { _, account, _ in
-                    return account.account
-                }
+            self.spotlightDataContext = SpotlightDataContext(appBasePath: applicationBindings.containerPath, accountManager: accountManager, accounts: combineLatest(enableSpotlight, visibleAccountContexts
+            |> map { contexts in
+                return contexts.map { $0.account }
             }) |> map { enableSpotlight, accounts in
                 if enableSpotlight {
                     return accounts
@@ -1107,6 +1235,77 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     return []
                 }
             })
+
+            // The hidden accounts in force: the stored settings, limited to owners that are signed in and still have an
+            // Archive password (an owner without one could never open them, so they are shown).
+            self.hiddenAccountIdsDisposable.set((combineLatest(self.activeAccountContexts, hiddenAccountsSettings(accountManager: accountManager))
+            |> mapToSignal { activeAccounts, hiddenSettings -> Signal<[Int64: Int64], NoError> in
+                let accounts = activeAccounts.accounts
+                if accounts.isEmpty {
+                    // Not loaded yet (or none left): an empty answer would mark the hidden accounts as read and let a
+                    // switch through before they are.
+                    return .never()
+                }
+                let ownerIds = Set(hiddenSettings.owners.values)
+                let owners = accounts.filter { ownerIds.contains($0.0.int64) }
+                if owners.isEmpty {
+                    return .single([:])
+                }
+                return combineLatest(owners.map { id, context, _ -> Signal<Int64?, NoError> in
+                    return context.engine.data.subscribe(
+                        TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
+                    )
+                    |> map { preference -> Int64? in
+                        return (preference?.get(ChatArchiveSettings.self) ?? .default).isPasswordConfigured ? id.int64 : nil
+                    }
+                    |> distinctUntilChanged
+                })
+                |> map { protectedOwners -> [Int64: Int64] in
+                    let protectedOwnerIds = Set(protectedOwners.compactMap { $0 })
+                    let liveIds = Set(accounts.map { $0.0.int64 })
+                    return hiddenSettings.owners.filter { protectedOwnerIds.contains($0.value) && liveIds.contains($0.key) }
+                }
+            }
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).startStrict(next: { owners in
+                HiddenAccountsSession.shared.updateOwners(owners)
+            }))
+            // Opening an owner's Archive with its password opens everything it hides too, until the next relock.
+            self.hiddenAccountArchiveUnlockDisposable.set((ArchiveLockSession.shared.unlockedSignal
+            |> deliverOnMainQueue).startStrict(next: { [weak self] unlocked in
+                guard let self, unlocked, let primary = self.activeAccountsValue?.primary else {
+                    return
+                }
+                if ArchiveLockSession.shared.isUnlocked(accountPeerId: primary.account.peerId) {
+                    HiddenAccountsSession.shared.unlockAccounts(ownerAccountId: primary.account.id.int64)
+                }
+            }))
+            // Entries for accounts that signed out are dropped (the owner, or the hidden account itself).
+            let _ = updateHiddenAccountsSettings(accountManager: accountManager, { $0 }).startStandalone()
+            // A hidden account on screen that is locked again (the app went to the background, Lock Now, or it was
+            // hidden at launch) is left for the first account that is not hidden.
+            self.hiddenAccountLeaveDisposable.set((combineLatest(queue: .mainQueue(), self.activeAccountContexts, HiddenAccountsSession.shared.stateSignal)
+            |> deliverOnMainQueue).startStrict(next: { [weak self] activeAccounts, state in
+                guard let self, state.isResolved, let primary = activeAccounts.primary else {
+                    return
+                }
+                guard state.isLocked(accountId: primary.account.id.int64) else {
+                    self.hiddenAccountLeaveTargetId = nil
+                    return
+                }
+                // Back to the account that hid it when that one is signed in, else the first account that is not hidden.
+                let ownerId = state.owners[primary.account.id.int64]
+                guard let visible = activeAccounts.accounts.first(where: { $0.0.int64 == ownerId }) ?? activeAccounts.accounts.first(where: { !state.hiddenAccountIds.contains($0.0.int64) }) else {
+                    return
+                }
+                // Every state change while the switch is in flight lands here again; one switch is enough.
+                if self.hiddenAccountLeaveTargetId == visible.0 {
+                    return
+                }
+                self.hiddenAccountLeaveTargetId = visible.0
+                Logger.shared.log("HiddenAccounts", "leaving a locked hidden account for \(visible.0.int64)")
+                self.performSwitchToAccount(id: visible.0, fromSettingsController: nil, withChatListController: nil)
+            }))
         }
         
         /*if #available(iOS 13.0, *) {
@@ -1122,9 +1321,163 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }*/
     }
     
+    /// Push Extras flags into TelegramCore statics + precompile regex filters.
+    /// Kept off the chat scroll path: history filtering reads the compiled cache only.
+    private static func pushForkExtrasToEngineStatics(_ settings: ForkExtrasSettings, applyAppearance: Bool = true, applyGhost: Bool = true) {
+        if applyGhost {
+            ForkGhostModeSettings.applyPreferences(
+                suppressOutgoingActivity: settings.ghostDontSendTyping,
+                suppressOnline: settings.ghostDontSendOnline,
+                suppressMessageReads: settings.ghostDontReadMessages,
+                suppressStoryViews: settings.ghostDontReadStories,
+                goOfflineAutomatically: settings.ghostGoOfflineAutomatically,
+                readOnInteract: settings.ghostReadOnInteract
+            )
+        }
+        // Wait for persisted preferences before enabling visual effects on cold launch.
+        if applyAppearance {
+            BananaTabBarLayout.current = BananaTabBarLayout(hidden: settings.hideTabBar, contacts: settings.showContactsTab, calls: true, wide: settings.wideTabBar, integratedSearch: settings.integratedTabSearch, searchOnLeft: settings.tabSearchOnLeft)
+            ArenaSettings.shared.avatarGlow = settings.avatarGlowEnabled
+            BananaSnowSettings.enabled = settings.snowEnabled
+            ArenaSettings.shared.reactionGlow = settings.reactionGlowEnabled
+        }
+        BananaForwardCountSettings.enabled = settings.showChannelForwardCount
+        ForkLocalGroupAlias.isEnabled = settings.localGroupAlias
+        ArenaSettings.shared.setReplyDecorations(hideStickerColors: settings.hideStickerReplyColors, hideStickerEmoji: settings.hideStickerReplyEmoji, hideStickerBackground: settings.hideStickerReplyBackground, hidePremiumEmoji: settings.hidePremiumReplyEmoji)
+        BananaMediaTweaks.update(BananaMediaTweaks.State(accelerateUpload: settings.accelerateUpload, infiniteRecentStickers: settings.infiniteRecentStickers, onlyAddedStickers: settings.onlyAddedStickers, autoPauseMediaInBackground: settings.autoPauseMediaInBackground, doubleTapSeekSeconds: settings.doubleTapSeekSeconds, staticRoundVideoZoom: settings.staticRoundVideoZoom, stickerShape: settings.stickerShape))
+        applyForkChatAppearanceSettings(settings)
+        BananaSpyStorage.trackDisappearedGifts = settings.showDisappearedGifts
+        BananaIdentityBadges.update(hidesPremiumStatuses: settings.hidePremiumStatuses, hidesVerification: settings.hideVerification)
+        BananaDeletedReplyQuote.enabled = settings.quoteRepliesToDeleted
+        BananaExactCounts.enabled = settings.exactCounts
+        BananaVoiceSendConfirmation.enabled = settings.confirmVoiceSend
+        BananaActivityHiding.update(text: settings.hideTypingText, voice: settings.hideTypingVoice, files: settings.hideTypingFiles)
+        BananaRoundVideoCamera.startsWithRear = settings.roundVideoStartsWithRear
+        BananaRoundVideoCamera.remembersLast = settings.roundVideoRemembersCamera
+        BananaApproximateLastSeen.update(enabled: settings.approximateLastSeen)
+        BananaAnonymousStickers.enabled = settings.anonymousStickers
+        BananaPresenceDisplay.current = BananaPresenceDisplay(exactLastSeen: settings.exactLastSeen, showsOfflineDot: settings.showsOfflineDot, relativeLastSeen: settings.relativeLastSeen)
+        BananaChatListHeader.current = BananaChatListHeader(hidesConnectionStatus: settings.chatListHidesConnectionStatus, hidesEmojiStatus: settings.chatListHidesEmojiStatus, centersTitle: settings.chatListCentersTitle, hidesSearch: settings.chatListHidesSearch, hidesStories: settings.hideStories)
+        ForkMessageVisibility.update(ForkMessageVisibility.State(hidePaidReactions: settings.hidePaidReactions, hideViaBot: settings.hideViaBot, removeLinkPreviews: settings.removeLinkPreviews, hideBirthdayNotifications: settings.hideBirthdayNotifications, hideBotAutomation: settings.hideBotAutomation, showPinnedWithBot: settings.showPinnedWithBot, stopAfterVoice: settings.stopAfterVoice, stopAfterRoundVideo: settings.stopAfterRoundVideo))
+        ForkAyuForwardSettings.enabled = settings.ayuForward
+        ForkBypassDownloadRestrictionsSettings.enabled = settings.bypassDownloadRestrictions
+        ForkSensitiveContentSettings.enabled = settings.showSensitiveContent
+        ForkLocalPremiumSettings.enabled = settings.localPremium
+        ForkSecretScreenshotSettings.allow = settings.allowSecretScreenshots
+        ForkProtectedScreenshotSettings.allow = settings.allowProtectedScreenshots
+        ForkKeepSelfDestructingMediaSettings.enabled = settings.keepSelfDestructingMedia
+        ForkContentRestrictionsBypassSettings.enabled = settings.bypassContentRestrictions
+        ForkOutgoingTextSettings.current = ForkOutgoingTextSettings.State(rules: ForkOutgoingTextSettings.parseRules(settings.textReplacementRules), antiCaps: settings.antiCaps)
+        ForkPlaybackEqualizerSettings.publish(enabled: settings.equalizerEnabled, gains: [settings.equalizerBand60, settings.equalizerBand230, settings.equalizerBand910, settings.equalizerBand3600, settings.equalizerBand14000], videos: settings.equalizerVideos)
+        ForkVoiceChanger.update(
+            ForkVoiceChanger.State(enabled: settings.voiceChangerEnabled, preset: settings.voiceChangerPreset, customPitch: settings.voiceChangerPitch, customReverb: settings.voiceChangerReverb, customEcho: settings.voiceChangerEcho),
+            calls: settings.voiceChangerInCallsEnabled,
+            roundVideos: settings.voiceChangerInRoundVideosEnabled
+        )
+        ForkExpireTtlSettings.enabled = settings.expireTtlButton
+        BananaVisualLabels.update(settings.visualLabels)
+        BananaLocalVerificationBadges.update(settings.localVerificationBadges)
+        ForkTelegramStatisticsSettings.enabled = settings.sendTelegramStatistics
+        // These four keep their own copy in UserDefaults so the first sends and the first chat list after a
+        // cold launch already follow them. The eager push at launch carries defaults, not the user's settings
+        // (`applyGhost: false`), and writing those would overwrite the very copy that was meant to bridge the gap.
+        if applyGhost {
+            ForkKeepBannedChatsSettings.enabled = settings.keepBannedChats
+            ForkRemovePingsSettings.enabled = settings.removePings
+            ForkGhostScheduleSettings.enabled = settings.ghostScheduleMessages
+            ForkGhostSilentSendSettings.enabled = settings.ghostSendWithoutSound
+        }
+        ForkStoryCreationSettings.disabled = settings.disableStoryCreation
+        ForkChannelPostReactionsSettings.hidden = settings.hideChannelPostReactions
+        var hotFlags = ForkExtrasHotFlags.State(
+            hideAds: settings.hideAds,
+            hideBlockedMessages: settings.hideBlockedMessages,
+            hideReactionsBar: settings.hideReactionsBar,
+            useRecentEmojiInReactions: settings.useRecentEmojiInReactions,
+            compactChatList: settings.compactChatList,
+            compactMessagePreview: settings.compactMessagePreview,
+            compactFolderNames: settings.compactFolderNames,
+            hideAllChats: settings.hideAllChats,
+            rememberLastFolder: settings.rememberLastFolder,
+            hideTabBar: settings.hideTabBar,
+            showMessageSeconds: settings.showMessageSeconds,
+            wideChannelPosts: settings.wideChannelPosts,
+            stickerSizePercent: settings.stickerSizePercent,
+            doubleTapToEdit: settings.doubleTapAction == 6,
+            doubleTapAction: settings.doubleTapAction,
+            showMessageId: settings.showMessageId,
+            autoRevealSpoilers: settings.autoRevealSpoilers,
+            repeatMessageMenu: settings.repeatMessageMenu,
+            sendBannedGifsAsVideo: settings.sendBannedGifsAsVideo,
+            quickTranslateButton: settings.quickTranslateButton,
+            saveToCloudMenu: settings.saveToCloudMenu,
+            selectFromAuthor: settings.selectFromAuthor,
+            downloadSpeedBoost: settings.downloadSpeedBoost,
+            outgoingPhotoQuality: settings.outgoingPhotoQuality,
+            streamerMode: settings.streamerMode,
+            hideStickerStatus: settings.hideStickerStatus,
+            pollResultsBeforeVoting: settings.pollResultsBeforeVoting,
+            downloadTikTok: settings.downloadTikTok,
+            downloadYouTubeShorts: settings.downloadYouTubeShorts,
+            signDownloadedMedia: settings.signDownloadedMedia
+        )
+        hotFlags.parallelDownloads = settings.parallelDownloads
+        hotFlags.hideAIButton = settings.hideAIButton
+        ForkAIFeaturesSettings.hidden = settings.hideAIButton
+        ForkChatTitleSettings.hidesPhoneNumber = settings.hidePhoneNumberInChatTitle
+        ForkAdminTitles.showsHiddenBadges = settings.showHiddenAdminBadges
+        ForkStickerBypassSettings.enabled = settings.bypassStickerRestrictions
+        hotFlags.hideRichTextEditor = settings.hideRichTextEditor
+        ForkExtrasHotFlags.update(hotFlags)
+        ForkRegexMessageFilters.apply(
+            enabled: settings.regexMessageFiltersEnabled,
+            caseInsensitive: settings.regexMessageFiltersCaseInsensitive,
+            patterns: settings.regexMessageFilterPatterns
+        )
+    }
+
+    private func updateBananaIslandBadge(_ settings: ForkExtrasSettings) {
+        let theme = self.currentPresentationData.with { $0 }.theme
+        // The island follows the app icon when it can: the capsule is the icon's background and the label its
+        // foreground. An icon without a palette entry, or the option off, uses the theme's accent.
+        var fillColor = theme.list.itemCheckColors.fillColor
+        var textColor = theme.list.itemCheckColors.foregroundColor
+        if settings.bananaIslandFollowsIcon, let colors = BananaIslandPalette.colors(iconName: self.applicationBindings.getAlternateIconName()) {
+            fillColor = UIColor(rgb: colors.fill)
+            textColor = UIColor(rgb: colors.text)
+        }
+        let size = CGSize(width: settings.bananaIslandShowsName ? 116.0 : 26.0, height: 20.0)
+        // `rotatedContext` is the variant whose context is y-down, which UIKit's string drawing needs; the plain
+        // `contextGenerator` one draws the emoji and the name upside down.
+        let image = generateImage(size, rotatedContext: { _, context in
+            context.clear(CGRect(origin: .zero, size: size))
+            // Accent fill and the colour the theme draws on its accent, so the pill stands out from the dark surfaces.
+            context.setFillColor(fillColor.cgColor)
+            context.addPath(UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 10.0).cgPath)
+            context.fillPath()
+            UIGraphicsPushContext(context)
+            ("🍌" as NSString).draw(at: CGPoint(x: 4.0, y: 1.0), withAttributes: [.font: UIFont.systemFont(ofSize: 14.0)])
+            if settings.bananaIslandShowsName {
+                ("BANANAGRAM" as NSString).draw(at: CGPoint(x: 24.0, y: 4.0), withAttributes: [.font: UIFont.systemFont(ofSize: 10.0, weight: .bold), .foregroundColor: textColor])
+            }
+            UIGraphicsPopContext()
+        })
+        self.mainWindow?.configureAppBadge(image: image, enabled: settings.bananaIslandEnabled)
+    }
+
+    private func pushForkExtrasRuntime(_ settings: ForkExtrasSettings) {
+        SharedAccountContextImpl.pushForkExtrasToEngineStatics(settings)
+        self.updateBananaIslandBadge(settings)
+    }
+
     deinit {
         assertionFailure("SharedAccountContextImpl is not supposed to be deallocated")
         self.registeredNotificationTokensDisposable.dispose()
+        self.hiddenAccountIdsDisposable.dispose()
+        self.hiddenAccountCallRecentsDisposable.dispose()
+        self.hiddenAccountLeaveDisposable.dispose()
+        self.hiddenAccountSwitchDisposable.dispose()
+        self.hiddenAccountArchiveUnlockDisposable.dispose()
         self.presentationDataDisposable.dispose()
         self.automaticMediaDownloadSettingsDisposable.dispose()
         self.currentAutodownloadSettingsDisposable.dispose()
@@ -1133,6 +1486,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         self.mediaDisplaySettingsDisposable?.dispose()
         self.chatSettingsDisposable?.dispose()
         self.stickerSettingsDisposable?.dispose()
+        self.experimentalUISettingsDisposable?.dispose()
+        self.forkExtrasSettingsDisposable?.dispose()
         self.callDisposable?.dispose()
         self.groupCallDisposable?.dispose()
         self.callStateDisposable?.dispose()
@@ -1192,6 +1547,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     attributes.append(.backupData(AccountBackupDataAttribute(data: backupData)))
                     return AccountRecord(id: record.id, attributes: attributes, temporarySessionId: record.temporarySessionId)
                 })
+                let forkExtras = transaction.getSharedData(ApplicationSpecificSharedDataKeys.forkExtrasSettings)?.get(ForkExtrasSettings.self) ?? .defaultSettings
+                // The Keychain copy was never read back on launch, so the "restore after reinstall" switch promised
+                // something that did not exist. The switch is gone; copies made while it was on held auth keys, so drop them.
+                if forkExtras.sessionKeychainBackup {
+                    SessionKeychainBackup.deleteAll()
+                }
             }
             |> ignoreValues
         }
@@ -1646,12 +2007,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     public func updateNotificationTokensRegistration() {
-        let sandbox: Bool
-        #if DEBUG
-        sandbox = true
-        #else
-        sandbox = false
-        #endif
+        let sandbox = PushNotificationEnvironment.isSandbox
         
         let settings = self.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.inAppNotificationSettings])
         |> map { sharedData -> (allAccounts: Bool, includeMuted: Bool) in
@@ -1672,7 +2028,13 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         self.registeredNotificationTokensDisposable.set((combineLatest(
             queue: .mainQueue(),
             settings,
-            self.activeAccountContexts,
+            self.activeAccountContexts
+            |> distinctUntilChanged(isEqual: { lhs, rhs in
+                // Sort order does not change which accounts need push registrations.
+                return lhs.primary === rhs.primary && lhs.currentAuth === rhs.currentAuth
+                    && Dictionary(uniqueKeysWithValues: lhs.accounts.map { ($0.0, ObjectIdentifier($0.1)) })
+                        == Dictionary(uniqueKeysWithValues: rhs.accounts.map { ($0.0, ObjectIdentifier($0.1)) })
+            }),
             updatedApsToken
         )
         |> mapToSignal { settings, activeAccountsAndInfo, apsNotificationToken -> Signal<(Bool, Data?), NoError> in
@@ -1785,6 +2147,49 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     public func switchToAccount(id: AccountRecordId, fromSettingsController settingsController: ViewController? = nil, withChatListController chatListController: ViewController? = nil) {
+        if self.activeAccountsValue?.primary?.account.id == id {
+            return
+        }
+        let hiddenState = HiddenAccountsSession.shared.state
+        if hiddenState.isResolved && !hiddenState.isLocked(accountId: id.int64) {
+            self.performSwitchToAccount(id: id, fromSettingsController: settingsController, withChatListController: chatListController)
+            return
+        }
+        // The target may be hidden (or the hidden accounts are not checked yet): ask the stored settings. A locked hidden
+        // account opens only from the account list after its owner's Settings × 10, and only with the owner's Archive
+        // password; every other way in (a notification, a shortcut, a link) is ignored, since asking for a password
+        // would show that it exists.
+        self.hiddenAccountSwitchDisposable.set((hiddenAccountsSettings(accountManager: self.accountManager)
+        |> take(1)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] hiddenSettings in
+            guard let self else {
+                return
+            }
+            let state = HiddenAccountsSession.shared.state
+            guard let ownerId = hiddenSettings.owner(of: id.int64), !state.unlockedAccountIds.contains(id.int64) else {
+                self.performSwitchToAccount(id: id, fromSettingsController: settingsController, withChatListController: chatListController)
+                return
+            }
+            guard let owner = self.activeAccountsValue?.accounts.first(where: { $0.0.int64 == ownerId })?.1 else {
+                // The owner signed out: nothing hides it any more.
+                self.performSwitchToAccount(id: id, fromSettingsController: settingsController, withChatListController: chatListController)
+                return
+            }
+            guard state.revealedOwnerId == ownerId || ArchiveLockSession.shared.isUnlocked(accountPeerId: owner.account.peerId), let primary = self.activeAccountsValue?.primary else {
+                Logger.shared.log("HiddenAccounts", "ignoring a switch to a locked hidden account")
+                return
+            }
+            ensureHiddenAccountUnlocked(context: primary, owner: owner, completion: { [weak self] success in
+                guard let self, success else {
+                    return
+                }
+                HiddenAccountsSession.shared.unlock(accountId: id.int64)
+                self.performSwitchToAccount(id: id, fromSettingsController: settingsController, withChatListController: chatListController)
+            })
+        }))
+    }
+
+    private func performSwitchToAccount(id: AccountRecordId, fromSettingsController settingsController: ViewController?, withChatListController chatListController: ViewController?) {
         if self.activeAccountsValue?.primary?.account.id == id {
             return
         }
@@ -1964,6 +2369,18 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     public func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController? {
+        let isOwnPublicProfile: Bool
+        switch mode {
+        case .myProfile, .myProfileGifts, .upgradableGifts, .storyAlbum, .giftCollection:
+            isOwnPublicProfile = peer.id == context.account.peerId
+        default:
+            isOwnPublicProfile = false
+        }
+        // Saved Messages uses the same peer ID, but locking it must not disable
+        // the user's public profile, profile editing, gifts or story albums.
+        if !fromChat && !isOwnPublicProfile && !archivePeerInfoAllowed(context: context, peerId: peer.id) {
+            return nil
+        }
         let controller = peerInfoControllerImpl(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat)
         controller?.navigationPresentation = .modalInLargeLayout
         return controller
@@ -1977,6 +2394,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     public func makeDebugSettingsController(context: AccountContext?) -> ViewController? {
         let controller = debugController(sharedContext: self, context: context)
         return controller
+    }
+    
+    public func makeForkExtrasController(context: AccountContext) -> ViewController {
+        return forkExtrasController(context: context)
     }
     
     public func openCreateGroupCallUI(context: AccountContext, peerIds: [EnginePeer.Id], parentController: ViewController) {
@@ -2301,7 +2722,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return ChatHistoryListNodeImpl(
             context: context,
             updatedPresentationData: updatedPresentationData,
-            systemStyle: .glass,
+            systemStyle: .legacy,
             chatLocation: chatLocation,
             chatLocationContextHolder: chatLocationContextHolder,
             adMessagesContext: nil,
@@ -2473,6 +2894,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             openSearch: {
             },
             setupReply: { _ in
+            },
+            setupEditMessage: { _ in
             },
             canSetupReply: { _ in
                 return .none
@@ -3428,17 +3851,30 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             guard let self, let controller else {
                 return
             }
-            if let infoController = self.makePeerInfoController(
-                context: context,
-                updatedPresentationData: nil,
-                peer: peer,
-                mode: .generic,
-                avatarInitiallyExpanded: peer.smallProfileImage != nil,
-                fromChat: false,
-                requestsContext: nil
-            ) {
-                controller.replace(with: infoController)
-            }
+            ensureArchivedPeerAccessible(context: context, peerId: peer.id, present: { [weak controller] unlockController in
+                controller?.present(unlockController, in: .window(.root))
+            }, completion: { [weak self, weak controller] result in
+                guard let self, let controller else {
+                    return
+                }
+                switch result {
+                case .cancelled:
+                    return
+                case .unlocked, .notProtected:
+                    break
+                }
+                if let infoController = self.makePeerInfoController(
+                    context: context,
+                    updatedPresentationData: nil,
+                    peer: peer,
+                    mode: .generic,
+                    avatarInitiallyExpanded: peer.smallProfileImage != nil,
+                    fromChat: false,
+                    requestsContext: nil
+                ) {
+                    controller.replace(with: infoController)
+                }
+            })
         }
         
         presentBirthdayPickerImpl = { [weak controller] in
@@ -3630,55 +4066,76 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                                 }
                                 dismissAlertImpl?()
                                 
-                                var controllers = navigationController.viewControllers
-                                controllers = controllers.filter { !($0 is ContactSelectionController) }
-                                if !isChannelGift {
-                                    if peer.id.namespace == Namespaces.Peer.CloudChannel {
-                                        if let controller = context.sharedContext.makePeerInfoController(
-                                            context: context,
-                                            updatedPresentationData: nil,
-                                            peer: peer,
-                                            mode: .gifts,
-                                            avatarInitiallyExpanded: false,
-                                            fromChat: false,
-                                            requestsContext: nil
-                                        ) {
-                                            controllers.append(controller)
-                                        }
-                                    } else {
-                                        var foundController = false
-                                        for controller in controllers.reversed() {
-                                            if let chatController = controller as? ChatController, case .peer(id: peer.id) = chatController.chatLocation {
+                                let presentUnlock: (ViewController) -> Void = { unlockController in
+                                    if let lastController = navigationController.viewControllers.last as? ViewController {
+                                        lastController.present(unlockController, in: .window(.root))
+                                    }
+                                }
+                                
+                                let finishNavigation: (Bool) -> Void = { openPeer in
+                                    var controllers = navigationController.viewControllers
+                                    controllers = controllers.filter { !($0 is ContactSelectionController) }
+                                    if openPeer, !isChannelGift {
+                                        if peer.id.namespace == Namespaces.Peer.CloudChannel {
+                                            if let controller = context.sharedContext.makePeerInfoController(
+                                                context: context,
+                                                updatedPresentationData: nil,
+                                                peer: peer,
+                                                mode: .gifts,
+                                                avatarInitiallyExpanded: false,
+                                                fromChat: false,
+                                                requestsContext: nil
+                                            ) {
+                                                controllers.append(controller)
+                                            }
+                                        } else {
+                                            var foundController = false
+                                            for controller in controllers.reversed() {
+                                                if let chatController = controller as? ChatController, case .peer(id: peer.id) = chatController.chatLocation {
+                                                    chatController.hintPlayNextOutgoingGift()
+                                                    foundController = true
+                                                    break
+                                                }
+                                            }
+                                            if !foundController {
+                                                let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
                                                 chatController.hintPlayNextOutgoingGift()
-                                                foundController = true
-                                                break
+                                                controllers.append(chatController)
                                             }
                                         }
-                                        if !foundController {
-                                            let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
-                                            chatController.hintPlayNextOutgoingGift()
-                                            controllers.append(chatController)
+                                    }
+                                    navigationController.setViewControllers(controllers, animated: true)
+                                    
+                                    Queue.mainQueue().after(0.3) {
+                                        let tooltipController = UndoOverlayController(
+                                            presentationData: presentationData,
+                                            content: .forward(savedMessages: false, text: presentationData.strings.Gift_Transfer_Success("\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))", peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)).string),
+                                            elevatedLayout: false,
+                                            action: { _ in return true }
+                                        )
+                                        if let lastController = navigationController.viewControllers.last as? ViewController {
+                                            lastController.present(tooltipController, in: .window(.root))
+                                        }
+                                        
+                                        Queue.mainQueue().after(0.5) {
+                                            var controllers = navigationController.viewControllers
+                                            controllers = controllers.filter { !($0 is GiftViewScreen) }
+                                            navigationController.setViewControllers(controllers, animated: false)
                                         }
                                     }
                                 }
-                                navigationController.setViewControllers(controllers, animated: true)
                                 
-                                Queue.mainQueue().after(0.3) {
-                                    let tooltipController = UndoOverlayController(
-                                        presentationData: presentationData,
-                                        content: .forward(savedMessages: false, text: presentationData.strings.Gift_Transfer_Success("\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))", peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)).string),
-                                        elevatedLayout: false,
-                                        action: { _ in return true }
-                                    )
-                                    if let lastController = navigationController.viewControllers.last as? ViewController {
-                                        lastController.present(tooltipController, in: .window(.root))
-                                    }
-                                    
-                                    Queue.mainQueue().after(0.5) {
-                                        var controllers = navigationController.viewControllers
-                                        controllers = controllers.filter { !($0 is GiftViewScreen) }
-                                        navigationController.setViewControllers(controllers, animated: false)
-                                    }
+                                if isChannelGift {
+                                    finishNavigation(false)
+                                } else {
+                                    ensureArchivedPeerAccessible(context: context, peerId: peer.id, present: presentUnlock, completion: { result in
+                                        switch result {
+                                        case .cancelled:
+                                            finishNavigation(false)
+                                        case .unlocked, .notProtected:
+                                            finishNavigation(true)
+                                        }
+                                    })
                                 }
                             })
                         }
@@ -4113,6 +4570,44 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         return controller
     }
+
+    public func legacyCameraCapturedMediaSignals(fromCameraScreenResult result: Any, initialCaption: NSAttributedString, sendPaidMessageStars: Int64, timer: Int32?) -> Signal<[Any], NoError> {
+        guard let resultSignal = result as? Signal<CameraScreenImpl.Result, NoError> else {
+            return .complete()
+        }
+        let price = sendPaidMessageStars == 0 ? nil : sendPaidMessageStars
+        return resultSignal
+        |> mapToSignal { cameraResult -> Signal<[Any], NoError> in
+            let media: [LegacyCameraCapturedMedia]
+            switch cameraResult {
+            case .pendingImage:
+                return .complete()
+            case let .image(image):
+                guard image.additionalImage == nil else {
+                    return .complete()
+                }
+                media = [.photo(image: image.image, caption: initialCaption, price: price)]
+            case let .video(video):
+                guard video.additionalVideoPath == nil, let coverImage = video.coverImage else {
+                    return .complete()
+                }
+                media = [.video(path: video.videoPath, previewImage: coverImage, coverImage: video.coverImage, duration: video.duration, caption: initialCaption, price: price)]
+            case let .asset(asset):
+                media = [.asset(asset, caption: initialCaption, price: price)]
+            case let .assets(assets):
+                media = assets.map { .asset($0, caption: initialCaption, price: price) }
+            case .draft, .videoCollage, .collage:
+                return .complete()
+            }
+
+            let signals = LegacyMediaPickerUI.legacyCameraCapturedMediaSignals(media, timer: timer)
+            if signals.isEmpty {
+                return .complete()
+            }
+            return .single(signals)
+        }
+        |> take(1)
+    }
     
     public func makeMediaPickerScreen(context: AccountContext, hasSearch: Bool, completion: @escaping (Any) -> Void) -> ViewController {
         return mediaPickerController(context: context, hasSearch: hasSearch, completion: completion)
@@ -4181,19 +4676,21 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             guard let self else {
                 return
             }
-            if let infoController = self.makePeerInfoController(
+            presentPeerInfoEnsuringArchiveAccess(
                 context: context,
-                updatedPresentationData: nil,
                 peer: peer,
-                mode: .generic,
                 avatarInitiallyExpanded: peer.smallProfileImage != nil,
-                fromChat: false,
-                requestsContext: nil
-            ) {
-                if let navigationController = self.mainWindow?.viewController as? NavigationController {
-                    navigationController.pushViewController(infoController)
+                presentUnlock: { [weak self] unlockController in
+                    if let host = self?.mainWindow?.viewController as? ViewController {
+                        host.present(unlockController, in: .window(.root))
+                    }
+                },
+                push: { [weak self] infoController in
+                    if let navigationController = self?.mainWindow?.viewController as? NavigationController {
+                        navigationController.pushViewController(infoController)
+                    }
                 }
-            }
+            )
         }, completion: completion)
     }
     
@@ -4852,7 +5349,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             rank: rank,
             rankRole: rankRole
         )
-        return RankChatPreviewItem(context: context, systemStyle: .glass, theme: theme, componentTheme: theme, strings: strings, sectionId: sectionId, fontSize: fontSize, chatBubbleCorners: chatBubbleCorners, wallpaper: wallpaper, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameOrder, messageItems: [messageItem])
+        return RankChatPreviewItem(context: context, systemStyle: .legacy, theme: theme, componentTheme: theme, strings: strings, sectionId: sectionId, fontSize: fontSize, chatBubbleCorners: chatBubbleCorners, wallpaper: wallpaper, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameOrder, messageItems: [messageItem])
     }
     
     public func makeTextProcessingScreen(

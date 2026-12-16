@@ -20,12 +20,62 @@ public func addAccessibilityChildren(of node: ASDisplayNode, container: Any, to 
     }
 }
 
+public func firstAccessibilityElement(in view: UIView) -> Any? {
+    guard !view.isHidden, view.alpha > 0.01, !view.accessibilityElementsHidden else {
+        return nil
+    }
+    if view.isAccessibilityElement {
+        return view
+    }
+    if let accessibilityElements = view.accessibilityElements {
+        for element in accessibilityElements {
+            if let elementView = element as? UIView {
+                if let result = firstAccessibilityElement(in: elementView) {
+                    return result
+                }
+            } else {
+                return element
+            }
+        }
+    }
+    for subview in view.subviews {
+        if let result = firstAccessibilityElement(in: subview) {
+            return result
+        }
+    }
+    return nil
+}
+
 public func smartInvertColorsEnabled() -> Bool {
     if #available(iOSApplicationExtension 11.0, iOS 11.0, *), UIAccessibility.isInvertColorsEnabled {
         return true
     } else {
         return false
     }
+}
+
+public func systemBodyFontSize() -> Signal<CGFloat, NoError> {
+    return Signal { subscriber in
+        subscriber.putNext(UIFont.preferredFont(forTextStyle: .body).pointSize)
+
+        let observer = NotificationCenter.default.addObserver(forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main, using: { notification in
+            let font: UIFont
+            if let rawCategory = notification.userInfo?[UIContentSizeCategory.newValueUserInfoKey] as? String {
+                let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(rawValue: rawCategory))
+                font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+            } else {
+                font = UIFont.preferredFont(forTextStyle: .body)
+            }
+            subscriber.putNext(font.pointSize)
+        })
+        return ActionDisposable {
+            Queue.mainQueue().async {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+    }
+    |> runOn(Queue.mainQueue())
+    |> distinctUntilChanged
 }
 
 public func isReduceMotionEnabled() -> Signal<Bool, NoError> {

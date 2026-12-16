@@ -3,6 +3,7 @@ import UIKit
 import Display
 import ComponentFlow
 import TelegramPresentationData
+import TelegramUIPreferences
 import AccountContext
 import TelegramCore
 import MultilineTextWithEntitiesComponent
@@ -245,6 +246,8 @@ public final class HorizontalTabsComponent: Component {
         public let action: () -> Void
         public let contextAction: ((ContextExtractedContentContainingView, ContextGesture?) -> Void)?
         public let deleteAction: (() -> Void)?
+        /// "Compact folder names" as it was when the tab was made; it narrows the padding around the title.
+        public let isCompact: Bool = ForkExtrasHotFlags.compactFolderNames
         
         public init(id: AnyHashable, content: Content, badge: Badge?, action: @escaping () -> Void, contextAction: ((ContextExtractedContentContainingView, ContextGesture?) -> Void)? = nil, deleteAction: (() -> Void)? = nil) {
             self.id = id
@@ -256,6 +259,9 @@ public final class HorizontalTabsComponent: Component {
         }
         
         public static func ==(lhs: Tab, rhs: Tab) -> Bool {
+            if lhs.isCompact != rhs.isCompact {
+                return false
+            }
             if lhs.id != rhs.id {
                 return false
             }
@@ -287,6 +293,8 @@ public final class HorizontalTabsComponent: Component {
     public let isEditing: Bool
     public let layout: Layout
     public let liftWhileSwitching: Bool
+    public let listsFontSizeBase: CGFloat
+    public let selectionColor: UIColor?
     
     public init(
         context: AccountContext?,
@@ -295,7 +303,9 @@ public final class HorizontalTabsComponent: Component {
         selectedTab: Tab.Id?,
         isEditing: Bool,
         layout: Layout = .fill,
-        liftWhileSwitching: Bool = true
+        liftWhileSwitching: Bool = true,
+        listsFontSizeBase: CGFloat,
+        selectionColor: UIColor? = nil
     ) {
         self.context = context
         self.theme = theme
@@ -304,6 +314,8 @@ public final class HorizontalTabsComponent: Component {
         self.isEditing = isEditing
         self.layout = layout
         self.liftWhileSwitching = liftWhileSwitching
+        self.listsFontSizeBase = listsFontSizeBase
+        self.selectionColor = selectionColor
     }
     
     public static func ==(lhs: HorizontalTabsComponent, rhs: HorizontalTabsComponent) -> Bool {
@@ -319,10 +331,16 @@ public final class HorizontalTabsComponent: Component {
         if lhs.isEditing != rhs.isEditing {
             return false
         }
+        if lhs.listsFontSizeBase != rhs.listsFontSizeBase {
+            return false
+        }
         if lhs.layout != rhs.layout {
             return false
         }
         if lhs.liftWhileSwitching != rhs.liftWhileSwitching {
+            return false
+        }
+        if lhs.selectionColor != rhs.selectionColor {
             return false
         }
         return true
@@ -593,7 +611,6 @@ public final class HorizontalTabsComponent: Component {
         }
         
         public func setOverlayContainerView(overlayContainerView: UIView) {
-            self.lensView.setLiftedContainer(view: overlayContainerView)
         }
         
         override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -693,7 +710,7 @@ public final class HorizontalTabsComponent: Component {
                 isLifted = false
             }
             let lensSize = layoutData.lensSize
-            self.lensView.update(size: lensSize, selectionOrigin: CGPoint(x:  -self.scrollView.contentOffset.x + layoutData.selectedItemFrame.minX, y: 0.0), selectionSize: CGSize(width: layoutData.selectedItemFrame.width, height: lensSize.height), inset: 0.0, liftedInset: 6.0, isDark: component.theme.overallDarkAppearance, isLifted: isLifted, transition: transition)
+            self.lensView.update(size: lensSize, selectionOrigin: CGPoint(x:  -self.scrollView.contentOffset.x + layoutData.selectedItemFrame.minX, y: 0.0), selectionSize: CGSize(width: layoutData.selectedItemFrame.width, height: lensSize.height), inset: 0.0, liftedInset: 6.0, isDark: component.theme.overallDarkAppearance, isLifted: isLifted, selectionColor: component.selectionColor, transition: transition)
             
             transition.setPosition(view: self.selectedScrollView, position: CGRect(origin: CGPoint(), size: lensSize).center)
             transition.setBounds(view: self.selectedScrollView, bounds: CGRect(origin: CGPoint(x: self.scrollView.contentOffset.x, y: 0.0), size: lensSize))
@@ -788,7 +805,6 @@ public final class HorizontalTabsComponent: Component {
                 if component.isEditing {
                     itemEditing = ItemComponent.Editing(isEditable: true)
                 }
-                
                 let itemSize = itemView.regularView.update(
                     transition: itemTransition,
                     component: AnyComponent(ItemComponent(
@@ -796,7 +812,8 @@ public final class HorizontalTabsComponent: Component {
                         theme: component.theme,
                         tab: tab,
                         isSelected: false,
-                        editing: itemEditing
+                        editing: itemEditing,
+                        listsFontSizeBase: component.listsFontSizeBase
                     )),
                     environment: {},
                     containerSize: CGSize(width: 1000.0, height: sizeHeight - lensInset * 2.0)
@@ -808,7 +825,8 @@ public final class HorizontalTabsComponent: Component {
                         theme: component.theme,
                         tab: tab,
                         isSelected: true,
-                        editing: itemEditing
+                        editing: itemEditing,
+                        listsFontSizeBase: component.listsFontSizeBase
                     )),
                     environment: {},
                     containerSize: CGSize(width: 1000.0, height: sizeHeight - lensInset * 2.0)
@@ -863,7 +881,11 @@ public final class HorizontalTabsComponent: Component {
                 let itemFrame = itemView.frame
                 
                 if let itemRegularView = itemView.regularView.view, let itemSelectedView = itemView.selectedView.view {
+                    if itemRegularView.isAccessibilityElement {
+                        itemRegularView.accessibilityTraits = tabId == component.selectedTab ? [.button, .selected] : [.button]
+                    }
                     if itemRegularView.superview == nil {
+                        itemSelectedView.accessibilityElementsHidden = true
                         self.scrollView.addSubview(itemRegularView)
                         self.selectedScrollView.addSubview(itemSelectedView)
                         
@@ -1032,13 +1054,15 @@ private final class ItemComponent: Component {
     let tab: HorizontalTabsComponent.Tab
     let isSelected: Bool
     let editing: Editing?
+    let listsFontSizeBase: CGFloat
     
-    init(context: AccountContext?, theme: PresentationTheme, tab: HorizontalTabsComponent.Tab, isSelected: Bool, editing: Editing?) {
+    init(context: AccountContext?, theme: PresentationTheme, tab: HorizontalTabsComponent.Tab, isSelected: Bool, editing: Editing?, listsFontSizeBase: CGFloat) {
         self.context = context
         self.theme = theme
         self.tab = tab
         self.isSelected = isSelected
         self.editing = editing
+        self.listsFontSizeBase = listsFontSizeBase
     }
     
     static func ==(lhs: ItemComponent, rhs: ItemComponent) -> Bool {
@@ -1052,6 +1076,9 @@ private final class ItemComponent: Component {
             return false
         }
         if lhs.editing != rhs.editing {
+            return false
+        }
+        if lhs.listsFontSizeBase != rhs.listsFontSizeBase {
             return false
         }
         return true
@@ -1179,20 +1206,34 @@ private final class ItemComponent: Component {
         @objc private func deleteButtonPressed() {
             self.component?.tab.deleteAction?()
         }
+
+        override func accessibilityActivate() -> Bool {
+            guard let component = self.component, component.editing == nil, !component.isSelected else {
+                return false
+            }
+            component.tab.action()
+            return true
+        }
         
         func update(component: ItemComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
             self.component = component
             
             self.containerView.isGestureEnabled = component.editing == nil
             self.tapRecognizer?.isEnabled = component.editing == nil
+            self.isAccessibilityElement = false
+            self.accessibilityLabel = nil
+            self.accessibilityValue = nil
             
-            let sideInset: CGFloat = 16.0
+            let sideInset: CGFloat = component.tab.isCompact ? 8.0 : 16.0
             let badgeSpacing: CGFloat = 5.0
             
             var size = CGSize(width: sideInset, height: availableSize.height)
             
             var titleContentSize: CGSize?
             if case let .title(title) = component.tab.content {
+                self.isAccessibilityElement = !component.isSelected && component.editing == nil
+                self.accessibilityLabel = title.text
+                self.accessibilityValue = component.tab.badge?.title
                 let titleContent: ComponentView<Empty>
                 if let current = self.titleContent {
                     titleContent = current
@@ -1201,7 +1242,7 @@ private final class ItemComponent: Component {
                     self.titleContent = titleContent
                 }
                 
-                let font = Font.medium(15.0)
+                let font = Font.medium(floor(component.listsFontSizeBase * 15.0 / 17.0))
                 
                 let rawAttributedString = ChatTextInputStateText(text: title.text, attributes: title.entities.compactMap { entity -> ChatTextInputStateTextAttribute? in
                     if case let .CustomEmoji(_, fileId) = entity.type {
@@ -1276,7 +1317,7 @@ private final class ItemComponent: Component {
                     transition: badgeTransition,
                     component: AnyComponent(TextBadgeComponent(
                         text: badgeData.title,
-                        font: Font.medium(12.0),
+                        font: Font.medium(floor(component.listsFontSizeBase * 12.0 / 17.0)),
                         background: badgeData.isAccent ? component.theme.list.itemCheckColors.fillColor : component.theme.chatList.unreadBadgeInactiveBackgroundColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         insets: UIEdgeInsets(top: 1.0, left: 5.0, bottom: 2.0, right: 5.0)

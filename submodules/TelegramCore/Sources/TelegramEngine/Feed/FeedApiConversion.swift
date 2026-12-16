@@ -2,8 +2,7 @@ import Foundation
 import Postbox
 internal import TelegramApi
 
-// The feed API is parked (layer 232): what converts a removed type is behind TELEGRAM_NEWS_FEED_API, the parsed
-// shapes and forYouBatchElements stay compiled.
+// Keep the parsed feed types available to the cache even in builds without the wire schema.
 
 #if TELEGRAM_NEWS_FEED_API
 private func apiFeedPeer(_ peerId: PeerId) -> Api.Peer {

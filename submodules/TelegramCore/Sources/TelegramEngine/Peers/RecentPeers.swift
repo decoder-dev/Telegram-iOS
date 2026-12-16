@@ -22,15 +22,29 @@ public func _internal_recentPeers(accountPeerId: EnginePeer.Id, postbox: Postbox
     |> mapToSignal { views -> Signal<RecentPeers, NoError> in
         if let value = (views.views[key] as? CachedItemView)?.value?.get(CachedRecentPeers.self) {
             if value.enabled {
-                return postbox.multiplePeersView(value.ids)
-                |> map { view -> RecentPeers in
-                    var peers: [Peer] = []
-                    for id in value.ids {
-                        if let peer = view.peers[id], id != accountPeerId {
-                            peers.append(peer)
+                return postbox.transaction { transaction -> [PeerId] in
+                    return value.ids.filter { id in
+                        if id == accountPeerId {
+                            return false
                         }
+                        // Hide archived chats from frequent / top peers.
+                        return transaction.getPeerChatListInclusion(id).groupId != Namespaces.PeerGroup.archive
                     }
-                    return .peers(peers)
+                }
+                |> mapToSignal { filteredIds -> Signal<RecentPeers, NoError> in
+                    if filteredIds.isEmpty {
+                        return .single(.peers([]))
+                    }
+                    return postbox.multiplePeersView(filteredIds)
+                    |> map { view -> RecentPeers in
+                        var peers: [Peer] = []
+                        for id in filteredIds {
+                            if let peer = view.peers[id] {
+                                peers.append(peer)
+                            }
+                        }
+                        return .peers(peers)
+                    }
                 }
             } else {
                 return .single(.disabled)
@@ -46,6 +60,22 @@ public func _internal_getRecentPeers(transaction: Transaction) -> [PeerId] {
         return []
     }
     return entry.ids
+}
+
+func recentCorrespondentIds(categories: [Api.TopPeerCategoryPeers]) -> [PeerId] {
+    var ids: [PeerId] = []
+    var seen = Set<PeerId>()
+    for category in categories {
+        guard case let .topPeerCategoryPeers(data) = category, case .topPeerCategoryCorrespondents = data.category else {
+            continue
+        }
+        for peer in data.peers {
+            if case let .topPeer(data) = peer, seen.insert(data.peer.peerId).inserted {
+                ids.append(data.peer.peerId)
+            }
+        }
+    }
+    return ids
 }
 
 public func _internal_managedUpdatedRecentPeers(accountPeerId: PeerId, postbox: Postbox, network: Network) -> Signal<Void, NoError> {
@@ -73,7 +103,8 @@ public func _internal_managedUpdatedRecentPeers(accountPeerId: PeerId, postbox: 
                     let parsedPeers = AccumulatedPeers(users: users)
                     updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
 
-                    if let entry = CodableEntry(CachedRecentPeers(enabled: true, ids: users.map { $0.peerId })) {
+                    let ids = recentCorrespondentIds(categories: topPeersData.categories)
+                    if let entry = CodableEntry(CachedRecentPeers(enabled: true, ids: ids)) {
                         transaction.putItemCacheEntry(id: cachedRecentPeersEntryId(), entry: entry)
                     }
                 case .topPeersNotModified:

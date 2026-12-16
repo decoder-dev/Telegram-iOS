@@ -3,6 +3,9 @@ import Postbox
 import SwiftSignalKit
 internal import TelegramApi
 import MtProtoKit
+import WebProxyTransport
+import TelegramVLESS
+import MTWebSocketTransport
 
 private enum AccountKind {
     case authorized
@@ -140,6 +143,7 @@ private var declaredEncodables: Void = {
     declareEncodable(SourceReferenceMessageAttribute.self, f: { SourceReferenceMessageAttribute(decoder: $0) })
     declareEncodable(SourceAuthorInfoMessageAttribute.self, f: { SourceAuthorInfoMessageAttribute(decoder: $0) })
     declareEncodable(EditedMessageAttribute.self, f: { EditedMessageAttribute(decoder: $0) })
+    declareEncodable(DeletedMessageAttribute.self, f: { DeletedMessageAttribute(decoder: $0) })
     declareEncodable(ReplyMarkupMessageAttribute.self, f: { ReplyMarkupMessageAttribute(decoder: $0) })
     declareEncodable(OutgoingChatContextResultMessageAttribute.self, f: { OutgoingChatContextResultMessageAttribute(decoder: $0) })
     declareEncodable(HttpReferenceMediaResource.self, f: { HttpReferenceMediaResource(decoder: $0) })
@@ -255,6 +259,19 @@ private var declaredEncodables: Void = {
 
 public func initializeAccountManagement() {
     let _ = declaredEncodables
+
+    // These transports sit below TelegramCore in the dependency graph and cannot reach `Logger`
+    // themselves. Installing their sinks here is the one place that runs before either can be
+    // asked to do anything, and is idempotent — a second call reinstalls the same closure.
+    WebProxyLog.handler = { message in
+        Logger.shared.log("WebProxy", message)
+    }
+    VlessLog.handler = { message in
+        Logger.shared.log("VlessManager", message)
+    }
+    WebSocketTransportLog.handler = { message in
+        Logger.shared.log("MTWebSocket", message)
+    }
 }
 
 public func rootPathForBasePath(_ appGroupPath: String) -> String {

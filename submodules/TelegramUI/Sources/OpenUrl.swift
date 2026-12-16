@@ -7,12 +7,16 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import AccountContext
 import UrlEscaping
+import UrlWhitelist
 import PassportUI
 import UrlHandling
 import OpenInExternalAppUI
 import BrowserUI
 import OverlayStatusController
 import PresentationDataUtils
+import SettingsUI
+import ChatListUI
+import ProxyServerPreviewScreen
 import UrlWhitelist
 import OpenUserGeneratedUrl
 import DebugCompanionScreen
@@ -31,6 +35,11 @@ public func parseProxyUrl(sharedContext: SharedAccountContext, url: URL) -> Prox
     // downgraded into an .mtp entry by the generic proxy parser.
     if let webSettings = parseWebProxySettingsLink(url.absoluteString) {
         return webSettings
+    }
+    if url.absoluteString.lowercased().hasPrefix("vless://"), isValidVlessProxyURL(url.absoluteString), let data = url.absoluteString.data(using: .utf8) {
+        if let components = URLComponents(string: url.absoluteString), let host = components.host, let port = components.port {
+            return ProxyServerSettings(host: host, port: Int32(port), connection: .vless(secret: data))
+        }
     }
     guard let proxy = parseProxyUrl(sharedContext: sharedContext, url: url.absoluteString) else {
         return nil
@@ -165,10 +174,19 @@ private func makeResolvedUrlHandler(
                 openPeer: { peer, navigation in
                     switch navigation {
                     case .info:
-                        if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                            context.sharedContext.applicationBindings.dismissNativeController()
-                            navigationController?.pushViewController(infoController)
-                        }
+                        presentPeerInfoEnsuringArchiveAccess(
+                            context: context,
+                            peer: peer,
+                            presentUnlock: { unlockController in
+                                if let host = navigationController?.viewControllers.last as? ViewController {
+                                    host.present(unlockController, in: .window(.root))
+                                }
+                            },
+                            push: { infoController in
+                                context.sharedContext.applicationBindings.dismissNativeController()
+                                navigationController?.pushViewController(infoController)
+                            }
+                        )
                     case let .chat(textInputState, subject, peekData):
                         context.sharedContext.applicationBindings.dismissNativeController()
                         if let navigationController {
@@ -356,7 +374,106 @@ private func makeTelegramUrl(_ path: String, queryItems: [URLQueryItem] = []) ->
     return appendQueryItems(to: "https://t.me\(path)", items: queryItems)
 }
 
+/// AyuGram parity: `tg://ayu/filters/import/<url-without-protocol>` fetches a plaintext list of
+/// regex patterns (one per line) and appends them to `regexMessageFilterPatterns`. Restricted to
+/// the same paste-site allowlist AyuGram Android documents, since this is an unauthenticated
+/// fetch triggered by a link the user merely tapped.
+private let ayuFiltersImportAllowedHosts: Set<String> = [
+    "dpaste.com",
+    "gist.githubusercontent.com",
+    "pastebin.com",
+    "nekobin.com",
+]
+
+private func handleAyuFiltersImportDeepLink(context: AccountContext, presentationData: PresentationData, navigationController: NavigationController?, target: String) {
+    guard let slashIndex = target.firstIndex(of: "/") else {
+        return
+    }
+    let host = String(target[target.startIndex..<slashIndex]).lowercased()
+    guard ayuFiltersImportAllowedHosts.contains(host) else {
+        return
+    }
+    guard let url = URL(string: "https://\(target)") else {
+        return
+    }
+
+    let statusController = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
+    context.sharedContext.presentGlobalController(statusController, nil)
+
+    // The list is written by whoever sent the link: bounded in time and size, shown before anything is added, and
+    // never allowed to turn filtering on (31 Oct audit, C-2: a tapped link silently installed and enabled filters).
+    var request = URLRequest(url: url)
+    request.timeoutInterval = 10.0
+    // Ephemeral: the link's host is chosen by whoever sent it, so the request carries no cookies and
+    // leaves nothing in the shared URL cache.
+    let session = URLSession(configuration: .ephemeral)
+    let task = session.dataTask(with: request) { data, _, _ in
+        Queue.mainQueue().async {
+            statusController.dismiss()
+
+            let russian = ForkPresentationLanguage.prefersRussianStrings
+            let showResult: (String) -> Void = { text in
+                let alertController = textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+                context.sharedContext.presentGlobalController(alertController, nil)
+            }
+
+            guard let data, data.count <= ForkRegexMessageFilters.importListByteLimit, let text = String(data: data, encoding: .utf8) else {
+                showResult(presentationData.strings.Login_UnknownError)
+                return
+            }
+            let existing = context.sharedContext.immediateForkExtrasSettings.regexMessageFilterPatterns
+            let patterns = ForkRegexMessageFilters.importablePatterns(fromList: text, existing: existing)
+            guard !patterns.isEmpty else {
+                showResult(russian ? "В списке нет новых шаблонов, которые можно добавить." : "The list has no new patterns that can be added.")
+                return
+            }
+
+            let shownCount = min(patterns.count, 10)
+            var listing = patterns.prefix(shownCount).map { pattern -> String in
+                return pattern.count > 80 ? String(pattern.prefix(80)) + "…" : pattern
+            }.joined(separator: "\n")
+            if patterns.count > shownCount {
+                listing += russian ? "\n…и ещё \(patterns.count - shownCount)" : "\n…and \(patterns.count - shownCount) more"
+            }
+            let title = russian ? "Добавить фильтры?" : "Add filters?"
+            let message = (russian ? "Шаблонов: \(patterns.count), из \(host). Сообщения, которые им соответствуют, будут скрыты, когда фильтры включены.\n\n" : "\(patterns.count) patterns from \(host). Messages they match are hidden while filters are on.\n\n") + listing
+            let confirmation = textAlertController(context: context, title: title, text: message, actions: [
+                TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                TextAlertAction(type: .defaultAction, title: russian ? "Добавить" : "Add", action: {
+                    let _ = updateForkExtrasSettingsInteractively(accountManager: context.sharedContext.accountManager) { current in
+                        var updated = current
+                        // Recomputed against the settings being written, in case they changed meanwhile.
+                        updated.regexMessageFilterPatterns.append(contentsOf: ForkRegexMessageFilters.importablePatterns(fromList: patterns.joined(separator: "\n"), existing: updated.regexMessageFilterPatterns))
+                        return updated
+                    }.start()
+                    if let navigationController {
+                        navigationController.pushViewController(forkExtrasController(context: context, focus: .messageFilters))
+                    }
+                })
+            ])
+            context.sharedContext.presentGlobalController(confirmation, nil)
+        }
+    }
+    task.resume()
+    session.finishTasksAndInvalidate()
+}
+
 func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, url: String, forceExternal: Bool, presentationData: PresentationData, navigationController: NavigationController?, dismissInput: @escaping () -> Void) {
+    // "Confirm Telegram link opens" for a link another app hands over. Links in messages are asked about in
+    // `openUserGeneratedUrl` before they are resolved; the app's own t.me buttons come here and are not asked about.
+    if context.sharedContext.immediateForkExtrasSettings.confirmTelegramLinks, case .external = urlContext, isTelegramLinkUrl(url) {
+        let controller = openLinkConfirmationController(
+            context: context,
+            presentationData: presentationData,
+            updatedPresentationData: .single(presentationData),
+            displayUrl: url,
+            open: {
+                openCheckedExternalUrl(context: context, urlContext: urlContext, url: url, forceExternal: forceExternal, presentationData: presentationData, navigationController: navigationController, dismissInput: dismissInput)
+            }
+        )
+        context.sharedContext.presentGlobalController(controller, nil)
+        return
+    }
     // A login part hides the host a link opens (see `externalUrlWithLoginPart`). Every external link leaves through
     // here, whoever opens it, so here it is confirmed, unless a prompt that showed the real host was just accepted.
     if let loginPartUrl = externalUrlWithLoginPart(url), !consumeLoginPartConfirmation(loginPartUrl) {
@@ -409,6 +526,14 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
     }
     
     var parsedUrl = canonicalUrl
+    
+    if parsedUrl.scheme?.lowercased() == "vless" {
+        if let proxy = parseProxyUrl(sharedContext: context.sharedContext, url: parsedUrl) {
+            dismissInput()
+            ProxyServerPreviewScreen.pushIfNotPresented(context: context, server: proxy, navigationController: navigationController)
+            return
+        }
+    }
     
     if let host = parsedUrl.host?.lowercased() {
         if host == "itunes.apple.com" {
@@ -572,16 +697,19 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                     if let idValue = params["id"].flatMap(Int64.init), idValue > 0 {
                         let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(idValue))))
                         |> deliverOnMainQueue).startStandalone(next: { peer in
-                            if let peer = peer, let controller = context.sharedContext.makePeerInfoController(
-                                context: context,
-                                updatedPresentationData: nil,
-                                peer: peer,
-                                mode: .generic,
-                                avatarInitiallyExpanded: false,
-                                fromChat: false,
-                                requestsContext: nil
-                            ) {
-                                navigationController?.pushViewController(controller)
+                            if let peer {
+                                presentPeerInfoEnsuringArchiveAccess(
+                                    context: context,
+                                    peer: peer,
+                                    presentUnlock: { unlockController in
+                                        if let host = navigationController?.viewControllers.last as? ViewController {
+                                            host.present(unlockController, in: .window(.root))
+                                        }
+                                    },
+                                    push: { controller in
+                                        navigationController?.pushViewController(controller)
+                                    }
+                                )
                             }
                         })
                         return
@@ -917,6 +1045,28 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                 }
             } else {
                 switch host {
+                case "ayu":
+                    // Preserve case for the import target (paste-site slugs are case-sensitive);
+                    // only the routing prefix itself is matched case-insensitively.
+                    let rawPath = parsedUrl.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    let path = rawPath.lowercased()
+                    if path.hasPrefix("filters/import/") {
+                        let target = String(rawPath.dropFirst("filters/import/".count))
+                        if !target.isEmpty {
+                            handleAyuFiltersImportDeepLink(context: context, presentationData: presentationData, navigationController: navigationController, target: target)
+                        }
+                        return
+                    }
+                    switch path {
+                    case "", "settings", "preferences", "prefs":
+                        handleResolvedUrl(.settings(.path("ayu")))
+                    case "save", "saving", "db_export", "db_import":
+                        handleResolvedUrl(.settings(.path("ayu/saving")))
+                    case "filters":
+                        handleResolvedUrl(.settings(.path("ayu/filters")))
+                    default:
+                        break
+                    }
                 case "stars":
                     handleResolvedUrl(.stars)
                 case "ton":

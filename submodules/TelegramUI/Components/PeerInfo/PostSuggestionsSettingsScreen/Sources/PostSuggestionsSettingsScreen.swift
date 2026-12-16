@@ -251,6 +251,7 @@ final class PostSuggestionsSettingsScreenComponent: Component {
         }
         
         func update(component: PostSuggestionsSettingsScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.isUpdating = true
             defer {
                 self.isUpdating = false
@@ -292,7 +293,7 @@ final class PostSuggestionsSettingsScreenComponent: Component {
             let navigationTitleSize = self.navigationTitle.update(
                 transition: transition,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: environment.strings.ChannelMessages_Title, font: Font.semibold(17.0), textColor: environment.theme.rootController.navigationBar.primaryTextColor)),
+                    text: .plain(NSAttributedString(string: environment.strings.ChannelMessages_Title, font: Font.semibold(presentationData.listsFontSize.baseDisplaySize), textColor: environment.theme.rootController.navigationBar.primaryTextColor)),
                     horizontalAlignment: .center
                 )),
                 environment: {},
@@ -343,9 +344,9 @@ final class PostSuggestionsSettingsScreenComponent: Component {
             contentHeight += 129.0
             
             let subtitleString = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.ChannelMessages_Info, attributes: MarkdownAttributes(
-                body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.freeTextColor),
-                bold: MarkdownAttributeSet(font: Font.semibold(15.0), textColor: environment.theme.list.freeTextColor),
-                link: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.itemAccentColor),
+                body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.freeTextColor),
+                bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.freeTextColor),
+                link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemAccentColor),
                 linkAttribute: { attributes in
                     return ("URL", "")
                 }), textAlignment: .center
@@ -390,7 +391,7 @@ final class PostSuggestionsSettingsScreenComponent: Component {
             var switchSectionItems: [AnyComponentWithIdentity<Empty>] = []
             switchSectionItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                 theme: environment.theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -415,7 +416,7 @@ final class PostSuggestionsSettingsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: switchSectionItems
@@ -443,6 +444,7 @@ final class PostSuggestionsSettingsScreenComponent: Component {
                 itemGenerator: MessagePriceItem(
                     theme: environment.theme,
                     strings: environment.strings,
+                    fontSize: presentationData.listsFontSize,
                     isEnabled: true, minValue: 0, maxValue: 10000,
                     value: Int64(self.starCount),
                     price: price,
@@ -484,11 +486,11 @@ final class PostSuggestionsSettingsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.ChannelMessages_PriceSectionTitle,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             textColor: environment.theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -496,7 +498,7 @@ final class PostSuggestionsSettingsScreenComponent: Component {
                     footer: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.ChannelMessages_PriceSectionFooterValue("\(component.channelMessageSuggestionCommissionPermille / 10)").string,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             textColor: self.starCount == 0 ? .clear : environment.theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -530,6 +532,7 @@ final class PostSuggestionsSettingsScreenComponent: Component {
                     theme: environment.theme,
                     strings: environment.strings,
                     link: link,
+                    fontSize: presentationData.listsFontSize.baseDisplaySize,
                     copyAction: { [weak self] in
                         self?.copyLink(fullLink)
                     },
@@ -543,11 +546,11 @@ final class PostSuggestionsSettingsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.ChannelMessages_LinkTitle.uppercased(),
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             textColor: environment.theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -692,13 +695,16 @@ public final class PostSuggestionsSettingsScreen: ViewControllerComponentContain
 private final class LinkContentComponent: Component {
     let theme: PresentationTheme
     let link: String
+    let fontSize: CGFloat
     
     init(
         theme: PresentationTheme,
-        link: String
+        link: String,
+        fontSize: CGFloat = 17.0
     ) {
         self.theme = theme
         self.link = link
+        self.fontSize = fontSize
     }
 
     static func ==(lhs: LinkContentComponent, rhs: LinkContentComponent) -> Bool {
@@ -706,6 +712,9 @@ private final class LinkContentComponent: Component {
             return false
         }
         if lhs.link != rhs.link {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -750,7 +759,7 @@ private final class LinkContentComponent: Component {
                 transition.setFrame(view: backgroundView, frame: backgroundFrame)
             }
                         
-            let linkFont = Font.regular(17.0)
+            let linkFont = Font.regular(component.fontSize)
             let linkSize = self.link.update(
                 transition: transition,
                 component: AnyComponent(
@@ -788,6 +797,7 @@ private final class LinkComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
     let link: String
+    let fontSize: CGFloat
     let copyAction: () -> Void
     let shareAction: () -> Void
     
@@ -795,12 +805,14 @@ private final class LinkComponent: Component {
         theme: PresentationTheme,
         strings: PresentationStrings,
         link: String,
+        fontSize: CGFloat = 17.0,
         copyAction: @escaping () -> Void,
         shareAction: @escaping () -> Void
     ) {
         self.theme = theme
         self.strings = strings
         self.link = link
+        self.fontSize = fontSize
         self.copyAction = copyAction
         self.shareAction = shareAction
     }
@@ -813,6 +825,9 @@ private final class LinkComponent: Component {
             return false
         }
         if lhs.link != rhs.link {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -848,7 +863,7 @@ private final class LinkComponent: Component {
                 transition: transition,
                 component: AnyComponent(
                     PlainButtonComponent(
-                        content: AnyComponent(LinkContentComponent(theme: component.theme, link: component.link)),
+                        content: AnyComponent(LinkContentComponent(theme: component.theme, link: component.link, fontSize: component.fontSize)),
                         action: { [weak self] in
                             guard let self, let component = self.component else {
                                 return
@@ -913,12 +928,12 @@ private final class LinkComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
                     ),
-                    content: AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: component.strings.FolderLinkScreen_LinkActionCopy, font: Font.semibold(17.0), color: component.theme.list.itemCheckColors.foregroundColor))),
+                    content: AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: component.strings.FolderLinkScreen_LinkActionCopy, font: Font.semibold(component.fontSize), color: component.theme.list.itemCheckColors.foregroundColor))),
                     action: { [weak self] in
                         guard let self, let component = self.component else {
                             return
@@ -941,12 +956,12 @@ private final class LinkComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
                     ),
-                    content: AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: component.strings.FolderLinkScreen_LinkActionShare, font: Font.semibold(17.0), color: component.theme.list.itemCheckColors.foregroundColor))),
+                    content: AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: component.strings.FolderLinkScreen_LinkActionShare, font: Font.semibold(component.fontSize), color: component.theme.list.itemCheckColors.foregroundColor))),
                     action: { [weak self] in
                         guard let self, let component = self.component else {
                             return

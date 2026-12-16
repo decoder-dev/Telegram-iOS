@@ -1091,7 +1091,7 @@ private func richTextIsEntityExpressible(_ text: RichText) -> Bool {
         return richTextIsEntityExpressible(inner)
     case .textMentionName(let inner, _):
         return richTextIsEntityExpressible(inner)
-    case .textDate:
+    case .button, .textDate:
         return false
     case .textButton:
         // No message entity can express a button, so its presence forces the rich path.
@@ -2157,6 +2157,9 @@ private func markdownDroppingPrefixLength(_ length: Int, from text: RichText) ->
     case let .anchor(inner, name):
         let dropped = markdownDroppingPrefixLength(length, from: inner)
         return dropped == .empty ? .empty : .anchor(text: dropped, name: name)
+    case let .button(inner, button, apiData):
+        let dropped = markdownDroppingPrefixLength(length, from: inner)
+        return dropped == .empty ? .empty : .button(text: dropped, button: button, apiData: apiData)
     case .textCustomEmoji:
         return text
     case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate:
@@ -2193,6 +2196,8 @@ private func markdownHasDisplayableContent(_ richText: RichText) -> Bool {
         return true
     case let .formula(latex):
         return !latex.isEmpty
+    case let .button(text, _, _):
+        return markdownHasDisplayableContent(text)
     case .textCustomEmoji:
         return true
     case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate:
@@ -2229,6 +2234,8 @@ private func markdownIsWhitespaceOnly(_ richText: RichText) -> Bool {
         return false
     case let .formula(latex):
         return latex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    case let .button(text, _, _):
+        return markdownIsWhitespaceOnly(text)
     case .textCustomEmoji:
         return false
     case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate:

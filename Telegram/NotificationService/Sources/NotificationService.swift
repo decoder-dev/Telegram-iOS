@@ -539,6 +539,16 @@ private struct NotificationContent: CustomStringConvertible {
         self.isLockedMessage = isLockedMessage
     }
 
+    mutating func redactLockedArchive(genericText: String) {
+        self.title = genericText
+        self.subtitle = nil
+        self.body = genericText
+        self.isLockedMessage = genericText
+        self.sender = nil
+        self.senderImage = nil
+        self.customEmoji = []
+    }
+
     var description: String {
         var string = "{"
         string += " title: \(String(describing: self.title))\n"
@@ -627,9 +637,11 @@ private struct NotificationContent: CustomStringConvertible {
         if let subtitle = self.subtitle {
             content.subtitle = subtitle
         }
-        if let body = self.body {
+        if self.isLockedMessage == nil, let body = self.body {
             if #available(iOS 18.0, *) {
-                if !self.resolvedEmojiFiles.isEmpty {
+                // Not while locked: the locked message below replaces only `body`, and an `attributedBody` set
+                // here would still show the message's text.
+                if self.isLockedMessage == nil, !self.resolvedEmojiFiles.isEmpty {
                     let attributedString = NSMutableAttributedString(string: body)
                     
                     let sortedEmoji = self.customEmoji.sorted(by: { $0.range.lowerBound < $1.range.lowerBound })
@@ -670,10 +682,10 @@ private struct NotificationContent: CustomStringConvertible {
             }
         }
         
-        if !content.title.isEmpty || !content.subtitle.isEmpty || !content.body.isEmpty {
-            if let isLockedMessage = self.isLockedMessage {
-                content.body = isLockedMessage
-            }
+        if let isLockedMessage = self.isLockedMessage {
+            content.title = isLockedMessage
+            content.subtitle = ""
+            content.body = isLockedMessage
         }
         
         if let threadId = self.threadId {
@@ -845,7 +857,7 @@ private final class NotificationServiceHandler {
         
         let isLockedMessage: String?
         let isLockedStoryMessage: String?
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+        if isAppLockedFailClosed(rootPath: rootPath) {
             if let notificationsPresentationData = try? Data(contentsOf: URL(fileURLWithPath: notificationsPresentationDataPath(rootPath: rootPath))), let notificationsPresentationDataValue = try? JSONDecoder().decode(NotificationsPresentationData.self, from: notificationsPresentationData) {
                 isLockedMessage = notificationsPresentationDataValue.applicationLockedMessageString
                 isLockedStoryMessage = notificationsPresentationDataValue.applicationLockedStoryString ?? notificationsPresentationDataValue.applicationLockedMessageString
@@ -857,7 +869,18 @@ private final class NotificationServiceHandler {
             isLockedMessage = nil
             isLockedStoryMessage = nil
         }
-        
+
+        // Generic redaction text for a peer that currently lives in a password-protected
+        // Archive (submodules/TelegramUIPreferences/Sources/ChatArchiveSettings.swift) — reuses
+        // the same generic copy as the app-passcode-lock case above, computed unconditionally
+        // here since this one applies per-peer rather than only while the whole app is locked.
+        let genericArchiveMessageText: String
+        if let notificationsPresentationData = try? Data(contentsOf: URL(fileURLWithPath: notificationsPresentationDataPath(rootPath: rootPath))), let notificationsPresentationDataValue = try? JSONDecoder().decode(NotificationsPresentationData.self, from: notificationsPresentationData) {
+            genericArchiveMessageText = notificationsPresentationDataValue.applicationLockedMessageString
+        } else {
+            genericArchiveMessageText = "You have a new message"
+        }
+
         let incomingCallMessage: String
         if let notificationsPresentationData = try? Data(contentsOf: URL(fileURLWithPath: notificationsPresentationDataPath(rootPath: rootPath))), let notificationsPresentationDataValue = try? JSONDecoder().decode(NotificationsPresentationData.self, from: notificationsPresentationData) {
             incomingCallMessage = notificationsPresentationDataValue.incomingCallString
@@ -887,6 +910,7 @@ private final class NotificationServiceHandler {
                 ApplicationSpecificSharedDataKeys.inAppNotificationSettings,
                 ApplicationSpecificSharedDataKeys.voiceCallSettings,
                 ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings,
+                ApplicationSpecificSharedDataKeys.hiddenAccountsSettings,
                 SharedDataKeys.loggingSettings
             ])
         )
@@ -920,6 +944,19 @@ private final class NotificationServiceHandler {
             }
 
             let inAppNotificationSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.inAppNotificationSettings]?.get(InAppNotificationSettings.self) ?? InAppNotificationSettings.defaultSettings
+
+            // An account another account hides (HiddenAccountsSettings) shows nothing at all: not even a redacted banner,
+            // a sound or a badge, since any of them says the account exists.
+            let hiddenAccounts = sharedData.entries[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings]?.get(HiddenAccountsSettings.self) ?? .default
+            if let recordId, hiddenAccounts.isHidden(recordId.int64) {
+                Logger.shared.log("NotificationService \(episode)", "Account is hidden, showing nothing")
+
+                let content = NotificationContent(isLockedMessage: nil)
+                updateCurrentContent(content)
+                completed()
+
+                return
+            }
             
             let voiceCallSettings: VoiceCallSettings
             if let value = sharedData.entries[ApplicationSpecificSharedDataKeys.voiceCallSettings]?.get(VoiceCallSettings.self) {
@@ -959,7 +996,10 @@ private final class NotificationServiceHandler {
                     return
                 }
                 strongSelf.stateManager = stateManager
-                
+                // Before anything below can delete a message: Save Messages from Notifications keeps what the poll
+                // and delete pushes remove, for the app to merge later.
+                MessageSavingNotificationStaging.configureExtension(rootPath: rootPath)
+
                 let accountPeerId = stateManager.accountPeerId
                 
                 let settings = stateManager.postbox.transaction { transaction -> NotificationSoundList? in
@@ -979,10 +1019,10 @@ private final class NotificationServiceHandler {
                 }
 
                 // Read up front so that the first content handed over, the one shown if the
-                // extension runs out of time, already names the account. Only with several
-                // accounts: every transaction here takes the database write lock the app may hold.
+                // extension runs out of time, already names the account. Only when it is named:
+                // every transaction here takes the database write lock the app may hold.
                 let recipientAccountName: Signal<String?, NoError>
-                if notificationsNameRecipientAccount(records: records.records) {
+                if notificationsNameRecipientAccount(records: records.records, notificationsFromAllAccounts: inAppNotificationSettings.displayNotificationsFromAllAccounts, isCurrentAccount: isCurrentAccount) {
                     recipientAccountName = stateManager.postbox.transaction { transaction -> String? in
                         return notificationRecipientAccountName(accountPeer: transaction.getPeer(accountPeerId).flatMap(EnginePeer.init))
                     }
@@ -1159,6 +1199,8 @@ private final class NotificationServiceHandler {
                     }
 
                     var action: Action?
+                    // The push's own copy of a message, for Save Messages from Notifications (see the poll below).
+                    var pushedMessage: (id: MessageId, authorName: String, text: String)?
 
                     if let callData = callData {
                         action = .call(callData)
@@ -1249,6 +1291,28 @@ private final class NotificationServiceHandler {
                                 interactionAuthorId = peerId
                                 
                                 messageIdValue = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: messageId)
+                            }
+                            
+                            // Fork extras: drop mention / pinned push noise when enabled.
+                            // Must run even when APS has no category — many mention/pin
+                            // payloads omit it, which previously skipped the filter entirely.
+                            let categoryString = (aps["category"] as? String) ?? ""
+                            let locKey = ((payloadJson["loc-key"] as? String) ?? "").uppercased()
+                            // Only the push's own type is consulted. The old check also searched the title and body for
+                            // "mention" / "закреп", which are the sender's name and the text of the message, so an ordinary
+                            // message containing one of those words was hidden.
+                            let looksMention = locKey.contains("MENTION")
+                                || payloadJson["mention"] != nil
+                                || payloadJson["mentioned"] as? Bool == true
+                            let looksPinned = locKey.contains("PINNED") || locKey.contains("PIN_")
+                                || categoryString.lowercased().contains("pin")
+                            if (looksMention && ForkExtrasNotificationBridge.hideMentionNotifications) || (looksPinned && ForkExtrasNotificationBridge.hidePinnedNotifications) {
+                                // Completing without content hands the original push back, so the generic notification
+                                // still appeared. An empty content is what the system treats as "nothing to show" (fully
+                                // hidden where the notification filtering entitlement is present).
+                                updateCurrentContent(NotificationContent(isLockedMessage: nil))
+                                completed()
+                                return
                             }
                             
                             var isReaction = false
@@ -1375,14 +1439,20 @@ private final class NotificationServiceHandler {
                                 // are left out: their category never routes through the search
                                 // intent, and the link would read the reacted-to message as new.
                                 if let messageIdValue, !isReaction {
+                                    pushedMessage = (messageIdValue, content.subtitle ?? content.title ?? "", content.body ?? "")
                                     recordNotificationLink = stateManager.postbox.transaction { transaction -> Void in
                                         _internal_setNotificationRequestMessageId(transaction: transaction, requestIdentifier: requestIdentifier, messageId: messageIdValue)
                                     }
                                     |> ignoreValues
                                 }
                             }
-
-                            updateCurrentContent(content)
+                            
+                            // Whether this peer sits in a password-locked Archive is only known after a Postbox read. Stage a redacted
+                            // copy until the poll below delivers the final (already redaction-checked) content: if the extension times
+                            // out first, iOS shows whatever was staged last, and that must never be a locked chat's text.
+                            var stagedContent = content
+                            stagedContent.redactLockedArchive(genericText: genericArchiveMessageText)
+                            updateCurrentContent(stagedContent)
                         } else if let aps = payloadJson["aps"] as? [String: Any], let url = payloadJson["url"] as? String {
                             var content: NotificationContent = NotificationContent(isLockedMessage: nil)
                             content.recipientAccountName = recipientAccountName
@@ -1423,13 +1493,19 @@ private final class NotificationServiceHandler {
                                 let content = NotificationContent(isLockedMessage: nil)
                                 updateCurrentContent(content)
                                 
-                                let _ = (stateManager.postbox.transaction { transaction -> String? in
+                                let _ = (stateManager.postbox.transaction { transaction -> (String?, Bool) in
+                                    let phoneNumber: String?
                                     if let peer = transaction.getPeer(callData.fromId) as? TelegramUser {
-                                        return peer.phone
+                                        phoneNumber = peer.phone
                                     } else {
-                                        return nil
+                                        phoneNumber = nil
                                     }
-                                }).start(next: { phoneNumber in
+                                    // Same Archive-lock redaction as message notifications — this
+                                    // fallback banner (used when CallKit system integration is off)
+                                    // must not reveal a locked-archived caller's identity either.
+                                    let shouldRedact = archiveNotificationShouldRedact(transaction: transaction, peerId: callData.fromId)
+                                    return (phoneNumber, shouldRedact)
+                                }).start(next: { phoneNumber, shouldRedact in
                                     var voipPayload: [AnyHashable: Any] = [
                                         "call_id": "\(callData.id)",
                                         "call_ah": "\(callData.accessHash)",
@@ -1437,20 +1513,32 @@ private final class NotificationServiceHandler {
                                         "updates": callData.updates,
                                         "accountId": "\(callData.accountId)"
                                     ]
-                                    if let phoneNumber = phoneNumber {
+                                    if let phoneNumber = phoneNumber, !shouldRedact {
                                         voipPayload["phoneNumber"] = phoneNumber
                                     }
 
                                     if #available(iOS 14.5, *), voiceCallSettings.enableSystemIntegration {
+                                        // Every VoIP push must still be handed to CXProvider regardless
+                                        // of archive-redaction (PushKit's contract) — AppDelegate's
+                                        // pushRegistry handler is where the actual CallKit report happens
+                                        // and independently redacts/immediately-drops locked-archived
+                                        // callers, so it's safe to forward the payload unchanged here.
                                         Logger.shared.log("NotificationService \(episode)", "Will report voip notification")
                                         let content = NotificationContent(isLockedMessage: nil)
                                         updateCurrentContent(content)
-                                        
+
                                         CXProvider.reportNewIncomingVoIPPushPayload(voipPayload, completion: { error in
                                             Logger.shared.log("NotificationService \(episode)", "Did report voip notification, error: \(String(describing: error))")
 
                                             completed()
                                         })
+                                    } else if shouldRedact {
+                                        // No CallKit here to "report then drop" — this fallback path
+                                        // only ever shows a plain notification banner, so the closest
+                                        // available behavior to full suppression is a fully generic one.
+                                        let content = NotificationContent(isLockedMessage: nil)
+                                        updateCurrentContent(content)
+                                        completed()
                                     } else {
                                         var content = NotificationContent(isLockedMessage: nil)
                                         content.recipientAccountName = recipientAccountName
@@ -1460,7 +1548,7 @@ private final class NotificationServiceHandler {
                                         } else {
                                             content.body = "Incoming Call"
                                         }
-                                        
+
                                         updateCurrentContent(content)
                                         completed()
                                     }
@@ -1471,9 +1559,12 @@ private final class NotificationServiceHandler {
                                 let content = NotificationContent(isLockedMessage: nil)
                                 updateCurrentContent(content)
                                 
-                                let _ = (stateManager.postbox.transaction { transaction -> TelegramUser? in
-                                    return transaction.getPeer(groupCallData.fromId) as? TelegramUser
-                                }).start(next: { fromPeer in
+                                let _ = (stateManager.postbox.transaction { transaction -> (TelegramUser?, Bool) in
+                                    let fromPeer = transaction.getPeer(groupCallData.fromId) as? TelegramUser
+                                    // Same Archive-lock redaction as the 1:1 call fallback above.
+                                    let shouldRedact = archiveNotificationShouldRedact(transaction: transaction, peerId: groupCallData.fromId)
+                                    return (fromPeer, shouldRedact)
+                                }).start(next: { fromPeer, shouldRedact in
                                     var voipPayload: [AnyHashable: Any] = [
                                         "group_call_id": "\(groupCallData.id)",
                                         "msg_id": "\(groupCallData.messageId)",
@@ -1483,20 +1574,27 @@ private final class NotificationServiceHandler {
                                         "from_title": groupCallData.fromTitle,
                                         "accountId": "\(groupCallData.accountId)"
                                     ]
-                                    if let phoneNumber = fromPeer?.phone {
+                                    if let phoneNumber = fromPeer?.phone, !shouldRedact {
                                         voipPayload["phoneNumber"] = phoneNumber
                                     }
 
                                     if #available(iOS 14.5, *), voiceCallSettings.enableSystemIntegration {
+                                        // See the 1:1 call path above: always forward to CXProvider,
+                                        // AppDelegate's pushRegistry handler independently redacts
+                                        // locked-archived callers before/while reporting.
                                         Logger.shared.log("NotificationService \(episode)", "Will report voip notification")
                                         let content = NotificationContent(isLockedMessage: nil)
                                         updateCurrentContent(content)
-                                        
+
                                         CXProvider.reportNewIncomingVoIPPushPayload(voipPayload, completion: { error in
                                             Logger.shared.log("NotificationService \(episode)", "Did report voip notification, error: \(String(describing: error))")
 
                                             completed()
                                         })
+                                    } else if shouldRedact {
+                                        let content = NotificationContent(isLockedMessage: nil)
+                                        updateCurrentContent(content)
+                                        completed()
                                     } else {
                                         var content = NotificationContent(isLockedMessage: nil)
                                         content.recipientAccountName = recipientAccountName
@@ -1506,7 +1604,7 @@ private final class NotificationServiceHandler {
                                         } else {
                                             content.body = "Incoming Call"
                                         }
-                                        
+
                                         updateCurrentContent(content)
                                         completed()
                                     }
@@ -1521,19 +1619,26 @@ private final class NotificationServiceHandler {
                         case let .poll(peerId, initialContent, messageId, reportDelivery, enableInlineEmoji):
                             Logger.shared.log("NotificationService \(episode)", "Will poll")
                             if let stateManager = strongSelf.stateManager {
+                                let archiveRedactSignal = stateManager.postbox.transaction { transaction -> Bool in
+                                    return archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)
+                                }
+                                let _ = archiveRedactSignal.start(next: { shouldRedact in
+                                    if shouldRedact {
+                                        var content = initialContent
+                                        content.redactLockedArchive(genericText: genericArchiveMessageText)
+                                        updateCurrentContent(content)
+                                    }
+                                })
+                                
                                 let shouldKeepConnection = stateManager.network.shouldKeepConnection
 
                                 // iOS expires the extension about 30 s after didReceive. Everything on
                                 // this path that needs the connection is cut off at one deadline counted
                                 // from handler creation, leaving slack for the postbox-only work after the
-                                // fetches (unread count, content generation), so a slow poll cannot push
-                                // the fetch step past expiry. The poll additionally has its own 15 s cap:
-                                // without one, a push arriving while no connection can be established (a
-                                // dead proxy, a blocked network) kept polling until the system expired the
-                                // extension, and every retry along the way was a fresh connection attempt
-                                // (bugs.telegram.org/c/64534, /c/61583). Giving up shows the payload's own
-                                // text instead of the fetched message, which is the same content the
-                                // expiry path would have shown, only sooner and without the retries.
+                                // fetches (unread count, content generation). The poll additionally has its
+                                // own 15 s cap: without one, a push arriving while no connection can be
+                                // established kept polling until the system expired the extension.
+                                // Giving up shows the payload's own text instead of the fetched message.
                                 let connectionDeadline = strongSelf.startTimestamp + 25.0
                                 let remainingBudget: () -> Double = {
                                     return max(0.5, connectionDeadline - CFAbsoluteTimeGetCurrent())
@@ -2080,17 +2185,29 @@ private final class NotificationServiceHandler {
                                     })
                                 }
 
-                                let pollWithUpdatedContent: Signal<(NotificationContent, Media?), NoError>
+                                var pollWithUpdatedContent: Signal<(NotificationContent, Media?), NoError>
                                 if interactionAuthorId != nil || messageId != nil {
                                     pollWithUpdatedContent = stateManager.postbox.transaction { transaction -> (NotificationContent, Media?) in
                                         var content = initialContent
-                                        
-                                        if let interactionAuthorId = interactionAuthorId {
+
+                                        // A locked, password-protected Archive must stay invisible through
+                                        // notifications too — redact sender identity and message text
+                                        // entirely rather than just muting (see ChatArchiveSettings.swift /
+                                        // archiveNotificationShouldRedact).
+                                        let shouldRedactForArchive = archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)
+                                        if shouldRedactForArchive {
+                                            content.title = genericArchiveMessageText
+                                            content.subtitle = nil
+                                            content.body = genericArchiveMessageText
+                                            content.isLockedMessage = genericArchiveMessageText
+                                        }
+
+                                        if let interactionAuthorId = interactionAuthorId, !shouldRedactForArchive {
                                             if inAppNotificationSettings.displayNameOnLockscreen, var peer = transaction.getPeer(interactionAuthorId) {
                                                 if let channel = peer as? TelegramChannel, channel.isMonoForum, let linkedMonoforumId = channel.linkedMonoforumId, let mainChannel = transaction.getPeer(linkedMonoforumId) {
                                                     peer = mainChannel
                                                 }
-                                                
+
                                                 var foundLocalId: String?
                                                 transaction.enumerateDeviceContactImportInfoItems({ _, value in
                                                     if let value = value as? TelegramDeviceContactImportedData {
@@ -2106,11 +2223,11 @@ private final class NotificationServiceHandler {
                                                     }
                                                     return true
                                                 })
-                                                
+
                                                 content.addSenderInfo(mediaBox: stateManager.postbox.mediaBox, accountPeerId: stateManager.accountPeerId, peer: peer, topicTitle: topicTitle, contactIdentifier: foundLocalId, isStory: false)
                                             }
                                         }
-                                        
+
                                         if let messageId = messageId {
                                             if let readState = transaction.getCombinedPeerReadState(messageId.peerId) {
                                                 for (namespace, state) in readState.states {
@@ -2141,6 +2258,12 @@ private final class NotificationServiceHandler {
                                     |> mapToSignal { content, _ -> Signal<(NotificationContent, Media?), NoError> in
                                         return stateManager.postbox.transaction { transaction -> (NotificationContent, Media?) in
                                             var content = content
+
+                                            // The poll normally stores the message, and its deletion is then kept from
+                                            // Postbox. When it could not, the push is the only copy there is.
+                                            if let pushedMessage, transaction.getMessage(pushedMessage.id) == nil {
+                                                MessageSavingNotificationStaging.rememberPushedMessage(rootPath: rootPath, accountPeerId: stateManager.accountPeerId, messageId: pushedMessage.id, authorName: pushedMessage.authorName, text: pushedMessage.text)
+                                            }
                                             
                                             var parsedMedia: Media?
                                             if let messageId, let message = transaction.getMessage(messageId), !message.containsSecretMedia, !message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }) {
@@ -2174,10 +2297,57 @@ private final class NotificationServiceHandler {
                                         }
                                     }
                                 } else {
-                                    pollWithUpdatedContent = pollSignal
-                                    |> map { _ -> (NotificationContent, Media?) in }
+                                    pollWithUpdatedContent = combineLatest(pollSignal, archiveRedactSignal)
+                                    |> map { _, shouldRedact -> (NotificationContent, Media?) in
+                                        var content = initialContent
+                                        if shouldRedact {
+                                            content.redactLockedArchive(genericText: genericArchiveMessageText)
+                                        }
+                                        return (content, nil)
+                                    }
                                 }
                                 
+                                pollWithUpdatedContent = combineLatest(pollWithUpdatedContent, archiveRedactSignal)
+                                |> map { contentAndMedia, shouldRedact -> (NotificationContent, Media?) in
+                                    guard shouldRedact else {
+                                        return contentAndMedia
+                                    }
+                                    var content = contentAndMedia.0
+                                    content.redactLockedArchive(genericText: genericArchiveMessageText)
+                                    return (content, nil)
+                                }
+                                
+                                // Mention pushes must respect the group's/topic's mute and
+                                // sound settings too, including while the main app is closed.
+                                let ordinaryMentionContent = pollWithUpdatedContent
+                                |> mapToSignal { content, media -> Signal<(NotificationContent, Media?), NoError> in
+                                    guard ForkExtrasNotificationBridge.removePings, let messageId else { return .single((content, media)) }
+                                    return stateManager.postbox.transaction { transaction -> (NotificationContent, Media?) in
+                                        guard let message = transaction.getMessage(messageId), message.personal,
+                                              message.id.peerId.namespace == Namespaces.Peer.CloudGroup || message.id.peerId.namespace == Namespaces.Peer.CloudChannel else { return (content, media) }
+                                        let notification = messagesForNotification(transaction: transaction, id: messageId, alwaysReturnMessage: true)
+                                        guard notification.notify else { return (NotificationContent(isLockedMessage: nil), nil) }
+                                        var content = content
+                                        switch notification.sound {
+                                        case .none:
+                                            content.sound = nil
+                                        case let .cloud(fileId):
+                                            let fileName = "\(fileId).mp3"
+                                            let soundPath = appGroupUrl.path + "/Library/Sounds/" + fileName
+                                            if !FileManager.default.fileExists(atPath: soundPath),
+                                               let sound = notificationSoundList?.sounds.first(where: { $0.file.fileId.id == fileId }),
+                                               let filePath = stateManager.postbox.mediaBox.completedResourcePath(id: sound.file.resource.id, pathExtension: nil) {
+                                                let _ = try? FileManager.default.createDirectory(atPath: appGroupUrl.path + "/Library/Sounds", withIntermediateDirectories: true, attributes: nil)
+                                                let _ = try? FileManager.default.copyItem(atPath: filePath, toPath: soundPath)
+                                            }
+                                            content.sound = FileManager.default.fileExists(atPath: soundPath) ? fileName : "0.m4a"
+                                        default:
+                                            content.sound = "0.m4a"
+                                        }
+                                        return (content, media)
+                                    }
+                                }
+
                                 let reportDeliverySignal: Signal<Bool, NoError>
                                 if reportDelivery, let messageId {
                                     // Combined with the poll below, so it needs the same deadline: a
@@ -2197,7 +2367,7 @@ private final class NotificationServiceHandler {
                                 // it committed; `then` keeps the fetch behind it.
                                 let linkedPollWithUpdatedContent = (recordNotificationLink
                                 |> map { _ -> (NotificationContent, Media?) in })
-                                |> then(pollWithUpdatedContent)
+                                |> then(ordinaryMentionContent)
 
                                 strongSelf.pollDisposable.set(combineLatest(linkedPollWithUpdatedContent, reportDeliverySignal).start(next: { contentAndMedia, _ in
                                     updatedContent = contentAndMedia.0
@@ -2211,6 +2381,17 @@ private final class NotificationServiceHandler {
                         case let .pollStories(peerId, initialContent, storyId, isReaction):
                             Logger.shared.log("NotificationService \(episode)", "Will poll stories for \(peerId) isReaction: \(isReaction)")
                             if let stateManager = strongSelf.stateManager {
+                                let archiveRedactSignal = stateManager.postbox.transaction { transaction -> Bool in
+                                    return archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)
+                                }
+                                let _ = archiveRedactSignal.start(next: { shouldRedact in
+                                    if shouldRedact {
+                                        var content = initialContent
+                                        content.redactLockedArchive(genericText: genericArchiveMessageText)
+                                        updateCurrentContent(content)
+                                    }
+                                })
+                                
                                 let pollCompletion: (NotificationContent) -> Void = { content in
                                     let content = content
 
@@ -2432,17 +2613,28 @@ private final class NotificationServiceHandler {
                                     }
                                 }
 
-                                let pollWithUpdatedContent: Signal<NotificationContent, NoError>
+                                var pollWithUpdatedContent: Signal<NotificationContent, NoError>
                                 if interactionAuthorId != nil || messageId != nil {
                                     pollWithUpdatedContent = stateManager.postbox.transaction { transaction -> NotificationContent in
                                         var content = initialContent
-                                        
-                                        if let interactionAuthorId = interactionAuthorId {
+
+                                        // Same archive-lock redaction as the plain-message poll case above —
+                                        // a story from a locked, password-protected Archive peer must stay
+                                        // fully hidden too.
+                                        let shouldRedactForArchive = archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)
+                                        if shouldRedactForArchive {
+                                            content.title = genericArchiveMessageText
+                                            content.subtitle = nil
+                                            content.body = genericArchiveMessageText
+                                            content.isLockedMessage = genericArchiveMessageText
+                                        }
+
+                                        if let interactionAuthorId = interactionAuthorId, !shouldRedactForArchive {
                                             if inAppNotificationSettings.displayNameOnLockscreen, var peer = transaction.getPeer(interactionAuthorId) {
                                                 if let channel = peer as? TelegramChannel, channel.isMonoForum, let linkedMonoforumId = channel.linkedMonoforumId, let mainChannel = transaction.getPeer(linkedMonoforumId) {
                                                     peer = mainChannel
                                                 }
-                                                
+
                                                 var foundLocalId: String?
                                                 transaction.enumerateDeviceContactImportInfoItems({ _, value in
                                                     if let value = value as? TelegramDeviceContactImportedData {
@@ -2458,7 +2650,7 @@ private final class NotificationServiceHandler {
                                                     }
                                                     return true
                                                 })
-                                                
+
                                                 content.addSenderInfo(mediaBox: stateManager.postbox.mediaBox, accountPeerId: stateManager.accountPeerId, peer: peer, topicTitle: topicTitle, contactIdentifier: foundLocalId, isStory: false)
                                             }
                                         }
@@ -2466,7 +2658,24 @@ private final class NotificationServiceHandler {
                                         return content
                                     }
                                 } else {
-                                    pollWithUpdatedContent = .complete()
+                                    pollWithUpdatedContent = archiveRedactSignal
+                                    |> map { shouldRedact -> NotificationContent in
+                                        var content = initialContent
+                                        if shouldRedact {
+                                            content.redactLockedArchive(genericText: genericArchiveMessageText)
+                                        }
+                                        return content
+                                    }
+                                }
+                                
+                                pollWithUpdatedContent = combineLatest(pollWithUpdatedContent, archiveRedactSignal)
+                                |> map { content, shouldRedact -> NotificationContent in
+                                    guard shouldRedact else {
+                                        return content
+                                    }
+                                    var redacted = content
+                                    redacted.redactLockedArchive(genericText: genericArchiveMessageText)
+                                    return redacted
                                 }
                                 
                                 
@@ -2484,7 +2693,10 @@ private final class NotificationServiceHandler {
                             Logger.shared.log("NotificationService \(episode)", "Will delete messages \(ids)")
                             let mediaBox = stateManager.postbox.mediaBox
                             let _ = (stateManager.postbox.transaction { transaction -> Void in
+                                let missingIds = Set(ids.filter { transaction.getMessage($0) == nil })
+                                MessageSavingNotificationStaging.saveDeletedPushedMessages(rootPath: rootPath, accountPeerId: stateManager.accountPeerId, ids: ids, missingIds: missingIds)
                                 _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, deleteMedia: true)
+                                MessageSavingNotificationStaging.writeStagedRecords()
                             }
                             |> deliverOn(strongSelf.queue)).start(completed: {
                                 UNUserNotificationCenter.current().getDeliveredNotifications(completionHandler: { notifications in
@@ -2694,7 +2906,11 @@ final class NotificationService: UNNotificationServiceExtension {
 
     private var initialContent: UNNotificationContent?
     private let content = Atomic<NotificationContent?>(value: nil)
-    private var contentHandler: ((UNNotificationContent) -> Void)?
+    // Atomic so completed()'s background-queue completion and the OS-invoked
+    // serviceExtensionTimeWillExpire() can't both observe it as non-nil and both
+    // call it, which would get the extension killed by the watchdog for invoking
+    // the completion handler more than once.
+    private let contentHandler = Atomic<((UNNotificationContent) -> Void)?>(value: nil)
     private var episode: String?
     
     override init() {
@@ -2706,7 +2922,7 @@ final class NotificationService: UNNotificationServiceExtension {
         self.episode = episode
         
         self.initialContent = request.content
-        self.contentHandler = contentHandler
+        let _ = self.contentHandler.swap(contentHandler)
 
         self.impl = nil
 
@@ -2720,16 +2936,16 @@ final class NotificationService: UNNotificationServiceExtension {
                     let _ = content.swap(value)
                 },
                 completed: {
+                    // Deletions the poll kept are still in memory; the process may be suspended right after this.
+                    MessageSavingNotificationStaging.writeStagedRecords()
                     guard let strongSelf = self else {
                         return
                     }
                     strongSelf.impl = nil
 
-                    if let contentHandler = strongSelf.contentHandler {
+                    if let contentHandler = strongSelf.contentHandler.swap(nil) {
                         Logger.shared.log("NotificationService \(episode)", "Complete handling notification")
-                        
-                        strongSelf.contentHandler = nil
-                        
+
                         if let content = content.with({ $0 }) {
                             contentHandler(content.generate())
                         } else if let initialContent = strongSelf.initialContent {
@@ -2746,15 +2962,9 @@ final class NotificationService: UNNotificationServiceExtension {
     }
     
     override func serviceExtensionTimeWillExpire() {
-        // Releasing impl deallocates the handler on its queue, which disposes the in-flight
-        // poll (getDifference/state replay) and drops the keep-alive network connection.
-        // Without this, that work keeps running after the system takes back control and
-        // continues to consume CPU for as long as the extension process stays alive.
         self.impl = nil
-
-        if let contentHandler = self.contentHandler {
-            self.contentHandler = nil
-            
+        MessageSavingNotificationStaging.writeStagedRecords()
+        if let contentHandler = self.contentHandler.swap(nil) {
             Logger.shared.log("NotificationService \(self.episode ?? "???")", "Completing due to serviceExtensionTimeWillExpire")
             
             if let content = self.content.with({ $0 }) {

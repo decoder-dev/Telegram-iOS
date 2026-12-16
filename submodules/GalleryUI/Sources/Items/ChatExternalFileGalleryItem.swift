@@ -93,7 +93,7 @@ class ChatExternalFileGalleryItemNode: GalleryItemNode {
         self.containerNode.addSubnode(self.fileNameNode)
         
         self.actionTitleNode = ImmediateTextNode()
-        self.actionTitleNode.attributedText = NSAttributedString(string: presentationData.strings.Conversation_LinkDialogOpen, font: Font.regular(17.0), textColor: presentationData.theme.list.itemAccentColor)
+        self.actionTitleNode.attributedText = NSAttributedString(string: presentationData.strings.Conversation_LinkDialogOpen, font: Font.regular(presentationData.listsFontSize.baseDisplaySize), textColor: presentationData.theme.list.itemAccentColor)
         self.containerNode.addSubnode(self.actionTitleNode)
         
         self.actionButtonNode = HighlightableButtonNode()

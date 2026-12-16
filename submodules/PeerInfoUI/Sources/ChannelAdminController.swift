@@ -413,7 +413,7 @@ private enum ChannelAdminEntry: ItemListNodeEntry {
                 } else {
                     label = nil
                 }
-                return ItemListAvatarAndNameInfoItem(itemContext: .accountContext(arguments.context), presentationData: presentationData, systemStyle: .glass, dateTimeFormat: dateTimeFormat, mode: .generic, peer: peer, presence: presence, label: label, memberCount: nil, state: ItemListAvatarAndNameInfoItemState(), sectionId: self.section, style: .blocks(withTopInset: true, withExtendedBottomInset: false), editingNameUpdated: { _ in
+                return ItemListAvatarAndNameInfoItem(itemContext: .accountContext(arguments.context), presentationData: presentationData, systemStyle: .legacy, dateTimeFormat: dateTimeFormat, mode: .generic, peer: peer, presence: presence, label: label, memberCount: nil, state: ItemListAvatarAndNameInfoItemState(), sectionId: self.section, style: .blocks(withTopInset: true, withExtendedBottomInset: false), editingNameUpdated: { _ in
                 }, avatarTapped: {
                 }, action: {
                     arguments.openPeer()
@@ -428,7 +428,7 @@ private enum ChannelAdminEntry: ItemListNodeEntry {
                 let globalPresentationData = arguments.context.sharedContext.currentPresentationData.with { $0 }
                 return arguments.context.sharedContext.makeChatRankPreviewItem(context: arguments.context, peer: peer, rank: rank, rankRole: isOwner ? .creator : .admin, theme: presentationData.theme, strings: presentationData.strings, wallpaper: globalPresentationData.chatWallpaper, fontSize: globalPresentationData.chatFontSize, chatBubbleCorners: globalPresentationData.chatBubbleCorners, dateTimeFormat: presentationData.dateTimeFormat, nameOrder: presentationData.nameDisplayOrder, sectionId: self.section)
             case let .rank(_, _, placeholder, text, enabled):
-                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: "", textColor: .black), text: text, placeholder: placeholder, type: .regular(capitalization: false, autocorrection: true), spacing: 0.0, clearType: enabled ? .always : .none, enabled: enabled, tag: ChannelAdminEntryTag.rank, sectionId: self.section, textUpdated: { updatedText in
+                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(string: "", textColor: .black), text: text, placeholder: placeholder, type: .regular(capitalization: false, autocorrection: true), spacing: 0.0, clearType: enabled ? .always : .none, enabled: enabled, tag: ChannelAdminEntryTag.rank, sectionId: self.section, textUpdated: { updatedText in
                     arguments.updateRank(text, updatedText)
                 }, shouldUpdateText: { text in
                     if text.containsGraphicEmoji {
@@ -444,7 +444,7 @@ private enum ChannelAdminEntry: ItemListNodeEntry {
             case let .rankInfo(_, text, trimBottomInset):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section, additionalOuterInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: trimBottomInset ? -44.0 : 0.0, right: 0.0))
             case let .adminRights(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, type: .regular, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, type: .regular, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.updateAdminRights(value)
                 }, activatedWhileDisabled: {
                 })
@@ -452,7 +452,7 @@ private enum ChannelAdminEntry: ItemListNodeEntry {
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .rightItem(_, _, text, right, flags, value, enabled, subPermissions, isExpanded):
                 if !subPermissions.isEmpty {
-                    return ItemListExpandableSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, isExpanded: isExpanded, subItems: subPermissions.map { item in
+                    return ItemListExpandableSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, isExpanded: isExpanded, subItems: subPermissions.map { item in
                         return ItemListExpandableSwitchItem.SubItem(
                             id: AnyHashable(item.flags.rawValue),
                             title: item.title,
@@ -484,7 +484,7 @@ private enum ChannelAdminEntry: ItemListNodeEntry {
                         }
                     })
                 } else {
-                    return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, type: .icon, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
+                    return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, type: .icon, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
                         arguments.toggleRight(right, flags, value)
                     }, activatedWhileDisabled: {
                         if case let .direct(right) = right {
@@ -495,18 +495,18 @@ private enum ChannelAdminEntry: ItemListNodeEntry {
             case let .addAdminsInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .processJoinRequests(_, text, value, enabled):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, type: .icon, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, type: .icon, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.updateProcessJoinRequests(value)
                 }, activatedWhileDisabled: {
                 })
             case let .processJoinRequestsInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .transfer(_, text):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: .generic, alignment: .center, sectionId: self.section, style: .blocks, action: {
+                return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: text, kind: .generic, alignment: .center, sectionId: self.section, style: .blocks, action: {
                     arguments.transferOwnership()
                 }, tag: nil)
             case let .dismiss(_, text):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: .destructive, alignment: .center, sectionId: self.section, style: .blocks, action: {
+                return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: text, kind: .destructive, alignment: .center, sectionId: self.section, style: .blocks, action: {
                     arguments.dismissAdmin()
                 }, tag: nil)
         }
@@ -661,6 +661,42 @@ private func stringForCommunityRight(strings: PresentationStrings, right: Telegr
         return strings.Community_EditAdmin_PermissionAddAdmins
     } else {
         return ""
+    }
+}
+
+private func channelAdminRightsErrorText(strings: PresentationStrings, error: UpdateChannelAdminRightsError, isBroadcast: Bool, adminPeer: EnginePeer?) -> String {
+    switch error {
+    case .generic:
+        return strings.Login_UnknownError
+    case .adminsTooMuch:
+        return isBroadcast ? strings.Channel_ErrorAdminsTooMuch : strings.Group_ErrorAdminsTooMuch
+    case let .addMemberError(addMemberError):
+        switch addMemberError {
+        case .restricted:
+            if let adminPeer {
+                if isBroadcast {
+                    return strings.Privacy_GroupsAndChannels_InviteToChannelError(adminPeer.compactDisplayTitle, adminPeer.compactDisplayTitle).string
+                } else {
+                    return strings.Privacy_GroupsAndChannels_InviteToGroupError(adminPeer.compactDisplayTitle, adminPeer.compactDisplayTitle).string
+                }
+            } else {
+                return isBroadcast ? strings.Channel_ErrorAddBlocked : strings.Group_ErrorAddBlocked
+            }
+        case .notMutualContact:
+            return isBroadcast ? strings.Channel_AddUserLeftError : strings.GroupInfo_AddUserLeftError
+        case .tooMuchJoined:
+            return strings.Invite_ChannelsTooMuch
+        case .limitExceeded:
+            return strings.Channel_ErrorAddTooMuch
+        case .botDoesntSupportGroups:
+            return strings.Channel_BotDoesntSupportGroups
+        case .tooMuchBots:
+            return strings.Channel_TooMuchBots
+        case .kicked:
+            return strings.Channel_AddAdminKickedError
+        case .generic, .bot:
+            return strings.Login_UnknownError
+        }
     }
 }
 
@@ -1780,6 +1816,12 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
                     }
                 }
             } else if case let .channel(channel) = channelPeer {
+                let isBroadcast: Bool
+                if case .broadcast = channel.info {
+                    isBroadcast = true
+                } else {
+                    isBroadcast = false
+                }
                 if let initialParticipant = initialParticipant {
                     var updateFlags: TelegramChatAdminRightsFlags?
                     var updateRank: String?
@@ -1836,39 +1878,7 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
                             }
                             
                             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                            var text = presentationData.strings.Login_UnknownError
-                            switch error {
-                            case .generic:
-                                break
-                            case let .addMemberError(addMemberError):
-                                switch addMemberError {
-                                case .tooMuchJoined:
-                                    text = presentationData.strings.Group_ErrorSupergroupConversionNotPossible
-                                case .restricted:
-                                    if let admin = adminPeer {
-                                        switch channel.info {
-                                            case .broadcast:
-                                                text = presentationData.strings.Privacy_GroupsAndChannels_InviteToChannelError(admin.compactDisplayTitle, admin.compactDisplayTitle).string
-                                            case .group:
-                                                text = presentationData.strings.Privacy_GroupsAndChannels_InviteToGroupError(admin.compactDisplayTitle, admin.compactDisplayTitle).string
-                                        }
-                                    }
-                                case .notMutualContact:
-                                    if case .broadcast = channel.info {
-                                        text = presentationData.strings.Channel_AddUserLeftError
-                                    } else {
-                                        text = presentationData.strings.GroupInfo_AddUserLeftError
-                                    }
-                                default:
-                                    break
-                                }
-                            case .adminsTooMuch:
-                                if case .broadcast = channel.info {
-                                    text = presentationData.strings.Channel_ErrorAdminsTooMuch
-                                } else {
-                                    text = presentationData.strings.Group_ErrorAdminsTooMuch
-                                }
-                            }
+                            let text = channelAdminRightsErrorText(strings: presentationData.strings, error: error, isBroadcast: isBroadcast, adminPeer: adminPeer)
                             presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                         }, completed: {
                             finishAfterSaving(TelegramChatAdminRights(rights: updateFlags), true)
@@ -1877,8 +1887,14 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
                         updateState { current in
                             return current.withUpdatedUpdating(true)
                         }
-                        updateRightsDisposable.set((context.peerChannelMemberCategoriesContextsManager.updateMemberAdminRights(engine: context.engine, peerId: peerId, memberId: adminId, adminRights: TelegramChatAdminRights(rights: currentFlags), rank: updateRank) |> deliverOnMainQueue).start(error: { _ in
-                            
+                        updateRightsDisposable.set((context.peerChannelMemberCategoriesContextsManager.updateMemberAdminRights(engine: context.engine, peerId: peerId, memberId: adminId, adminRights: TelegramChatAdminRights(rights: currentFlags), rank: updateRank) |> deliverOnMainQueue).start(error: { error in
+                            updateState { current in
+                                return current.withUpdatedUpdating(false)
+                            }
+
+                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                            let text = channelAdminRightsErrorText(strings: presentationData.strings, error: error, isBroadcast: isBroadcast, adminPeer: adminPeer)
+                            presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                         }, completed: {
                             finishAfterSaving(TelegramChatAdminRights(rights: currentFlags), true)
                         }))
@@ -1916,47 +1932,23 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
                             return current.withUpdatedUpdating(true)
                         }
                         updateRightsDisposable.set((context.peerChannelMemberCategoriesContextsManager.updateMemberAdminRights(engine: context.engine, peerId: peerId, memberId: adminId, adminRights: TelegramChatAdminRights(rights: updateFlags), rank: updateRank) |> deliverOnMainQueue).start(error: { error in
-                            if case let .addMemberError(addMemberError) = error, case let .restricted(forbiddenPeer) = addMemberError, let admin = adminPeer {
-                                if let channelPeer {
-                                    let inviteScreen = SendInviteLinkScreen(context: context, subject: .chat(peer: channelPeer, link: exportedInvitation?.link), peers: [forbiddenPeer ?? TelegramForbiddenInvitePeer(peer: admin, canInviteWithPremium: false, premiumRequiredToContact: false)])
-                                    pushControllerImpl?(inviteScreen)
-                                    
-                                    dismissImpl?()
-                                    
-                                    return
-                                }
-                                
-                                var text = presentationData.strings.Login_UnknownError
-                                switch addMemberError {
-                                    case .tooMuchJoined:
-                                        text = presentationData.strings.Group_ErrorSupergroupConversionNotPossible
-                                    case .restricted:
-                                        switch channel.info {
-                                            case .broadcast:
-                                                text = presentationData.strings.Privacy_GroupsAndChannels_InviteToChannelError(admin.compactDisplayTitle, admin.compactDisplayTitle).string
-                                            case .group:
-                                                text = presentationData.strings.Privacy_GroupsAndChannels_InviteToGroupError(admin.compactDisplayTitle, admin.compactDisplayTitle).string
-                                        }
-                                    case .notMutualContact:
-                                        if case .broadcast = channel.info {
-                                            text = presentationData.strings.Channel_AddUserLeftError
-                                        } else {
-                                            text = presentationData.strings.GroupInfo_AddUserLeftError
-                                        }
-                                    default:
-                                        break
-                                }
-                                presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
-                            } else if case .adminsTooMuch = error {
-                                let text: String
-                                if case .broadcast = channel.info {
-                                    text = presentationData.strings.Channel_ErrorAdminsTooMuch
-                                } else {
-                                    text = presentationData.strings.Group_ErrorAdminsTooMuch
-                                }
-                                presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+                            if case let .addMemberError(addMemberError) = error, case let .restricted(forbiddenPeer) = addMemberError, let admin = adminPeer, let channelPeer {
+                                let inviteScreen = SendInviteLinkScreen(context: context, subject: .chat(peer: channelPeer, link: exportedInvitation?.link), peers: [forbiddenPeer ?? TelegramForbiddenInvitePeer(peer: admin, canInviteWithPremium: false, premiumRequiredToContact: false)])
+                                pushControllerImpl?(inviteScreen)
+
+                                dismissImpl?()
+
+                                return
                             }
-                            dismissImpl?()
+
+                            // Every other refusal keeps the editor open with an explanation; closing it silently looked like a successful add (#47).
+                            updateState { current in
+                                return current.withUpdatedUpdating(false)
+                            }
+
+                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                            let text = channelAdminRightsErrorText(strings: presentationData.strings, error: error, isBroadcast: isBroadcast, adminPeer: adminPeer)
+                            presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                         }, completed: {
                             finishAfterSaving(TelegramChatAdminRights(rights: updateFlags), true)
                         }))
@@ -2122,7 +2114,7 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
                 footerButtonTitle = presentationData.strings.Channel_Management_AddAdmin
             } else if case let .user(admin) = adminPeer, admin.botInfo != nil && invite {
                 title = presentationData.strings.Bot_AddToChat_Add_Title
-                footerItem = ChannelParticipantFooterItem(theme: presentationData.theme, title: state.adminRights ? presentationData.strings.Bot_AddToChat_Add_AddAsAdmin : presentationData.strings.Bot_AddToChat_Add_AddAsMember, displayProgress: state.updating, action: {
+                footerItem = ChannelParticipantFooterItem(theme: presentationData.theme, title: state.adminRights ? presentationData.strings.Bot_AddToChat_Add_AddAsAdmin : presentationData.strings.Bot_AddToChat_Add_AddAsMember, displayProgress: state.updating, titleFontSize: presentationData.listsFontSize.baseDisplaySize, action: {
                     if state.adminRights {
                         let text = isGroup ? presentationData.strings.Bot_AddToChat_Add_AdminAlertTextGroup(peerTitle).string : presentationData.strings.Bot_AddToChat_Add_AdminAlertTextChannel(peerTitle).string
 
@@ -2157,7 +2149,7 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
         }
         
         if footerItem == nil {
-            footerItem = ChannelParticipantFooterItem(theme: presentationData.theme, title: footerButtonTitle, displayProgress: state.updating, action: {
+            footerItem = ChannelParticipantFooterItem(theme: presentationData.theme, title: footerButtonTitle, displayProgress: state.updating, titleFontSize: presentationData.listsFontSize.baseDisplaySize, action: {
                 rightButtonActionImpl()
             })
         }

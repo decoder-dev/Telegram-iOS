@@ -677,7 +677,7 @@ public final class MediaStreamComponent: CombinedComponent {
                 backgroundVisible: isFullscreen,
                 leftItem: topLeftButton,
                 rightItems: navigationRightItems,
-                centerItem: AnyComponent(StreamTitleComponent(text: state.callTitle ?? state.peerTitle, isRecording: state.recordingStartTimestamp != nil, isLive: context.state.videoIsPlayable))
+                centerItem: AnyComponent(StreamTitleComponent(text: state.callTitle ?? state.peerTitle, isRecording: state.recordingStartTimestamp != nil, isLive: context.state.videoIsPlayable, fontSize: call.accountContext.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize))
             )
             
             if context.state.storedIsFullscreen != isFullscreen {
@@ -787,6 +787,7 @@ public final class MediaStreamComponent: CombinedComponent {
             )
             
             let presentationData = call.accountContext.sharedContext.currentPresentationData.with { $0 }
+            let roundButtonFontSize = presentationData.listsFontSize.baseDisplaySize
             
             let imageRenderScale = UIScreen.main.scale
             // The bottom rows span iPhone Duo's side strip; they keep clear only of a corner block at the bottom. In
@@ -800,7 +801,8 @@ public final class MediaStreamComponent: CombinedComponent {
                     content: AnyComponent(RoundGradientButtonComponent(
                         gradientColors: [UIColor(red: 0.165, green: 0.173, blue: 0.357, alpha: 1).cgColor],
                         image: generateTintedImage(image: UIImage(bundleImageName: "Call/CallShareButton"), color: .white),
-                        title: presentationData.strings.VoiceChat_ShareShort)),
+                        title: presentationData.strings.VoiceChat_ShareShort,
+                        fontSize: roundButtonFontSize)),
                     action: {
                         guard let controller = controller() as? MediaStreamComponentController else {
                             return
@@ -835,7 +837,8 @@ public final class MediaStreamComponent: CombinedComponent {
                             context.addLine(to: CGPoint(x: lineWidth / 2 + UIScreenPixel, y: size.height - lineWidth / 2 - UIScreenPixel))
                             context.strokePath()
                         }),
-                        title: presentationData.strings.VoiceChat_Leave
+                        title: presentationData.strings.VoiceChat_Leave,
+                        fontSize: roundButtonFontSize
                     )),
                     action: { [weak call] in
                         let _ = call?.leave(terminateIfPossible: false)
@@ -872,7 +875,8 @@ public final class MediaStreamComponent: CombinedComponent {
                             context.addLine(to: CGPoint(x: size.width / 2 - centerOffset, y: size.height / 2 + centerOffset))
                             context.strokePath()
                         }),
-                        title: presentationData.strings.LiveStream_Expand
+                        title: presentationData.strings.LiveStream_Expand,
+                        fontSize: roundButtonFontSize
                     )),
                     action: { [weak state] in
                         guard let state = state else { return }
@@ -1415,6 +1419,7 @@ private final class StreamTitleComponent: Component {
         private let label = UILabel()
         private let stalledAnimatedGradient = CAGradientLayer()
         private var wasLive = false
+        private var fontSize: CGFloat = 17.0
         
         var desiredWidth: CGFloat { label.intrinsicContentSize.width + 6.0 + 6.0 }
         
@@ -1422,11 +1427,27 @@ private final class StreamTitleComponent: Component {
             super.init(frame: frame)
             
             self.addSubview(label)
+            self.updateLiveLabel()
             
+            self.layer.addSublayer(stalledAnimatedGradient)
+            self.clipsToBounds = true
+            self.toggle(isLive: false)
+        }
+        
+        func update(fontSize: CGFloat) {
+            guard abs(self.fontSize - fontSize) > .ulpOfOne else {
+                return
+            }
+            self.fontSize = fontSize
+            self.updateLiveLabel()
+            self.setNeedsLayout()
+        }
+        
+        private func updateLiveLabel() {
             let liveString = NSAttributedString(
                 string: "LIVE",
                 attributes: [
-                    .font: Font.with(size: 11.0, design: .round, weight: .bold),
+                    .font: Font.with(size: floor(self.fontSize * 11.0 / 17.0), design: .round, weight: .bold),
                     .paragraphStyle: {
                         let style = NSMutableParagraphStyle()
                         style.alignment = .center
@@ -1437,10 +1458,6 @@ private final class StreamTitleComponent: Component {
                 ]
             )
             self.label.attributedText = liveString
-            
-            self.layer.addSublayer(stalledAnimatedGradient)
-            self.clipsToBounds = true
-            self.toggle(isLive: false)
         }
         
         required init?(coder: NSCoder) {
@@ -1490,11 +1507,13 @@ private final class StreamTitleComponent: Component {
     private let text: String
     private let isRecording: Bool
     private let isLive: Bool
+    private let fontSize: CGFloat
     
-    init(text: String, isRecording: Bool, isLive: Bool) {
+    init(text: String, isRecording: Bool, isLive: Bool, fontSize: CGFloat) {
         self.text = text
         self.isRecording = isRecording
         self.isLive = isLive
+        self.fontSize = fontSize
     }
     
     static func ==(lhs: StreamTitleComponent, rhs: StreamTitleComponent) -> Bool {
@@ -1505,6 +1524,9 @@ private final class StreamTitleComponent: Component {
             return false
         }
         if lhs.isLive != rhs.isLive {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return false
@@ -1554,6 +1576,7 @@ private final class StreamTitleComponent: Component {
         }
         
         func update(component: StreamTitleComponent, availableSize: CGSize, transition: ComponentTransition) -> CGSize {
+            self.liveIndicatorView.update(fontSize: component.fontSize)
             let liveIndicatorWidth: CGFloat = self.liveIndicatorView.desiredWidth
             let liveIndicatorHeight: CGFloat = 20.0
             
@@ -1569,7 +1592,7 @@ private final class StreamTitleComponent: Component {
                     self.titleLabel.invalidateIntrinsicContentSize()
                 }
             }
-            self.titleLabel.font = Font.semibold(17.0)
+            self.titleLabel.font = Font.semibold(component.fontSize)
             self.titleLabel.textColor = .white
             self.titleLabel.numberOfLines = 1
             
@@ -2000,11 +2023,12 @@ private final class ButtonsRowComponent: CombinedComponent {
 }
 
 final class RoundGradientButtonComponent: Component {
-    init(gradientColors: [CGColor], icon: String? = nil, image: UIImage? = nil, title: String) {
+    init(gradientColors: [CGColor], icon: String? = nil, image: UIImage? = nil, title: String, fontSize: CGFloat = 17.0) {
         self.gradientColors = gradientColors
         self.icon = icon
         self.image = image
         self.title = title
+        self.fontSize = fontSize
     }
     
     static func == (lhs: RoundGradientButtonComponent, rhs: RoundGradientButtonComponent) -> Bool {
@@ -2014,6 +2038,12 @@ final class RoundGradientButtonComponent: Component {
         if lhs.gradientColors != rhs.gradientColors {
             return false
         }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
+            return false
+        }
         return true
     }
     
@@ -2021,6 +2051,7 @@ final class RoundGradientButtonComponent: Component {
     let icon: String?
     let image: UIImage?
     let title: String
+    let fontSize: CGFloat
     
     final class View: UIView {
         let gradientLayer = CAGradientLayer()
@@ -2053,9 +2084,10 @@ final class RoundGradientButtonComponent: Component {
             }
             self.gradientLayer.colors = gradientColors
             
+            let titleFontSize = floor(component.fontSize * 13.0 / 17.0)
             let titleSize = self.titleLabel.update(
                 transition: .immediate,
-                component: AnyComponent(Text(text: component.title, font: Font.regular(13.0), color: .white)),
+                component: AnyComponent(Text(text: component.title, font: Font.regular(titleFontSize), color: .white)),
                 environment: {},
                 containerSize: CGSize(width: 100.0, height: 100.0)
             )

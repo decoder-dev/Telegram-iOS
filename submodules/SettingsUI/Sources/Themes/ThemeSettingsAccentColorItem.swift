@@ -404,7 +404,29 @@ private final class ThemeSettingsAccentColorIconItemNode : ListViewItemNode {
                                 topColor = UIColor(rgb: 0x466f95)
                                 bottomColor = topColor
                             }
+                        } else if case .builtin(.day) = item.themeReference {
+                            // Fork pins outgoing fill to #007AFF (customizeDefaultDayTheme); do not
+                            // paint an accent-derived gradient the theme will ignore.
+                            fillColor = item.color?.accentColor ?? UIColor(rgb: 0x007AFF)
+                            strokeColor = fillColor
+                            topColor = UIColor(rgb: 0x007AFF)
+                            bottomColor = topColor
+                        } else if case .builtin(.night) = item.themeReference {
+                            // Night is not accent-derived: unless the accent carries explicit bubble
+                            // colours — handled by the `plainBubbleColors` branch above — the outgoing
+                            // fill stays the theme's own. Show that, so the swatch does not promise a
+                            // bubble colour that picking it will not produce.
+                            fillColor = item.color?.accentColor ?? UIColor(rgb: 0x007AFF)
+                            strokeColor = fillColor
+                            topColor = UIColor(rgb: 0x007AFF)
+                            bottomColor = topColor
                         }
+
+                        // Both built-ins fell through this chain entirely until now, leaving every
+                        // colour nil — `generateFillImage(color: .clear)` and a clear centre, i.e. an
+                        // invisible swatch, which on the black theme reads as a single black blob.
+                        // That was survivable while Classic and Tinted Night were the themes people
+                        // used; trimming the picker to Day and Night made it the only thing on screen.
                         
                         strongSelf.fillNode.image = generateFillImage(color: fillColor ?? .clear)
                         strongSelf.ringNode.image = generateRingImage(color: strokeColor ?? .clear)
@@ -845,7 +867,7 @@ class ThemeSettingsAccentColorItemNode: ListViewItemNode, ItemListItemNode {
                     let bottomStripeOffset: CGFloat
                     switch neighbors.bottom {
                         case .sameSection(false):
-                            bottomStripeInset = params.leftInset + 16.0
+                            bottomStripeInset = params.leftInset + PresentationLayoutMetrics.listHorizontalInset
                             bottomStripeOffset = -separatorHeight
                             strongSelf.bottomStripeNode.isHidden = false
                         default:

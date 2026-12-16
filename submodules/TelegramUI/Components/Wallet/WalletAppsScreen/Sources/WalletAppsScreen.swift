@@ -377,6 +377,7 @@ private final class WalletAppsScreenComponent: Component {
             }
 
             let theme = environment.theme
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.backgroundColor = theme.list.blocksBackgroundColor
             let apps = connectedAppSessions(self.sessions ?? [])
             // Per side, so beside iPhone Duo's side strip only that side keeps clear of it; with equal insets both
@@ -387,9 +388,9 @@ private final class WalletAppsScreenComponent: Component {
             if apps.count > 1 {
                 items.append(AnyComponentWithIdentity(id: "disconnectAll", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: environment.strings.Wallet_Apps_DisconnectAll, font: Font.regular(17.0), textColor: theme.list.itemDestructiveColor)),
+                        text: .plain(NSAttributedString(string: environment.strings.Wallet_Apps_DisconnectAll, font: Font.regular(fontSize), textColor: theme.list.itemDestructiveColor)),
                         maximumNumberOfLines: 0
                     )),
                     leftIcon: .custom(AnyComponentWithIdentity(id: "icon", component: AnyComponent(BundleIconComponent(name: "Item List/Block", tintColor: theme.list.itemDestructiveColor))), false),
@@ -402,14 +403,14 @@ private final class WalletAppsScreenComponent: Component {
                 }
                 items.append(AnyComponentWithIdentity(id: session.id, component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack<Empty>([
                         AnyComponentWithIdentity(id: "name", component: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: manifest.name, font: Font.semibold(17.0), textColor: theme.list.itemPrimaryTextColor)),
+                            text: .plain(NSAttributedString(string: manifest.name, font: Font.semibold(fontSize), textColor: theme.list.itemPrimaryTextColor)),
                             maximumNumberOfLines: 1
                         ))),
                         AnyComponentWithIdentity(id: "domain", component: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: manifest.domain, font: Font.regular(15.0), textColor: theme.list.itemSecondaryTextColor)),
+                            text: .plain(NSAttributedString(string: manifest.domain, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: theme.list.itemSecondaryTextColor)),
                             maximumNumberOfLines: 1
                         )))
                     ], alignment: .left, spacing: 2.0)),
@@ -433,13 +434,13 @@ private final class WalletAppsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(string: environment.strings.Wallet_Apps_ActiveConnections.uppercased(), font: headerFont, textColor: theme.list.freeTextColor)),
                         maximumNumberOfLines: 0
                     )),
                     footer: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: environment.strings.Wallet_Apps_AllPermissions, font: Font.regular(13.0), textColor: theme.list.freeTextColor)),
+                        text: .plain(NSAttributedString(string: environment.strings.Wallet_Apps_AllPermissions, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: theme.list.freeTextColor)),
                         maximumNumberOfLines: 0
                     )),
                     items: items,

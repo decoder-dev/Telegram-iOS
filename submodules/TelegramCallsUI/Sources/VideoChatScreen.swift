@@ -20,6 +20,7 @@ import PresentationDataUtils
 import UndoUI
 
 import AvatarNode
+import CallScreen
 import TelegramAudio
 import LegacyComponents
 import TooltipUI
@@ -242,6 +243,7 @@ final class VideoChatScreenComponent: Component {
         let title = ComponentView<Empty>()
         let navigationLeftButton = ComponentView<Empty>()
         let navigationRightButton = ComponentView<Empty>()
+        var recordPillView: JokerRecordPillView?
         var navigationSidebarButton: ComponentView<Empty>?
         var encryptionKeyBackground: ComponentView<Empty>?
         var encryptionKey: ComponentView<Empty>?
@@ -287,7 +289,8 @@ final class VideoChatScreenComponent: Component {
         
         var reconnectedAsEventsDisposable: Disposable?
         var memberEventsDisposable: Disposable?
-        
+        var jokerAudioRecordingDisposable: Disposable?
+        var isJokerRecording: Bool = false        
         var currentCall: VideoChatCall?
         var appliedCurrentCall: VideoChatCall?
         
@@ -368,12 +371,23 @@ final class VideoChatScreenComponent: Component {
         }
         
         deinit {
+            // Joker Mod: finish any active call recording when the screen goes away, and send it.
+            if CallRecording.shared.isRecording, let currentCall = self.currentCall {
+                let peerName = self.peer?.compactDisplayTitle ?? ""
+                switch currentCall {
+                case let .group(groupCall):
+                    CallRecording.shared.toggle(accountContext: groupCall.accountContext, call: groupCall, peerName: peerName)
+                case let .conferenceSource(call):
+                    CallRecording.shared.toggle(accountContext: call.context, call: call, peerName: peerName)
+                }
+            }
             self.stateDisposable?.dispose()
             self.membersDisposable?.dispose()
             self.invitedPeersDisposable?.dispose()
             self.applicationStateDisposable?.dispose()
             self.reconnectedAsEventsDisposable?.dispose()
             self.memberEventsDisposable?.dispose()
+            self.jokerAudioRecordingDisposable?.dispose()
             self.displayAsPeersDisposable?.dispose()
             self.audioOutputStateDisposable?.dispose()
             self.inviteLinksDisposable?.dispose()
@@ -1525,6 +1539,20 @@ final class VideoChatScreenComponent: Component {
             self.currentCall = call
             if self.appliedCurrentCall != call {
                 self.appliedCurrentCall = call
+
+                // Joker Mod: keep the UI in sync with the local call recorder.
+                self.jokerAudioRecordingDisposable?.dispose()
+                self.jokerAudioRecordingDisposable = (CallRecording.shared.stateSignal
+                |> deliverOnMainQueue).start(next: { [weak self] isRecording in
+                    guard let self else {
+                        return
+                    }
+                    if self.isJokerRecording != isRecording {
+                        self.isJokerRecording = isRecording
+                        self.recordPillView?.setRecording(isRecording)
+                        self.state?.updated(transition: .immediate)
+                    }
+                })
                 
                 switch call {
                 case let .group(groupCall):
@@ -2347,6 +2375,36 @@ final class VideoChatScreenComponent: Component {
                 transition.setFrame(view: navigationLeftButtonView, frame: navigationLeftButtonFrame)
                 alphaTransition.setAlpha(view: navigationLeftButtonView, alpha: self.isAnimatedOutFromPrivateCall ? 0.0 : 1.0)
             }
+
+            // Joker Mod: local call recording pill.
+            let recordPillView: JokerRecordPillView
+            if let current = self.recordPillView {
+                recordPillView = current
+            } else {
+                recordPillView = JokerRecordPillView(action: { [weak self] in
+                    guard let self, let currentCall = self.currentCall else {
+                        return
+                    }
+                    switch currentCall {
+                    case let .group(groupCall):
+                        let peerName = self.peer?.compactDisplayTitle ?? ""
+                        CallRecording.shared.toggle(accountContext: groupCall.accountContext, call: groupCall, peerName: peerName)
+                    case .conferenceSource:
+                        // Conference calls record through the group call UI.
+                        break
+                    }
+                })
+                self.recordPillView = recordPillView
+                self.containerView.addSubview(recordPillView)
+            }
+            let recordPillSize = recordPillView.currentPillSize
+            let recordPillFrame = CGRect(origin: CGPoint(x: navigationLeftButtonFrame.maxX + 8.0, y: navigationLeftButtonFrame.minY), size: recordPillSize)
+            let jokerCallRecordingEnabled = (UserDefaults.standard.object(forKey: "joker_call_recording") as? Bool) ?? true
+            recordPillView.frame = recordPillFrame
+            let recordVisible = jokerCallRecordingEnabled && !self.isAnimatedOutFromPrivateCall
+            recordPillView.alpha = recordVisible ? 1.0 : 0.0
+            recordPillView.isUserInteractionEnabled = recordVisible
+            self.containerView.bringSubviewToFront(recordPillView)
             
             // iPhone Duo, unfolded portrait: the status island is wider than the side controls column's inset, so the
             // close button keeps the island's inset from the edge instead of adding it to the column's.
@@ -2466,7 +2524,7 @@ final class VideoChatScreenComponent: Component {
                 // title keeps clear of it on both sides; a left-aligned one (the wide layout) runs up to those buttons.
                 if isLandscape {
                     let titleMaxX = (navigationSidebarButtonFrame ?? navigationRightButtonRowFrame).minX - 8.0
-                    maxTitleWidth = min(maxTitleWidth, max(1.0, titleMaxX - (navigationLeftButtonFrame.maxX + 20.0)))
+                    maxTitleWidth = min(maxTitleWidth, max(1.0, titleMaxX - (navigationLeftButtonFrame.maxX + 100.0)))
                 } else {
                     maxTitleWidth -= environment.navigationBarTrailingButtonsInset * 2.0
                 }
@@ -2476,6 +2534,7 @@ final class VideoChatScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(VideoChatTitleComponent(
                     title: self.callState?.title ?? self.peer?.debugDisplayTitle ?? environment.strings.VideoChat_GroupCallTitle,
+                    titleFontSize: component.initialCall.accountContext.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                     status: idleTitleStatusText,
                     isRecording: self.callState?.recordingStartTimestamp != nil,
                     isLandscape: isLandscape,
@@ -2519,7 +2578,7 @@ final class VideoChatScreenComponent: Component {
             )
             var titleFrame = CGRect(origin: CGPoint(x: 0.0, y: topInset + floor((navigationBarHeight - titleSize.height) * 0.5)), size: titleSize)
             if isLandscape {
-                titleFrame.origin.x = navigationLeftButtonFrame.maxX + 20.0
+                titleFrame.origin.x = navigationLeftButtonFrame.maxX + 100.0
             } else {
                 titleFrame.origin.x = leftInset + floor((availableSize.width - leftInset - rightInset - titleSize.width) * 0.5)
             }
@@ -2591,6 +2650,7 @@ final class VideoChatScreenComponent: Component {
                         emoji: self.encryptionKeyEmoji ?? [],
                         isShort: isTwoColumnLayout,
                         isExpanded: self.isEncryptionKeyExpanded,
+                        fontSize: component.initialCall.accountContext.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                         tapAction: { [weak self] in
                             guard let self else {
                                 return
@@ -3202,6 +3262,7 @@ final class VideoChatScreenComponent: Component {
                     content: micButtonContent,
                     isCollapsed: areButtonsActuallyCollapsed || buttonsOnTheSide,
                     isCompact: true,
+                    fontSize: 17.0,
                     updateUnmutedStateIsPushToTalk: { [weak self] unmutedStateIsPushToTalk in
                         guard let self, let currentCall = self.currentCall else {
                             return
@@ -3287,7 +3348,8 @@ final class VideoChatScreenComponent: Component {
                         strings: environment.strings,
                         content: videoControlButtonContent,
                         microphoneState: actionButtonMicrophoneState,
-                        isCollapsed: areButtonsActuallyCollapsed || buttonsOnTheSide
+                        isCollapsed: areButtonsActuallyCollapsed || buttonsOnTheSide,
+                        titleFontSize: floor(component.initialCall.accountContext.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 13.0 / 17.0)
                     )),
                     effectAlignment: .center,
                     action: { [weak self] in
@@ -3334,7 +3396,8 @@ final class VideoChatScreenComponent: Component {
                             strings: environment.strings,
                             content: videoButtonContent,
                             microphoneState: actionButtonMicrophoneState,
-                            isCollapsed: areButtonsActuallyCollapsed || buttonsOnTheSide
+                            isCollapsed: areButtonsActuallyCollapsed || buttonsOnTheSide,
+                        titleFontSize: floor(component.initialCall.accountContext.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 13.0 / 17.0)
                         )),
                         effectAlignment: .center,
                         action: { [weak self] in
@@ -3394,7 +3457,8 @@ final class VideoChatScreenComponent: Component {
                             strings: environment.strings,
                             content: messageButtonContent,
                             microphoneState: actionButtonMicrophoneState,
-                            isCollapsed: areButtonsActuallyCollapsed || buttonsOnTheSide
+                            isCollapsed: areButtonsActuallyCollapsed || buttonsOnTheSide,
+                        titleFontSize: floor(component.initialCall.accountContext.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 13.0 / 17.0)
                         )),
                         effectAlignment: .center,
                         action: { [weak self] in
@@ -3436,7 +3500,8 @@ final class VideoChatScreenComponent: Component {
                         strings: environment.strings,
                         content: .leave,
                         microphoneState: actionButtonMicrophoneState,
-                        isCollapsed: areButtonsActuallyCollapsed || buttonsOnTheSide
+                        isCollapsed: areButtonsActuallyCollapsed || buttonsOnTheSide,
+                        titleFontSize: floor(component.initialCall.accountContext.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 13.0 / 17.0)
                     )),
                     effectAlignment: .center,
                     action: { [weak self] in
@@ -3803,7 +3868,7 @@ final class VideoChatScreenComponent: Component {
                         context: call.accountContext,
                         animationCache: call.accountContext.animationCache,
                         presentationData: call.accountContext.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: defaultDarkPresentationTheme),
-                        style: .glass(isTinted: true),
+                        style: .legacy,
                         items: reactionItems.map { ReactionContextItem.reaction(item: $0, icon: .none) },
                         selectedItems: Set(),
                         title: nil,

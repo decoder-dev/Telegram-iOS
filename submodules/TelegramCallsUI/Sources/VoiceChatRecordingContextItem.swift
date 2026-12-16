@@ -34,7 +34,6 @@ final class VoiceChatRecordingContextItem: ContextMenuCustomItem {
     }
 }
 
-private let textFont = Font.regular(17.0)
 
 class VoiceChatRecordingIconNode: ASDisplayNode {
     private let backgroundNode: ASImageNode
@@ -114,7 +113,7 @@ private final class VoiceChatRecordingContextItemNode: ASDisplayNode, ContextMen
         self.actionSelected = actionSelected
         
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
-        let subtextFont = Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)
+        let subtextFont = Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0))
         
         self.backgroundNode = ASDisplayNode()
         self.backgroundNode.isAccessibilityElement = false
@@ -232,7 +231,7 @@ private final class VoiceChatRecordingContextItemNode: ASDisplayNode, ContextMen
         self.backgroundNode.backgroundColor = presentationData.theme.contextMenu.itemBackgroundColor
         
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
-        let subtextFont = Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)
+        let subtextFont = Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0))
         
         self.textNode.attributedText = NSAttributedString(string: self.textNode.attributedText?.string ?? "", font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
         self.statusNode.attributedText = NSAttributedString(string: self.statusNode.attributedText?.string ?? "", font: subtextFont, textColor: presentationData.theme.contextMenu.secondaryColor)

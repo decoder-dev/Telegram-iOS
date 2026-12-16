@@ -253,20 +253,22 @@
         CFAbsoluteTime minWaitTime = DBL_MAX;
         bool needTimer = false;
         bool needTransaction = false;
+        NSHashTable *pendingRequestIds = nil;
         
         for (MTRequest *request in _requests)
         {
             if ([request scanErrorContext] != nil)
             {
                 if (request.errorContext.waitingForRequestToComplete != nil) {
-                    bool foundDependency = false;
-                    for (MTRequest *anotherRequest in _requests) {
-                        if (request.errorContext.waitingForRequestToComplete == anotherRequest.internalId) {
-                            foundDependency = true;
-                            break;
+                    // Build once, only when dependencies exist. Repeated linear scans
+                    // made each timer update quadratic in the pending request count.
+                    if (pendingRequestIds == nil) {
+                        pendingRequestIds = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
+                        for (MTRequest *anotherRequest in _requests) {
+                            [pendingRequestIds addObject:anotherRequest.internalId];
                         }
                     }
-
+                    bool foundDependency = [pendingRequestIds containsObject:request.errorContext.waitingForRequestToComplete];
                     if (!foundDependency) {
                         needTransaction = true;
                     }
@@ -333,6 +335,7 @@
     CFAbsoluteTime currentTime = MTAbsoluteSystemTime();
     
     bool needTimer = false;
+    NSHashTable *pendingRequestIds = nil;
     
     for (MTRequest *request in _requests) {
         if (![request scanNeedsTimeoutTimer]) {
@@ -340,13 +343,13 @@
         }
         if (request.errorContext != nil) {
             if (request.errorContext.waitingForRequestToComplete != nil) {
-                bool foundDependency = false;
-                for (MTRequest *anotherRequest in _requests) {
-                    if (request.errorContext.waitingForRequestToComplete == anotherRequest.internalId) {
-                        foundDependency = true;
-                        break;
+                if (pendingRequestIds == nil) {
+                    pendingRequestIds = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
+                    for (MTRequest *anotherRequest in _requests) {
+                        [pendingRequestIds addObject:anotherRequest.internalId];
                     }
                 }
+                bool foundDependency = [pendingRequestIds containsObject:request.errorContext.waitingForRequestToComplete];
                 
                 if (!foundDependency) {
                     needTimer = true;
@@ -843,7 +846,7 @@
                     
                     if (rpcResult != nil) {
                         if (MTLogEnabled()) {
-                            MTLog(@"[MTRequestMessageService#%p response for %" PRId64 " is %@]", self, request.requestContext.messageId, rpcResult);
+                            MTLog(@"[MTRequestMessageService#%p response for %" PRId64 " is %@]", self, request.requestContext.messageId, MTLogTruncatedDescription(rpcResult));
                         }
                     } else {
                         if (MTLogEnabled()) {

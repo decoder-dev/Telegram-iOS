@@ -49,9 +49,6 @@ import ChatMessageTransitionNode
 import ChatMessageSuggestedPostInfoNode
 import TelegramStringFormatting
 
-private let nameFont = Font.medium(14.0)
-private let inlineBotPrefixFont = Font.regular(14.0)
-private let inlineBotNameFont = nameFont
 
 public protocol GenericAnimatedStickerNode: ASDisplayNode {
     func setOverlayColor(_ color: UIColor?, replace: Bool, animated: Bool)
@@ -781,38 +778,17 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
     }
     
     override public func updateAccessibilityData(_ accessibilityData: ChatMessageAccessibilityData) {
-        super.updateAccessibilityData(accessibilityData)
-        
-        self.messageAccessibilityArea.accessibilityLabel = accessibilityData.label
-        self.messageAccessibilityArea.accessibilityValue = accessibilityData.value
-        self.messageAccessibilityArea.accessibilityHint = accessibilityData.hint
-        self.messageAccessibilityArea.accessibilityTraits = accessibilityData.traits
-        if let customActions = accessibilityData.customActions {
-            self.messageAccessibilityArea.accessibilityCustomActions = customActions.map({ action -> UIAccessibilityCustomAction in
-                return ChatMessageAccessibilityCustomAction(name: action.name, target: self, selector: #selector(self.performLocalAccessibilityCustomAction(_:)), action: action.action)
-            })
-        } else {
-            self.messageAccessibilityArea.accessibilityCustomActions = nil
-        }
+        super.updateAccessibilityData(accessibilityData, accessibilityNode: self.messageAccessibilityArea, customActionTarget: self, customActionSelector: #selector(self.performLocalAccessibilityCustomAction(_:)))
     }
     
-    @objc private func performLocalAccessibilityCustomAction(_ action: UIAccessibilityCustomAction) {
-        if let action = action as? ChatMessageAccessibilityCustomAction {
-            switch action.action {
-                case .reply:
-                    if let item = self.item {
-                        item.controllerInteraction.setupReply(item.message.id)
-                    }
-                case .options:
-                    if let item = self.item {
-                        item.controllerInteraction.openMessageContextMenu(item.message, false, self, self.imageNode.frame, nil, nil)
-                    }
-            }
-        }
+    @objc private func performLocalAccessibilityCustomAction(_ action: UIAccessibilityCustomAction) -> Bool {
+        return self.performAccessibilityCustomAction(action, sourceNode: self, sourceRect: self.imageNode.frame)
     }
         
     override public func asyncLayout() -> (_ item: ChatMessageItem, _ params: ListViewItemLayoutParams, _ mergedTop: ChatMessageMerge, _ mergedBottom: ChatMessageMerge, _ dateHeaderAtBottom: ChatMessageHeaderSpec) -> (ListViewItemNodeLayout, (ListViewItemUpdateAnimation, ListViewItemApply, Bool) -> Void) {
         var displaySize = CGSize(width: 180.0, height: 180.0)
+        let stickerScale = CGFloat(max(50, min(150, ForkExtrasHotFlags.stickerSizePercent))) / 100.0
+        displaySize = CGSize(width: displaySize.width * stickerScale, height: displaySize.height * stickerScale)
         let telegramFile = self.telegramFile
         let emojiFile = self.emojiFile
         let telegramDice = self.telegramDice
@@ -849,7 +825,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
             var imageBottomPadding: CGFloat = 0.0
             var imageHorizontalOffset: CGFloat = 0.0
             if !(telegramFile?.videoThumbnails.isEmpty ?? true) {
-                displaySize = CGSize(width: 240.0, height: 240.0)
+                displaySize = CGSize(width: 240.0 * stickerScale, height: 240.0 * stickerScale)
                 imageVerticalInset = -20.0
                 imageHorizontalOffset = 12.0
             }
@@ -990,7 +966,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                     }
                 }
                 
-                if item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected() {
+                if (item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected()) && !ForkAyuForwardSettings.enabled {
                     if hasCommentButton(item: item) {
                     } else {
                         needsShareButton = false
@@ -1002,6 +978,10 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                 needsShareButton = false
             }
             if Namespaces.Message.allEphemeral.contains(item.message.id.namespace) || Namespaces.Message.allWelcomeMessages.contains(item.message.id.namespace) {
+                needsShareButton = false
+            }
+            // Extras "hide share button" (Donutgram).
+            if ArenaSettings.shared.hidesShareButton {
                 needsShareButton = false
             }
             
@@ -1058,6 +1038,11 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                 let attributedText = stringWithAppliedEntities(item.message.text, entities: item.message.textEntitiesAttribute?.entities ?? [], baseColor: textColor, linkColor: textColor, baseFont: font, linkFont: font, boldFont: font, italicFont: font, boldItalicFont: font, fixedFont: font, blockQuoteFont: font, message: item.message, adjustQuoteFontSize: true)
                 textLayoutAndApply = textLayout(TextNodeLayoutArguments(attributedString: attributedText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: maximumContentWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural))
                 
+                // Keep large-emoji TextNode at screen scale so Apple Color Emoji bitmaps stay sharp on Retina. (Upstream PR #2291.)
+                let screenScale = UIScreen.main.scale
+                self.textNode.textNode.contentsScale = screenScale
+                self.textNode.textNode.layer.contentsScale = screenScale
+                
                 imageSize = CGSize(width: textLayoutAndApply!.0.size.width, height: textLayoutAndApply!.0.size.height)
                 isEmoji = true
                 
@@ -1084,6 +1069,12 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
             let displayLeftInset = params.leftInset + layoutConstants.bubble.edgeInset + avatarInset
             
             
+            if !isEmoji {
+                let stickerLeftMargin = params.leftInset + layoutConstants.bubble.edgeInset + layoutConstants.bubble.contentInsets.left + (incoming ? avatarInset : 0.0)
+                let stickerRightMargin = params.rightInset + layoutConstants.bubble.edgeInset + layoutConstants.bubble.contentInsets.left + (incoming ? 0.0 : deliveryFailedInset + imageHorizontalOffset)
+                let stickerAvailableWidth = max(1.0, params.width - stickerLeftMargin - stickerRightMargin - imageInset * 2.0 - (needsShareButton ? 36.0 : 0.0))
+                imageSize = imageSize.aspectFitted(CGSize(width: stickerAvailableWidth, height: imageSize.height))
+            }
             var innerImageSize = imageSize
             imageSize = CGSize(width: imageSize.width + imageInset * 2.0, height: imageSize.height + imageInset * 2.0)
             var imageFrame = CGRect(origin: CGPoint(x: 0.0 + (incoming ? (params.leftInset + layoutConstants.bubble.edgeInset + avatarInset + layoutConstants.bubble.contentInsets.left) : (params.width - params.rightInset - imageSize.width - layoutConstants.bubble.edgeInset - layoutConstants.bubble.contentInsets.left - deliveryFailedInset - imageHorizontalOffset)), y: imageVerticalInset + imageTopPadding), size: CGSize(width: imageSize.width, height: imageSize.height))
@@ -1168,7 +1159,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                 hasAutoremove: item.message.isSelfExpiring,
                 canViewReactionList: canViewMessageReactionList(message: EngineMessage(item.message)),
                 animationCache: item.controllerInteraction.presentationContext.animationCache,
-                animationRenderer: item.controllerInteraction.presentationContext.animationRenderer
+                animationRenderer: item.controllerInteraction.presentationContext.animationRenderer,
+                // Extras "hide checks on stickers" (Donutgram): the time stays, the read checks go.
+                hideSentStatus: telegramFile?.isSticker == true && !isEmoji && ArenaSettings.shared.hidesStickerChecks
             ))
             
             let (dateAndStatusSize, dateAndStatusApply) = statusSuggestedWidthAndContinue.1(statusSuggestedWidthAndContinue.0)
@@ -1202,7 +1195,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
             var replyStory: EngineStoryId?
             var inlineBotNameString: String?
             for attribute in item.message.attributes {
-                if let attribute = attribute as? InlineBotMessageAttribute {
+                if let attribute = attribute as? InlineBotMessageAttribute, !ForkMessageVisibility.hideViaBot {
                     if let peerId = attribute.peerId, let bot = item.message.peers[peerId] as? TelegramUser {
                         inlineBotNameString = bot.addressName
                     } else {
@@ -1212,8 +1205,8 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                     if let inlineBotNameString = inlineBotNameString {
                         let inlineBotNameColor = serviceMessageColorComponents(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper).primaryText
                         
-                        let bodyAttributes = MarkdownAttributeSet(font: nameFont, textColor: inlineBotNameColor)
-                        let boldAttributes = MarkdownAttributeSet(font: inlineBotPrefixFont, textColor: inlineBotNameColor)
+                        let bodyAttributes = MarkdownAttributeSet(font: Font.medium(floor(item.presentationData.fontSize.baseDisplaySize * 14.0 / 17.0)), textColor: inlineBotNameColor)
+                        let boldAttributes = MarkdownAttributeSet(font: Font.regular(floor(item.presentationData.fontSize.baseDisplaySize * 14.0 / 17.0)), textColor: inlineBotNameColor)
                         let botString = addAttributesToStringWithRanges(item.presentationData.strings.Conversation_MessageViaUser("@\(inlineBotNameString)")._tuple, body: bodyAttributes, argumentAttributes: [0: boldAttributes])
                         
                         viaBotApply = viaBotLayout(TextNodeLayoutArguments(attributedString: botString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0, availableContentWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
@@ -1278,7 +1271,8 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                     constrainedSize: CGSize(width: availableContentWidth, height: CGFloat.greatestFiniteMagnitude),
                     animationCache: item.controllerInteraction.presentationContext.animationCache,
                     animationRenderer: item.controllerInteraction.presentationContext.animationRenderer,
-                    associatedData: item.associatedData
+                    associatedData: item.associatedData,
+                    ArenaHidden: TelegramShadowBan.hidesReplyHeader(in: item.message)
                 ))
             }
             
@@ -1288,7 +1282,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                         if let sourcePeer = item.message.peers[attribute.messageId.peerId] {
                             let inlineBotNameColor = serviceMessageColorComponents(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper).primaryText
                             
-                            let nameString = NSAttributedString(string: EnginePeer(sourcePeer).displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder), font: inlineBotPrefixFont, textColor: inlineBotNameColor)
+                            let nameString = NSAttributedString(string: EnginePeer(sourcePeer).displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder), font: Font.regular(floor(item.presentationData.fontSize.baseDisplaySize * 14.0 / 17.0)), textColor: inlineBotNameColor)
                             viaBotApply = viaBotLayout(TextNodeLayoutArguments(attributedString: nameString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0, availableContentWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                         }
                     }
@@ -1327,7 +1321,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                 forwardSource = resolvedForwardInfo.source
                 forwardAuthorSignature = resolvedForwardInfo.authorSignature
                 let availableWidth = max(60.0, availableContentWidth + 6.0)
-                forwardInfoSizeApply = makeForwardInfoLayout(item.context, item.presentationData, item.presentationData.strings, .standalone, forwardSource, forwardAuthorSignature, forwardPsaType == nil ? inlineBotNameString : nil, forwardPsaType, nil, CGSize(width: availableWidth, height: CGFloat.greatestFiniteMagnitude))
+                forwardInfoSizeApply = makeForwardInfoLayout(item.context, item.presentationData, item.presentationData.strings, .standalone, forwardSource, forwardAuthorSignature, forwardPsaType == nil ? inlineBotNameString : nil, forwardPsaType, nil, forwardInfo.date, CGSize(width: availableWidth, height: CGFloat.greatestFiniteMagnitude))
             }
             
             var needsReplyBackground = false
@@ -1405,10 +1399,12 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
             }
             
             let reactions: ReactionsMessageAttribute
-            if shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions) {
+            if forkHidesMessageReactions(item.message) {
+                reactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+            } else if shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions) {
                 reactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
             } else {
-                reactions = mergedMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId)) ?? ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+                reactions = forkVisibleMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId)) ?? ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
             }
             var reactionButtonsFinalize: ((CGFloat) -> (CGSize, (_ animation: ListViewItemUpdateAnimation) -> ChatMessageReactionButtonsNode))?
             if !reactions.reactions.isEmpty {
@@ -1619,6 +1615,14 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                     }
                     
                     animation.animator.updateFrame(layer: strongSelf.imageNode.layer, frame: updatedContentFrame, completion: nil)
+                    // Fork (Donutgram stickerShape): rounded sticker corners; emoji keep their shape.
+                    let stickerCornerRadius = telegramFile?.isSticker == true && !isEmoji ? CGFloat(BananaMediaTweaks.stickerCornerRadius) : 0.0
+                    strongSelf.imageNode.layer.cornerRadius = stickerCornerRadius
+                    strongSelf.imageNode.clipsToBounds = stickerCornerRadius > 0.0
+                    if let animationNode = strongSelf.animationNode {
+                        animationNode.layer.cornerRadius = stickerCornerRadius
+                        animationNode.clipsToBounds = stickerCornerRadius > 0.0
+                    }
                     
                     strongSelf.contextSourceNode.contentRect = contextContentFrame
                     strongSelf.containerNode.targetNodeForActivationProgressContentRect = strongSelf.contextSourceNode.contentRect
@@ -1697,6 +1701,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                     let dateAndStatusFrame = CGRect(origin: CGPoint(x: max(displayLeftInset, updatedImageFrame.maxX - dateAndStatusSize.width - 4.0), y: updatedImageFrame.maxY - dateAndStatusSize.height - 4.0 + imageBottomPadding), size: dateAndStatusSize)
                     animation.animator.updateFrame(layer: strongSelf.dateAndStatusNode.layer, frame: dateAndStatusFrame, completion: nil)
                     dateAndStatusApply(animation)
+                    // "Hide time on stickers": a sticker that carries reactions or is failing keeps its status line.
+                    let hidesStickerStatus = ForkExtrasHotFlags.hideStickerStatus && !isEmoji && dateReactionsAndPeers.reactions.isEmpty && !isFailed
+                    strongSelf.dateAndStatusNode.isHidden = hidesStickerStatus
                     if case .customChatContents = item.associatedData.subject {
                         strongSelf.dateAndStatusNode.isHidden = true
                     }
@@ -2279,7 +2286,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
             if let viaBotNode = self.viaBotNode, viaBotNode.frame.contains(location) {
                 if let item = self.item {
                     for attribute in item.message.attributes {
-                        if let attribute = attribute as? InlineBotMessageAttribute {
+                        if let attribute = attribute as? InlineBotMessageAttribute, !ForkMessageVisibility.hideViaBot {
                             var botAddressName: String?
                             if let peerId = attribute.peerId, let botPeer = item.message.peers[peerId], let addressName = botPeer.addressName {
                                 botAddressName = addressName
@@ -2304,6 +2311,12 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
             
             if let replyInfoNode = self.replyInfoNode, replyInfoNode.frame.contains(location) {
                 if let item = self.item {
+                    // The hidden message is not in the chat, so there is nowhere to go.
+                    if TelegramShadowBan.hidesReplyHeader(in: item.message) {
+                        return .optionalAction({
+                            item.controllerInteraction.displayMessageTooltip(item.message.id, ChatMessageReplyInfoNode.ArenaHiddenTooltip(strings: item.presentationData.strings), false, replyInfoNode, nil)
+                        })
+                    }
                     for attribute in item.message.attributes {
                         if let attribute = attribute as? ReplyMessageAttribute {
                             return .optionalAction({
@@ -2777,6 +2790,8 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
         guard let item = self.item else {
             return
         }
+        let isSelected = item.controllerInteraction.selectionState.map { $0.selectedIds.contains(item.message.id) }
+        self.updateAccessibilityData(ChatMessageAccessibilityData(item: item, isSelected: isSelected))
         
         if case let .replyThread(replyThreadMessage) = item.chatLocation, replyThreadMessage.effectiveTopId == item.message.id {
             return
@@ -3228,16 +3243,22 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
     }
     
     override public func makeContentSnapshot() -> (UIImage, CGRect)? {
-        UIGraphicsBeginImageContextWithOptions(self.imageNode.view.bounds.size, false, 0.0)
-        let context = UIGraphicsGetCurrentContext()!
+        let size = self.imageNode.view.bounds.size
+        guard size.width > 0.0, size.height > 0.0 else {
+            return nil
+        }
+        UIGraphicsBeginImageContextWithOptions(size, false, 0.0)
+        defer {
+            UIGraphicsEndImageContext()
+        }
+        guard let context = UIGraphicsGetCurrentContext() else {
+            return nil
+        }
         
         context.translateBy(x: -self.imageNode.frame.minX, y: -self.imageNode.frame.minY)
         self.contextSourceNode.contentNode.view.layer.render(in: context)
         
-        let image = UIGraphicsGetImageFromCurrentImageContext()
-        UIGraphicsEndImageContext()
-        
-        guard let image else {
+        guard let image = UIGraphicsGetImageFromCurrentImageContext() else {
             return nil
         }
         
@@ -3301,29 +3322,24 @@ private func fontSizeForEmojiString(_ string: String) -> CGFloat {
     
     let length = max(maxLineLength, linesCount)
     
-    let basicSize: CGFloat = 94.0
-    let multiplier: CGFloat
+    // Prefer Apple Color Emoji bitmap rungs (16/20/24/28/32/40/48) so 2x/3x
+    // Retina does not upsample soft glyphs. The previous 94pt single-emoji size was
+    // ~2x Android TYPE_EMOJIS (~41dp) and looked oversized + blurry on high-DPI screens.
+    // (Upstream PR #2291.)
     switch length {
         case 1:
-            multiplier = 1.0
+            return 48.0
         case 2:
-            multiplier = 0.84
+            return 40.0
         case 3:
-            multiplier = 0.69
+            return 32.0
         case 4:
-            multiplier = 0.53
+            return 28.0
         case 5:
-            multiplier = 0.46
-        case 6:
-            multiplier = 0.38
-        case 7:
-            multiplier = 0.32
-        case 8:
-            multiplier = 0.27
-        case 9:
-            multiplier = 0.24
+            return 24.0
+        case 6, 7, 8:
+            return 20.0
         default:
-            multiplier = 0.21
+            return 16.0
     }
-    return floor(basicSize * multiplier)
 }

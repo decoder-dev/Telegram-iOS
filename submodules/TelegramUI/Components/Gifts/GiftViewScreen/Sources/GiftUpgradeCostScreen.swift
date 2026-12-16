@@ -123,6 +123,8 @@ private final class GiftUpgradeCostScreenComponent: Component {
             
             var contentHeight: CGFloat = 56.0
             
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            
             var value: CGFloat = 0.0
             if let startStars = component.upgradePreview.prices.first?.stars, let endStars = component.upgradePreview.prices.last?.stars {
                 let effectiveValue = self.effectiveUpgradePrice?.stars ?? endStars
@@ -135,6 +137,7 @@ private final class GiftUpgradeCostScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ProfileLevelRatingBarComponent(
                     theme: environment.theme,
+                    fontSize: fontSize,
                     value: value,
                     leftLabel: environment.strings.Gift_UpgradeCost_Stars(Int32(clamping: component.upgradePreview.prices.first?.stars ?? 0)),
                     rightLabel: environment.strings.Gift_UpgradeCost_Stars(Int32(clamping: component.upgradePreview.prices.last?.stars ?? 0)),
@@ -161,7 +164,7 @@ private final class GiftUpgradeCostScreenComponent: Component {
                 component: AnyComponent(BalancedTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Gift_UpgradeCost_Description,
-                        font: Font.regular(15.0),
+                        font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                         textColor: environment.theme.list.itemPrimaryTextColor,
                         paragraphAlignment: .center
                     )),
@@ -189,7 +192,7 @@ private final class GiftUpgradeCostScreenComponent: Component {
                     continue
                 }
                 let valueString = "⭐️\(presentationStringsFormattedNumber(abs(Int32(clamping: price.stars)), environment.dateTimeFormat.groupingSeparator))"
-                let valueAttributedString = NSMutableAttributedString(string: valueString, font: Font.regular(15.0), textColor: environment.theme.list.itemPrimaryTextColor)
+                let valueAttributedString = NSMutableAttributedString(string: valueString, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor)
                 let range = (valueAttributedString.string as NSString).range(of: "⭐️")
                 if range.location != NSNotFound {
                     valueAttributedString.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .stars(tinted: false)), range: range)
@@ -206,7 +209,8 @@ private final class GiftUpgradeCostScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(TableComponent(
                     theme: environment.theme,
-                    items: tableItems
+                    items: tableItems,
+                    fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - sideInset - rightSideInset, height: .greatestFiniteMagnitude)
@@ -225,7 +229,7 @@ private final class GiftUpgradeCostScreenComponent: Component {
                 component: AnyComponent(BalancedTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Gift_UpgradeCost_AdditionalDescription,
-                        font: Font.regular(13.0),
+                        font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                         textColor: environment.theme.list.itemSecondaryTextColor,
                         paragraphAlignment: .center
                     )),
@@ -348,7 +352,7 @@ private final class SheetContainerComponent: CombinedComponent {
                         )
                     ),
                     titleItem: AnyComponent(
-                        MultilineTextComponent(text: .plain(NSAttributedString(string: environment.strings.Gift_UpgradeCost_Title, font: Font.semibold(17.0), textColor: environment.theme.actionSheet.primaryTextColor)))
+                        MultilineTextComponent(text: .plain(NSAttributedString(string: environment.strings.Gift_UpgradeCost_Title, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: environment.theme.actionSheet.primaryTextColor)))
                     ),
                     leftItem: AnyComponent(
                         GlassBarButtonComponent(
@@ -371,7 +375,7 @@ private final class SheetContainerComponent: CombinedComponent {
                     bottomItem: AnyComponent(
                         ButtonComponent(
                             background: ButtonComponent.Background(
-                                style: .glass,
+                                style: .legacy,
                                 color: environment.theme.list.itemCheckColors.fillColor,
                                 foreground: environment.theme.list.itemCheckColors.foregroundColor,
                                 pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

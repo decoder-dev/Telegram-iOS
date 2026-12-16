@@ -19,7 +19,7 @@ import MetalEngine
 import DeviceAccess
 import LibYuvBinding
 
-final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol {
+final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
     private struct PanGestureState {
         var offsetFraction: CGFloat
         
@@ -29,7 +29,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     }
     
     private let sharedContext: SharedAccountContext
-    private let presentationData: PresentationData
+    private var presentationData: PresentationData
     private let statusBar: StatusBar
     private let call: PresentationCall
     
@@ -82,6 +82,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var currentAudioOutput: AudioSessionOutput?
     private var isMicrophoneMutedDisposable: Disposable?
     private var audioLevelDisposable: Disposable?
+    private var callRecordingDisposable: Disposable?
     private var audioOutputCheckTimer: Foundation.Timer?
     
     private var applicationInForegroundDisposable: Disposable?
@@ -110,7 +111,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         self.containerView = UIView()
         self.containerView.clipsToBounds = true
         self.callScreen = PrivateCallScreen()
-        
+
         super.init()
         
         self.view.addSubview(self.containerView)
@@ -162,8 +163,15 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             guard let self else {
                 return
             }
-            
             self.call.toggleIsMuted()
+        }
+        self.callScreen.recordAction = { [weak self] in
+            guard let self else {
+                return
+            }
+            let rawName = self.callScreenState?.name ?? ""
+            let peerName = (rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rawName == " ") ? "" : rawName
+            CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName)
         }
         self.callScreen.endCallAction = { [weak self] in
             guard let self else {
@@ -218,7 +226,8 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             isRemoteBatteryLow: false,
             isEnergySavingEnabled: !self.sharedContext.energyUsageSettings.fullTranslucency,
             isConferencePossible: false,
-            enableVideoSharpening: enableVideoSharpening
+            enableVideoSharpening: enableVideoSharpening,
+            palette: CallScreenPalette(theme: presentationData.theme)
         )
         
         self.isMicrophoneMutedDisposable = (call.isMuted
@@ -241,8 +250,17 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             }
             self.callScreen.addIncomingAudioLevel(value: audioLevel)
         })
+        self.callRecordingDisposable = (CallRecording.shared.stateSignal
+        |> deliverOnMainQueue).startStrict(next: { [weak self] isRecording in
+            guard let self else {
+                return
+            }
+            self.callScreen.recordPillView?.setRecording(isRecording)
+        })
         
-        self.view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:))))
+        let panRecognizer = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
+        panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
+        self.view.addGestureRecognizer(panRecognizer)
         
         self.signalQualityTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true, block: { [weak self] _ in
             guard let self else {
@@ -300,9 +318,16 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         self.peerAvatarDisposable?.dispose()
         self.isMicrophoneMutedDisposable?.dispose()
         self.audioLevelDisposable?.dispose()
+        self.callRecordingDisposable?.dispose()
         self.audioOutputCheckTimer?.invalidate()
         self.signalQualityTimer?.invalidate()
         self.applicationInForegroundDisposable?.dispose()
+        // Joker Mod: end any active call recording when the call screen goes away, and send it.
+        if CallRecording.shared.isRecording {
+            let rawName = self.callScreenState?.name ?? ""
+            let peerName = (rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rawName == " ") ? "" : rawName
+            CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName)
+        }
     }
     
     func updateAudioOutputs(availableOutputs: [AudioSessionOutput], currentOutput: AudioSessionOutput?) {
@@ -396,6 +421,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                             return
                         }
                         
+                        Logger.shared.log("CallVideo", "camera preview view \(outgoingVideoView == nil ? "was not created" : "created")")
                         if let outgoingVideoView = outgoingVideoView {
                             outgoingVideoView.view.backgroundColor = .black
                             outgoingVideoView.view.clipsToBounds = true
@@ -577,6 +603,16 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             callScreenState.lifecycleState = mappedLifecycleState
             callScreenState.remoteVideo = self.remoteVideo
             callScreenState.localVideo = self.localVideo
+            if case .paused = callState.videoState {
+                callScreenState.isLocalVideoPaused = true
+            } else {
+                callScreenState.isLocalVideoPaused = false
+            }
+            if case .paused = callState.remoteVideoState {
+                callScreenState.isRemoteVideoPaused = true
+            } else {
+                callScreenState.isRemoteVideoPaused = false
+            }
             
             switch callState.remoteBatteryLevel {
             case .low:
@@ -755,6 +791,15 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     func expandFromPipIfPossible() {
     }
     
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Two fingers on a full-screen video start a pinch to zoom it (`PrivateCallScreen`), not a swipe to minimize.
+        if gestureRecognizer is UIPanGestureRecognizer && gestureRecognizer.view === self.view && gestureRecognizer.numberOfTouches >= 2 && self.callScreen.isVideoZoomable(at: gestureRecognizer.location(in: self.callScreen)) {
+            return false
+        }
+        // As before the pan had this delegate: the view's own answer (yes) decides.
+        return true
+    }
+
     @objc private func panGesture(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
         case .began, .changed:
@@ -785,6 +830,18 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         }
     }
     
+    /// A theme or language change while the call is on screen: the background colours blend to the new
+    /// theme's set and the strings are replaced, without touching the call itself.
+    func updatePresentationData(_ presentationData: PresentationData) {
+        self.presentationData = presentationData
+        if var callScreenState = self.callScreenState {
+            callScreenState.strings = presentationData.strings
+            callScreenState.palette = CallScreenPalette(theme: presentationData.theme)
+            self.callScreenState = callScreenState
+            self.update(transition: .animated(duration: 0.4, curve: .easeInOut))
+        }
+    }
+
     private static func trackedDeviceOrientation(_ orientation: UIDeviceOrientation) -> UIDeviceOrientation? {
         switch orientation {
         case .portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight:
@@ -916,6 +973,30 @@ private func copyI420BufferToNV12Buffer(buffer: OngoingGroupCallContext.VideoFra
     return true
 }
 
+/// Frames used to be dropped without a word at a dozen points, which left a black picture and nothing in the logs. Each
+/// distinct reason is now logged once per process, so a source that never produces a frame says why.
+private enum CallVideoFrameLog {
+    private static let lock = NSLock()
+    private static var seen = Set<String>()
+    
+    static func dropped(_ reason: String) {
+        once("frame dropped: \(reason)")
+    }
+    
+    static func note(_ message: String) {
+        once(message)
+    }
+    
+    private static func once(_ message: String) {
+        lock.lock()
+        let isNew = seen.insert(message).inserted
+        lock.unlock()
+        if isNew {
+            Logger.shared.log("CallVideo", message)
+        }
+    }
+}
+
 final class AdaptedCallVideoSource: VideoSource {
     final class I420DataBuffer: Output.DataBuffer {
         private let buffer: OngoingGroupCallContext.VideoFrameData.I420Buffer
@@ -999,7 +1080,11 @@ final class AdaptedCallVideoSource: VideoSource {
         
         self.videoFrameDisposable = (videoStreamSignal
         |> deliverOnMainQueue).start(next: { [weak self] videoFrameData in
-            guard let self, let textureCache = self.textureCache else {
+            guard let self else {
+                return
+            }
+            guard let textureCache = self.textureCache else {
+                CallVideoFrameLog.dropped("no Metal texture cache")
                 return
             }
             
@@ -1067,12 +1152,14 @@ final class AdaptedCallVideoSource: VideoSource {
                     
                     var cvMetalTextureY: CVMetalTexture?
                     var status = CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, nativeBuffer.pixelBuffer, nil, .r8Unorm, width, height, 0, &cvMetalTextureY)
-                    guard status == kCVReturnSuccess, let yTexture = CVMetalTextureGetTexture(cvMetalTextureY!) else {
+                    guard status == kCVReturnSuccess, let cvY = cvMetalTextureY, let yTexture = CVMetalTextureGetTexture(cvY) else {
+                        CallVideoFrameLog.dropped("native buffer: Y texture failed (status \(status))")
                         return
                     }
                     var cvMetalTextureUV: CVMetalTexture?
                     status = CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, nativeBuffer.pixelBuffer, nil, .rg8Unorm, width / 2, height / 2, 1, &cvMetalTextureUV)
-                    guard status == kCVReturnSuccess, let uvTexture = CVMetalTextureGetTexture(cvMetalTextureUV!) else {
+                    guard status == kCVReturnSuccess, let cvUV = cvMetalTextureUV, let uvTexture = CVMetalTextureGetTexture(cvUV) else {
+                        CallVideoFrameLog.dropped("native buffer: UV texture failed (status \(status))")
                         return
                     }
                     
@@ -1090,6 +1177,7 @@ final class AdaptedCallVideoSource: VideoSource {
                     )
                 case let .i420(i420Buffer):
                     guard let pixelBufferPoolState = pixelBufferPoolState.unsafeGet() else {
+                        CallVideoFrameLog.dropped("I420: no pool state")
                         return
                     }
                     
@@ -1104,6 +1192,7 @@ final class AdaptedCallVideoSource: VideoSource {
                         pixelBufferPoolState.pool = pool
                     }
                     guard let pool else {
+                        CallVideoFrameLog.dropped("I420: pixel buffer pool was not created for \(width)x\(height)")
                         return
                     }
                     
@@ -1115,21 +1204,25 @@ final class AdaptedCallVideoSource: VideoSource {
                         return
                     }
                     guard let pixelBuffer else {
+                        CallVideoFrameLog.dropped("I420: no pixel buffer (result \(result))")
                         return
                     }
                     
                     if !copyI420BufferToNV12Buffer(buffer: i420Buffer, pixelBuffer: pixelBuffer) {
+                        CallVideoFrameLog.dropped("I420: conversion to NV12 failed for \(width)x\(height)")
                         return
                     }
                     
                     var cvMetalTextureY: CVMetalTexture?
                     var status = CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, pixelBuffer, nil, .r8Unorm, width, height, 0, &cvMetalTextureY)
-                    guard status == kCVReturnSuccess, let yTexture = CVMetalTextureGetTexture(cvMetalTextureY!) else {
+                    guard status == kCVReturnSuccess, let cvY = cvMetalTextureY, let yTexture = CVMetalTextureGetTexture(cvY) else {
+                        CallVideoFrameLog.dropped("I420: Y texture failed (status \(status))")
                         return
                     }
                     var cvMetalTextureUV: CVMetalTexture?
                     status = CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, pixelBuffer, nil, .rg8Unorm, width / 2, height / 2, 1, &cvMetalTextureUV)
-                    guard status == kCVReturnSuccess, let uvTexture = CVMetalTextureGetTexture(cvMetalTextureUV!) else {
+                    guard status == kCVReturnSuccess, let cvUV = cvMetalTextureUV, let uvTexture = CVMetalTextureGetTexture(cvUV) else {
+                        CallVideoFrameLog.dropped("I420: UV texture failed (status \(status))")
                         return
                     }
                     
@@ -1146,12 +1239,16 @@ final class AdaptedCallVideoSource: VideoSource {
                         sourceId: sourceId
                     )
                 default:
+                    CallVideoFrameLog.dropped("unsupported buffer kind")
                     return
                 }
                 
                 DispatchQueue.main.async {
                     guard let self else {
                         return
+                    }
+                    if self.currentOutput == nil {
+                        CallVideoFrameLog.note("first frame ready (\(Int(output.resolution.width))x\(Int(output.resolution.height)))")
                     }
                     self.currentOutput = output
                     for onUpdated in self.onUpdatedListeners.copyItems() {

@@ -411,11 +411,38 @@ public final class PendingMessageManager {
         self._pendingMediaUploads.set(pendingMediaUploads)
     }
     
+    /// Per-message state this manager is holding, at most once a minute.
+    ///
+    /// Of everything countable in a day's log, the memory floor tracks the number of messages
+    /// sent most closely — +0.78, and about 1.6 MB never returned per send, in sessions where
+    /// nearly every send carried a media upload. Every one of those goes through a context in
+    /// these dictionaries. They should track the messages currently in flight, so a count that
+    /// climbs with the number sent instead is the thing to find. `views` in the preload manager,
+    /// the media box's file contexts and the live chat screens have all been cleared this way.
+    private var lastCensusTimestamp: Double = 0.0
+
+    private func logCensusIfNeeded() {
+        let timestamp = CFAbsoluteTimeGetCurrent()
+        if timestamp - self.lastCensusTimestamp < 60.0 {
+            return
+        }
+        self.lastCensusTimestamp = timestamp
+        Logger.shared.log("PendingMessageManager", "census: contexts=\(self.messageContexts.count) pendingIds=\(self.pendingMessageIds.count) peerSummaries=\(self.peerSummaryContexts.count) forwardGates=\(self.forwardSendGateGroups.count) typingDrafts=\(self.liveTypingDraftKeys.count) newTopicDisposables=\(self.newTopicDisposables.count)")
+    }
+
     func updatePendingMessageIds(_ messageIds: Set<MessageId>) {
-        Logger.shared.log("PendingMessageManager", "update on postboxQueue: \(messageIds)")
+        // Empty is the steady state and says nothing: three lines per pass, 1256 passes in one
+        // tester's 13-hour log, all of them reporting that nothing is pending.
+        if !messageIds.isEmpty {
+            Logger.shared.log("PendingMessageManager", "update on postboxQueue: \(messageIds)")
+        }
 
         self.queue.async { [self] in
-            Logger.shared.log("PendingMessageManager", "update: \(messageIds)")
+            if !messageIds.isEmpty {
+                Logger.shared.log("PendingMessageManager", "update: \(messageIds)")
+            }
+
+            self.logCensusIfNeeded()
             
             let addedMessageIds = messageIds.subtracting(self.pendingMessageIds)
             let removedMessageIds = self.pendingMessageIds.subtracting(messageIds)
@@ -531,7 +558,9 @@ public final class PendingMessageManager {
                 }
             }
             
-            Logger.shared.log("PendingMessageManager", "pending messages: \(self.pendingMessageIds)")
+            if !self.pendingMessageIds.isEmpty {
+                Logger.shared.log("PendingMessageManager", "pending messages: \(self.pendingMessageIds)")
+            }
             
             self._pendingMessageCount.set(pendingMessageCount)
             self.updatePendingMediaUploads()
@@ -616,7 +645,9 @@ public final class PendingMessageManager {
             }
         }
         
-        Logger.shared.log("PendingMessageManager", "begin sending: \(ids)")
+        if ForkInstrumentation.isEnabled {
+            Logger.shared.log("PendingMessageManager", "begin sending: \(ids)")
+        }
         
         let disposable = MetaDisposable()
         let messages = self.postbox.messagesAtIds(ids)
@@ -631,8 +662,10 @@ public final class PendingMessageManager {
             if let strongSelf = self {
                 assert(strongSelf.queue.isCurrent())
                 
-                Logger.shared.log("PendingMessageManager", "begin sending, continued: \(ids)")
-                Logger.shared.log("PendingMessageManager", "beginSendingMessages messages.count: \(messages.count)")
+                if ForkInstrumentation.isEnabled {
+                    Logger.shared.log("PendingMessageManager", "begin sending, continued: \(ids)")
+                    Logger.shared.log("PendingMessageManager", "beginSendingMessages messages.count: \(messages.count)")
+                }
                 
                 for message in messages.filter({ !$0.flags.contains(.Sending) }).sorted(by: { $0.id < $1.id }) {
                     guard let messageContext = strongSelf.messageContexts[message.id] else {
@@ -654,7 +687,9 @@ public final class PendingMessageManager {
                 var messagesToUpload: [(PendingMessageContext, Message, PendingMessageUploadedContentType, Signal<PendingMessageUploadedContentResult, PendingMessageUploadError>)] = []
                 var messagesToForward: [PendingForwardBatchKey: [(PendingMessageContext, Message, ForwardSourceInfoAttribute)]] = [:]
                 
-                Logger.shared.log("PendingMessageManager", "beginSendingMessages messageContexts.count: \(strongSelf.messageContexts.count)")
+                if ForkInstrumentation.isEnabled {
+                    Logger.shared.log("PendingMessageManager", "beginSendingMessages messageContexts.count: \(strongSelf.messageContexts.count)")
+                }
                 
                 for (messageContext, _) in strongSelf.messageContexts.values.compactMap({ messageContext -> (PendingMessageContext, Message)? in
                     if case let .waitingForNewTopic(message) = messageContext.state {
@@ -745,6 +780,14 @@ public final class PendingMessageManager {
                                                 subscriber(.didMove(fromThreadId: Message.newTopicThreadId, toThreadId: topicId))
                                             }
                                         }
+                                        if messagePeerId.namespace == Namespaces.Peer.CloudUser {
+                                            AnvaBotThreadActivityCenter.shared.publish(AnvaBotThreadActivityEvent(
+                                                accountPeerId: strongSelf.accountPeerId,
+                                                peerId: messagePeerId,
+                                                threadId: topicId,
+                                                timestamp: Int32(Date().timeIntervalSince1970)
+                                            ))
+                                        }
                                     })
                                 }
                             }, error: { _ in
@@ -798,7 +841,11 @@ public final class PendingMessageManager {
                     }
                 }
                 
-                Logger.shared.log("PendingMessageManager", "beginSendingMessages messagesToUpload.count: \(messagesToUpload.count)")
+                if !messagesToUpload.isEmpty {
+                    if ForkInstrumentation.isEnabled {
+                        Logger.shared.log("PendingMessageManager", "beginSendingMessages messagesToUpload.count: \(messagesToUpload.count)")
+                    }
+                }
                 
                 for (messageContext, message, type, contentUploadSignal) in messagesToUpload {
                     if let paidStarsAttribute = message.paidStarsAttribute, paidStarsAttribute.postponeSending {
@@ -812,7 +859,11 @@ public final class PendingMessageManager {
                 }
                 strongSelf.updatePendingMediaUploads()
                 
-                Logger.shared.log("PendingMessageManager", "beginSendingMessages messagesToForward.count: \(messagesToForward.count)")
+                if !messagesToForward.isEmpty {
+                    if ForkInstrumentation.isEnabled {
+                        Logger.shared.log("PendingMessageManager", "beginSendingMessages messagesToForward.count: \(messagesToForward.count)")
+                    }
+                }
                 
                 let forwardGroupLimit = 100
                 for (_, ungroupedMessages) in messagesToForward {
@@ -1074,22 +1125,14 @@ public final class PendingMessageManager {
         messageContext.uploadDisposable.set((uploadSignal
         |> deliverOn(queue)
         |> `catch` { [weak self] _ -> Signal<PendingMessageUploadedContentResult, NoError> in
-            if let strongSelf = self {
-                let modify = strongSelf.postbox.transaction { transaction -> Void in
-                    transaction.updateMessage(id, update: { currentMessage in
-                        var storeForwardInfo: StoreMessageForwardInfo?
-                        if let forwardInfo = currentMessage.forwardInfo {
-                            storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
-                        }
-                        return .update(StoreMessage(id: id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: [.Failed], tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: currentMessage.attributes, media: currentMessage.media))
-                    })
-                }
-                return modify
-                |> mapToSignal { _ in
-                    return .complete()
-                }
+            guard let self else {
+                return .complete()
             }
-            return .complete()
+            // Removing the failed message from the pending set lets the peer's next upload start.
+            return failMessages(postbox: self.postbox, ids: [id])
+            |> mapToSignal { _ in
+                return .complete()
+            }
         }
         |> deliverOn(queue)).start(next: { [weak self] next in
             if let strongSelf = self {
@@ -1108,10 +1151,10 @@ public final class PendingMessageManager {
                     case let .content(content):
                         if let current = strongSelf.messageContexts[id] {
                             strongSelf.beginSendingMessage(messageContext: current, messageId: id, groupId: groupId, content: content)
-                            strongSelf.updateWaitingUploads(peerId: id.peerId)
                             if let groupId = groupId {
                                 strongSelf.beginSendingGroupIfPossible(groupId: groupId)
                             }
+                            strongSelf.updateWaitingUploads(peerId: id.peerId)
                         }
                 }
             }
@@ -1128,54 +1171,13 @@ public final class PendingMessageManager {
         assert(self.queue.isCurrent())
         
         let messageIdsForPeer: [MessageId] = self.messageContexts.keys.filter({ $0.peerId == peerId }).sorted()
-        loop: for contextId in messageIdsForPeer {
+        for contextId in messageIdsForPeer {
             let context = self.messageContexts[contextId]!
             if case let .waitingForUploadToStart(groupId, uploadSignal) = context.state {
                 if self.canBeginUploadingMessage(id: contextId, type: context.contentType ?? .media), !context.postponeSending {
-                    context.state = .uploading(groupId: groupId)
-                    let status = PendingMessageStatus(isRunning: true, progress: PendingMessageStatus.Progress(progress: 0.0))
-                    context.status = status
-                    for subscriber in context.statusSubscribers.copyItems() {
-                        subscriber(context.status, context.error)
-                    }
-                    
-                    let activityCategory: PeerActivitySpace.Category
-                    if let threadId = context.threadId {
-                        activityCategory = .thread(threadId)
-                    } else {
-                        activityCategory = .global
-                    }
-                    
-                    self.addContextActivityIfNeeded(context, peerId: PeerActivitySpace(peerId: peerId, category: activityCategory))
-                    self.updatePendingMediaUploads()
-                    context.uploadDisposable.set((uploadSignal
-                    |> deliverOn(self.queue)).start(next: { [weak self] next in
-                        if let strongSelf = self {
-                            assert(strongSelf.queue.isCurrent())
-                            
-                            switch next {
-                                case let .progress(progress):
-                                    if let current = strongSelf.messageContexts[contextId] {
-                                        let status = PendingMessageStatus(isRunning: true, progress: PendingMessageStatus.Progress(progress))
-                                        current.status = status
-                                        for subscriber in current.statusSubscribers.copyItems() {
-                                            subscriber(context.status, context.error)
-                                        }
-                                        strongSelf.updatePendingMediaUploads()
-                                    }
-                                case let .content(content):
-                                    if let current = strongSelf.messageContexts[contextId] {
-                                        strongSelf.beginSendingMessage(messageContext: current, messageId: contextId, groupId: groupId, content: content)
-                                        if let groupId = groupId {
-                                            strongSelf.beginSendingGroupIfPossible(groupId: groupId)
-                                        }
-                                        strongSelf.updateWaitingUploads(peerId: peerId)
-                                    }
-                            }
-                        }
-                    }))
+                    self.beginUploadingMessage(messageContext: context, id: contextId, threadId: context.threadId, groupId: groupId, uploadSignal: uploadSignal)
                 }
-                break loop
+                break
             }
         }
     }
@@ -1326,7 +1328,9 @@ public final class PendingMessageManager {
                     var topMsgId: Int32?
                     var monoforumPeerId: Api.InputPeer?
                     if let threadId = messages[0].0.threadId {
-                        if let channel = peer as? TelegramChannel, channel.flags.contains(.isMonoforum) {
+                        if peer.id == accountPeerId {
+                            // Saved Messages topics are keyed by PeerId — not forum topMsgId.
+                        } else if let channel = peer as? TelegramChannel, channel.flags.contains(.isMonoforum) {
                             if let linkedMonoforumId = channel.linkedMonoforumId, let mainChannel = transaction.getPeer(linkedMonoforumId) as? TelegramChannel, mainChannel.hasPermission(.manageDirect) {
                                 monoforumPeerId = transaction.getPeer(PeerId(threadId)).flatMap(apiInputPeer)
                             }
@@ -1372,10 +1376,21 @@ public final class PendingMessageManager {
                     } else if forwardPeerIds.count != 1 {
                         assertionFailure()
                         sendMessageRequest = .fail(MTRpcError(errorCode: 400, errorDescription: "Invalid forward peer ids"))
-                    } else if let inputSourcePeerId = forwardPeerIds.first, let inputSourcePeer = transaction.getPeer(inputSourcePeerId).flatMap(apiInputPeer) {
-                        let dependencyTag = PendingMessageRequestDependencyTag(messageId: messages[0].0.id)
+                    } else if let inputSourcePeerId = forwardPeerIds.first, let sourcePeer = transaction.getPeer(inputSourcePeerId) {
+                        // Prefer FromMessage when the source peer only has a generic/missing accessHash —
+                        // simple apiInputPeer fails and marked the pending forward .Failed until a
+                        // second attempt after the peer was fully loaded.
+                        let sourceMessageId = forwardIds.first.map { $0.0 }
+                        let inputSourcePeer = apiInputPeer(sourcePeer, sourceMessageId: sourceMessageId, transaction: transaction)
+                            ?? apiInputPeer(sourcePeer)
+                        if let inputSourcePeer {
+                            let dependencyTag = PendingMessageRequestDependencyTag(messageId: messages[0].0.id)
 
-                        sendMessageRequest = network.request(Api.functions.messages.forwardMessages(flags: flags, fromPeer: inputSourcePeer, id: forwardIds.map { $0.0.id }, randomId: forwardIds.map { $0.1 }, toPeer: inputPeer, topMsgId: topMsgId, replyTo: replyTo, scheduleDate: scheduleTime, scheduleRepeatPeriod: scheduleRepeatPeriod, sendAs: sendAsInputPeer, quickReplyShortcut: quickReplyShortcut, effect: nil, videoTimestamp: videoTimestamp, allowPaidStars: allowPaidStars, suggestedPost: suggestedPost), tag: dependencyTag)
+                            sendMessageRequest = network.request(Api.functions.messages.forwardMessages(flags: flags, fromPeer: inputSourcePeer, id: forwardIds.map { $0.0.id }, randomId: forwardIds.map { $0.1 }, toPeer: inputPeer, topMsgId: topMsgId, replyTo: replyTo, scheduleDate: scheduleTime, scheduleRepeatPeriod: scheduleRepeatPeriod, sendAs: sendAsInputPeer, quickReplyShortcut: quickReplyShortcut, effect: nil, videoTimestamp: videoTimestamp, allowPaidStars: allowPaidStars, suggestedPost: suggestedPost), tag: dependencyTag)
+                        } else {
+                            assertionFailure()
+                            sendMessageRequest = .fail(MTRpcError(errorCode: 400, errorDescription: "Invalid forward source"))
+                        }
                     } else {
                         assertionFailure()
                         sendMessageRequest = .fail(MTRpcError(errorCode: 400, errorDescription: "Invalid forward source"))
@@ -1434,7 +1449,9 @@ public final class PendingMessageManager {
                     var topMsgId: Int32?
                     var monoforumPeerId: Api.InputPeer?
                     if let threadId = messages[0].0.threadId {
-                        if let channel = peer as? TelegramChannel, channel.flags.contains(.isMonoforum) {
+                        if peer.id == accountPeerId {
+                            // Saved Messages topics are keyed by PeerId — not forum topMsgId.
+                        } else if let channel = peer as? TelegramChannel, channel.flags.contains(.isMonoforum) {
                             if let linkedMonoforumId = channel.linkedMonoforumId, let mainChannel = transaction.getPeer(linkedMonoforumId) as? TelegramChannel, mainChannel.hasPermission(.manageDirect) {
                                 monoforumPeerId = transaction.getPeer(PeerId(threadId)).flatMap(apiInputPeer)
                             }
@@ -1732,7 +1749,10 @@ public final class PendingMessageManager {
                 var topMsgId: Int32?
                 var monoforumPeerId: Api.InputPeer?
                 if let threadId = message.threadId {
-                    if let channel = peer as? TelegramChannel, channel.flags.contains(.isMonoforum) {
+                    if peer.id == accountPeerId {
+                        // Saved Messages topics are keyed by PeerId — not forum topMsgId.
+                        // Local threadId is preserved in applyUpdateMessage; do not clamp into API.
+                    } else if let channel = peer as? TelegramChannel, channel.flags.contains(.isMonoforum) {
                         if let linkedMonoforumId = channel.linkedMonoforumId, let mainChannel = transaction.getPeer(linkedMonoforumId) as? TelegramChannel, mainChannel.hasPermission(.manageDirect) {
                             monoforumPeerId = transaction.getPeer(PeerId(threadId)).flatMap(apiInputPeer)
                         }
@@ -1984,7 +2004,9 @@ public final class PendingMessageManager {
                         var topMsgId: Int32?
                         var monoforumPeerId: Api.InputPeer?
                         if let threadId = message.threadId {
-                            if let channel = peer as? TelegramChannel, channel.flags.contains(.isMonoforum) {
+                            if peer.id == accountPeerId {
+                                // Saved Messages topics are keyed by PeerId — not forum topMsgId.
+                            } else if let channel = peer as? TelegramChannel, channel.flags.contains(.isMonoforum) {
                                 if let linkedMonoforumId = channel.linkedMonoforumId, let mainChannel = transaction.getPeer(linkedMonoforumId) as? TelegramChannel, mainChannel.hasPermission(.manageDirect) {
                                     monoforumPeerId = transaction.getPeer(PeerId(threadId)).flatMap(apiInputPeer)
                                 }
@@ -2026,9 +2048,15 @@ public final class PendingMessageManager {
                             flags |= 1 << 25
                         }
                     
-                        if let forwardSourceInfoAttribute = forwardSourceInfoAttribute, let sourcePeer = transaction.getPeer(forwardSourceInfoAttribute.messageId.peerId), let sourceInputPeer = apiInputPeer(sourcePeer) {
-                            sendMessageRequest = network.request(Api.functions.messages.forwardMessages(flags: flags, fromPeer: sourceInputPeer, id: [sourceInfo.messageId.id], randomId: [uniqueId], toPeer: inputPeer, topMsgId: topMsgId, replyTo: replyTo, scheduleDate: scheduleTime, scheduleRepeatPeriod: scheduleRepeatPeriod, sendAs: sendAsInputPeer, quickReplyShortcut: quickReplyShortcut, effect: nil, videoTimestamp: videoTimestamp, allowPaidStars: allowPaidStars, suggestedPost: suggestedPost), tag: dependencyTag)
-                            |> map(NetworkRequestResult.result)
+                        if let forwardSourceInfoAttribute = forwardSourceInfoAttribute, let sourcePeer = transaction.getPeer(forwardSourceInfoAttribute.messageId.peerId) {
+                            let sourceInputPeer = apiInputPeer(sourcePeer, sourceMessageId: forwardSourceInfoAttribute.messageId, transaction: transaction)
+                                ?? apiInputPeer(sourcePeer)
+                            if let sourceInputPeer {
+                                sendMessageRequest = network.request(Api.functions.messages.forwardMessages(flags: flags, fromPeer: sourceInputPeer, id: [sourceInfo.messageId.id], randomId: [uniqueId], toPeer: inputPeer, topMsgId: topMsgId, replyTo: replyTo, scheduleDate: scheduleTime, scheduleRepeatPeriod: scheduleRepeatPeriod, sendAs: sendAsInputPeer, quickReplyShortcut: quickReplyShortcut, effect: nil, videoTimestamp: videoTimestamp, allowPaidStars: allowPaidStars, suggestedPost: suggestedPost), tag: dependencyTag)
+                                |> map(NetworkRequestResult.result)
+                            } else {
+                                sendMessageRequest = .fail(MTRpcError(errorCode: 400, errorDescription: "internal"))
+                            }
                         } else {
                             sendMessageRequest = .fail(MTRpcError(errorCode: 400, errorDescription: "internal"))
                         }
@@ -2216,6 +2244,7 @@ public final class PendingMessageManager {
     }
     
     private func applySentMessage(postbox: Postbox, stateManager: AccountStateManager, message: Message, content: PendingMessageUploadedContentAndReuploadInfo, result: Api.Updates) -> Signal<Void, NoError> {
+        bananaRequestGhostOfflineAfterAction(network: self.network)
         if let _ = message.peers[message.id.peerId] as? TelegramChannel {
             for attribute in message.attributes {
                 if let attribute = attribute as? PaidStarsMessageAttribute {
@@ -2280,6 +2309,7 @@ public final class PendingMessageManager {
     }
     
     private func applySentGroupMessages(postbox: Postbox, stateManager: AccountStateManager, messages: [Message], result: Api.Updates) -> Signal<Void, NoError> {
+        bananaRequestGhostOfflineAfterAction(network: self.network)
         var namespace = Namespaces.Message.Cloud
         if let message = messages.first {
             if let channel = message.peers[message.id.peerId] as? TelegramChannel, channel.isMonoForum {

@@ -1,4 +1,4 @@
-import Foundation
+﻿import Foundation
 import UIKit
 import Postbox
 import TelegramCore
@@ -6,6 +6,7 @@ import TemporaryCachedPeerDataManager
 import Emoji
 import AccountContext
 import TelegramPresentationData
+import TelegramUIPreferences
 import ChatHistoryEntry
 import ChatMessageItemCommon
 import TextFormat
@@ -52,6 +53,8 @@ func chatHistoryEntriesForView(
     skipViewOnceMedia: Bool,
     pendingUnpinnedAllMessages: Bool,
     pendingRemovedMessages: Set<MessageId>,
+    shadowBan: TelegramShadowBan.State?,
+    hideServiceMessages: Bool,
     associatedData: ChatMessageItemAssociatedData,
     updatingMedia: [MessageId: ChatUpdatingMessageMedia],
     customChannelDiscussionReadState: MessageId?,
@@ -61,11 +64,11 @@ func chatHistoryEntriesForView(
     dynamicAdMessages: [Message],
     isMusicPlaylist: Bool,
     pinToTopStableId: EngineMessage.StableId?
-) -> ([ChatHistoryEntry], ChatHistoryEntriesForViewState) {
+) -> ([ChatHistoryEntry], ChatHistoryEntriesForViewState, Int) {
     var currentState = currentState
-    
+
     if historyAppearsCleared {
-        return ([], currentState)
+        return ([], currentState, 0)
     }
     var entries: [ChatHistoryEntry] = []
     var adminRanks: [PeerId: CachedChannelAdminRank] = [:]
@@ -140,7 +143,16 @@ func chatHistoryEntriesForView(
         }
     }
     
+    // Hot flags / precompiled regex only — never copy ForkExtrasSettings per rebuild/message.
+    let hotFlags = ForkExtrasHotFlags.current
+    let hideBlockedMessages = hotFlags.hideBlockedMessages
+    let regexSnapshot = ForkRegexMessageFilters.currentSnapshot()
+    let accountPeerId = context.account.peerId
+    let blockedPeerIds: Set<PeerId> = hideBlockedMessages ? ForkBlockedPeersFilter.snapshot(accountPeerId: accountPeerId).peerIds : []
+
     var count = 0
+    // Shadow-banned messages are skipped before grouping, so a banned author's album goes away whole.
+    var ArenaHiddenCount = 0
     loop: for entry in view.entries {
         var message = entry.message.withAppliedEphemeralReplacementMessage()
         var isRead = entry.isRead
@@ -153,7 +165,42 @@ func chatHistoryEntriesForView(
         if pendingRemovedMessages.contains(message.id) {
             continue
         }
+
+
+        // AyuGram Message Filters: Hide Blocked Messages.
+        if hideBlockedMessages {
+            if let authorId = message.author?.id,
+               authorId != accountPeerId,
+               blockedPeerIds.contains(authorId) {
+                continue loop
+            }
+            // Messages someone else sent through an inline bot you blocked.
+            if message.flags.contains(.Incoming), !blockedPeerIds.isEmpty {
+                for attribute in message.attributes {
+                    if let attribute = attribute as? InlineBotMessageAttribute, let botId = attribute.peerId, blockedPeerIds.contains(botId) {
+                        continue loop
+                    }
+                }
+            }
+        }
+
+        // AyuGram Message Filters: precompiled regex (see ForkRegexMessageFilters.apply).
+        if regexSnapshot.active,
+           message.flags.contains(.Incoming),
+           ForkRegexMessageFilters.matches(message: EngineMessage(message), regexes: regexSnapshot.regexes) {
+            continue loop
+        }
         
+
+        // Counted with the shadow-banned ones, so loading, read state and empty windows are handled past them as well.
+        if hideServiceMessages && forkIsHideableServiceMessage(message) {
+            ArenaHiddenCount += 1
+            continue
+        }
+        if let shadowBan, TelegramShadowBan.isHidden(message, state: shadowBan) {
+            ArenaHiddenCount += 1
+            continue
+        }
         if case let .replyThread(replyThreadMessage) = location, replyThreadMessage.isForumPost {
             for media in message.media {
                 if let action = media as? TelegramMediaAction {
@@ -429,7 +476,7 @@ func chatHistoryEntriesForView(
     }
     
     if let lowerTimestamp = view.entries.last?.message.timestamp, let upperTimestamp = view.entries.first?.message.timestamp {
-        if let joinMessage {
+        if let joinMessage, !(hideServiceMessages && forkIsHideableServiceMessage(joinMessage)) {
             var insertAtPosition: Int?
             if joinMessage.timestamp >= lowerTimestamp && view.laterId == nil {
                 insertAtPosition = entries.count
@@ -686,7 +733,9 @@ func chatHistoryEntriesForView(
             }
         }
         
-        if !dynamicAdMessages.isEmpty {
+        // AyuGram Message Filters: Hide Ads — skip sponsored injection.
+        let hideAds = hotFlags.hideAds
+        if !hideAds, !dynamicAdMessages.isEmpty {
             assert(entries.sorted() == entries)
             for message in dynamicAdMessages {
                 entries.append(.MessageEntry(message, presentationData, false, nil, .none, ChatMessageEntryAttributes(rank: nil, isContact: false, contentTypeHint: .generic, updatingMedia: nil, isPlaying: false, isCentered: false, authorStoryStats: nil, displayContinueThreadFooter: false, pinToTop: false)))
@@ -694,7 +743,7 @@ func chatHistoryEntriesForView(
             entries.sort()
         }
 
-        if view.laterId == nil && !view.isLoading {
+        if !hideAds, view.laterId == nil && !view.isLoading {
             if !entries.isEmpty, case let .MessageEntry(lastMessage, _, _, _, _, _) = entries[entries.count - 1], let message = adMessage {
                 var nextAdMessageId: Int32 = 10000
                 let updatedMessage = Message(
@@ -737,12 +786,14 @@ func chatHistoryEntriesForView(
     if includeEmbeddedSavedChatInfo, let peerId = location.peerId {
         if !view.isLoading && view.laterId == nil {
             let string = presentationData.strings.Chat_SavedMessagesTabInfoText
+            let infoFontSize = floor(presentationData.fontSize.baseDisplaySize * 15.0 / 17.0)
+            let infoFont = Font.regular(infoFontSize)
             let formattedString = parseMarkdownIntoAttributedString(
                 string,
                 attributes: MarkdownAttributes(
-                    body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: .black),
-                    bold: MarkdownAttributeSet(font: Font.regular(15.0), textColor: .black),
-                    link: MarkdownAttributeSet(font: Font.regular(15.0), textColor: .white),
+                    body: MarkdownAttributeSet(font: infoFont, textColor: .black),
+                    bold: MarkdownAttributeSet(font: infoFont, textColor: .black),
+                    link: MarkdownAttributeSet(font: infoFont, textColor: .white),
                     linkAttribute: { url in
                         return ("URL", url)
                     }
@@ -811,13 +862,15 @@ func chatHistoryEntriesForView(
 
         if !serviceHeaders.isEmpty && !view.isLoading && view.laterId == nil && !view.entries.isEmpty {
             let peerId = view.entries[0].message.id.peerId
+            let serviceFontSize = floor(presentationData.fontSize.baseDisplaySize * 15.0 / 17.0)
+            let serviceFont = Font.regular(serviceFontSize)
             for (i, string) in serviceHeaders.reversed().enumerated() {
                 let formattedString = parseMarkdownIntoAttributedString(
                     string,
                     attributes: MarkdownAttributes(
-                        body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: .black),
-                        bold: MarkdownAttributeSet(font: Font.regular(15.0), textColor: .black),
-                        link: MarkdownAttributeSet(font: Font.regular(15.0), textColor: .white),
+                        body: MarkdownAttributeSet(font: serviceFont, textColor: .black),
+                        bold: MarkdownAttributeSet(font: serviceFont, textColor: .black),
+                        link: MarkdownAttributeSet(font: serviceFont, textColor: .white),
                         linkAttribute: { url in
                             return ("URL", url)
                         }
@@ -867,15 +920,15 @@ func chatHistoryEntriesForView(
     }
     
     if isMusicPlaylist && entries.count == 1 {
-        return ([], currentState)
+        return ([], currentState, ArenaHiddenCount)
     }
-    
+
     if reverse {
-        return (entries.reversed(), currentState)
+        return (entries.reversed(), currentState, ArenaHiddenCount)
     } else {
 //        #if DEBUG
 //        assert(entries.map(\.stableId) == entries.sorted().map(\.stableId))
 //        #endif
-        return (entries, currentState)
+        return (entries, currentState, ArenaHiddenCount)
     }
 }

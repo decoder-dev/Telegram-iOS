@@ -10,13 +10,16 @@ import ComponentFlow
 import LottieAnimationComponent
 import LottieComponent
 
-private let accessoryButtonFont = Font.medium(14.0)
-
 final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundView.ContentView {
     private var item: ChatTextInputAccessoryItem
     private var theme: PresentationTheme
     private var strings: PresentationStrings
+    private var fontSize: CGFloat
     private var width: CGFloat
+    
+    private var accessoryButtonFont: UIFont {
+        return Font.medium(floor(self.fontSize * 14.0 / 17.0))
+    }
     private let iconImageView: GlassBackgroundView.ContentImageView
     private var textView: ImmediateTextView?
     private var tintMaskTextView: ImmediateTextView?
@@ -29,16 +32,17 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
     
     let tintMask = UIView()
     
-    init(item: ChatTextInputAccessoryItem, theme: PresentationTheme, strings: PresentationStrings) {
+    init(item: ChatTextInputAccessoryItem, theme: PresentationTheme, strings: PresentationStrings, fontSize: CGFloat = 17.0) {
         self.item = item
         self.theme = theme
         self.strings = strings
+        self.fontSize = fontSize
         
         self.iconImageView = GlassBackgroundView.ContentImageView()
         
         let (image, text, accessibilityLabel, alpha, _) = AccessoryItemIconButton.imageAndInsets(item: item, theme: theme, strings: strings)
         
-        self.width = AccessoryItemIconButton.calculateWidth(item: item, image: image, text: text, strings: strings)
+        self.width = AccessoryItemIconButton.calculateWidth(item: item, image: image, text: text, strings: strings, fontSize: fontSize)
         
         super.init(frame: CGRect())
         
@@ -75,8 +79,8 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
                 self.tintMask.addSubview(tintMaskTextView)
             }
             
-            self.textView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: theme.chat.inputPanel.inputControlColor)
-            self.tintMaskTextView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: .black)
+            self.textView?.attributedText = NSAttributedString(string: text, font: self.accessoryButtonFont, textColor: theme.chat.inputPanel.inputControlColor)
+            self.tintMaskTextView?.attributedText = NSAttributedString(string: text, font: self.accessoryButtonFont, textColor: .black)
         } else {
             if let textView = self.textView {
                 self.textView = nil
@@ -123,11 +127,11 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
         
         let (image, text, accessibilityLabel, alpha, _) = AccessoryItemIconButton.imageAndInsets(item: item, theme: theme, strings: strings)
         
-        self.width = AccessoryItemIconButton.calculateWidth(item: item, image: image, text: text, strings: strings)
+        self.width = AccessoryItemIconButton.calculateWidth(item: item, image: image, text: text, strings: strings, fontSize: self.fontSize)
         
         if let text {
-            self.textView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: theme.chat.inputPanel.inputControlColor)
-            self.tintMaskTextView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: .black)
+            self.textView?.attributedText = NSAttributedString(string: text, font: self.accessoryButtonFont, textColor: theme.chat.inputPanel.inputControlColor)
+            self.tintMaskTextView?.attributedText = NSAttributedString(string: text, font: self.accessoryButtonFont, textColor: .black)
         }
         
         self.iconImageView.image = image
@@ -166,7 +170,7 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
                 if let timeout = timeout {
                     return (nil, shortTimeIntervalString(strings: strings, value: timeout), strings.VoiceOver_SelfDestructTimerOn(timeIntervalString(strings: strings, value: timeout)).string, 1.0, UIEdgeInsets())
                 } else {
-                    return (PresentationResourcesChat.chatInputTextFieldTimerImage(theme), nil, strings.VoiceOver_SelfDestructTimerOff, 1.0, UIEdgeInsets(top: 1.0, left: 0.0, bottom: -1.0, right: 0.0))
+                    return (PresentationResourcesChat.chatInputTextFieldTimerImage(theme), nil, strings.VoiceOver_SelfDestructTimerOff, 1.0, UIEdgeInsets())
                 }
             case .scheduledMessages:
                 return (PresentationResourcesChat.chatInputTextFieldScheduleImage(theme), nil, strings.VoiceOver_ScheduledMessages, 1.0, UIEdgeInsets())
@@ -175,14 +179,15 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
         }
     }
     
-    private static func calculateWidth(item: ChatTextInputAccessoryItem, image: UIImage?, text: String?, strings: PresentationStrings) -> CGFloat {
+    private static func calculateWidth(item: ChatTextInputAccessoryItem, image: UIImage?, text: String?, strings: PresentationStrings, fontSize: CGFloat = 17.0) -> CGFloat {
         switch item {
         case .input, .botInput, .silentPost, .commands, .scheduledMessages, .gift, .suggestPost:
-            return 32.0
+            return 40.0
         case let .messageAutoremoveTimeout(timeout):
             var imageWidth = (image?.size.width ?? 0.0) + CGFloat(8.0)
             if let _ = timeout, let text = text {
-                imageWidth = ceil((text as NSString).size(withAttributes: [.font: accessoryButtonFont]).width) + 10.0
+                let font = Font.medium(floor(fontSize * 14.0 / 17.0))
+                imageWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width) + 10.0
             }
             
             return max(imageWidth, 24.0)
@@ -193,22 +198,23 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
         let previousItem = self.item
         self.item = item
         
-        let (updatedImage, text, _, _, insets) = AccessoryItemIconButton.imageAndInsets(item: item, theme: self.theme, strings: self.strings)
+        let (updatedImage, text, accessibilityLabel, _, insets) = AccessoryItemIconButton.imageAndInsets(item: item, theme: self.theme, strings: self.strings)
+        self.accessibilityLabel = accessibilityLabel
         
         if let image = self.iconImageView.image {
             self.iconImageView.image = updatedImage
             
             let bottomInset: CGFloat = 0.0
             var imageFrame = CGRect(origin: CGPoint(x: floor((size.width - image.size.width) / 2.0), y: floor((size.height - image.size.height) / 2.0) - bottomInset), size: image.size)
-            imageFrame.origin.y += insets.top
             if case .scheduledMessages = item {
-                imageFrame.origin.y += 1.0
+            } else {
+                imageFrame.origin.y += insets.top
             }
             self.iconImageView.frame = imageFrame
             self.iconImageView.tintMask.frame = imageFrame
             
             if let animationView = self.animationView {
-                let width = AccessoryItemIconButton.calculateWidth(item: item, image: image, text: "", strings: self.strings)
+                let width = AccessoryItemIconButton.calculateWidth(item: item, image: image, text: "", strings: self.strings, fontSize: self.fontSize)
                 
                 let animationFrame = CGRect(origin: CGPoint(x: floor((size.width - width) / 2.0), y: floor((size.height - width) / 2.0) - bottomInset), size: CGSize(width: width, height: width))
                 
@@ -344,8 +350,8 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
         }
         
         if let text {
-            self.textView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: theme.chat.inputPanel.inputControlColor)
-            self.tintMaskTextView?.attributedText = NSAttributedString(string: text, font: accessoryButtonFont, textColor: .black)
+            self.textView?.attributedText = NSAttributedString(string: text, font: self.accessoryButtonFont, textColor: theme.chat.inputPanel.inputControlColor)
+            self.tintMaskTextView?.attributedText = NSAttributedString(string: text, font: self.accessoryButtonFont, textColor: .black)
         }
         
         if let textView = self.textView, let tintMaskTextView = self.tintMaskTextView {

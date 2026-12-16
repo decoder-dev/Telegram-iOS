@@ -2,8 +2,10 @@ import Foundation
 import UIKit
 import Display
 import AccountContext
+import ItemListUI
 import TelegramPresentationData
 import TelegramCore
+import TelegramUIPreferences
 import PeerInfoUI
 import TextFormat
 import PhoneNumberFormat
@@ -16,6 +18,7 @@ import WebUI
 import AvatarNode
 import PeerNameColorItem
 import BoostLevelIconComponent
+import TelegramUIPreferences
 
 private let enabledPublicBioEntities: EnabledEntityTypes = [.allUrl, .mention, .hashtag]
 private let enabledPrivateBioEntities: EnabledEntityTypes = [.internalUrl, .mention, .hashtag]
@@ -64,7 +67,8 @@ func infoItems(
     callMessages: [EngineMessage],
     chatLocation: ChatLocation,
     isOpenedFromChat: Bool,
-    isMyProfile: Bool
+    isMyProfile: Bool,
+    sourceGroupId: EnginePeer.Id? = nil
 ) -> [(AnyHashable, [PeerInfoScreenItem])] {
     guard let data = data else {
         return []
@@ -115,6 +119,8 @@ func infoItems(
         let ItemReport = 6002
         let ItemBlock = 6003
         let ItemEncryptionKey = 6004
+        let ItemMessagesInChat = 6005
+        let ItemMessagesInCommonGroups = 6006
         let ItemBalanceHeader = 7000
         let ItemBalanceTon = 7001
         let ItemBalanceStars = 7002
@@ -174,25 +180,27 @@ func infoItems(
         }
         
         if let phone = user.phone {
-            let formattedPhone = formatPhoneNumber(context: context, number: phone)
+            let hideOwnIdentity = forkHidesOwnIdentity(accountPeerId: context.account.peerId, peerId: user.id, settings: context.sharedContext.immediateForkExtrasSettings)
+            let formattedPhone = hideOwnIdentity ? ForkExtrasSettings.streamerHiddenLabel : formatPhoneNumber(context: context, number: forkDisplayedPhone(accountPeerId: context.account.peerId, peerId: user.id, phone: phone, settings: context.sharedContext.immediateForkExtrasSettings))
             let label: String
             if formattedPhone.hasPrefix("+888 ") {
                 label = presentationData.strings.UserInfo_AnonymousNumberLabel
             } else {
                 label = presentationData.strings.ContactInfo_PhoneLabelMobile
             }
-            items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemPhoneNumber, label: label, text: formattedPhone, textColor: .accent, action: { node, progress in
+            items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemPhoneNumber, label: label, text: formattedPhone, textColor: .accent, action: hideOwnIdentity ? nil : { node, progress in
                 interaction.openPhone(phone, node, nil, progress)
-            }, longTapAction: nil, contextAction: { node, gesture, _ in
+            }, longTapAction: nil, contextAction: hideOwnIdentity ? nil : { node, gesture, _ in
                 interaction.openPhone(phone, node, gesture, nil)
             }, requestLayout: { animated in
                 interaction.requestLayout(animated)
             }))
         }
         if let mainUsername = user.addressName {
+            let hideOwnIdentity = forkHidesOwnIdentity(accountPeerId: context.account.peerId, peerId: user.id, settings: context.sharedContext.immediateForkExtrasSettings)
             var additionalUsernames: String?
             let usernames = user.usernames.filter { $0.isActive && $0.username != mainUsername }
-            if !usernames.isEmpty {
+            if !usernames.isEmpty && !hideOwnIdentity {
                 additionalUsernames = presentationData.strings.Profile_AdditionalUsernames(String(usernames.map { "@\($0.username)" }.joined(separator: ", "))).string
             }
             
@@ -200,21 +208,21 @@ func infoItems(
                 PeerInfoScreenLabeledValueItem(
                     id: ItemUsername,
                     label: presentationData.strings.Profile_Username,
-                    text: "@\(mainUsername)",
+                    text: hideOwnIdentity ? ForkExtrasSettings.streamerHiddenLabel : "@\(mainUsername)",
                     additionalText: additionalUsernames,
                     textColor: .accent,
-                    icon: .qrCode,
-                    action: { _, progress in
+                    icon: hideOwnIdentity ? nil : .qrCode,
+                    action: hideOwnIdentity ? nil : { _, progress in
                         interaction.openUsername(mainUsername, true, progress)
-                    }, linkItemAction: { type, item, _, _, progress in
+                    }, linkItemAction: hideOwnIdentity ? nil : { type, item, _, _, progress in
                         if case .tap = type {
                             if case let .mention(username) = item {
                                 interaction.openUsername(String(username[username.index(username.startIndex, offsetBy: 1)...]), false, progress)
                             }
                         }
-                    }, iconAction: {
+                    }, iconAction: hideOwnIdentity ? nil : {
                         interaction.openQrCode()
-                    }, contextAction: { node, gesture, _ in
+                    }, contextAction: hideOwnIdentity ? nil : { node, gesture, _ in
                         interaction.openUsernameContextMenu(node, gesture)
                     }, requestLayout: { animated in
                         interaction.requestLayout(animated)
@@ -407,6 +415,31 @@ func infoItems(
                 }))
             }
 
+            // Extras ▸ Profile ▸ a person's messages in groups.
+            if context.sharedContext.immediateForkExtrasSettings.showMessagesFromMember && user.id != context.account.peerId {
+                let russian = ForkPresentationLanguage.prefersRussianStrings
+                if let sourceGroupId {
+                    items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemMessagesInChat, text: russian ? "Сообщения в этом чате" : "Messages in This Chat", action: {
+                        guard let navigationController = interaction.getController()?.navigationController as? NavigationController else {
+                            return
+                        }
+                        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: sourceGroupId))
+                        |> deliverOnMainQueue).startStandalone(next: { groupPeer in
+                            guard let groupPeer else {
+                                return
+                            }
+                            // Goes back to the group's chat if it is open, and searches it by sender.
+                            context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(groupPeer), activateMessageSearch: (.member(user), "")))
+                        })
+                    }))
+                }
+                if let cachedData = data.cachedData as? CachedUserData, cachedData.commonGroupCount > 0 {
+                    items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemMessagesInCommonGroups, text: russian ? "Сообщения в общих группах" : "Messages in Common Groups", action: {
+                        interaction.getController()?.push(peerInfoCommonGroupMessagesController(context: context, user: EnginePeer(user)))
+                    }))
+                }
+            }
+
             if let reactionSourceMessageId = reactionSourceMessageId {
                 if canDeleteReaction {
                     items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemDeleteReaction, text: presentationData.strings.PeerInfo_DeleteReaction, color: .destructive, action: {
@@ -548,6 +581,17 @@ func infoItems(
                         items[currentPeerInfoSection]!.append(PeerInfoScreenCommentItem(id: ItemBotAddToChatInfo, text: presentationData.strings.Bot_AddToChatInfo))
                     }
                 }
+            }
+        }
+        if isMyProfile, user.id == context.account.peerId, !BananaIdentityBadges.hidesVerification {
+            let badge = BananaLocalVerificationBadges.badge(accountId: context.account.id.int64)
+            if let fileId = badge.iconFileId {
+                let prefix = NSMutableAttributedString(string: "  ")
+                prefix.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: fileId, file: nil), range: NSMakeRange(0, 1))
+                let text = ForkPresentationLanguage.prefersRussianStrings
+                    ? "\(badge.title): локальный значок, выбранный вами. Видите только вы; это не подтверждение Telegram или организации."
+                    : "\(badge.title): a local badge you selected. Only you see it; it is not verification by Telegram or an organization."
+                items[currentPeerInfoSection]!.append(PeerInfoScreenCommentItem(id: 9005, text: text, attributedPrefix: prefix, useAccentLinkColor: false))
             }
         }
     } else if case let .channel(channel) = data.peer {
@@ -899,7 +943,112 @@ func infoItems(
             }))
         }
     }
-    
+
+    let forkExtras = context.sharedContext.immediateForkExtrasSettings
+    let hideDiagnostics = ForkExtrasHotFlags.streamerMode || forkExtras.streamerMode
+    if forkExtras.showProfileId && !hideDiagnostics {
+        // Extras ▸ Profile ▸ Bot API id format: -<id> for basic groups and -100<id> for channels and supergroups.
+        let idText = data.peer.flatMap { forkProfileIdText(peerId: $0.id, botApiFormat: forkExtras.profileIdBotApiFormat) } ?? "0"
+        items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_profile_id"), label: "id", text: idText, textColor: .primary, action: { sourceNode, _ in
+            interaction.openPeerInfoContextMenu(.genericCopy(idText), sourceNode, nil)
+        }, longTapAction: { sourceNode in
+            interaction.openPeerInfoContextMenu(.genericCopy(idText), sourceNode, nil)
+        }))
+    }
+    // Directly under the id: whether this person is a mutual contact (they have the account's number saved too).
+    // The server flag is only meaningful for another user; bots and the account itself never show it.
+    if forkExtras.showMutualContact && !hideDiagnostics, case let .user(user)? = data.peer, user.id != context.account.peerId, user.botInfo == nil {
+        let russian = ForkPresentationLanguage.prefersRussianStrings
+        let mutualText = user.flags.contains(.mutualContact) ? (russian ? "да" : "yes") : (russian ? "нет" : "no")
+        items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_mutual_contact"), label: russian ? "взаимный контакт" : "mutual contact", text: mutualText, textColor: .primary, action: nil, longTapAction: nil))
+    }
+    if forkExtras.showDC && !hideDiagnostics, let smallProfileImage = data.peer?.smallProfileImage, let cloudResource = smallProfileImage.resource as? CloudPeerPhotoSizeMediaResource {
+        let dcText = "\(cloudResource.datacenterId)"
+        items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_dc"), label: "dc", text: dcText, textColor: .primary, action: { sourceNode, _ in
+            interaction.openPeerInfoContextMenu(.genericCopy(dcText), sourceNode, nil)
+        }, longTapAction: { sourceNode in
+            interaction.openPeerInfoContextMenu(.genericCopy(dcText), sourceNode, nil)
+        }))
+    }
+    // Gated by the same showDC toggle (both are "extra diagnostic info" rows) rather than a
+    // dedicated setting. Only surfaces a registration date Telegram's own server already
+    // supplied for this peer (PeerStatusSettings.registrationDate) — no third-party lookup
+    // service, so this row simply doesn't appear for peers the server didn't annotate.
+    if forkExtras.showDC && !hideDiagnostics, let cachedUserData = data.cachedData as? CachedUserData, let registrationDate = cachedUserData.peerStatusSettings?.registrationDate {
+        items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_reg_date"), label: ForkPresentationLanguage.prefersRussianStrings ? "регистрация" : "registered", text: registrationDate, textColor: .primary, action: { sourceNode, _ in
+            interaction.openPeerInfoContextMenu(.genericCopy(registrationDate), sourceNode, nil)
+        }, longTapAction: { sourceNode in
+            interaction.openPeerInfoContextMenu(.genericCopy(registrationDate), sourceNode, nil)
+        }))
+    }
+    // Fork (Ghostgram): where Telegram gave no registration date, an estimate from the user ID (on the device, from a
+    // built-in table). Telegram's own date, shown above with Show DC, always wins.
+    let serverRegistrationDate = (data.cachedData as? CachedUserData)?.peerStatusSettings?.registrationDate
+    if forkExtras.estimateRegistrationDate && !hideDiagnostics, case let .user(user)? = data.peer, !(forkExtras.showDC && serverRegistrationDate != nil), let estimate = ForkRegDateEstimate.estimate(userId: user.id.id._internalGetInt64Value()) {
+        let russian = ForkPresentationLanguage.prefersRussianStrings
+        let estimateText = serverRegistrationDate ?? ForkRegDateEstimate.text(estimate, russian: russian)
+        items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_reg_date_estimate"), label: russian ? "регистрация" : "registered", text: estimateText, textColor: .primary, action: { sourceNode, _ in
+            interaction.openPeerInfoContextMenu(.genericCopy(estimateText), sourceNode, nil)
+        }, longTapAction: { sourceNode in
+            interaction.openPeerInfoContextMenu(.genericCopy(estimateText), sourceNode, nil)
+        }))
+    }
+    // Extras ▸ Profile ▸ chat creation date. The peer's `creationDate` is the server's `date`: for a channel or
+    // supergroup the account belongs to, that is when it joined; otherwise when the chat was created.
+    if forkExtras.showChatCreationDate {
+        var creationTimestamp: Int32?
+        switch data.peer {
+        case let .channel(channel)?:
+            creationTimestamp = channel.creationDate
+        case let .legacyGroup(group)?:
+            creationTimestamp = group.creationDate
+        case let .community(community)?:
+            creationTimestamp = community.creationDate
+        default:
+            break
+        }
+        if let creationTimestamp, creationTimestamp > 0 {
+            let creationText = stringForDate(timestamp: creationTimestamp, timeZone: TimeZone.current, strings: presentationData.strings)
+            items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_creation_date"), label: ForkPresentationLanguage.prefersRussianStrings ? "создан" : "created", text: creationText, textColor: .primary, action: { sourceNode, _ in
+                interaction.openPeerInfoContextMenu(.genericCopy(creationText), sourceNode, nil)
+            }, longTapAction: { sourceNode in
+                interaction.openPeerInfoContextMenu(.genericCopy(creationText), sourceNode, nil)
+            }))
+        }
+    }
+    // Extras ▸ Profile ▸ group join date. Nothing is fetched for it: a channel's `date` is the join date while the
+    // account is a member, and a basic group's cached participant list has the account's own invite date.
+    if forkExtras.showGroupJoinDate {
+        var joinTimestamp: Int32?
+        switch data.peer {
+        case let .channel(channel)?:
+            if case .member = channel.participationStatus, !channel.isMonoForum {
+                joinTimestamp = channel.creationDate
+            }
+        case let .legacyGroup(group)?:
+            if case .Member = group.membership, let participants = (data.cachedData as? CachedGroupData)?.participants {
+                for participant in participants.participants where participant.peerId == context.account.peerId {
+                    switch participant {
+                    case let .member(_, _, invitedAt, _), let .admin(_, _, invitedAt, _):
+                        joinTimestamp = invitedAt
+                    case .creator:
+                        joinTimestamp = group.creationDate
+                    }
+                }
+            }
+        default:
+            break
+        }
+        if let joinTimestamp, joinTimestamp > 0 {
+            let joinText = stringForDate(timestamp: joinTimestamp, timeZone: TimeZone.current, strings: presentationData.strings)
+            items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_join_date"), label: ForkPresentationLanguage.prefersRussianStrings ? "вы вступили" : "joined", text: joinText, textColor: .primary, action: { sourceNode, _ in
+                interaction.openPeerInfoContextMenu(.genericCopy(joinText), sourceNode, nil)
+            }, longTapAction: { sourceNode in
+                interaction.openPeerInfoContextMenu(.genericCopy(joinText), sourceNode, nil)
+            }))
+        }
+    }
+
     var result: [(AnyHashable, [PeerInfoScreenItem])] = []
     for section in InfoSection.allCases {
         if let sectionItems = items[section], !sectionItems.isEmpty {
@@ -1225,7 +1374,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     
                     var boostIcon: UIImage?
                     if let approximateBoostLevel = channel.approximateBoostLevel, approximateBoostLevel < 1 {
-                        boostIcon = generateDisclosureActionBoostLevelBadgeImage(text: presentationData.strings.Channel_Info_BoostLevelPlusBadge("1").string)
+                        boostIcon = generateDisclosureActionBoostLevelBadgeImage(text: presentationData.strings.Channel_Info_BoostLevelPlusBadge("1").string, fontSize: presentationData.listsFontSize.baseDisplaySize)
                     }
                     items[.peerSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemPeerColor, label: .image(colorImage, colorImage.size), additionalBadgeIcon: boostIcon, text: presentationData.strings.Channel_Info_AppearanceItem, icon: PresentationResourcesSettings.chatAppearance, action: {
                         interaction.editingOpenNameColorSetup()
@@ -1550,7 +1699,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                         
                         var boostIcon: UIImage?
                         if let approximateBoostLevel = channel.approximateBoostLevel, approximateBoostLevel < 1 {
-                            boostIcon = generateDisclosureActionBoostLevelBadgeImage(text: presentationData.strings.Channel_Info_BoostLevelPlusBadge("1").string)
+                            boostIcon = generateDisclosureActionBoostLevelBadgeImage(text: presentationData.strings.Channel_Info_BoostLevelPlusBadge("1").string, fontSize: presentationData.listsFontSize.baseDisplaySize)
                         } else {
                             boostIcon = nil
                         }

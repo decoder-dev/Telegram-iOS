@@ -11,6 +11,7 @@ import AppLockState
 import UIKit
 import GeneratedSources
 import WidgetItems
+import TelegramUIPreferences
 
 /// The account the extension opened for an earlier request. The process outlives a single
 /// request, and opening an account costs time Siri does not give us, so it is kept - but only
@@ -117,7 +118,7 @@ class IntentHandler: INExtension {
     }
 }
 
-@objc(IntentHandler)
+@objc(DefaultIntentHandler)
 class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchForMessagesIntentHandling, INSetMessageAttributeIntentHandling, INStartCallIntentHandling {
     private let accountPromise = Promise<Account?>()
     private let allAccounts = Promise<[(AccountRecordId, PeerId, Bool)]>()
@@ -174,7 +175,13 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
         self.accountManager = accountManager
         
         let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
+        // By construction the parameters are always a 32-byte key and a 16-byte salt,
+        // but an extension process must never trap on a defensive invariant — fail the
+        // intent instead (upstream issue #2308).
+        guard let encryptionKey = ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key), let encryptionSalt = ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt) else {
+            return
+        }
+        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: encryptionKey, salt: encryptionSalt)
         self.encryptionParameters = encryptionParameters
         
         // One read of the account records serves both the account list and the choice of the
@@ -182,10 +189,20 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
         let accountRecords = accountManager.accountRecords()
         |> take(1)
         
-        self.allAccounts.set(accountRecords
-        |> map { view -> [(AccountRecordId, PeerId, Bool)] in
+        // Accounts another account hides (HiddenAccountsSettings) are never offered here: Siri's contact search and
+        // the widget's chat picker would otherwise list their chats to anyone holding the unlocked phone.
+        let hiddenAccounts = accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.hiddenAccountsSettings])
+        |> take(1)
+        |> map { sharedData -> HiddenAccountsSettings in
+            return sharedData.entries[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings]?.get(HiddenAccountsSettings.self) ?? .default
+        }
+        self.allAccounts.set(combineLatest(accountRecords, hiddenAccounts)
+        |> map { view, hiddenAccounts -> [(AccountRecordId, PeerId, Bool)] in
             var result: [(AccountRecordId, Int, PeerId, Bool)] = []
             for record in view.records {
+                if hiddenAccounts.isHidden(record.id.int64) {
+                    continue
+                }
                 let isLoggedOut = record.attributes.contains(where: { attribute in
                     if case .loggedOut = attribute {
                         return true
@@ -340,7 +357,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     private func resolve(persons: [INPerson]?, with completion: @escaping ([ResolveResult]) -> Void) {
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+            if isAppLockedFailClosed(rootPath: rootPath) {
                 completion([.skip])
                 return
             }
@@ -475,7 +492,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     public func resolveRecipients(for intent: INSendMessageIntent, with completion: @escaping ([INSendMessageRecipientResolutionResult]) -> Void) {
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+            if isAppLockedFailClosed(rootPath: rootPath) {
                 completion([INSendMessageRecipientResolutionResult.notRequired()])
                 return
             }
@@ -530,7 +547,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     public func resolveContent(for intent: INSendMessageIntent, with completion: @escaping (INStringResolutionResult) -> Void) {
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+            if isAppLockedFailClosed(rootPath: rootPath) {
                 completion(INStringResolutionResult.notRequired())
                 return
             }
@@ -549,7 +566,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     public func confirm(intent: INSendMessageIntent, completion: @escaping (INSendMessageIntentResponse) -> Void) {
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+            if isAppLockedFailClosed(rootPath: rootPath) {
                 let userActivity = NSUserActivity(activityType: NSStringFromClass(INSendMessageIntent.self))
                 let response = INSendMessageIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity)
                 completion(response)
@@ -569,7 +586,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     public func handle(intent: INSendMessageIntent, completion: @escaping (INSendMessageIntentResponse) -> Void) {
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+            if isAppLockedFailClosed(rootPath: rootPath) {
                 let userActivity = NSUserActivity(activityType: NSStringFromClass(INSendMessageIntent.self))
                 let response = INSendMessageIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity)
                 completion(response)
@@ -631,7 +648,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     public func handle(intent: INSearchForMessagesIntent, completion: @escaping (INSearchForMessagesIntentResponse) -> Void) {
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+            if isAppLockedFailClosed(rootPath: rootPath) {
                 let userActivity = NSUserActivity(activityType: NSStringFromClass(INSearchForMessagesIntent.self))
                 let response = INSearchForMessagesIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity)
                 completion(response)
@@ -735,7 +752,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     public func handle(intent: INSetMessageAttributeIntent, completion: @escaping (INSetMessageAttributeIntentResponse) -> Void) {
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+            if isAppLockedFailClosed(rootPath: rootPath) {
                 let userActivity = NSUserActivity(activityType: NSStringFromClass(INSetMessageAttributeIntent.self))
                 let response = INSetMessageAttributeIntentResponse(code: .failure, userActivity: userActivity)
                 completion(response)
@@ -818,12 +835,12 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
             completion(response)
         }))
     }
-    
+
     // MARK: - INStartAudioCallIntentHandling
     public func resolveContacts(for intent: INStartCallIntent, with completion: @escaping ([INStartCallContactResolutionResult]) -> Void) {
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+            if isAppLockedFailClosed(rootPath: rootPath) {
                 completion([INStartCallContactResolutionResult.notRequired()])
                 return
             }
@@ -845,7 +862,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     public func handle(intent: INStartCallIntent, completion: @escaping (INStartCallIntentResponse) -> Void) {
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+            if isAppLockedFailClosed(rootPath: rootPath) {
                 let userActivity = NSUserActivity(activityType: NSStringFromClass(INStartCallIntent.self))
                 let response = INStartCallIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity)
                 completion(response)
@@ -883,7 +900,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
             completion(response)
         }))
     }
-
+    
     @available(iOSApplicationExtension 14.0, iOS 14.0, *)
     func provideFriendsOptionsCollection(for intent: SelectFriendsIntent, searchTerm: String?, with completion: @escaping (INObjectCollection<Friend>?, Error?) -> Void) {
         guard let rootPath = self.rootPath, let _ = self.accountManager, let encryptionParameters = self.encryptionParameters else {
@@ -891,7 +908,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
             return
         }
         
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+        if isAppLockedFailClosed(rootPath: rootPath) {
             let presentationData = WidgetPresentationData.getForExtension()
             
             let error = NSError(domain: presentationData.generalLockedTitle, code: 1, userInfo: [
@@ -924,7 +941,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
                     if let searchTerm = searchTerm {
                         if !searchTerm.isEmpty {
                             for renderedPeer in transaction.searchPeers(query: searchTerm, predicate: nil) {
-                                if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted {
+                                if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted, !archiveNotificationShouldRedact(transaction: transaction, peerId: peer.id) {
                                     peers.append(peer)
                                 }
                             }
@@ -971,6 +988,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
 }
 
 private final class WidgetIntentHandler {
+    private var accountManager: AccountManager<TelegramAccountManagerTypes>?
     private let allAccounts = Promise<[(AccountRecordId, PeerId, Bool)]>()
     
     private let searchDisposable = MetaDisposable()
@@ -1010,10 +1028,18 @@ private final class WidgetIntentHandler {
         initializeAccountManagement()
         
         let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
+        // See the matching guard above: an extension process must never trap on a
+        // defensive invariant — fail the intent instead (upstream issue #2308).
+        guard let encryptionKey = ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key), let encryptionSalt = ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt) else {
+            return
+        }
+        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: encryptionKey, salt: encryptionSalt)
         self.encryptionParameters = encryptionParameters
         
-        let view = AccountManager<TelegramAccountManagerTypes>.getCurrentRecords(basePath: rootPath + "/accounts-metadata")
+        guard let view = AccountManager<TelegramAccountManagerTypes>.getCurrentRecords(basePath: rootPath + "/accounts-metadata") else {
+            self.allAccounts.set(.single([]))
+            return
+        }
         
         var result: [(AccountRecordId, Int, PeerId, Bool)] = []
         for record in view.records {
@@ -1047,9 +1073,18 @@ private final class WidgetIntentHandler {
                 return lhs.0 < rhs.0
             }
         })
-        self.allAccounts.set(.single(result.map { record -> (AccountRecordId, PeerId, Bool) in
-            return (record.0, record.2, record.3)
-        }))
+        // As in DefaultIntentHandler: the widget's chat picker never lists a hidden account's chats.
+        let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: false)
+        self.accountManager = accountManager
+        let records = result
+        self.allAccounts.set(accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.hiddenAccountsSettings])
+        |> take(1)
+        |> map { sharedData -> [(AccountRecordId, PeerId, Bool)] in
+            let hiddenAccounts = sharedData.entries[ApplicationSpecificSharedDataKeys.hiddenAccountsSettings]?.get(HiddenAccountsSettings.self) ?? .default
+            return records.filter { !hiddenAccounts.isHidden($0.0.int64) }.map { record -> (AccountRecordId, PeerId, Bool) in
+                return (record.0, record.2, record.3)
+            }
+        })
     }
     
     deinit {
@@ -1063,7 +1098,7 @@ private final class WidgetIntentHandler {
             return
         }
         
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+        if isAppLockedFailClosed(rootPath: rootPath) {
             
             //let presentationData = WidgetPresentationData.getForExtension()
             
@@ -1097,7 +1132,7 @@ private final class WidgetIntentHandler {
                     if let searchTerm = searchTerm {
                         if !searchTerm.isEmpty {
                             for renderedPeer in transaction.searchPeers(query: searchTerm, predicate: nil) {
-                                if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted {
+                                if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted, !archiveNotificationShouldRedact(transaction: transaction, peerId: peer.id) {
                                     peers.append(peer)
                                 }
                             }
@@ -1148,7 +1183,7 @@ private final class WidgetIntentHandler {
             return []
         }
         
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+        if isAppLockedFailClosed(rootPath: rootPath) {
             return []
         }
         
@@ -1522,7 +1557,7 @@ extension DefaultIntentHandler: INSearchCallHistoryIntentHandling {
     public func handle(intent: INSearchCallHistoryIntent, completion: @escaping (INSearchCallHistoryIntentResponse) -> Void) {
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
+            if isAppLockedFailClosed(rootPath: rootPath) {
                 let userActivity = NSUserActivity(activityType: NSStringFromClass(INSearchCallHistoryIntent.self))
                 let response = INSearchCallHistoryIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity)
                 completion(response)

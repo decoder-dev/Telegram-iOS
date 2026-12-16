@@ -396,32 +396,61 @@ public class ShareRootControllerImpl {
                 isICloudEnabled: false
             )
             
-            let accountData: Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), NoError> = initializationData.makeTempContext(
-                accountManager, appLockContext, applicationBindings, initialPresentationDataAndSettings!, networkArguments
-            )
-            |> mapToSignal { context in
-                context.sharedContext.activeAccountContexts
-                |> filter { $0.primary != nil }
-                |> take(1)
-                |> mapToSignal { accounts -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), NoError> in
-                    guard let primary = accounts.primary else { return .complete() }
-                    let contexts = accounts.accounts.map { $0.1 }
-                    let environment = ShareControllerExtensionEnvironment(sharedContext: primary.sharedContext, accounts: contexts)
-                    return combineLatest(contexts.map { accountContext in
-                        accountContext.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: accountContext.account.peerId))
-                        |> map { peer -> ShareControllerSwitchableAccount? in
-                            guard let peer else { return nil }
-                            return ShareControllerSwitchableAccount(account: ShareControllerAppAccountContext(context: accountContext), peer: peer)
+            let accountData: Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), ShareAuthorizationError> = accountManager.accountRecords()
+            |> take(1)
+            |> castError(ShareAuthorizationError.self)
+            |> mapToSignal { view -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), ShareAuthorizationError> in
+                // Fork: with no signed-in account the extension reports "unauthorized" instead of waiting for a context forever.
+                let hasSignedInAccount = view.records.contains(where: { record in
+                    return !record.attributes.contains(where: { attribute in
+                        if case .loggedOut = attribute {
+                            return true
+                        } else {
+                            return false
                         }
                     })
-                    |> map { accounts in
-                        return (environment, ShareControllerAppAccountContext(context: primary), accounts.compactMap { $0 })
+                })
+                if !hasSignedInAccount {
+                    return .fail(.unauthorized)
+                }
+                
+                return initializationData.makeTempContext(
+                    accountManager, appLockContext, applicationBindings, initialPresentationDataAndSettings!, networkArguments
+                )
+                |> mapToSignal { context in
+                    context.sharedContext.activeAccountContexts
+                    |> filter { $0.primary != nil }
+                    |> take(1)
+                    |> mapToSignal { accounts -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), NoError> in
+                        guard let primary = accounts.primary else { return .complete() }
+                        let contexts = accounts.accounts.map { $0.1 }
+                        let environment = ShareControllerExtensionEnvironment(sharedContext: primary.sharedContext, accounts: contexts)
+                        let hiddenAccounts = hiddenAccountsSettings(accountManager: primary.sharedContext.accountManager) |> take(1)
+                        return combineLatest(hiddenAccounts, combineLatest(contexts.map { accountContext in
+                            accountContext.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: accountContext.account.peerId))
+                            |> map { peer -> (AccountContext, EnginePeer)? in
+                                return peer.flatMap { (accountContext, $0) }
+                            }
+                        }))
+                        |> map { hiddenAccounts, accounts -> [ShareControllerSwitchableAccount?] in
+                            return accounts.map { item -> ShareControllerSwitchableAccount? in
+                                guard let (accountContext, peer) = item else { return nil }
+                                // A hidden account is never offered here: the extension has no Settings × 10 to reveal it.
+                                if accountContext.account.id != primary.account.id, hiddenAccounts.isHidden(accountContext.account.id.int64) {
+                                    return nil
+                                }
+                                return ShareControllerSwitchableAccount(account: ShareControllerAppAccountContext(context: accountContext), peer: peer)
+                            }
+                        }
+                        |> map { accounts in
+                            return (environment, ShareControllerAppAccountContext(context: primary), accounts.compactMap { $0 })
+                        }
                     }
                 }
+                |> castError(ShareAuthorizationError.self)
             }
 
             let applicationInterface: Signal<(ShareControllerEnvironment, ShareControllerAccountContext, PostboxAccessChallengeData, [ShareControllerSwitchableAccount]), ShareAuthorizationError> = accountData
-            |> castError(ShareAuthorizationError.self)
             |> mapToSignal { data -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, PostboxAccessChallengeData, [ShareControllerSwitchableAccount]), ShareAuthorizationError> in
                 let (environment, context, otherAccounts) = data
                 
@@ -477,12 +506,9 @@ public class ShareRootControllerImpl {
                             } |> runOn(Queue.mainQueue())
                         }
                         
-                        let sentItems: ([EnginePeer.Id], [EnginePeer.Id: Int64], [EnginePeer.Id: StarsAmount], [PreparedShareItemContent], ShareControllerAccountContext, Bool, String) -> Signal<ShareControllerExternalStatus, NoError> = { peerIds, threadIds, requireStars, contents, account, silently, additionalText in
+                        let sentItems: ([EnginePeer.Id], [EnginePeer.Id: Int64], [EnginePeer.Id: StarsAmount], [PreparedShareItemContent], ShareControllerAccountContext, Bool, String) -> Signal<ShareControllerExternalStatus, ShareControllerError> = { peerIds, threadIds, requireStars, contents, account, silently, additionalText in
                             let sentItems = sentShareItems(accountPeerId: account.accountPeerId, postbox: account.stateManager.postbox, network: account.stateManager.network, stateManager: account.stateManager, auxiliaryMethods: makeTelegramAccountAuxiliaryMethods(uploadInBackground: nil), to: peerIds, threadIds: threadIds, requireStars: requireStars, items: contents, silently: silently, additionalText: additionalText)
-                            |> `catch` { _ -> Signal<
-                                Float, NoError> in
-                                return .complete()
-                            }
+                            |> mapError { _ -> ShareControllerError in .generic }
                             return sentItems
                             |> map { value -> ShareControllerExternalStatus in
                                 return .progress(value)
@@ -521,11 +547,9 @@ public class ShareRootControllerImpl {
                                         |> castError(ShareControllerError.self)
                                         |> mapToSignal { contents -> Signal<ShareControllerExternalStatus, ShareControllerError> in
                                             return sentItems(peerIds, threadIds, requireStars, contents, account, silently, additionalText)
-                                            |> castError(ShareControllerError.self)
                                         }
                                     case let .done(contents):
                                         return sentItems(peerIds, threadIds, requireStars, contents, account, silently, additionalText)
-                                        |> castError(ShareControllerError.self)
                                     }
                                 }
                             } else {

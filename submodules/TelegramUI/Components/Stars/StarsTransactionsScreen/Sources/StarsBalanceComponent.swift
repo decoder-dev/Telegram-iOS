@@ -30,6 +30,7 @@ final class StarsBalanceComponent: Component {
     let secondaryActionCooldownUntilTimestamp: Int32?
     let secondaryAction: (() -> Void)?
     let additionalAction: AnyComponent<Empty>?
+    let fontSize: CGFloat
     
     init(
         theme: PresentationTheme,
@@ -48,7 +49,8 @@ final class StarsBalanceComponent: Component {
         secondaryActionIcon: UIImage? = nil,
         secondaryActionCooldownUntilTimestamp: Int32? = nil,
         secondaryAction: (() -> Void)? = nil,
-        additionalAction: AnyComponent<Empty>? = nil
+        additionalAction: AnyComponent<Empty>? = nil,
+        fontSize: CGFloat = 17.0
     ) {
         self.theme = theme
         self.strings = strings
@@ -67,6 +69,7 @@ final class StarsBalanceComponent: Component {
         self.secondaryActionIcon = secondaryActionIcon
         self.secondaryAction = secondaryAction
         self.additionalAction = additionalAction
+        self.fontSize = fontSize
     }
     
     static func ==(lhs: StarsBalanceComponent, rhs: StarsBalanceComponent) -> Bool {
@@ -132,7 +135,11 @@ final class StarsBalanceComponent: Component {
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
         }
-        
+
+        deinit {
+            self.timer?.invalidate()
+        }
+
         func update(component: StarsBalanceComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
             if self.component == nil {
                 switch component.currency {
@@ -184,13 +191,14 @@ final class StarsBalanceComponent: Component {
             case .stars:
                 formattedLabel = formatStarsAmountText(component.count, dateTimeFormat: component.dateTimeFormat)
             }
+            let fontSize = component.fontSize
             let labelFont: UIFont
             if formattedLabel.contains(component.dateTimeFormat.decimalSeparator) {
-                labelFont = Font.with(size: 48.0, design: .round, weight: .semibold)
+                labelFont = Font.with(size: floor(fontSize * 48.0 / 17.0), design: .round, weight: .semibold)
             } else {
-                labelFont = Font.with(size: 48.0, design: .round, weight: .semibold)
+                labelFont = Font.with(size: floor(fontSize * 48.0 / 17.0), design: .round, weight: .semibold)
             }
-            let smallLabelFont = Font.with(size: 32.0, design: .round, weight: .regular)
+            let smallLabelFont = Font.with(size: floor(fontSize * 32.0 / 17.0), design: .round, weight: .regular)
             let balanceString = tonAmountAttributedString(formattedLabel, integralFont: labelFont, fractionalFont: smallLabelFont, color: component.theme.list.itemPrimaryTextColor, decimalSeparator: component.dateTimeFormat.decimalSeparator)
             let titleSize = self.title.update(
                 transition: .immediate,
@@ -229,7 +237,7 @@ final class StarsBalanceComponent: Component {
                 transition: .immediate,
                 component: AnyComponent(
                     MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: subtitleText, font: Font.regular(17.0), textColor: component.theme.list.itemSecondaryTextColor)),
+                        text: .plain(NSAttributedString(string: subtitleText, font: Font.regular(component.fontSize), textColor: component.theme.list.itemSecondaryTextColor)),
                         horizontalAlignment: .center
                     )
                 ),
@@ -257,10 +265,10 @@ final class StarsBalanceComponent: Component {
                 if remainingCooldownSeconds > 0 {
                     content = AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(
                         VStack([
-                            AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(Text(text: component.actionTitle, font: Font.semibold(17.0), color: component.theme.list.itemCheckColors.foregroundColor))),
+                            AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(Text(text: component.actionTitle, font: Font.semibold(component.fontSize), color: component.theme.list.itemCheckColors.foregroundColor))),
                             AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(HStack([
                                 AnyComponentWithIdentity(id: 1, component: AnyComponent(BundleIconComponent(name: "Chat List/StatusLockIcon", tintColor: component.theme.list.itemCheckColors.fillColor.mixedWith(component.theme.list.itemCheckColors.foregroundColor, alpha: 0.7)))),
-                                AnyComponentWithIdentity(id: 0, component: AnyComponent(Text(text: stringForRemainingTime(remainingCooldownSeconds), font: Font.with(size: 11.0, weight: .medium, traits: [.monospacedNumbers]), color: component.theme.list.itemCheckColors.fillColor.mixedWith(component.theme.list.itemCheckColors.foregroundColor, alpha: 0.7))))
+                                AnyComponentWithIdentity(id: 0, component: AnyComponent(Text(text: stringForRemainingTime(remainingCooldownSeconds), font: Font.with(size: floor(fontSize * 11.0 / 17.0), weight: .medium, traits: [.monospacedNumbers]), color: component.theme.list.itemCheckColors.fillColor.mixedWith(component.theme.list.itemCheckColors.foregroundColor, alpha: 0.7))))
                             ], spacing: 3.0)))
                         ], spacing: 1.0)
                     ))
@@ -269,7 +277,7 @@ final class StarsBalanceComponent: Component {
                     if let icon = component.actionIcon {
                         items.append(AnyComponentWithIdentity(id: "icon", component: AnyComponent(Image(image: icon, tintColor: component.theme.list.itemCheckColors.foregroundColor, size: icon.size))))
                     }
-                    items.append(AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: component.actionTitle, font: Font.semibold(17.0), color: component.theme.list.itemCheckColors.foregroundColor))))
+                    items.append(AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: component.actionTitle, font: Font.semibold(component.fontSize), color: component.theme.list.itemCheckColors.foregroundColor))))
                     content = AnyComponentWithIdentity(
                         id: AnyHashable(0 as Int),
                         component: AnyComponent(
@@ -282,7 +290,7 @@ final class StarsBalanceComponent: Component {
                     transition: transition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: component.theme.list.itemCheckColors.fillColor,
                             foreground: component.theme.list.itemCheckColors.foregroundColor,
                             pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
@@ -318,15 +326,15 @@ final class StarsBalanceComponent: Component {
                     if remainingSecondaryCooldownSeconds > 0 {
                         items.append(AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(
                             VStack([
-                                AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(Text(text: secondaryActionTitle, font: Font.semibold(17.0), color: component.theme.list.itemCheckColors.foregroundColor))),
+                                AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(Text(text: secondaryActionTitle, font: Font.semibold(component.fontSize), color: component.theme.list.itemCheckColors.foregroundColor))),
                                 AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(HStack([
                                     AnyComponentWithIdentity(id: 1, component: AnyComponent(BundleIconComponent(name: "Chat List/StatusLockIcon", tintColor: component.theme.list.itemCheckColors.fillColor.mixedWith(component.theme.list.itemCheckColors.foregroundColor, alpha: 0.7)))),
-                                    AnyComponentWithIdentity(id: 0, component: AnyComponent(Text(text: stringForRemainingTime(remainingSecondaryCooldownSeconds), font: Font.with(size: 11.0, weight: .medium, traits: [.monospacedNumbers]), color: component.theme.list.itemCheckColors.fillColor.mixedWith(component.theme.list.itemCheckColors.foregroundColor, alpha: 0.7))))
+                                    AnyComponentWithIdentity(id: 0, component: AnyComponent(Text(text: stringForRemainingTime(remainingSecondaryCooldownSeconds), font: Font.with(size: floor(fontSize * 11.0 / 17.0), weight: .medium, traits: [.monospacedNumbers]), color: component.theme.list.itemCheckColors.fillColor.mixedWith(component.theme.list.itemCheckColors.foregroundColor, alpha: 0.7))))
                                 ], spacing: 3.0)))
                             ], spacing: 1.0)
                         )))
                     } else {
-                        items.append(AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: secondaryActionTitle, font: Font.semibold(17.0), color: component.theme.list.itemCheckColors.foregroundColor))))
+                        items.append(AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: secondaryActionTitle, font: Font.semibold(component.fontSize), color: component.theme.list.itemCheckColors.foregroundColor))))
                     }
                     content = AnyComponentWithIdentity(
                         id: AnyHashable(0 as Int),
@@ -339,7 +347,7 @@ final class StarsBalanceComponent: Component {
                         transition: transition,
                         component: AnyComponent(ButtonComponent(
                             background: ButtonComponent.Background(
-                                style: .glass,
+                                style: .legacy,
                                 color: component.theme.list.itemCheckColors.fillColor,
                                 foreground: component.theme.list.itemCheckColors.foregroundColor,
                                 pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)

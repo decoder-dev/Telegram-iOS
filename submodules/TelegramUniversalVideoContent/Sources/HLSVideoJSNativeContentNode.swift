@@ -22,14 +22,14 @@ private func parseRange(from rangeString: String) -> Range<Int>? {
         return nil
     }
     
-    let rangeValues = rangeString.dropFirst("bytes=".count).split(separator: "-")
+    let rangeValues = rangeString.dropFirst("bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
     
     guard rangeValues.count == 2,
           let start = Int(rangeValues[0]),
-          let end = Int(rangeValues[1]) else {
+          let end = Int(rangeValues[1]), start >= 0, end >= start, end < Int.max else {
         return nil
     }
-    return start ..< end
+    return start ..< (end + 1)
 }
 
 final class HLSJSServerSource: SharedHLSServer.Source {
@@ -745,7 +745,7 @@ private final class SharedHLSVideoJSContext: NSObject {
                                 SharedHLSVideoJSContext.sendErrorAndClose(id: id, error: .badRequest, completion: completion)
                                 return
                             }
-                            let _ = (source.fileData(id: fileIdValue, range: requestRange.lowerBound ..< requestRange.upperBound + 1)
+                            let _ = (source.fileData(id: fileIdValue, range: requestRange)
                             |> deliverOn(.mainQueue())
                             //|> timeout(5.0, queue: self.queue, alternate: .single(nil))
                             |> take(1)).start(next: { result in
@@ -805,14 +805,18 @@ private final class SharedHLSVideoJSContext: NSObject {
     
     private static func sendResponseFileAndClose(id: Int, file: TempBoxFile, fileRange: Range<Int>, range: Range<Int>, totalSize: Int, completion: @escaping ([String: Any]) -> Void) {
         Queue.concurrentDefaultQueue().async {
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: file.path), options: .mappedIfSafe).subdata(in: fileRange) {
+            if let fileData = try? Data(contentsOf: URL(fileURLWithPath: file.path), options: .mappedIfSafe),
+               fileRange.lowerBound >= 0, fileRange.upperBound <= fileData.count,
+               !range.isEmpty, range.lowerBound >= 0, range.upperBound <= totalSize,
+               range.count == fileRange.count {
+                let data = fileData.subdata(in: fileRange)
                 completion([
-                    "status": 200,
-                    "statusText": "OK",
+                    "status": 206,
+                    "statusText": "Partial Content",
                     "responseData": data.base64EncodedString(),
                     "responseHeaders": [
                         "Content-Type": "application/octet-stream",
-                        "Content-Range": "bytes \(range.lowerBound)-\(range.upperBound)/\(totalSize)",
+                        "Content-Range": "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(totalSize)",
                         "Content-Length": "\(fileRange.upperBound - fileRange.lowerBound)"
                     ] as [String: String]
                 ])
@@ -1164,7 +1168,7 @@ final class HLSVideoJSNativeContentNode: ASDisplayNode, UniversalVideoContentNod
                 guard let self else {
                     return
                 }
-                SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("window.hlsPlayer_instances[\(self.instanceId)].playerNotifySeekedOnNextStatusUpdate();")
+                SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("window.hlsPlayer_instances[\(self.instanceId)]?.playerNotifySeekedOnNextStatusUpdate();")
             }
         }
         
@@ -1287,14 +1291,14 @@ final class HLSVideoJSNativeContentNode: ASDisplayNode, UniversalVideoContentNod
                         
                         self.hasRequestedPlayerLoad = true
                         SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("""
-                        window.hlsPlayer_instances[\(self.instanceId)].playerSetCapAutoLevel(\(self.resolveCurrentLevelIndex() ?? -1));
-                        window.hlsPlayer_instances[\(self.instanceId)].playerLoad(\(effectiveSelectedLevelIndex));
+                        window.hlsPlayer_instances[\(self.instanceId)]?.playerSetCapAutoLevel(\(self.resolveCurrentLevelIndex() ?? -1));
+                        window.hlsPlayer_instances[\(self.instanceId)]?.playerLoad(\(effectiveSelectedLevelIndex));
                         """)
                     }
                 }
             }
-            
-            SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("window.hlsPlayer_instances[\(self.instanceId)].playerSetBaseRate(\(self.requestedBaseRate));")
+
+            SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("window.hlsPlayer_instances[\(self.instanceId)]?.playerSetBaseRate(\(self.requestedBaseRate));")
         }
     }
 
@@ -1481,7 +1485,7 @@ final class HLSVideoJSNativeContentNode: ASDisplayNode, UniversalVideoContentNod
         assert(Queue.mainQueue().isCurrent())
         self.seekId += 1
         
-        SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("window.hlsPlayer_instances[\(self.instanceId)].playerSeek(\(timestamp));")
+        SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("window.hlsPlayer_instances[\(self.instanceId)]?.playerSeek(\(timestamp));")
     }
     
     func playOnceWithSound(playAndRecord: Bool, seek: MediaPlayerSeek, actionAtEnd: MediaPlayerPlayOnceWithSoundActionAtEnd) {
@@ -1563,7 +1567,7 @@ final class HLSVideoJSNativeContentNode: ASDisplayNode, UniversalVideoContentNod
     func setBaseRate(_ baseRate: Double) {
         self.requestedBaseRate = baseRate
         if self.playerIsReady {
-            SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("window.hlsPlayer_instances[\(self.instanceId)].playerSetBaseRate(\(self.requestedBaseRate));")
+            SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("window.hlsPlayer_instances[\(self.instanceId)]?.playerSetBaseRate(\(self.requestedBaseRate));")
         }
     }
     
@@ -1587,7 +1591,7 @@ final class HLSVideoJSNativeContentNode: ASDisplayNode, UniversalVideoContentNod
     private func updateInternalQualityLevel() {
         if self.playerIsReady {
             SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("""
-            window.hlsPlayer_instances[\(self.instanceId)].playerSetCapAutoLevel(\(self.resolveCurrentLevelIndex() ?? -1));
+            window.hlsPlayer_instances[\(self.instanceId)]?.playerSetCapAutoLevel(\(self.resolveCurrentLevelIndex() ?? -1));
             """)
         }
     }
@@ -1611,7 +1615,7 @@ final class HLSVideoJSNativeContentNode: ASDisplayNode, UniversalVideoContentNod
         
         if self.playerIsReady {
             SharedHLSVideoJSContext.shared.jsContext?.evaluateJavaScript("""
-            window.hlsPlayer_instances[\(self.instanceId)].playerSetLevel(\(self.requestedLevelIndex ?? -1));
+            window.hlsPlayer_instances[\(self.instanceId)]?.playerSetLevel(\(self.requestedLevelIndex ?? -1));
             """)
         }
     }

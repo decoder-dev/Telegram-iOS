@@ -112,7 +112,7 @@ public final class StickerPreviewPeekContent: PeekControllerContent {
             return EmojiStickerAccessoryNode(context: self.context, theme: self.theme, recommendedEmoji: self.recommendedEmoji, selectedEmoji: self.selectedEmoji, selectedEmojiUpdated: self.selectedEmojiUpdated)
         }
         if self.isLocked {
-            return PremiumStickerPackAccessoryNode(theme: self.theme, strings: self.strings, isEmoji: self.item.file?.isCustomEmoji ?? false, proceed: self.openPremiumIntro)
+            return PremiumStickerPackAccessoryNode(context: self.context, theme: self.theme, strings: self.strings, isEmoji: self.item.file?.isCustomEmoji ?? false, proceed: self.openPremiumIntro)
         } else {
             return nil
         }
@@ -165,12 +165,11 @@ public final class StickerPreviewPeekContentNode: ASDisplayNode, PeekControllerC
                 self.animationNode = animationNode
                 
                 let dimensions = file.dimensions ?? PixelDimensions(width: 512, height: 512)
-                let fitSize: CGSize
-                if file.isCustomEmoji {
-                    fitSize = CGSize(width: 200.0, height: 200.0)
-                } else {
-                    fitSize = CGSize(width: 400.0, height: 400.0)
-                }
+                // Rasterise the Lottie at the sticker's nominal 512, not at a buffer smaller than
+                // the peek actually draws. Custom emoji peek at 120pt, which is 360px on a 3x
+                // screen, and were being decoded into 200px - a 1.8x upscale of a vector asset that
+                // can simply be rendered larger. Regular stickers had the same problem at 400.
+                let fitSize = CGSize(width: 512.0, height: 512.0)
                 let fittedDimensions = dimensions.cgSize.aspectFitted(fitSize)
                 
                 if file.isCustomTemplateEmoji {
@@ -195,7 +194,7 @@ public final class StickerPreviewPeekContentNode: ASDisplayNode, PeekControllerC
                 self.animationNode = nil
             }
             
-            self.imageNode.setSignal(chatMessageSticker(account: context.account, userLocation: .other, file: file, small: false, fetched: true))
+            self.imageNode.setSignal(chatMessageSticker(account: context.account, userLocation: .other, file: file, small: false, fetched: true, onlyFullSize: false, blurThumbnail: false))
         } else if case .portal = item {
             self._ready.set(.single(true))
         }
@@ -268,7 +267,7 @@ public final class StickerPreviewPeekContentNode: ASDisplayNode, PeekControllerC
     public func updateLayout(size: CGSize, transition: ContainedViewLayoutTransition) -> CGSize {
         let boundingSize: CGSize
         if self.item.file?.isCustomEmoji == true {
-            boundingSize = CGSize(width: 120.0, height: 120.0)
+            boundingSize = CGSize(width: 180.0, height: 180.0).fitted(size)
         } else if let _ = self.additionalAnimationNode {
             boundingSize = CGSize(width: 240.0, height: 240.0).fitted(size)
         } else {
@@ -349,14 +348,16 @@ final class PremiumStickerPackAccessoryNode: SparseNode, PeekControllerAccessory
     let proceedButton: SolidRoundedButtonNode
     let cancelButton: HighlightableButtonNode
     
-    init(theme: PresentationTheme, strings: PresentationStrings, isEmoji: Bool, proceed: @escaping () -> Void) {
+    init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, isEmoji: Bool, proceed: @escaping () -> Void) {
         self.proceed = proceed
+        
+        let labelFontSize = context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
         
         self.textNode = ImmediateTextNode()
         self.textNode.displaysAsynchronously = false
         self.textNode.textAlignment = .center
         self.textNode.maximumNumberOfLines = 0
-        self.textNode.attributedText = NSAttributedString(string: isEmoji ? strings.Premium_Emoji_Description : strings.Premium_Stickers_Description, font: Font.regular(17.0), textColor: theme.actionSheet.secondaryTextColor)
+        self.textNode.attributedText = NSAttributedString(string: isEmoji ? strings.Premium_Emoji_Description : strings.Premium_Stickers_Description, font: Font.regular(labelFontSize), textColor: theme.actionSheet.secondaryTextColor)
         self.textNode.lineSpacing = 0.1
         
         self.proceedButton = SolidRoundedButtonNode(title: isEmoji ? strings.Premium_Emoji_Proceed: strings.Premium_Stickers_Proceed, theme: SolidRoundedButtonTheme(
@@ -372,7 +373,7 @@ final class PremiumStickerPackAccessoryNode: SparseNode, PeekControllerAccessory
         self.proceedButton.animation = "premium_unlock"
         
         self.cancelButton = HighlightableButtonNode()
-        self.cancelButton.setTitle(strings.Common_Cancel, with: Font.regular(17.0), with: theme.list.itemAccentColor, for: .normal)
+        self.cancelButton.setTitle(strings.Common_Cancel, with: Font.regular(labelFontSize), with: theme.list.itemAccentColor, for: .normal)
         
         super.init()
         

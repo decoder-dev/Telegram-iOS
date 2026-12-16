@@ -206,7 +206,7 @@ class CallListGroupCallItemNode: ItemListRevealOptionsItemNode {
         self.titleNode = TextNode()
         
         self.joinButtonNode = HighlightableButtonNode()
-        self.joinButtonNode.hitTestSlop = UIEdgeInsets(top: -6.0, left: -6.0, bottom: -6.0, right: -10.0)
+        self.joinButtonNode.hitTestSlop = UIEdgeInsets(top: -8.0, left: -6.0, bottom: -8.0, right: -10.0)
         
         self.joinTitleNode = TextNode()
         self.joinBackgroundNode = ASImageNode()
@@ -292,7 +292,12 @@ class CallListGroupCallItemNode: ItemListRevealOptionsItemNode {
             }
             
             let titleFont = Font.medium(item.presentationData.fontSize.itemListBaseFontSize)
-            let avatarDiameter = min(40.0, floor(item.presentationData.fontSize.itemListBaseFontSize * 40.0 / 17.0))
+            let avatarDiameter = min(44.0, floor(item.presentationData.fontSize.itemListBaseFontSize * 44.0 / 17.0))
+            // Matches the chat list, which dropped this inset: a 16 pt card here left white
+            // stripes down both sides of Calls and Contacts while chats ran full width.
+            let higCardInset: CGFloat = 0.0
+            // Rows are full width, so there is no card to round.
+            let higCardRadius: CGFloat = 0.0
             
             let editingOffset: CGFloat
             if item.editing {
@@ -301,19 +306,23 @@ class CallListGroupCallItemNode: ItemListRevealOptionsItemNode {
                 editingOffset = 0.0
             }
             
-            var leftInset: CGFloat = 46.0 + avatarDiameter + params.leftInset
-            let rightInset: CGFloat = 13.0 + params.rightInset
+            // Voice-chat indicator sits left of the 52 pt avatar, in the same glyph slot
+            // `CallListCallItem` reserves — see `callListTypeIconSlotWidth`. Both must reserve it
+            // unconditionally or the two kinds of row give the list two avatar columns.
+            let indicatorSize: CGFloat = callListTypeIconSlotWidth
+            var leftInset: CGFloat = PresentationLayoutMetrics.listHorizontalInset + callListTypeIconSlotWidth + callListTypeIconSlotSpacing + avatarDiameter + 12.0 + params.leftInset + higCardInset
+            let rightInset: CGFloat = 13.0 + params.rightInset + higCardInset
             var infoIconRightInset: CGFloat = rightInset
             
             let insets: UIEdgeInsets
             let separatorHeight = UIScreenPixel
-            let separatorRightInset: CGFloat = item.systemStyle == .glass ? 16.0 : 0.0
+            let separatorRightInset: CGFloat = item.systemStyle == .glass ? PresentationLayoutMetrics.listHorizontalInset : 0.0
             let itemBackgroundColor: UIColor
             let itemSeparatorColor: UIColor
             
             switch item.style {
                 case .plain:
-                    itemBackgroundColor = item.presentationData.theme.list.plainBackgroundColor
+                    itemBackgroundColor = item.presentationData.theme.chatList.itemBackgroundColor
                     itemSeparatorColor = item.presentationData.theme.list.itemPlainSeparatorColor
                     insets = itemListNeighborsPlainInsets(neighbors)
                 case .blocks:
@@ -335,14 +344,17 @@ class CallListGroupCallItemNode: ItemListRevealOptionsItemNode {
             
             titleAttributedString = NSAttributedString(string: item.peer.compactDisplayTitle, font: titleFont, textColor: titleColor)
             
-            let (joinTitleLayout, joinTitleApply) = makeJoinTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.presentationData.strings.VoiceChat_PanelJoin.uppercased(), font: Font.semibold(15.0), textColor: item.presentationData.theme.list.itemCheckColors.foregroundColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: 200.0, height: CGFloat.infinity), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
-            let joinButtonSize = CGSize(width: joinTitleLayout.size.width + 20.0, height: 28.0)
+            let usesLargeText = item.presentationData.fontSize.itemListBaseFontSize >= PresentationLayoutMetrics.multilineTextThreshold
+            let joinFont = Font.semibold(floor(item.presentationData.fontSize.itemListBaseFontSize * 15.0 / 17.0))
+            let joinTextWidth = max(1.0, min(200.0, (params.width - leftInset - rightInset) * 0.4 - 20.0))
+            let (joinTitleLayout, joinTitleApply) = makeJoinTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.presentationData.strings.VoiceChat_PanelJoin.uppercased(), font: joinFont, textColor: item.presentationData.theme.list.itemCheckColors.foregroundColor), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: joinTextWidth, height: CGFloat.infinity), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
+            let joinButtonSize = CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, joinTitleLayout.size.width + 20.0), height: max(28.0, joinTitleLayout.size.height + 12.0))
             
-            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, params.width - leftInset - joinButtonSize.width - 8.0 - (item.editing ? -30.0 : 10.0)), height: CGFloat.infinity), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleAttributedString, backgroundColor: nil, maximumNumberOfLines: usesLargeText ? 2 : 1, truncationType: .end, constrainedSize: CGSize(width: max(1.0, params.width - leftInset - rightInset - joinButtonSize.width - 8.0), height: CGFloat.infinity), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             
             let verticalInset: CGFloat = 11.0
             
-            let nodeLayout = ListViewItemNodeLayout(contentSize: CGSize(width: params.width, height: titleLayout.size.height + verticalInset * 2.0), insets: UIEdgeInsets(top: firstWithHeader ? 29.0 : 0.0, left: 0.0, bottom: 0.0, right: 0.0))
+            let nodeLayout = ListViewItemNodeLayout(contentSize: CGSize(width: params.width, height: max(PresentationLayoutMetrics.minimumInteractiveSize, avatarDiameter + 16.0, max(titleLayout.size.height, joinButtonSize.height) + verticalInset * 2.0)), insets: UIEdgeInsets(top: firstWithHeader ? 29.0 : 0.0, left: 0.0, bottom: 0.0, right: 0.0))
             
             let contentSize = nodeLayout.contentSize
             
@@ -389,7 +401,7 @@ class CallListGroupCallItemNode: ItemListRevealOptionsItemNode {
                                         strongSelf.bottomStripeNode.removeFromSupernode()
                                     }
                                     
-                                    transition.updateFrameAdditive(node: strongSelf.bottomStripeNode, frame: CGRect(origin: CGPoint(x: leftInset, y: contentSize.height - separatorHeight), size: CGSize(width: params.width - leftInset - params.rightInset - separatorRightInset, height: separatorHeight)))
+                                    transition.updateFrameAdditive(node: strongSelf.bottomStripeNode, frame: CGRect(origin: CGPoint(x: leftInset, y: contentSize.height - separatorHeight), size: CGSize(width: max(0.0, params.width - leftInset - params.rightInset - separatorRightInset - higCardInset), height: separatorHeight)))
                                 case .blocks:
                                     if strongSelf.backgroundNode.supernode == nil {
                                         strongSelf.insertSubnode(strongSelf.backgroundNode, at: 0)
@@ -419,20 +431,23 @@ class CallListGroupCallItemNode: ItemListRevealOptionsItemNode {
                                     transition.updateFrameAdditive(node: strongSelf.bottomStripeNode, frame: CGRect(origin: CGPoint(x: bottomStripeInset, y: contentSize.height - separatorHeight), size: CGSize(width: nodeLayout.size.width - bottomStripeInset - params.rightInset - separatorRightInset, height: separatorHeight)))
                             }
                             
-                            let avatarFrame = CGRect(origin: CGPoint(x: revealOffset + leftInset - 52.0, y: floor((contentSize.height - avatarDiameter) / 2.0)), size: CGSize(width: avatarDiameter, height: avatarDiameter))
+                            let avatarFrame = CGRect(origin: CGPoint(x: revealOffset + leftInset - avatarDiameter - 12.0, y: floor((contentSize.height - avatarDiameter) / 2.0)), size: CGSize(width: avatarDiameter, height: avatarDiameter))
                             transition.updateFrameAdditive(node: strongSelf.avatarNode, frame: avatarFrame)
                             
-                            strongSelf.indicatorNode.color = item.presentationData.theme.chatList.checkmarkColor
-                            let indicatorSize: CGFloat = 22.0
-                            transition.updateFrameAdditive(node: strongSelf.indicatorNode, frame: CGRect(origin: CGPoint(x: avatarFrame.minX - 6.0 - indicatorSize, y: floor(avatarFrame.midY - indicatorSize / 2.0)), size: CGSize(width: indicatorSize, height: indicatorSize)))
+                            strongSelf.indicatorNode.color = item.presentationData.theme.list.itemAccentColor
+                            transition.updateFrameAdditive(node: strongSelf.indicatorNode, frame: CGRect(origin: CGPoint(x: avatarFrame.minX - callListTypeIconSlotSpacing - callListTypeIconSlotWidth + floor((callListTypeIconSlotWidth - indicatorSize) / 2.0), y: floor(avatarFrame.midY - indicatorSize / 2.0)), size: CGSize(width: indicatorSize, height: indicatorSize)))
                             
                             let _ = titleApply()
-                            transition.updateFrameAdditive(node: strongSelf.titleNode, frame: CGRect(origin: CGPoint(x: revealOffset + leftInset, y: verticalInset), size: titleLayout.size))
+                            transition.updateFrameAdditive(node: strongSelf.titleNode, frame: CGRect(origin: CGPoint(x: revealOffset + leftInset, y: floor((contentSize.height - titleLayout.size.height) * 0.5)), size: titleLayout.size))
                             
-                            let joinButtonFrame = CGRect(origin: CGPoint(x: revealOffset + params.width - rightInset - joinButtonSize.width, y: floor((contentSize.height - 28.0) / 2.0)), size: joinButtonSize)
+                            let joinButtonFrame = CGRect(origin: CGPoint(x: revealOffset + params.width - rightInset - joinButtonSize.width, y: floor((contentSize.height - joinButtonSize.height) / 2.0)), size: joinButtonSize)
                             transition.updateFrameAdditive(node: strongSelf.joinButtonNode, frame: joinButtonFrame)
                             
                             transition.updateAlpha(node: strongSelf.joinButtonNode, alpha: item.isActive ? 0.0 : 1.0)
+                            let verticalSlop = max(0.0, (PresentationLayoutMetrics.minimumInteractiveSize - joinButtonSize.height) * 0.5)
+                            strongSelf.joinButtonNode.hitTestSlop = UIEdgeInsets(top: -verticalSlop, left: 0.0, bottom: -verticalSlop, right: 0.0)
+                            strongSelf.joinButtonNode.isEnabled = !item.isActive
+                            strongSelf.joinButtonNode.isAccessibilityElement = !item.isActive
                             
                             if let image = updatedJoinBackground {
                                 strongSelf.joinBackgroundNode.image = image
@@ -444,12 +459,18 @@ class CallListGroupCallItemNode: ItemListRevealOptionsItemNode {
                             
                             var topHighlightInset: CGFloat = (first || !nodeLayout.insets.top.isZero) ? 0.0 : separatorHeight
                             topHighlightInset -= nodeLayout.insets.top
-                            strongSelf.backgroundNode.frame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: nodeLayout.contentSize.width, height: nodeLayout.contentSize.height))
+                            let maskedCorners: CACornerMask = []
+                            strongSelf.backgroundNode.cornerRadius = higCardRadius
+                            strongSelf.backgroundNode.layer.maskedCorners = maskedCorners
+                            strongSelf.backgroundNode.clipsToBounds = higCardRadius > 0.0
+                            strongSelf.backgroundNode.frame = CGRect(origin: CGPoint(x: higCardInset, y: 0.0), size: CGSize(width: nodeLayout.contentSize.width - higCardInset * 2.0, height: nodeLayout.contentSize.height))
                             // Plain style: the highlight spans the full-width separator's extent (ChatListItem's rule), out of the
                             // side safe areas and ending where the separators end when there is a right inset (iPhone Duo's strip).
                             let highlightLeftInset: CGFloat = item.style == .plain ? params.leftInset : 0.0
                             let highlightRightInset: CGFloat = item.style == .plain && !params.rightInset.isZero ? params.rightInset + separatorRightInset : 0.0
-                            strongSelf.highlightedBackgroundNode.frame = CGRect(origin: CGPoint(x: highlightLeftInset, y: -nodeLayout.insets.top - topHighlightInset), size: CGSize(width: nodeLayout.size.width - highlightLeftInset - highlightRightInset, height: nodeLayout.size.height + topHighlightInset))
+                            strongSelf.highlightedBackgroundNode.frame = CGRect(origin: CGPoint(x: highlightLeftInset + higCardInset, y: -nodeLayout.insets.top - topHighlightInset), size: CGSize(width: nodeLayout.size.width - highlightLeftInset - highlightRightInset - higCardInset * 2.0, height: nodeLayout.size.height + topHighlightInset))
+                            strongSelf.highlightedBackgroundNode.cornerRadius = higCardRadius
+                            strongSelf.highlightedBackgroundNode.layer.maskedCorners = maskedCorners
                             
                             strongSelf.updateLayout(size: nodeLayout.contentSize, leftInset: params.leftInset, rightInset: params.rightInset)
                             
@@ -489,7 +510,7 @@ class CallListGroupCallItemNode: ItemListRevealOptionsItemNode {
     }
     
     @objc private func joinPressed() {
-        if let item = self.layoutParams?.0 {
+        if let item = self.layoutParams?.0, !item.isActive {
             item.interaction.openGroupCall(item.peer.id)
         }
     }

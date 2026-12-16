@@ -14,6 +14,7 @@ import DeviceAccess
 import TextFormat
 import TelegramBaseController
 import AccountContext
+import SettingsUI
 import TelegramStringFormatting
 import OverlayStatusController
 import DeviceLocationManager
@@ -22,6 +23,7 @@ import ContextUI
 import AlertUI
 import PresentationDataUtils
 import UndoUI
+import AnvaThreadsScreen
 import TelegramCallsUI
 import TelegramNotices
 import GameUI
@@ -44,7 +46,6 @@ import AvatarNode
 import AppBundle
 import LocalizedPeerData
 import PhoneNumberFormat
-import SettingsUI
 import UrlWhitelist
 import TelegramIntents
 import TooltipUI
@@ -120,6 +121,7 @@ import ChatEmptyNode
 import ChatMediaInputStickerGridItem
 import FaceScanScreen
 import ForumCreateTopicScreen
+import ChatListUI
 
 extension ChatControllerImpl {
     /// Puts `textInputState` into this controller's composer and brings the text keyboard up.
@@ -222,9 +224,22 @@ extension ChatControllerImpl {
                                         if let validLayout = strongSelf.validLayout, validLayout.deviceMetrics.type == .tablet {
                                             expandAvatar = false
                                         }
-                                        if let infoController = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: expandAvatar, fromChat: false, requestsContext: nil) {
-                                            strongSelf.effectiveNavigationController?.pushViewController(infoController)
-                                        }
+                                        ensureArchivedPeerAccessible(context: strongSelf.context, peerId: peer.id, present: { [weak strongSelf] controller in
+                                            strongSelf?.present(controller, in: .window(.root))
+                                        }, completion: { [weak strongSelf] result in
+                                            guard let strongSelf else {
+                                                return
+                                            }
+                                            switch result {
+                                            case .cancelled:
+                                                return
+                                            case .unlocked, .notProtected:
+                                                break
+                                            }
+                                            if let infoController = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: expandAvatar, fromChat: false, requestsContext: nil) {
+                                                strongSelf.effectiveNavigationController?.pushViewController(infoController)
+                                            }
+                                        })
                                     }
                                 }))
                             case let .chat(textInputState, subject, peekData):
@@ -248,16 +263,46 @@ extension ChatControllerImpl {
                                                 self.openPeer(peer: peer, navigation: navigation, fromMessage: fromMessage, fromReactionMessageId: fromReactionMessageId, expandAvatar: expandAvatar, peerTypes: peerTypes)
                                             })
                                         } else {
-                                            if case let .channel(channel) = peer, channel.isForumOrMonoForum {
-                                                self.effectiveNavigationController?.pushViewController(ChatListControllerImpl(context: self.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, enableDebugActions: false))
-                                            } else {
-                                                self.effectiveNavigationController?.pushViewController(ChatControllerImpl(context: self.context, chatLocation: .peer(id: peer.id), subject: subject))
-                                            }
+                                            // Opening a peer referenced from inside another chat (e.g. a
+                                            // forwarded-from author, a reply-preview author, a mention) must
+                                            // not bypass the Archive lock just because it doesn't go through
+                                            // the shared navigateToChatController funnel.
+                                            ensureArchivedPeerAccessible(context: self.context, peerId: peer.id, present: { [weak self] controller in
+                                                self?.present(controller, in: .window(.root))
+                                            }, completion: { [weak self] result in
+                                                guard let self else {
+                                                    return
+                                                }
+                                                switch result {
+                                                case .cancelled:
+                                                    return
+                                                case .unlocked, .notProtected:
+                                                    break
+                                                }
+                                                if case let .channel(channel) = peer, channel.isForumOrMonoForum {
+                                                    self.effectiveNavigationController?.pushViewController(ChatListControllerImpl(context: self.context, location: .forum(peerId: channel.id), controlsHistoryPreload: false, enableDebugActions: false))
+                                                } else {
+                                                    self.effectiveNavigationController?.pushViewController(ChatControllerImpl(context: self.context, chatLocation: .peer(id: peer.id), subject: subject))
+                                                }
+                                            })
                                         }
                                     })
                                 }
                             case let .withBotStartPayload(botStart):
-                                self.effectiveNavigationController?.pushViewController(ChatControllerImpl(context: self.context, chatLocation: .peer(id: peer.id), botStart: botStart))
+                                ensureArchivedPeerAccessible(context: self.context, peerId: peer.id, present: { [weak self] controller in
+                                    self?.present(controller, in: .window(.root))
+                                }, completion: { [weak self] result in
+                                    guard let self else {
+                                        return
+                                    }
+                                    switch result {
+                                    case .cancelled:
+                                        return
+                                    case .unlocked, .notProtected:
+                                        break
+                                    }
+                                    self.effectiveNavigationController?.pushViewController(ChatControllerImpl(context: self.context, chatLocation: .peer(id: peer.id), botStart: botStart))
+                                })
                             case let .withAttachBot(attachBotStart):
                                 if let navigationController = self.effectiveNavigationController {
                                     self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), attachBotStart: attachBotStart))
@@ -295,15 +340,33 @@ extension ChatControllerImpl {
                                                     return
                                                 }
                                                 strongSelf.updateChatPresentationInterfaceState(animated: false, interactive: true, { $0.updatedInterfaceState({ $0.withoutSelectionState() }) })
-                                                                                                        
-                                                if let navigationController = strongSelf.effectiveNavigationController {
+
+                                                guard let navigationController = strongSelf.effectiveNavigationController else {
+                                                    return
+                                                }
+                                                // The picked target peer can live in a password-locked
+                                                // archive — gate it like the shared navigateToChatController
+                                                // funnel does, so picking it from the peer-selection sheet
+                                                // can't be used to open a locked chat without the password.
+                                                ensureArchivedPeerAccessible(context: strongSelf.context, peerId: peerId, present: { [weak strongSelf] controller in
+                                                    strongSelf?.present(controller, in: .window(.root))
+                                                }, completion: { [weak self, weak navigationController] result in
+                                                    guard let strongSelf = self, let navigationController else {
+                                                        return
+                                                    }
+                                                    switch result {
+                                                    case .cancelled:
+                                                        return
+                                                    case .unlocked, .notProtected:
+                                                        break
+                                                    }
                                                     let chatController: Signal<ChatController, NoError>
                                                     if let threadId {
                                                         chatController = chatControllerForForumThreadImpl(context: strongSelf.context, peerId: peerId, threadId: threadId)
                                                     } else {
                                                         chatController = .single(ChatControllerImpl(context: strongSelf.context, chatLocation: .peer(id: peerId)))
                                                     }
-                                                    
+
                                                     let _ = (chatController
                                                     |> deliverOnMainQueue).start(next: { [weak self, weak navigationController] chatController in
                                                         guard let strongSelf = self, let navigationController  else {
@@ -317,7 +380,7 @@ extension ChatControllerImpl {
                                                         }
                                                         viewControllers.insert(chatController, at: viewControllers.count - 1)
                                                         navigationController.setViewControllers(viewControllers, animated: false)
-                                                        
+
                                                         strongSelf.controllerNavigationDisposable.set((chatController.ready.get()
                                                         |> filter { $0 }
                                                         |> take(1)
@@ -325,7 +388,7 @@ extension ChatControllerImpl {
                                                             lastController?.dismiss()
                                                         }))
                                                     })
-                                                }
+                                                })
                                             })
                                         }
                                     }
@@ -378,6 +441,18 @@ extension ChatControllerImpl {
             
             self?.beginMessageSearch("")
         })))
+        if self.context.sharedContext.immediateForkExtrasSettings.saveDeletedMessages {
+            items.append(.action(ContextMenuActionItem(text: ForkMessageSavingStrings.viewDeleted, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Archive"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak self] action in
+                action.dismissWithResult(.default)
+                guard let self else {
+                    return
+                }
+                let controller = messageSavingDeletedController(context: self.context, peerId: peerId, topicId: self.chatLocation.threadId)
+                self.push(controller)
+            })))
+        }
         
         if let threadId = self.chatLocation.threadId, let peer = self.presentationInterfaceState.renderedPeer?.chatMainPeer, (peer is TelegramChannel || peer is TelegramGroup) {
             items.append(.action(ContextMenuActionItem(text: strings.CreateTopic_EditTitle, icon: { theme in
@@ -421,46 +496,38 @@ extension ChatControllerImpl {
                     self.push(controller)
                 }
             })))
-        } else {
-            var canCreateTopics = false
-            if let peer = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramUser, let botInfo = peer.botInfo, botInfo.flags.contains(.forumManagedByUser) {
-                canCreateTopics = true
-            }
-            if canCreateTopics {
-                items.append(.action(ContextMenuActionItem(text: strings.Chat_CreateTopic, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.contextMenu.primaryColor)
-                }, action: { [weak self] action in
-                    guard let self else {
-                        return
-                    }
-                    
-                    action.dismissWithResult(.default)
-                    
-                    let controller = ForumCreateTopicScreen(context: self.context, peerId: peerId, mode: .create)
-                    controller.navigationPresentation = .modal
-                    
-                    controller.completion = { [weak self, weak controller] title, fileId, iconColor, _ in
-                        controller?.isInProgress = true
-                        controller?.view.endEditing(true)
-                        
-                        guard let self else {
-                            return
-                        }
-                        
-                        let _ = (self.context.engine.peers.createForumChannelTopic(id: peerId, title: title, iconColor: iconColor, iconFileId: fileId)
-                                 |> deliverOnMainQueue).startStandalone(next: { [weak self, weak controller] topicId in
-                            guard let self else {
-                                return
-                            }
-                            self.updateChatLocationThread(threadId: topicId)
-                            controller?.dismiss()
-                        }, error: { _ in
-                            controller?.isInProgress = false
-                        })
-                    }
-                    self.push(controller)
-                })))
-            }
+        } else if self.chatLocation.threadId != EngineMessage.newTopicThreadId,
+                  let peer = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramUser,
+                  let botInfo = peer.botInfo,
+                  botInfo.flags.contains(.hasForum), botInfo.flags.contains(.forumManagedByUser) {
+            items.append(.action(ContextMenuActionItem(text: AnvaStrings.newThreadMenuTitle(strings: strings), icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak self] action in
+                action.dismissWithResult(.default)
+
+                guard let self, let navigationController = self.effectiveNavigationController else {
+                    return
+                }
+
+                let controller = ChatControllerImpl(context: self.context, chatLocation: .replyThread(message: ChatReplyThreadMessage(
+                    peerId: peerId,
+                    threadId: EngineMessage.newTopicThreadId,
+                    channelMessageId: nil,
+                    isChannelPost: false,
+                    isForumPost: true,
+                    isMonoforumPost: false,
+                    maxMessage: nil,
+                    maxReadIncomingMessageId: nil,
+                    maxReadOutgoingMessageId: nil,
+                    unreadCount: 0,
+                    initialFilledHoles: IndexSet(),
+                    initialAnchor: .automatic,
+                    isNotAvailable: false
+                )))
+                controller.hideTopicsPanel = self.hideTopicsPanel
+                navigationController.pushViewController(controller)
+                controller.activateInput(type: .text)
+            })))
         }
 
         let presentationData = self.presentationData

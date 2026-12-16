@@ -158,6 +158,7 @@ enum PeerInfoContextSubject {
     case businessHours(String)
     case businessLocation(String)
     case birthday
+    case genericCopy(String)
 }
 
 enum PeerInfoSettingsSection {
@@ -196,6 +197,9 @@ enum PeerInfoSettingsSection {
     case premiumManagement
     case stars
     case ton
+    case debug
+    case forkExtras
+    case bananaSecurity
     case wallet
 }
 
@@ -274,6 +278,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     let navigationActionDisposable = MetaDisposable()
     let enqueueMediaMessageDisposable = MetaDisposable()
     private let openSavedMusicDisposable = MetaDisposable()
+    private var profileAppearanceDisposable: Disposable?
     
     private(set) var validLayout: (ContainerViewLayout, CGFloat)?
     /// While an expansion has the profile's views they are held still: layouts wait, and the last one is applied when
@@ -316,7 +321,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             context: self.context,
             account: self.context.account,
             sharedContext: self.context.sharedContext,
-            text: .attributedString(text: NSAttributedString(string: text, font: Font.semibold(11.0), textColor: .white)),
+            text: .attributedString(text: NSAttributedString(string: text, font: Font.semibold(floor(self.presentationData.listsFontSize.baseDisplaySize * 11.0 / 17.0)), textColor: .white)),
             style: .customBlur(backgroundColor, -4.0),
             arrowStyle: .small,
             location: .point(sourceRect, .bottom),
@@ -379,12 +384,14 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     
     let accountsAndPeers = Promise<[(AccountContext, EnginePeer, Int32)]>()
     let activeSessionsContextAndCount = Promise<(ActiveSessionsContext, Int, WebSessionsContext)?>()
-    let notificationExceptions = Promise<NotificationExceptionsList?>()
-    let privacySettings = Promise<AccountPrivacySettings?>()
-    let archivedPacks = Promise<[ArchivedStickerPackItem]?>()
+    /// The account's shared Settings data, when this is a Settings screen whose root controller provides it.
+    let settingsSharedData: PeerInfoSettingsSharedData?
+    let notificationExceptions: Promise<NotificationExceptionsList?>
+    let privacySettings: Promise<AccountPrivacySettings?>
+    let archivedPacks: Promise<[ArchivedStickerPackItem]?>
     let blockedPeers = Promise<BlockedPeersContext?>(nil)
     let hasTwoStepAuth = Promise<Bool?>(nil)
-    let twoStepAccessConfiguration = Promise<TwoStepVerificationAccessConfiguration?>(nil)
+    let twoStepAccessConfiguration: Promise<TwoStepVerificationAccessConfiguration?>
     let twoStepAuthData: Promise<TwoStepAuthData?>
     let supportPeerDisposable = MetaDisposable()
     let tipsPeerDisposable = MetaDisposable()
@@ -461,6 +468,12 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         self.controller = controller
         self.context = context
         self.twoStepAuthData = context.twoStepAuthData
+        let settingsSharedData = isSettings ? controller.settingsSharedData : nil
+        self.settingsSharedData = settingsSharedData
+        self.notificationExceptions = settingsSharedData?.notificationExceptions ?? Promise()
+        self.privacySettings = settingsSharedData?.privacySettings ?? Promise()
+        self.archivedPacks = settingsSharedData?.archivedPacks ?? Promise()
+        self.twoStepAccessConfiguration = settingsSharedData?.twoStepAccessConfiguration ?? Promise(nil)
         self.peerId = peerId
         self.isOpenedFromChat = isOpenedFromChat
         self.videoCallsEnabled = true
@@ -490,7 +503,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         if case let .replyThread(message) = chatLocation {
             forumTopicThreadId = message.threadId
         }
-        self.headerNode = PeerInfoHeaderNode(context: context, controller: controller, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, isMediaOnly: self.isMediaOnly, isSettings: isSettings, isMyProfile: isMyProfile, forumTopicThreadId: forumTopicThreadId, chatLocation: self.chatLocation)
+        self.headerNode = PeerInfoHeaderNode(context: context, controller: controller, avatarInitiallyExpanded: avatarInitiallyExpanded || (GhostSettings.profileV2 && GhostSettings.profileCover && !isSettings), isOpenedFromChat: isOpenedFromChat, isMediaOnly: self.isMediaOnly, isSettings: isSettings, isMyProfile: isMyProfile, forumTopicThreadId: forumTopicThreadId, chatLocation: self.chatLocation)
         
         var switchToGiftCollection: Int64?
         switch switchToGiftsTarget {
@@ -503,6 +516,21 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         self.paneContainerNode = PeerInfoPaneContainerNode(context: context, updatedPresentationData: controller.updatedPresentationData, peerId: peerId, chatLocation: chatLocation, sharedMediaFromForumTopic: sharedMediaFromForumTopic, chatLocationContextHolder: chatLocationContextHolder, isMediaOnly: self.isMediaOnly, initialPaneKey: initialPaneKey, initialStoryFolderId: switchToStoryFolder, initialGiftCollectionId: switchToGiftCollection, switchToMediaTarget: switchToMediaTarget)
         
         super.init()
+
+        self.profileAppearanceDisposable = (forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+        |> distinctUntilChanged(isEqual: { lhs, rhs in
+            return lhs.streamerMode == rhs.streamerMode
+                && lhs.visualPhoneEnabled == rhs.visualPhoneEnabled
+                && lhs.visualPhoneNumber == rhs.visualPhoneNumber
+                && lhs.visualLabels == rhs.visualLabels
+                && lhs.localVerificationBadges == rhs.localVerificationBadges
+                && lhs.hidePremiumStatuses == rhs.hidePremiumStatuses
+                && lhs.hideVerification == rhs.hideVerification
+        })
+        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+            guard let self, let (layout, navigationHeight) = self.validLayout else { return }
+            self.containerLayoutUpdated(layout: layout, navigationHeight: navigationHeight, transition: .immediate, additive: false)
+        })
         
         self.paneContainerNode.parentController = controller
         
@@ -871,7 +899,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                     })))
                 }
                 
-                if message.isCopyProtected() || isCopyProtected {
+                if (message.isCopyProtected() || isCopyProtected) && !ForkAyuForwardSettings.enabled {
                     
                 } else if message.id.peerId.namespace != Namespaces.Peer.SecretChat && message.minAutoremoveOrClearTimeout == nil {
                     items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_ContextMenuForward, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
@@ -996,7 +1024,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                             })
                         })))
                         
-                        if message.isCopyProtected() || isCopyProtected {
+                        if (message.isCopyProtected() || isCopyProtected) && !ForkAyuForwardSettings.enabled {
                             
                         } else if message.id.peerId.namespace != Namespaces.Peer.SecretChat {
                             items.append(.action(ContextMenuActionItem(text: strings.Conversation_ContextMenuForward, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor) }, action: { c, f in
@@ -1231,6 +1259,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         }, openCheckoutOrReceipt: { _, _ in
         }, openSearch: {
         }, setupReply: { _ in
+        }, setupEditMessage: { _ in
         }, canSetupReply: { _ in
             return .none
         }, canSendMessages: {
@@ -1354,6 +1383,12 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         self.paneContainerNode.chatControllerInteraction = self.chatInterfaceInteraction
         self.paneContainerNode.openPeerContextAction = { [weak self] recommended, peer, node, gesture in
             guard let strongSelf = self, let controller = strongSelf.controller else {
+                return
+            }
+            // Groups in common and recommended channels can list a chat in a locked Archive; its preview is the chat
+            // itself, so it is not offered while the lock is in force (opening it still asks for the password).
+            if archiveLockHidesSearchResult(context: strongSelf.context, peerId: peer.id) {
+                gesture?.cancel()
                 return
             }
             let presentationData = strongSelf.presentationData
@@ -2088,7 +2123,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                     }
                     strongSelf.crossDissolveContentExceptNavigationBar()
                 }
-                (strongSelf.controller?.parent as? TabBarController)?.updateIsTabBarHidden(false, transition: .animated(duration: 0.3, curve: .linear))
+                (strongSelf.controller?.parent as? TabBarController)?.updateIsTabBarHidden(ForkExtrasHotFlags.hidesTabBar(isPad: UIDevice.current.userInterfaceIdiom == .pad), transition: .animated(duration: 0.3, curve: .linear))
             case .select:
                 strongSelf.state = strongSelf.state.withSelectedMessageIds(Set())
                 if let (layout, navigationHeight) = strongSelf.validLayout {
@@ -2172,17 +2207,20 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         
         let screenData: Signal<PeerInfoScreenData, NoError>
         if self.isSettings {
-            self.notificationExceptions.set(.single(NotificationExceptionsList(peers: [:], settings: [:]))
-            |> then(
-                context.engine.peers.notificationExceptionsList()
-                |> map(Optional.init)
-            ))
-            self.privacySettings.set(.single(nil) |> then(context.engine.privacy.requestAccountPrivacySettings() |> map(Optional.init)))
-            self.archivedPacks.set(.single(nil) |> then(context.engine.stickers.archivedStickerPacks() |> map(Optional.init)))
-            self.twoStepAccessConfiguration.set(.single(nil) |> then(context.engine.auth.twoStepVerificationConfiguration()
-            |> map { value -> TwoStepVerificationAccessConfiguration? in
-                return TwoStepVerificationAccessConfiguration(configuration: value, password: nil)
-            }))
+            // A shared set is loaded by the first Settings screen only; the others show what it loaded.
+            if self.settingsSharedData?.beginLoading() ?? true {
+                self.notificationExceptions.set(.single(NotificationExceptionsList(peers: [:], settings: [:]))
+                |> then(
+                    context.engine.peers.notificationExceptionsList()
+                    |> map(Optional.init)
+                ))
+                self.privacySettings.set(.single(nil) |> then(context.engine.privacy.requestAccountPrivacySettings() |> map(Optional.init)))
+                self.archivedPacks.set(.single(nil) |> then(context.engine.stickers.archivedStickerPacks() |> map(Optional.init)))
+                self.twoStepAccessConfiguration.set(.single(nil) |> then(context.engine.auth.twoStepVerificationConfiguration()
+                |> map { value -> TwoStepVerificationAccessConfiguration? in
+                    return TwoStepVerificationAccessConfiguration(configuration: value, password: nil)
+                }))
+            }
             
             let hasPassport = self.twoStepAuthData.get()
             |> map { data -> Bool in
@@ -2194,6 +2232,10 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             
             self.headerNode.displayCopyContextMenu = { [weak self] node, copyPhone, copyUsername in
                 guard let strongSelf = self, let data = strongSelf.data, case let .user(user) = data.peer else {
+                    return
+                }
+                let hideOwnIdentity = forkHidesOwnIdentity(accountPeerId: strongSelf.context.account.peerId, peerId: user.id, settings: strongSelf.context.sharedContext.immediateForkExtrasSettings)
+                if hideOwnIdentity {
                     return
                 }
                 var actions: [ContextMenuAction] = []
@@ -2471,11 +2513,13 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                                 }
                                 profileGifts.updateStarGiftAddedToProfile(reference: reference, added: added)
                             },
-                            convertToStars: { [weak profileGifts] reference in
+                            convertToStars: { [weak profileGifts, starsContext = self.context.starsContext] reference in
                                 guard let profileGifts else {
                                     return
                                 }
-                                profileGifts.convertStarGift(reference: reference)
+                                profileGifts.convertStarGift(reference: reference, completion: {
+                                    starsContext?.load(force: true)
+                                })
                             },
                             dropOriginalDetails: { [weak profileGifts] reference in
                                 guard let profileGifts else {
@@ -2537,8 +2581,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             queue: Queue.mainQueue(),
             screenData,
             self.forceIsContactPromise.get(),
-            reactionSourceMessage
-        ).startStrict(next: { [weak self] data, forceIsContact, reactionSourceMessage in
+            reactionSourceMessage,
+            combineLatest(ArchiveLockSession.shared.revealedSignal, ArchiveLockSession.shared.savedMessagesListedSignal)
+        ).startStrict(next: { [weak self] data, forceIsContact, reactionSourceMessage, _ in
             guard let strongSelf = self else {
                 return
             }
@@ -2688,6 +2733,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     
     deinit {
         self.dataDisposable?.dispose()
+        self.profileAppearanceDisposable?.dispose()
         self.walletStickersPreloadDisposable.dispose()
         self.hiddenMediaDisposable?.dispose()
         self.activeActionDisposable.dispose()
@@ -2942,7 +2988,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             }
         }
         
-        setLayerDisableScreenshots(self.layer, peerInfoIsCopyProtected(data: data, sharedMediaFromForumTopic: self.sharedMediaFromForumTopic))
+        setLayerDisableScreenshots(self.layer, peerInfoIsCopyProtected(data: data, sharedMediaFromForumTopic: self.sharedMediaFromForumTopic) && !ForkProtectedScreenshotSettings.allow)
     }
     
     func scrollToTop() {
@@ -3146,7 +3192,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 }
                 playlistLocation = .savedMusic(context: savedMusicContext, at: initialId, canReorder: canReorder)
             } else {
-                self.context.sharedContext.mediaManager.setPlaylist((self.context, PeerMessagesMediaPlaylist(context: self.context, location: playlistLocation, chatLocationContextHolder: nil)), type: .music, control: .playback(.play))
+                // "Don't autoplay profile music" (Extras > Profile): the playlist opens paused.
+                let autoplays = !self.context.sharedContext.immediateForkExtrasSettings.disableProfileMusicAutoplay
+                self.context.sharedContext.mediaManager.setPlaylist((self.context, PeerMessagesMediaPlaylist(context: self.context, location: playlistLocation, chatLocationContextHolder: nil)), type: .music, control: .playback(autoplays ? .play : .pause))
             }
             
             Queue.mainQueue().after(0.1) {
@@ -4607,7 +4655,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                         }
                     }
                 )
-                self.controller?.push(storyContainerScreen)
+                StoryContainerScreen.confirmGhostStoryOpenIfNeeded(context: self.context, controller: self.controller, proceed: { [weak self] in
+                    self?.controller?.push(storyContainerScreen)
+                })
             })
         }
     }
@@ -5293,7 +5343,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         controller.dismissAllTooltips()
         
         if self.isSettings {
-            (self.controller?.parent as? TabBarController)?.updateIsTabBarHidden(false, transition: .animated(duration: 0.4, curve: .spring))
+            (self.controller?.parent as? TabBarController)?.updateIsTabBarHidden(ForkExtrasHotFlags.hidesTabBar(isPad: UIDevice.current.userInterfaceIdiom == .pad), transition: .animated(duration: 0.4, curve: .spring))
         }
         
         if let (layout, navigationHeight) = self.validLayout {
@@ -5642,7 +5692,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             self.edgeEffectView.update(content: self.presentationData.theme.list.blocksBackgroundColor, rect: edgeEffectFrame, edge: .bottom, edgeSize: edgeEffectFrame.height, transition: ComponentTransition(transition))
         }
         
-        let sectionSpacing: CGFloat = 24.0
+        let sectionSpacing: CGFloat = self.isSettings ? 20.0 : 24.0
         
         var contentHeight: CGFloat = 0.0
         
@@ -5667,7 +5717,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             insets.left += sideInsets.sectionLeft
             insets.right += sideInsets.sectionRight
             
-            let items = self.isSettings ? settingsItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, isExpanded: self.headerNode.isAvatarExpanded) : infoItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, reactionSourceMessageId: self.reactionSourceMessageId, canDeleteReaction: self.canDeleteReaction, callMessages: self.callMessages, chatLocation: self.chatLocation, isOpenedFromChat: self.isOpenedFromChat, isMyProfile: self.isMyProfile)
+            // A source message without a reaction is a group message whose sender was tapped (PeerInfoControllerMode.group).
+            let sourceGroupId = self.reactionSourceMessageId == nil ? self.sourceMessageId?.peerId : nil
+            let items = self.isSettings ? settingsItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, isExpanded: self.headerNode.isAvatarExpanded) : infoItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, reactionSourceMessageId: self.reactionSourceMessageId, canDeleteReaction: self.canDeleteReaction, callMessages: self.callMessages, chatLocation: self.chatLocation, isOpenedFromChat: self.isOpenedFromChat, isMyProfile: self.isMyProfile, sourceGroupId: sourceGroupId)
             
             contentHeight += headerHeight
             if !((self.isSettings || self.isMyProfile) && self.state.isEditing) {
@@ -6013,11 +6065,15 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     }
     
     private func updateBackgroundColor() {
-        let color: UIColor
+        var color: UIColor
         if self.paneContainerNode.currentPaneKey == .gifts {
             color = self.presentationData.theme.list.blocksBackgroundColor
         } else {
             color = self.presentationData.theme.list.blocksBackgroundColor.mixedWith(self.presentationData.theme.list.plainBackgroundColor, alpha: self.effectiveAreaExpansionFraction)
+        }
+        if GhostSettings.profileV2, let peer = self.data?.peer, let status = peer.emojiStatus, case let .starGift(_, _, _, _, _, _, outerColor, _, _) = status.content {
+            let giftColor = UIColor(rgb: UInt32(bitPattern: outerColor))
+            color = color.mixedWith(giftColor, alpha: 0.18)
         }
         if let expansionBackgroundView = self.expansionBackgroundView {
             expansionBackgroundView.backgroundColor = color
@@ -6126,7 +6182,12 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 navigationFlags.canEditBotPreviews = true
             }
             navigationFlags.isOwnStories = self.data?.peer?.id == self.context.account.peerId
-            let navigationSets = peerInfoNavigationButtonSets(navigationFlags)
+            var navigationSets = peerInfoNavigationButtonSets(navigationFlags)
+            if self.isSettings && self.controller?.previousItem != nil {
+                // Fork: Settings pushed onto a stack shows the bar's own back button instead of the QR code.
+                navigationSets.normal.left.removeAll(where: { $0 == .qrCode })
+                navigationSets.expanded.left.removeAll(where: { $0 == .qrCode })
+            }
             let showsPaneSet = self.paneSetLatch.update(fraction: effectiveAreaExpansionFraction)
 
             // iPhone Duo: the bar's column takes the icons; the header's title clears what stays in the row.
@@ -6347,6 +6408,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             }
             switch result {
             case .joined:
+                forkOfferFolderAfterJoin(context: self.context, peerId: peer.id)
                 self.controller?.present(UndoOverlayController(presentationData: presentationData, content: .succeed(text: presentationData.strings.Chat_SimilarChannels_JoinedChannel(peer.compactDisplayTitle).string, timeout: nil, customUndoText: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
             case let .webView(webView):
                 if let controller = self.controller {
@@ -6523,6 +6585,9 @@ public struct PeerInfoSwitchToMediaTarget {
 }
 
 public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortcutResponder {
+    public var archiveLockProtectsContents: Bool {
+        return !self.isSettings && !self.isMyProfile
+    }
     let context: AccountContext
     let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?
     public let peerId: EnginePeer.Id
@@ -6557,7 +6622,9 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
     private var accountsAndPeersValue: ((AccountContext, EnginePeer)?, [(AccountContext, EnginePeer, Int32)])?
     private var accountsAndPeersDisposable: Disposable?
     
-    private let activeSessionsContextAndCount = Promise<(ActiveSessionsContext, Int, WebSessionsContext)?>(nil)
+    private let activeSessionsContextAndCount: Promise<(ActiveSessionsContext, Int, WebSessionsContext)?>
+    /// The account's shared Settings data (`PeerInfoSettingsSharedData`); nil outside the root controller's Settings screens.
+    let settingsSharedData: PeerInfoSettingsSharedData?
 
     private var tabBarItemDisposable: Disposable?
 
@@ -6567,6 +6634,11 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         return self.displayNode as! PeerInfoScreenNode
     }
     
+    /// Started when the screen is created; logged when its content is ready (`ForkOpenTiming`). The Settings tab is
+    /// created with the root controller, at launch or an account switch, and loads only when the tab is first shown:
+    /// timed from creation it read as a "profile" ready after minutes (device logs, 6-8 Nov: 504 of 658 samples over
+    /// 2 s, up to an hour), so it is timed as "settings" from the moment its node loads.
+    private var forkOpenTiming = ForkOpenTiming(kind: "profile")
     private let _readyProxy = Promise<Bool>()
     private let _readyInternal = Promise<Bool>()
     private var readyInternalDisposable: Disposable?
@@ -6638,8 +6710,12 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         switchToGroupsInCommon: Bool = false,
         switchToStoryFolder: Int64? = nil,
         switchToMediaTarget: PeerInfoSwitchToMediaTarget? = nil,
+        settingsSharedData: PeerInfoSettingsSharedData? = nil,
     ) {
         self.context = context
+        let sharedData = isSettings ? settingsSharedData : nil
+        self.settingsSharedData = sharedData
+        self.activeSessionsContextAndCount = sharedData?.activeSessionsContextAndCount ?? Promise(nil)
         self.updatedPresentationData = updatedPresentationData
         self.peerId = peerId
         self.avatarInitiallyExpanded = avatarInitiallyExpanded
@@ -6714,7 +6790,10 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
                     return (activeSessionsContext, value, webSessionsContext)
                 }
             }
-            self.activeSessionsContextAndCount.set(activeSessionsContextAndCountSignal)
+            // A shared session list is started by the first Settings screen only.
+            if sharedData?.beginSessions() ?? true {
+                self.activeSessionsContextAndCount.set(activeSessionsContextAndCountSignal)
+            }
             
             self.accountsAndPeers.set(activeAccountsAndPeers(context: context))
             self.accountsAndPeersDisposable = (self.accountsAndPeers.get()
@@ -6960,6 +7039,7 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
             if self.controllerNode.initialExpandPanes {
                 self.controllerNode.expandTabs(animated: false)
             }
+            self.forkOpenTiming.log("content ready")
             self._readyProxy.set(.single(true))
         })
         
@@ -6989,6 +7069,9 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
     }
     
     override public func loadDisplayNode() {
+        if self.isSettings {
+            self.forkOpenTiming = ForkOpenTiming(kind: "settings")
+        }
         var initialPaneKey: PeerInfoPaneKey?
         if self.switchToRecommendedChannels {
             initialPaneKey = .similarChannels
@@ -7060,6 +7143,13 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         super.present(controller, in: context, with: arguments, blockInteraction: blockInteraction, completion: completion)
     }
     
+    override public func viewWillLeaveNavigation() {
+        super.viewWillLeaveNavigation()
+        if !self.isSettings && !self.isMyProfile {
+            relockArchiveSessionIfLeavingArchivedSurface(leavingController: self, isLeavingNavigation: true, context: self.context)
+        }
+    }
+    
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
 
@@ -7070,6 +7160,13 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         if let emojiStatusSelectionController = self.controllerNode.emojiStatusSelectionController {
             self.controllerNode.emojiStatusSelectionController = nil
             emojiStatusSelectionController.dismiss()
+        }
+    }
+    
+    override public func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if !self.isSettings && !self.isMyProfile {
+            relockArchiveSessionIfLeavingArchivedSurface(leavingController: self, isLeavingNavigation: false, context: self.context)
         }
     }
     
@@ -7116,9 +7213,18 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
                 context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), subject: subject, keepStack: .always, peekData: peekData))
             case .info:
                 if peer.restrictionText(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) == nil {
-                    if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                        navigationController.pushViewController(infoController)
-                    }
+                    presentPeerInfoEnsuringArchiveAccess(
+                        context: context,
+                        peer: peer,
+                        presentUnlock: { unlockController in
+                            if let host = navigationController.viewControllers.last as? ViewController {
+                                host.present(unlockController, in: .window(.root))
+                            }
+                        },
+                        push: { infoController in
+                            navigationController.pushViewController(infoController)
+                        }
+                    )
                 }
             case let .withBotStartPayload(startPayload):
                 context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), botStart: startPayload))
@@ -7130,7 +7236,7 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         })
     }
     
-    public static func displayChatNavigationMenu(context: AccountContext, chatNavigationStack: [ChatNavigationStackItem], nextFolderId: Int32?, parentController: ViewController, backButtonView: UIView, navigationController: NavigationController, gesture: ContextGesture) {
+    public static func displayChatNavigationMenu(context: AccountContext, chatNavigationStack: [ChatNavigationStackItem], clearRecents: (() -> Void)? = nil, nextFolderId: Int32?, parentController: ViewController, backButtonView: UIView, navigationController: NavigationController, gesture: ContextGesture) {
         let peerMap = EngineDataMap(
             Set(chatNavigationStack.map(\.peerId)).map(TelegramEngine.EngineData.Item.Peer.Peer.init)
         )
@@ -7218,6 +7324,15 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
                     }))
                 })))
             }
+            if let clearRecents {
+                items.append(.separator)
+                items.append(.action(ContextMenuActionItem(text: ForkPresentationLanguage.prefersRussianStrings ? "Очистить недавние" : "Clear recents", textColor: .destructive, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)
+                }, action: { _, f in
+                    f(.default)
+                    clearRecents()
+                })))
+            }
             let contextController = makeContextController(presentationData: presentationData, source: .reference(PeerInfoControllerContextReferenceContentSource(controller: parentController, sourceView: backButtonView, insets: UIEdgeInsets(), contentInsets: UIEdgeInsets(top: 0.0, left: -15.0, bottom: 0.0, right: -15.0))), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
             parentController.presentInGlobalOverlay(contextController)
         })
@@ -7228,6 +7343,29 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         
         DispatchQueue.main.async { [weak self] in
             self?.didAppear = true
+        }
+        
+        // Long-press on Back lists the chats navigated through (the glass bar's `backButtonContextAction`).
+        var chatNavigationStack: [ChatNavigationStackItem] = []
+        if !self.isSettings, let summary = self.customNavigationDataSummary as? ChatControllerNavigationDataSummary {
+            chatNavigationStack = summary.peerNavigationItems.filter({ $0 != ChatNavigationStackItem(peerId: self.peerId, threadId: self.chatLocation.threadId) })
+        }
+        if !chatNavigationStack.isEmpty {
+            self.navigationBar?.backButtonContextAction = { [weak self] sourceView, gesture in
+                guard let self, let navigationController = self.navigationController as? NavigationController else {
+                    gesture.cancel()
+                    return
+                }
+                PeerInfoScreenImpl.displayChatNavigationMenu(
+                    context: self.context,
+                    chatNavigationStack: chatNavigationStack,
+                    nextFolderId: nil,
+                    parentController: self,
+                    backButtonView: sourceView,
+                    navigationController: navigationController,
+                    gesture: gesture
+                )
+            }
         }
         
         self.controllerNode.refreshHasPersonalChannelsIfNeeded()
@@ -7266,8 +7404,12 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         guard self.isNodeLoaded else {
             return nil
         }
+        // Fork: the profile slides in like every other screen unless Extras turns the expansion back on.
+        guard self.context.sharedContext.immediateForkExtrasSettings.profileExpansionAnimation else {
+            return nil
+        }
         let node = self.controllerNode
-        guard peerInfoExpansionAllowed(isOpenedFromChat: self.isOpenedFromChat, isSettings: self.isSettings, scrollOffset: node.scrollNode.view.contentOffset.y, isEditing: node.state.isEditing, isSearching: node.searchDisplayController != nil) else {
+        guard !node.isMediaOnly, peerInfoExpansionAllowed(isOpenedFromChat: self.isOpenedFromChat, isSettings: self.isSettings, scrollOffset: node.scrollNode.view.contentOffset.y, isEditing: node.state.isEditing, isSearching: node.searchDisplayController != nil) else {
             return nil
         }
         let path: ExpansionPath = peerInfoExpansionPath(isAvatarExpanded: node.headerNode.isAvatarExpanded) == .photo ? .photo : .origin
@@ -7296,7 +7438,9 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         guard let (maybePrimary, other) = self.accountsAndPeersValue, let _ = maybePrimary else {
             return
         }
-        for account in other {
+        // A hidden account listed by Settings × 10 opens from the list with its password, not by a double tap.
+        let hiddenState = HiddenAccountsSession.shared.state
+        for account in other where !hiddenState.isLocked(accountId: account.0.account.id.int64) {
             self.controllerNode.switchToAccount(id: account.0.account.id)
             break
         }

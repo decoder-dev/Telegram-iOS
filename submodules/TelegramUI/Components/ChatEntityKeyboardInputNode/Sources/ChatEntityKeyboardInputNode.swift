@@ -157,7 +157,9 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                 guard case let .user(user) = peer else {
                     return false
                 }
-                return user.isPremium
+                // AyuGram Local Telegram Premium: only unlocks the picker's own cosmetic lock —
+                // sending is still whatever the server allows, unaffected by this flag.
+                return forkEffectiveIsPremium(accountIsPremium: user.isPremium)
             }
             |> distinctUntilChanged
         }
@@ -429,7 +431,6 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
     private let clippingView: UIView
     private var backgroundView: BlurredBackgroundView?
     private var backgroundTintView: UIImageView?
-    private var backgroundChromeView: UIImageView?
     private var backgroundTintMaskView: UIView?
     private var backgroundTintMaskContentView: UIView?
     private var externalBackground: EmojiPagerContentComponent.ExternalBackground?
@@ -486,7 +487,9 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
         |> distinctUntilChanged
     }
 
-    public init(context: AccountContext, currentInputData: InputData, updatedInputData: Signal<InputData, NoError>, defaultToEmojiTab: Bool, opaqueTopPanelBackground: Bool = false, useOpaqueTheme: Bool = false, interaction: ChatEntityKeyboardInputNode.Interaction?, chatPeerId: PeerId?, stateContext: StateContext?, forceHasPremium: Bool = false, displayBottomPanel: Bool = true) {
+    private let keepsComposerVisibleOnPackExpansion: Bool
+
+    public init(context: AccountContext, currentInputData: InputData, updatedInputData: Signal<InputData, NoError>, defaultToEmojiTab: Bool, opaqueTopPanelBackground: Bool = false, useOpaqueTheme: Bool = false, interaction: ChatEntityKeyboardInputNode.Interaction?, chatPeerId: PeerId?, stateContext: StateContext?, forceHasPremium: Bool = false, displayBottomPanel: Bool = true, keepsComposerVisibleOnPackExpansion: Bool = false) {
         self.context = context
         self.currentInputData = currentInputData
         self.defaultToEmojiTab = defaultToEmojiTab
@@ -494,6 +497,7 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
         self.useOpaqueTheme = useOpaqueTheme
         self.stateContext = stateContext
         self.displayBottomPanel = displayBottomPanel
+        self.keepsComposerVisibleOnPackExpansion = keepsComposerVisibleOnPackExpansion
 
         self.interaction = interaction
 
@@ -531,8 +535,6 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
             backgroundTintMaskView.addSubview(backgroundTintMaskContentView)
             self.backgroundTintMaskContentView = backgroundTintMaskContentView
 
-            let backgroundChromeView = UIImageView()
-            self.backgroundChromeView = backgroundChromeView
 
             self.externalBackground = EmojiPagerContentComponent.ExternalBackground(
                 effectContainerView: backgroundTintMaskContentView
@@ -541,9 +543,6 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
 
         self.view.addSubview(self.clippingView)
 
-        if let backgroundChromeView = self.backgroundChromeView {
-            self.view.addSubview(backgroundChromeView)
-        }
 
         self.externalTopPanelContainerImpl = PagerExternalTopPanelContainer()
 
@@ -952,7 +951,9 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                             guard case let .user(user) = peer else {
                                 return false
                             }
-                            return user.isPremium
+                            // AyuGram Local Telegram Premium: only unlocks the search results'
+                            // own cosmetic lock — sending is still whatever the server allows.
+                            return forkEffectiveIsPremium(accountIsPremium: user.isPremium)
                         }
                         |> distinctUntilChanged
 
@@ -1872,7 +1873,18 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
             }
         }
 
-        if !stickersEnabled || interfaceState.interfaceState.editMessage != nil {
+        // Fork: "Bypass sticker restrictions" keeps the sticker tab where a sticker can go out as a video.
+        if !stickersEnabled && !forkCanSendStickerAsMedia(peer: interfaceState.renderedPeer?.peer) {
+            stickerContent = nil
+        }
+        if !stickersEnabled {
+            // Fork (Donutgram c7bb578): keep the GIF tab where GIFs are banned but videos are not
+            // and "Send banned GIFs as video" is on; the GIF then goes out as a silent video.
+            if !forkCanSendGifAsVideo(peer: interfaceState.renderedPeer?.peer) {
+                gifContent = nil
+            }
+        }
+        if interfaceState.interfaceState.editMessage != nil {
             stickerContent = nil
             gifContent = nil
         }
@@ -2007,7 +2019,8 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                 displayBottomPanel: true,
                 isExpanded: isExpanded && !self.isEmojiSearchActive,
                 clipContentToTopPanel: self.clipContentToTopPanel,
-                useExternalSearchContainer: self.useExternalSearchContainer
+                useExternalSearchContainer: self.useExternalSearchContainer,
+                keepsComposerVisibleOnPackExpansion: self.keepsComposerVisibleOnPackExpansion
             )),
             environment: {},
             containerSize: CGSize(width: width, height: expandedHeight)
@@ -2032,7 +2045,7 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
 
         transition.updateFrame(view: self.clippingView, frame: clippingFrame)
 
-        if let backgroundView = self.backgroundView, let backgroundTintView = self.backgroundTintView, let backgroundTintMaskView = self.backgroundTintMaskView, let backgroundTintMaskContentView = self.backgroundTintMaskContentView, let backgroundChromeView = self.backgroundChromeView {
+        if let backgroundView = self.backgroundView, let backgroundTintView = self.backgroundTintView, let backgroundTintMaskView = self.backgroundTintMaskView, let backgroundTintMaskContentView = self.backgroundTintMaskContentView {
             var backgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: entityKeyboardSize)
             if self.hideInput {
                 backgroundFrame.size.height += self.topBackgroundExtension
@@ -2040,9 +2053,6 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
             }
             backgroundFrame.size.height += 32.0
 
-            if backgroundChromeView.image == nil {
-                backgroundChromeView.image = GlassBackgroundView.generateForegroundImage(size: CGSize(width: keyboardCornerRadius * 2.0, height: keyboardCornerRadius * 2.0), isDark: interfaceState.theme.overallDarkAppearance, fillColor: .clear)
-            }
             if backgroundTintView.image == nil {
                 backgroundTintView.image = generateStretchableFilledCircleImage(diameter: keyboardCornerRadius * 2.0, color: .white)?.withRenderingMode(.alwaysTemplate)
             }
@@ -2052,7 +2062,6 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
             backgroundView.updateColor(color: .clear, forceKeepBlur: true, transition: .immediate)
             backgroundView.update(size: backgroundFrame.size, cornerRadius: keyboardCornerRadius, maskedCorners: [.layerMinXMinYCorner, .layerMaxXMinYCorner], transition: transition)
 
-            transition.updateFrame(view: backgroundChromeView, frame: backgroundFrame.insetBy(dx: -1.0, dy: 0.0))
 
             var backgroundTintMaskContentFrame = CGRect(origin: CGPoint(), size: backgroundFrame.size)
             if self.hideInput {
@@ -2866,11 +2875,13 @@ public final class EmojiContentPeekBehaviorImpl: EmojiContentPeekBehavior {
 
                 if file.isCustomEmoji {
                     return context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: accountPeerId)) |> map { peer -> Bool in
-                        var hasPremium = false
+                        var accountIsPremium = false
                         if case let .user(user) = peer, user.isPremium {
-                            hasPremium = true
+                            accountIsPremium = true
                         }
-                        return hasPremium
+                        // AyuGram Local Telegram Premium: only unlocks the peek preview's own
+                        // cosmetic lock — sending is still whatever the server allows.
+                        return forkEffectiveIsPremium(accountIsPremium: accountIsPremium)
                     }
                     |> deliverOnMainQueue
                     |> map { [weak itemLayer] hasPremium -> (UIView, CGRect, PeekControllerContent)? in
@@ -2977,11 +2988,13 @@ public final class EmojiContentPeekBehaviorImpl: EmojiContentPeekBehavior {
                     return combineLatest(
                         context.engine.stickers.isStickerSaved(id: file.fileId),
                         context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: accountPeerId)) |> map { peer -> Bool in
-                            var hasPremium = false
+                            var accountIsPremium = false
                             if case let .user(user) = peer, user.isPremium {
-                                hasPremium = true
+                                accountIsPremium = true
                             }
-                            return hasPremium
+                            // AyuGram Local Telegram Premium: only unlocks the peek preview's own
+                            // cosmetic lock — sending is still whatever the server allows.
+                            return forkEffectiveIsPremium(accountIsPremium: accountIsPremium)
                         },
                         sendPaidMessageStars
                     )

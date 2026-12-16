@@ -237,6 +237,7 @@ final class NewContactScreenComponent: Component {
         }
                 
         func update(component: NewContactScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.isUpdating = true
             defer {
                 self.isUpdating = false
@@ -305,9 +306,9 @@ final class NewContactScreenComponent: Component {
             let sectionSpacing: CGFloat = 24.0
             
             let footerAttributes = MarkdownAttributes(
-                body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor),
-                bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.freeTextColor),
-                link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemAccentColor),
+                body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor),
+                bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor),
+                link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemAccentColor),
                 linkAttribute: { contents in
                     return (TelegramTextAttributes.URL, contents)
                 }
@@ -330,7 +331,7 @@ final class NewContactScreenComponent: Component {
                     
             let nameSectionItems: [AnyComponentWithIdentity<Empty>] = [
                 AnyComponentWithIdentity(id: "firstName", component: AnyComponent(ListTextFieldItemComponent(
-                    style: .glass,
+                    style: .legacy,
                     theme: theme,
                     initialText: component.initialData.firstName ?? "",
                     resetText: nil,
@@ -351,7 +352,7 @@ final class NewContactScreenComponent: Component {
                     tag: self.firstNameTag
                 ))),
                 AnyComponentWithIdentity(id: "lastName", component: AnyComponent(ListTextFieldItemComponent(
-                    style: .glass,
+                    style: .legacy,
                     theme: theme,
                     initialText: component.initialData.lastName ?? "",
                     resetText: nil,
@@ -376,7 +377,7 @@ final class NewContactScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: nameSectionItems
@@ -428,10 +429,10 @@ final class NewContactScreenComponent: Component {
                     phoneSectionItems.append(AnyComponentWithIdentity(id: "phone", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(VStack([
-                                AnyComponentWithIdentity(id: "title", component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: "mobile", font: Font.regular(14.0), textColor: theme.list.itemPrimaryTextColor))))),
-                                AnyComponentWithIdentity(id: "value", component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: formatPhoneNumber(context: component.context, number: phone), font: Font.regular(17.0), textColor: theme.list.itemAccentColor)))))
+                                AnyComponentWithIdentity(id: "title", component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: "mobile", font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor))))),
+                                AnyComponentWithIdentity(id: "value", component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: formatPhoneNumber(context: component.context, number: phone), font: Font.regular(fontSize), textColor: theme.list.itemAccentColor)))))
                             ], alignment: .left, spacing: 4.0)),
                             contentInsets: UIEdgeInsets(top: 15.0, left: 0.0, bottom: 15.0, right: 0.0),
                             accessory: nil,
@@ -442,10 +443,10 @@ final class NewContactScreenComponent: Component {
                     phoneSectionItems.append(AnyComponentWithIdentity(id: "phone", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(VStack([
-                                AnyComponentWithIdentity(id: "title", component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: "mobile", font: Font.regular(14.0), textColor: theme.list.itemPrimaryTextColor))))),
-                                AnyComponentWithIdentity(id: "value", component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.ContactInfo_PhoneNumberHidden, font: Font.regular(17.0), textColor: theme.list.itemAccentColor)))))
+                                AnyComponentWithIdentity(id: "title", component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: "mobile", font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor))))),
+                                AnyComponentWithIdentity(id: "value", component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.ContactInfo_PhoneNumberHidden, font: Font.regular(fontSize), textColor: theme.list.itemAccentColor)))))
                             ], alignment: .left, spacing: 4.0)),
                             contentInsets: UIEdgeInsets(top: 15.0, left: 0.0, bottom: 15.0, right: 0.0),
                             accessory: nil,
@@ -453,7 +454,7 @@ final class NewContactScreenComponent: Component {
                         )))
                     )
                     phoneFooterComponent = AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: strings.AddContact_ContactWillBeSharedAfterMutual(peer.compactDisplayTitle).string, font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)),
+                        text: .plain(NSAttributedString(string: strings.AddContact_ContactWillBeSharedAfterMutual(peer.compactDisplayTitle).string, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)),
                         maximumNumberOfLines: 0
                     ))
                 }
@@ -463,6 +464,7 @@ final class NewContactScreenComponent: Component {
                         itemGenerator: PhoneInputItem(
                             theme: theme,
                             strings: strings,
+                            fontSize: presentationData.listsFontSize,
                             value: (initialCountryCode, nil, initialPhoneNumberWithoutCountryCode ?? ""),
                             accessory: phoneAccesory,
                             selectCountryCode: { [weak self] in
@@ -603,7 +605,7 @@ final class NewContactScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: phoneFooterComponent,
                     items: phoneSectionItems
@@ -629,7 +631,7 @@ final class NewContactScreenComponent: Component {
             var optionsSectionItems: [AnyComponentWithIdentity<Empty>] = [
                 AnyComponentWithIdentity(id: "syncContact", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.AddContact_SyncToPhone,
@@ -653,7 +655,7 @@ final class NewContactScreenComponent: Component {
                 optionsSectionItems.append(
                     AnyComponentWithIdentity(id: "privacy", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.AddContact_SharedContactException,
@@ -673,7 +675,7 @@ final class NewContactScreenComponent: Component {
                     )))
                 )
                 optionsFooterComponent = AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: strings.AddContact_SharedContactExceptionInfo(peer.compactDisplayTitle).string, font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)),
+                    text: .plain(NSAttributedString(string: strings.AddContact_SharedContactExceptionInfo(peer.compactDisplayTitle).string, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)),
                     maximumNumberOfLines: 0
                 ))
             }
@@ -682,7 +684,7 @@ final class NewContactScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: optionsFooterComponent,
                     items: optionsSectionItems
@@ -721,7 +723,7 @@ final class NewContactScreenComponent: Component {
                                 context: component.context,
                                 theme: theme,
                                 strings: strings,
-                                placeholder: NSAttributedString(string: strings.AddContact_NotePlaceholder, font: Font.regular(17.0), textColor: theme.list.itemPlaceholderTextColor),
+                                placeholder: NSAttributedString(string: strings.AddContact_NotePlaceholder, font: Font.regular(fontSize), textColor: theme.list.itemPlaceholderTextColor),
                                 characterLimit: characterLimit,
                                 emptyLineHandling: .allowed,
                                 returnKeyAction: nil,
@@ -742,7 +744,7 @@ final class NewContactScreenComponent: Component {
                     transition: noteSectionTransition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: noteSectionItems
@@ -773,7 +775,7 @@ final class NewContactScreenComponent: Component {
                 let qrSectionItems: [AnyComponentWithIdentity<Empty>] = [
                     AnyComponentWithIdentity(id: "qr", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -805,7 +807,7 @@ final class NewContactScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: qrSectionItems
@@ -874,7 +876,7 @@ final class NewContactScreenComponent: Component {
                         text: .plain(
                             NSAttributedString(
                                 string: strings.AddContact_Title,
-                                font: Font.semibold(17.0),
+                                font: Font.semibold(fontSize),
                                 textColor: environment.theme.rootController.navigationBar.primaryTextColor
                             )
                         )
@@ -1098,16 +1100,20 @@ public class NewContactScreen: ViewControllerComponentContainer {
         if result.syncContactToPhone, let contactDataManager = self.context.sharedContext.contactDataManager {
             var urls: [DeviceContactUrlData] = []
             if let peer = result.peer {
-                let appProfile = DeviceContactUrlData(appProfile: peer.id)
-                var found = false
-                for url in urls {
-                    if url.label == appProfile.label && url.value == appProfile.value {
-                        found = true
-                        break
+                // Save the peer's @username as the Telegram link (upstream PR #740); without a
+                // username there is no working link to save, so no Telegram URL row.
+                if let addressName = peer.addressName, !addressName.isEmpty {
+                    let appProfile = DeviceContactUrlData(addressName: addressName)
+                    var found = false
+                    for url in urls {
+                        if url.label == appProfile.label && url.value == appProfile.value {
+                            found = true
+                            break
+                        }
                     }
-                }
-                if !found {
-                    urls.append(appProfile)
+                    if !found {
+                        urls.append(appProfile)
+                    }
                 }
             }
             

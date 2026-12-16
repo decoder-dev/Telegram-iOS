@@ -11,11 +11,10 @@ filegroup(
 )
 """
 
-http_archive(
+wasi_sdk_macos_archive = use_repo_rule("//submodules/TgVoipWebrtc:tools/wasi_sdk_macos.bzl", "wasi_sdk_macos_archive")
+
+wasi_sdk_macos_archive(
     name = "wasi_sdk_macos",
-    urls = ["https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-33/wasi-sdk-33.0-arm64-macos.tar.gz"],
-    sha256 = "85c997a2665ead91673b5bb88b7d0df3fc8900df3bfa244f720d478187bbdc78",
-    strip_prefix = "wasi-sdk-33.0-arm64-macos",
     build_file_content = _WASI_SDK_BUILD,
 )
 

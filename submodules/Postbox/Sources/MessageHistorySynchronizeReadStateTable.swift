@@ -36,6 +36,20 @@ final class MessageHistorySynchronizeReadStateTable: Table {
         operations[peerId] = operation
     }
     
+    /// Schedules a validation without discarding a read that hasn't reached the server yet.
+    ///
+    /// A plain `.Validate` overwrote a pending `.Push`. If that push then failed, the local read
+    /// state stayed ahead of the server's, and validation refuses to roll it back (`.retry`), so it
+    /// retried forever while the server never learned about the read. Pushing first and then
+    /// syncing (`thenSync`) settles both.
+    func setValidate(_ peerId: PeerId, getCombinedPeerReadState: (PeerId) -> CombinedPeerReadState?, operations: inout [PeerId: PeerReadStateSynchronizationOperation?]) {
+        if case .Push? = self.get(peerId, getCombinedPeerReadState: { _ in nil }) {
+            self.set(peerId, operation: .Push(state: getCombinedPeerReadState(peerId), thenSync: true), operations: &operations)
+        } else {
+            self.set(peerId, operation: .Validate, operations: &operations)
+        }
+    }
+    
     func get(getCombinedPeerReadState: (PeerId) -> CombinedPeerReadState?) -> [PeerId: PeerReadStateSynchronizationOperation] {
         self.beforeCommit()
         
@@ -60,6 +74,24 @@ final class MessageHistorySynchronizeReadStateTable: Table {
         return operations
     }
     
+    func get(_ peerId: PeerId, getCombinedPeerReadState: (PeerId) -> CombinedPeerReadState?) -> PeerReadStateSynchronizationOperation? {
+        if let operation = self.updatedPeerIds[peerId] {
+            return operation
+        }
+        if let value = self.valueBox.get(self.table, key: self.key(peerId: peerId)) {
+            var operationValue: Int8 = 0
+            value.read(&operationValue, offset: 0, length: 1)
+            if operationValue == 0 {
+                var syncValue: Int8 = 0
+                value.read(&syncValue, offset: 0, length: 1)
+                return .Push(state: getCombinedPeerReadState(peerId), thenSync: syncValue != 0)
+            } else {
+                return .Validate
+            }
+        }
+        return nil
+    }
+
     override func beforeCommit() {
         if !self.updatedPeerIds.isEmpty {
             let key = ValueBoxKey(length: 8)

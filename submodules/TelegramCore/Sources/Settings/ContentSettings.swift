@@ -15,6 +15,15 @@ public struct ContentSettings: Equatable {
     }
 }
 
+// The explicit local choice wins over server defaults. Other restriction reasons stay untouched.
+func forkContentRestrictionReasons(serverReasons: Set<String>, showSensitiveContent: Bool) -> Set<String> {
+    if showSensitiveContent {
+        return serverReasons.union(ForkSensitiveContentSettings.liftedReasons)
+    } else {
+        return serverReasons.subtracting(ForkSensitiveContentSettings.liftedReasons)
+    }
+}
+
 extension ContentSettings {
     init(appConfiguration: AppConfiguration) {
         var reasons: [String] = []
@@ -27,7 +36,8 @@ extension ContentSettings {
                 addContentRestrictionReasons = addContentRestrictionReasonsData
             }
         }
-        self.init(ignoreContentRestrictionReasons: Set(reasons), addContentRestrictionReasons: addContentRestrictionReasons)
+        let ignored = forkContentRestrictionReasons(serverReasons: Set(reasons), showSensitiveContent: ForkSensitiveContentSettings.enabled)
+        self.init(ignoreContentRestrictionReasons: ignored, addContentRestrictionReasons: addContentRestrictionReasons)
     }
 }
 
@@ -37,8 +47,8 @@ public func getContentSettings(transaction: Transaction) -> ContentSettings {
 }
 
 public func getContentSettings(postbox: Postbox) -> Signal<ContentSettings, NoError> {
-    return postbox.preferencesView(keys: [PreferencesKeys.appConfiguration])
-    |> map { view -> ContentSettings in
+    return combineLatest(postbox.preferencesView(keys: [PreferencesKeys.appConfiguration]), ForkSensitiveContentSettings.enabledPromise.get())
+    |> map { view, _ -> ContentSettings in
         let appConfiguration: AppConfiguration = view.values[PreferencesKeys.appConfiguration]?.get(AppConfiguration.self) ?? AppConfiguration.defaultValue
         return ContentSettings(appConfiguration: appConfiguration)
     }

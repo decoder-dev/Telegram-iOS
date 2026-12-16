@@ -91,6 +91,11 @@ public final class NewsScreen: ViewController {
         self.presentationDataDisposable?.dispose()
     }
 
+    /// Prepare the tab from the current account's cache before it is selected.
+    public func preloadCachedFeed() {
+        let _ = self.displayNode
+    }
+
     override public func loadDisplayNode() {
         self.displayNode = NewsScreenNode(context: self.context, controller: self)
         self.newsNode.requestActivateSearch = { [weak self] in

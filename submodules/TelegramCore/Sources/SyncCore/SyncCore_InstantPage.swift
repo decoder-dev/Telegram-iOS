@@ -35,8 +35,8 @@ private enum InstantPageBlockType: Int32 {
     case heading = 28
     case formula = 29
     case thinking = 30
-    case buttonRow = 31
-    case document = 32
+    case document = 31
+    case buttonRow = 32
 }
 
 private func decodeListItems(_ decoder: PostboxDecoder) -> [InstantPageListItem] {
@@ -173,10 +173,10 @@ public indirect enum InstantPageBlock: PostboxCoding, Equatable {
                 self = .slideshow(items: decoder.decodeObjectArrayWithDecoderForKey("b"), caption: decodeCaption(decoder))
             case InstantPageBlockType.channelBanner.rawValue:
                 self = .channelBanner(decoder.decodeObjectForKey("c") as? TelegramChannel)
-            case InstantPageBlockType.audio.rawValue:
-                self = .audio(id: MediaId(namespace: decoder.decodeInt32ForKey("i.n", orElse: 0), id: decoder.decodeInt64ForKey("i.i", orElse: 0)), caption: decodeCaption(decoder))
             case InstantPageBlockType.document.rawValue:
                 self = .document(id: MediaId(namespace: decoder.decodeInt32ForKey("i.n", orElse: 0), id: decoder.decodeInt64ForKey("i.i", orElse: 0)), caption: decodeCaption(decoder))
+            case InstantPageBlockType.audio.rawValue:
+                self = .audio(id: MediaId(namespace: decoder.decodeInt32ForKey("i.n", orElse: 0), id: decoder.decodeInt64ForKey("i.i", orElse: 0)), caption: decodeCaption(decoder))
             case InstantPageBlockType.buttonRow.rawValue:
                 self = .buttonRow(
                     alignment: InstantPageButtonRowAlignment(rawValue: decoder.decodeInt32ForKey("al", orElse: 0)) ?? .justify,
@@ -354,13 +354,13 @@ public indirect enum InstantPageBlock: PostboxCoding, Equatable {
                 } else {
                     encoder.encodeNil(forKey: "c")
                 }
-            case let .audio(id, caption):
-                encoder.encodeInt32(InstantPageBlockType.audio.rawValue, forKey: "r")
+            case let .document(id, caption):
+                encoder.encodeInt32(InstantPageBlockType.document.rawValue, forKey: "r")
                 encoder.encodeInt32(id.namespace, forKey: "i.n")
                 encoder.encodeInt64(id.id, forKey: "i.i")
                 encoder.encodeObject(caption, forKey: "mc")
-            case let .document(id, caption):
-                encoder.encodeInt32(InstantPageBlockType.document.rawValue, forKey: "r")
+            case let .audio(id, caption):
+                encoder.encodeInt32(InstantPageBlockType.audio.rawValue, forKey: "r")
                 encoder.encodeInt32(id.namespace, forKey: "i.n")
                 encoder.encodeInt64(id.id, forKey: "i.i")
                 encoder.encodeObject(caption, forKey: "mc")
@@ -560,14 +560,14 @@ public indirect enum InstantPageBlock: PostboxCoding, Equatable {
                 } else {
                     return false
                 }
-            case let .audio(id, caption):
-                if case .audio(id, caption) = rhs {
+            case let .document(id, caption):
+                if case .document(id, caption) = rhs {
                     return true
                 } else {
                     return false
                 }
-            case let .document(id, caption):
-                if case .document(id, caption) = rhs {
+            case let .audio(id, caption):
+                if case .audio(id, caption) = rhs {
                     return true
                 } else {
                     return false
@@ -713,16 +713,16 @@ public indirect enum InstantPageBlock: PostboxCoding, Equatable {
                 throw FlatBuffersError.missingRequiredField()
             }
             self = .video(id: MediaId(value.id), caption: try InstantPageCaption(flatBuffersObject: value.caption), autoplay: value.autoplay, loop: value.loop, spoiler: value.spoiler)
-        case .instantpageblockAudio:
-            guard let value = flatBuffersObject.value(type: TelegramCore_InstantPageBlock_Audio.self) else {
-                throw FlatBuffersError.missingRequiredField()
-            }
-            self = .audio(id: MediaId(value.id), caption: try InstantPageCaption(flatBuffersObject: value.caption))
         case .instantpageblockDocument:
             guard let value = flatBuffersObject.value(type: TelegramCore_InstantPageBlock_Document.self) else {
                 throw FlatBuffersError.missingRequiredField()
             }
             self = .document(id: MediaId(value.id), caption: try InstantPageCaption(flatBuffersObject: value.caption))
+        case .instantpageblockAudio:
+            guard let value = flatBuffersObject.value(type: TelegramCore_InstantPageBlock_Audio.self) else {
+                throw FlatBuffersError.missingRequiredField()
+            }
+            self = .audio(id: MediaId(value.id), caption: try InstantPageCaption(flatBuffersObject: value.caption))
         case .instantpageblockButtonrow:
             guard let value = flatBuffersObject.value(type: TelegramCore_InstantPageBlock_ButtonRow.self) else {
                 throw FlatBuffersError.missingRequiredField()
@@ -935,13 +935,6 @@ public indirect enum InstantPageBlock: PostboxCoding, Equatable {
             TelegramCore_InstantPageBlock_Video.add(loop: loop, &builder)
             TelegramCore_InstantPageBlock_Video.add(spoiler: spoiler, &builder)
             offset = TelegramCore_InstantPageBlock_Video.endInstantPageBlock_Video(&builder, start: start)
-        case let .audio(id, caption):
-            valueType = .instantpageblockAudio
-            let captionOffset = caption.encodeToFlatBuffers(builder: &builder)
-            let start = TelegramCore_InstantPageBlock_Audio.startInstantPageBlock_Audio(&builder)
-            TelegramCore_InstantPageBlock_Audio.add(id: id.asFlatBuffersObject(), &builder)
-            TelegramCore_InstantPageBlock_Audio.add(caption: captionOffset, &builder)
-            offset = TelegramCore_InstantPageBlock_Audio.endInstantPageBlock_Audio(&builder, start: start)
         case let .document(id, caption):
             valueType = .instantpageblockDocument
             let captionOffset = caption.encodeToFlatBuffers(builder: &builder)
@@ -949,6 +942,13 @@ public indirect enum InstantPageBlock: PostboxCoding, Equatable {
             TelegramCore_InstantPageBlock_Document.add(id: id.asFlatBuffersObject(), &builder)
             TelegramCore_InstantPageBlock_Document.add(caption: captionOffset, &builder)
             offset = TelegramCore_InstantPageBlock_Document.endInstantPageBlock_Document(&builder, start: start)
+        case let .audio(id, caption):
+            valueType = .instantpageblockAudio
+            let captionOffset = caption.encodeToFlatBuffers(builder: &builder)
+            let start = TelegramCore_InstantPageBlock_Audio.startInstantPageBlock_Audio(&builder)
+            TelegramCore_InstantPageBlock_Audio.add(id: id.asFlatBuffersObject(), &builder)
+            TelegramCore_InstantPageBlock_Audio.add(caption: captionOffset, &builder)
+            offset = TelegramCore_InstantPageBlock_Audio.endInstantPageBlock_Audio(&builder, start: start)
         case let .buttonRow(alignment, buttons):
             valueType = .instantpageblockButtonrow
             let buttonOffsets = buttons.map { $0.encodeToFlatBuffers(builder: &builder) }
@@ -1768,6 +1768,96 @@ public extension InstantPage {
     /// trailing or doubled `"\n"` separators.
     var plainText: String {
         return InstantPage.blocksPlainText(self.blocks)
+    }
+
+    /// Every text-bearing block of the page, for places that must read a rich message the way a plain one is
+    /// read (message saving, edit history, regex filters). Unlike `plainText` it includes headings, lists,
+    /// tables and collapsible details.
+    var fullPlainText: String {
+        return InstantPage.blocksFullPlainText(self.blocks)
+    }
+
+    private static func blocksFullPlainText(_ blocks: [InstantPageBlock]) -> String {
+        var pieces: [String] = []
+        func append(_ text: String) {
+            if !text.isEmpty {
+                pieces.append(text)
+            }
+        }
+        func appendCaption(_ caption: InstantPageCaption) {
+            append(caption.text.plainText)
+            append(caption.credit.plainText)
+        }
+        for block in blocks {
+            switch block {
+            case let .title(t), let .subtitle(t), let .header(t), let .subheader(t), let .paragraph(t), let .footer(t), let .kicker(t), let .thinking(t):
+                append(t.plainText)
+            case let .heading(t, _):
+                append(t.plainText)
+            case let .preformatted(t, _):
+                append(t.plainText)
+            case let .authorDate(t, _):
+                append(t.plainText)
+            case let .formula(latex):
+                append(latex)
+            case let .pullQuote(t, caption):
+                append(t.plainText)
+                append(caption.plainText)
+            case let .blockQuote(blocks, caption, _):
+                append(blocksFullPlainText(blocks))
+                append(caption.plainText)
+            case let .image(_, caption, _, _, _), let .video(_, caption, _, _, _), let .audio(_, caption), let .document(_, caption):
+                appendCaption(caption)
+            case let .cover(block):
+                append(blocksFullPlainText([block]))
+            case let .webEmbed(_, _, _, caption, _, _, _):
+                appendCaption(caption)
+            case let .postEmbed(_, _, _, author, _, blocks, caption):
+                append(author)
+                append(blocksFullPlainText(blocks))
+                appendCaption(caption)
+            case let .collage(blocks, caption), let .slideshow(blocks, caption):
+                append(blocksFullPlainText(blocks))
+                appendCaption(caption)
+            case let .buttonRow(_, buttons):
+                for button in buttons {
+                    append(button.text.plainText)
+                }
+            case let .map(_, _, _, _, caption):
+                appendCaption(caption)
+            case let .channelBanner(channel):
+                append(channel?.title ?? "")
+            case let .list(items, _):
+                for item in items {
+                    switch item {
+                    case let .text(t, _, _):
+                        append(t.plainText)
+                    case let .blocks(blocks, _, _):
+                        append(blocksFullPlainText(blocks))
+                    case .unknown:
+                        break
+                    }
+                }
+            case let .details(title, blocks, _):
+                append(title.plainText)
+                append(blocksFullPlainText(blocks))
+            case let .table(title, rows, _, _, _):
+                append(title.plainText)
+                for row in rows {
+                    append(row.cells.compactMap({ $0.text?.plainText }).filter({ !$0.isEmpty }).joined(separator: "\t"))
+                }
+            case let .relatedArticles(title, articles):
+                append(title.plainText)
+                for article in articles {
+                    append(article.title ?? "")
+                    append(article.description ?? "")
+                    append(article.author ?? "")
+                }
+            case .unsupported, .divider, .anchor:
+                break
+            }
+        }
+        return pieces.joined(separator: "\n")
     }
 
     private static func blocksPlainText(_ blocks: [InstantPageBlock]) -> String {

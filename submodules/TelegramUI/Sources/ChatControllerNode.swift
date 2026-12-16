@@ -1,4 +1,4 @@
-import Foundation
+﻿import Foundation
 import UIKit
 import AsyncDisplayKit
 import Postbox
@@ -179,6 +179,10 @@ private final class PendingSwitchToChatLocation {
 
 class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     let context: AccountContext
+    /// Live instances, so opens and closes in the log can be read as a balance rather than a
+    /// stream. See the note in `init`.
+    private static let liveInstanceCount = Atomic<Int>(value: 0)
+
     private(set) var chatLocation: ChatLocation
     private var chatLocationContextHolder: Atomic<ChatLocationContextHolder?>
     let controllerInteraction: ChatControllerInteraction
@@ -216,6 +220,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     let contentContainerNode: ChatNodeContainer
     let contentDimNode: ASDisplayNode
     let backgroundNode: WallpaperBackgroundNode
+    private var bananaSnowView: BananaSnowView?
     var historyNode: ChatHistoryListNodeImpl
     var blurredHistoryNode: ASImageNode?
     let historyNodeContainer: HistoryNodeContainer
@@ -256,6 +261,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private let inputPanelOverlayNode: SparseNode
     private let inputPanelClippingNode: SparseNode
     let inputPanelBackgroundNode: NavigationBackgroundNode
+    private let inputPanelSeparator = ASDisplayNode()
     
     private var intrinsicInputPanelBackgroundNodeSize: CGSize?
     private var inputPanelBottomBackgroundSeparatorBaseOffset: CGFloat = 0.0
@@ -274,6 +280,23 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     private let titleAccessoryPanelContainer: ChatControllerTitlePanelNodeContainer
     private var currentTitleAccessoryPanelNode: ChatTitleAccessoryPanelNode?
+    private var currentPinnedTitleAccessoryPanelNode: ChatPinnedMessageTitlePanelNode?
+
+    private var shouldDisplayPinnedTitlePanel: Bool {
+        guard self.chatPresentationInterfaceState.titlePanelContexts.contains(.pinnedMessage) else {
+            return false
+        }
+        guard let pinnedMessage = self.chatPresentationInterfaceState.pinnedMessage else {
+            return false
+        }
+        if pinnedMessage.topMessageId == self.chatPresentationInterfaceState.interfaceState.messageActionsState.closedPinnedMessageId {
+            return false
+        }
+        if self.chatPresentationInterfaceState.pendingUnpinnedAllMessages {
+            return false
+        }
+        return true
+    }
     private var currentManagingBotTitlePanelNode: ChatManagingBotTitlePanelNode?
     
     private var floatingTopicsPanelContainer: ChatControllerTitlePanelNodeContainer
@@ -281,8 +304,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var headerPanelsView: ComponentView<Empty>?
     private var footerPanelsView: ComponentView<Empty>?
     
-    private var topBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?
-    private var bottomBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?
     
     private(set) var inputPanelNode: ChatInputPanelNode?
     private weak var currentDismissedInputPanelNode: ChatInputPanelNode?
@@ -512,7 +533,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         self.floatingTopicsPanelContainer = ChatControllerTitlePanelNodeContainer()
         
-        setLayerDisableScreenshots(self.titleAccessoryPanelContainer.layer, chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat)
+        let initialSecretScreenshotsBlocked = chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat && !ForkSecretScreenshotSettings.allow
+        setLayerDisableScreenshots(self.titleAccessoryPanelContainer.layer, initialSecretScreenshotsBlocked)
         
         self.inputContextPanelContainer = ChatControllerTitlePanelNodeContainer()
         self.inputContextOverTextPanelContainer = ChatControllerTitlePanelNodeContainer()
@@ -801,7 +823,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 break
             }
         }
-        if let displayAdPeer {
+        // Honor hideAds at construction. Toggle-off hides ads on the insertion path
+        // (`ChatHistoryEntriesForView`). Toggle-on mid-session cannot recreate this
+        // nil-once context; reopening the chat will.
+        if let displayAdPeer, !ForkExtrasHotFlags.hideAds {
             self.adMessagesContext = context.engine.messages.adMessages(peerId: displayAdPeer, activateManually: true)
         } else {
             self.adMessagesContext = nil
@@ -831,19 +856,32 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.inputPanelClippingNode = SparseNode()
         
         if case let .color(color) = self.chatPresentationInterfaceState.chatWallpaper, UIColor(rgb: color).isEqual(self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColorNoWallpaper) {
-            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: .clear)
+            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColorNoWallpaper)
             self.usePlainInputSeparator = true
         } else {
-            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: .clear)
+            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColor)
             self.usePlainInputSeparator = false
             self.plainInputSeparatorAlpha = nil
         }
         self.inputPanelBackgroundNode.isUserInteractionEnabled = false
         
-        self.navigateButtons = ChatHistoryNavigationButtons(theme: self.chatPresentationInterfaceState.theme, preferClearGlass: self.chatPresentationInterfaceState.preferredGlassType == .clear, dateTimeFormat: self.chatPresentationInterfaceState.dateTimeFormat, backgroundNode: self.backgroundNode, isChatRotated: historyNodeRotated)
-        self.navigateButtons.accessibilityElementsHidden = true
+        self.navigateButtons = ChatHistoryNavigationButtons(theme: self.chatPresentationInterfaceState.theme, strings: self.chatPresentationInterfaceState.strings, preferClearGlass: self.chatPresentationInterfaceState.preferredGlassType == .clear, dateTimeFormat: self.chatPresentationInterfaceState.dateTimeFormat, backgroundNode: self.backgroundNode, isChatRotated: historyNodeRotated, listsFontSizeBase: self.chatPresentationInterfaceState.fontSize.baseDisplaySize)
         
         super.init()
+
+        // The chat screen is where the app spends its time and where a crash log went silent: the
+        // subsystems that log constantly are network and storage, and this one logged nothing at
+        // all. One line per chat opened is enough to place any later failure on a screen.
+        //
+        // The count is the other half of it. A chat screen is the heaviest object graph the app
+        // builds — history list, item nodes, decoded media, the input panel — so a few of them
+        // outliving their screen would on its own account for a footprint that climbs with use
+        // and never comes back, which is exactly what the logs show. Opens without closes cannot
+        // answer that; a number that returns to its floor between screens can. 251 opens in a day,
+        // 68 of them context-menu previews that are built and thrown away, is plenty of chances.
+        let liveCount = ChatControllerNode.liveInstanceCount.modify { $0 + 1 }
+        Logger.shared.log("Chat", "opened \(chatLocation) subject=\(subject.map({ String(describing: $0) }) ?? "none") mode=\(chatPresentationInterfaceState.mode) live=\(liveCount)")
+        ForkLaunchBreadcrumbs.mark(.chatOpened)
 
         getContentAreaInScreenSpaceImpl = { [weak self] in
             guard let strongSelf = self else {
@@ -942,6 +980,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.inputPanelContainerNode.addSubnode(self.inputPanelClippingNode)
         self.inputPanelContainerNode.addSubnode(self.inputPanelOverlayNode)
         self.inputPanelClippingNode.addSubnode(self.inputPanelBackgroundNode)
+        self.inputPanelSeparator.isLayerBacked = true
+        self.inputPanelSeparator.backgroundColor = self.chatPresentationInterfaceState.theme.chat.inputPanel.panelSeparatorColor
+        self.inputPanelBackgroundNode.addSubnode(self.inputPanelSeparator)
         
         self.wrappingNode.contentNode.addSubnode(self.messageTransitionNode.overlayContainerNode)
 
@@ -1074,6 +1115,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     }
     
     deinit {
+        let liveCount = ChatControllerNode.liveInstanceCount.modify { $0 - 1 }
+        Logger.shared.log("Chat", "closed \(self.chatLocation) live=\(liveCount)")
+
         self.interactiveEmojisDisposable?.dispose()
         self.openStickersDisposable?.dispose()
         self.displayVideoUnmuteTipDisposable?.dispose()
@@ -1200,6 +1244,24 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.wrappingNode.update(size: layout.size, cornerRadius: layout.deviceMetrics.screenCornerRadius, transition: .immediate)
     }
     
+    /// Snow over the wallpaper, behind the messages and their transitions: white over a dark wallpaper, blue over a
+    /// light one (the theme decides until the wallpaper is measured).
+    private func updateBananaSnow(size: CGSize) {
+        guard case .standard(.default) = self.chatPresentationInterfaceState.mode else {
+            return
+        }
+        let snowView: BananaSnowView
+        if let current = self.bananaSnowView {
+            snowView = current
+        } else {
+            snowView = BananaSnowView()
+            self.contentContainerNode.contentNode.view.insertSubview(snowView, aboveSubview: self.backgroundNode.view)
+            self.bananaSnowView = snowView
+        }
+        snowView.frame = CGRect(origin: CGPoint(), size: size)
+        snowView.update(isDark: self.backgroundNode.contentStats?.isDark ?? self.chatPresentationInterfaceState.theme.overallDarkAppearance)
+    }
+    
     func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition protoTransition: ContainedViewLayoutTransition, listViewTransaction: (ListViewUpdateSizeAndInsets, CGFloat, Bool, @escaping () -> Void) -> Void, updateExtraNavigationBarBackgroundHeight: (CGFloat, CGFloat, ContainedViewLayoutTransition) -> Void) {
         let transition: ContainedViewLayoutTransition
         if let _ = self.scheduledAnimateInAsOverlayFromNode {
@@ -1209,6 +1271,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         
         transition.updateFrame(node: self.wrappingNode, frame: CGRect(origin: CGPoint(), size: layout.size))
+        self.updateBananaSnow(size: layout.size)
         self.wrappingNode.update(size: layout.size, cornerRadius: layout.deviceMetrics.screenCornerRadius, transition: ComponentTransition(transition))
         
         if let statusBar = self.statusBar {
@@ -1238,13 +1301,17 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
         }
         
-        let isSecret = self.chatPresentationInterfaceState.copyProtectionEnabled || self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat || self.chatLocation.peerId?.isVerificationCodes == true
+        // Cheap namespace test first — non-secret chats must not touch fork statics on every layout.
+        let isSecretChat = self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
+        // Donutgram: Screenshots in Protected Chats — the static is read only when the chat is protected.
+        let copyProtectionBlocksCapture = self.chatPresentationInterfaceState.copyProtectionEnabled && !ForkProtectedScreenshotSettings.allow
+        var isSecret = copyProtectionBlocksCapture || isSecretChat || self.chatLocation.peerId?.isVerificationCodes == true
+        // AyuGram: Screenshots in Secret Chats — Core static Bool, never copy ForkExtrasSettings.
+        if isSecretChat, ForkSecretScreenshotSettings.allow {
+            isSecret = copyProtectionBlocksCapture || self.chatLocation.peerId?.isVerificationCodes == true
+        }
         if self.historyNodeContainer.isSecret != isSecret {
-            #if DEBUG
-            self.historyNodeContainer.isSecret = false
-            #else
             self.historyNodeContainer.isSecret = isSecret
-            #endif
             setLayerDisableScreenshots(self.titleAccessoryPanelContainer.layer, isSecret)
         }
 
@@ -1464,8 +1531,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         var headerPanels: [HeaderPanelContainerComponent.Panel] = []
         var footerPanels: [HeaderPanelContainerComponent.Panel] = []
         let hideTopPanels = self.controller?.hideTopPanels ?? false
+        let hideTopicsPanel = hideTopPanels || (self.controller?.hideTopicsPanel ?? false)
         
-        if !hideTopPanels, self.chatPresentationInterfaceState.search == nil, let headerTopicsPanel = headerTopicsPanelForChatPresentationInterfaceState(self.chatPresentationInterfaceState, context: self.context, controllerInteraction: self.controllerInteraction, interfaceInteraction: self.interfaceInteraction, force: false) {
+        if !hideTopicsPanel, self.chatPresentationInterfaceState.search == nil, let headerTopicsPanel = headerTopicsPanelForChatPresentationInterfaceState(self.chatPresentationInterfaceState, context: self.context, controllerInteraction: self.controllerInteraction, interfaceInteraction: self.interfaceInteraction, force: false) {
             let panel = HeaderPanelContainerComponent.Panel(
                 key: "topics",
                 orderIndex: 0,
@@ -1636,7 +1704,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         // The container lays panels out in append order (`orderIndex` only takes part in `Panel ==`),
         // so appending the bot bar before the title accessory panel is what puts it above the pinned bar.
-        if !hideTopPanels, let managingBotPanelNode = managingBotTitlePanelForChatPresentationInterfaceState(self.chatPresentationInterfaceState, context: self.context, displayedTitlePanel: titleAccessoryPanelNode, currentPanel: self.currentManagingBotTitlePanelNode, interfaceInteraction: self.interfaceInteraction) {
+        if !hideTopPanels, !ForkMessageVisibility.hideBotAutomation, let managingBotPanelNode = managingBotTitlePanelForChatPresentationInterfaceState(self.chatPresentationInterfaceState, context: self.context, displayedTitlePanel: titleAccessoryPanelNode, currentPanel: self.currentManagingBotTitlePanelNode, interfaceInteraction: self.interfaceInteraction) {
             self.currentManagingBotTitlePanelNode = managingBotPanelNode
             headerPanels.append(HeaderPanelContainerComponent.Panel(
                 key: "managingBot",
@@ -1652,17 +1720,50 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         if let titleAccessoryPanelNode {
             self.currentTitleAccessoryPanelNode = titleAccessoryPanelNode
-            let panelKey = "\(type(of: titleAccessoryPanelNode))"
-            headerPanels.append(HeaderPanelContainerComponent.Panel(
-                key: panelKey,
-                orderIndex: 3,
-                component: AnyComponent(LegacyChatHeaderPanelComponent(
-                    panelNode: titleAccessoryPanelNode,
-                    interfaceState: self.chatPresentationInterfaceState
-                )))
-            )
+            if titleAccessoryPanelNode is ChatManagingBotTitlePanelNode, self.shouldDisplayPinnedTitlePanel {
+                // A managing-bot panel must not displace the pinned-message panel: show both,
+                // pinned on top (upstream PR #2212).
+                let pinnedPanelNode: ChatPinnedMessageTitlePanelNode
+                if let current = self.currentPinnedTitleAccessoryPanelNode {
+                    pinnedPanelNode = current
+                } else {
+                    pinnedPanelNode = ChatPinnedMessageTitlePanelNode(context: self.context, animationCache: self.controllerInteraction.presentationContext.animationCache, animationRenderer: self.controllerInteraction.presentationContext.animationRenderer)
+                    pinnedPanelNode.interfaceInteraction = self.interfaceInteraction
+                    self.currentPinnedTitleAccessoryPanelNode = pinnedPanelNode
+                }
+
+                headerPanels.append(HeaderPanelContainerComponent.Panel(
+                    key: "\(ChatPinnedMessageTitlePanelNode.self)",
+                    orderIndex: 3,
+                    component: AnyComponent(LegacyChatHeaderPanelComponent(
+                        panelNode: pinnedPanelNode,
+                        interfaceState: self.chatPresentationInterfaceState
+                    )))
+                )
+                headerPanels.append(HeaderPanelContainerComponent.Panel(
+                    key: "\(type(of: titleAccessoryPanelNode))",
+                    orderIndex: 4,
+                    component: AnyComponent(LegacyChatHeaderPanelComponent(
+                        panelNode: titleAccessoryPanelNode,
+                        interfaceState: self.chatPresentationInterfaceState
+                    )))
+                )
+            } else {
+                self.currentPinnedTitleAccessoryPanelNode = nil
+
+                let panelKey = "\(type(of: titleAccessoryPanelNode))"
+                headerPanels.append(HeaderPanelContainerComponent.Panel(
+                    key: panelKey,
+                    orderIndex: 3,
+                    component: AnyComponent(LegacyChatHeaderPanelComponent(
+                        panelNode: titleAccessoryPanelNode,
+                        interfaceState: self.chatPresentationInterfaceState
+                    )))
+                )
+            }
         } else {
             self.currentTitleAccessoryPanelNode = nil
+            self.currentPinnedTitleAccessoryPanelNode = nil
         }
         
         var displayFeePanel: (value: Int64, peer: EnginePeer)?
@@ -1760,7 +1861,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 transition: headerPanelsTransition,
                 component: AnyComponent(HeaderPanelContainerComponent(
                     theme: self.chatPresentationInterfaceState.theme,
-                    preferClearGlass: self.chatPresentationInterfaceState.preferredGlassType == .clear,
+                    style: .chat,
                     tabs: nil,
                     panels: headerPanels
                 )),
@@ -1772,7 +1873,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         } else if let headerPanelsView = self.headerPanelsView {
             self.headerPanelsView = nil
             if let headerPanelsComponentView = headerPanelsView.view {
-                transition.updateTransformScale(layer: headerPanelsComponentView.layer, scale: 0.001)
                 transition.updateAlpha(layer: headerPanelsComponentView.layer, alpha: 0.0, completion: { [weak headerPanelsComponentView] _ in
                     headerPanelsComponentView?.removeFromSuperview()
                 })
@@ -1783,7 +1883,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         var immediatelyLayoutFloatingTopicsNodeAndAnimateAppearance = false
         var didChangeFloatingTopicsPanel = false
         
-        if let floatingTopicsPanelComponent = floatingTopicsPanelForChatPresentationInterfaceState(self.chatPresentationInterfaceState, context: self.context, controllerInteraction: self.controllerInteraction, interfaceInteraction: self.interfaceInteraction, force: false) {
+        if !hideTopicsPanel, let floatingTopicsPanelComponent = floatingTopicsPanelForChatPresentationInterfaceState(self.chatPresentationInterfaceState, context: self.context, controllerInteraction: self.controllerInteraction, interfaceInteraction: self.interfaceInteraction, force: false) {
             if self.floatingTopicsPanel == nil {
                 self.floatingTopicsPanel = (ComponentView(), floatingTopicsPanelComponent)
                 immediatelyLayoutFloatingTopicsNodeAndAnimateAppearance = true
@@ -2069,19 +2169,20 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.inputNode = nil
         }
         
-        var effectiveInputNodeHeight: CGFloat?
-        if let inputNodeHeightAndOverflow = inputNodeHeightAndOverflow {
+        var occupiedInputNodeHeight: CGFloat?
+        if let (inputNodeHeight, overflow) = inputNodeHeightAndOverflow {
+            let effectiveHeight: CGFloat
             if let upperInputPositionBound = self.upperInputPositionBound {
-                effectiveInputNodeHeight = max(0.0, min(layout.size.height - max(0.0, upperInputPositionBound), inputNodeHeightAndOverflow.0))
+                effectiveHeight = max(0.0, min(layout.size.height - max(0.0, upperInputPositionBound), inputNodeHeight))
             } else {
-                effectiveInputNodeHeight = inputNodeHeightAndOverflow.0
+                effectiveHeight = inputNodeHeight
             }
+            occupiedInputNodeHeight = effectiveHeight + overflow
         }
         
-        var bottomOverflowOffset: CGFloat = 0.0
-        if let effectiveInputNodeHeight = effectiveInputNodeHeight, let inputNodeHeightAndOverflow = inputNodeHeightAndOverflow {
-            insets.bottom = max(effectiveInputNodeHeight, insets.bottom)
-            bottomOverflowOffset = inputNodeHeightAndOverflow.1
+        if let occupiedInputNodeHeight {
+            // The history and composer both end above the full visible keyboard, including its expansion.
+            insets.bottom = max(occupiedInputNodeHeight, insets.bottom)
         }
         
         var wrappingInsets = UIEdgeInsets()
@@ -2355,7 +2456,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         
         if self.inputPanelNode != nil {
-            inputPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - bottomOverflowOffset - inputPanelsHeight - inputPanelsInset - inputPanelSize!.height), size: CGSize(width: layout.size.width, height: inputPanelSize!.height))
+            inputPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - inputPanelsHeight - inputPanelsInset - inputPanelSize!.height), size: CGSize(width: layout.size.width, height: inputPanelSize!.height))
             inputPanelFrame = inputPanelFrame!.offsetBy(dx: 0.0, dy: inputPanelHideOffset)
             if self.dismissedAsOverlay {
                 inputPanelFrame!.origin.y = layout.size.height
@@ -2364,7 +2465,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         
         if self.secondaryInputPanelNode != nil {
-            secondaryInputPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - bottomOverflowOffset - inputPanelsHeight - 8.0 - secondaryInputPanelSize!.height - 8.0), size: CGSize(width: layout.size.width, height: secondaryInputPanelSize!.height))
+            secondaryInputPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - inputPanelsHeight - 8.0 - secondaryInputPanelSize!.height - 8.0), size: CGSize(width: layout.size.width, height: secondaryInputPanelSize!.height))
             if self.dismissedAsOverlay {
                 secondaryInputPanelFrame!.origin.y = layout.size.height
             }
@@ -2374,7 +2475,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         var accessoryPanelFrame: CGRect?
         if self.accessoryPanelNode != nil {
             assert(accessoryPanelSize != nil)
-            accessoryPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - bottomOverflowOffset - insets.bottom - inputPanelsInset - inputPanelsHeight - accessoryPanelsInset - accessoryPanelSize!.height), size: CGSize(width: layout.size.width, height: accessoryPanelSize!.height))
+            accessoryPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - inputPanelsInset - inputPanelsHeight - accessoryPanelsInset - accessoryPanelSize!.height), size: CGSize(width: layout.size.width, height: accessoryPanelSize!.height))
             accessoryPanelFrame = accessoryPanelFrame!.offsetBy(dx: 0.0, dy: inputPanelHideOffset)
             if self.dismissedAsOverlay {
                 accessoryPanelFrame!.origin.y = layout.size.height
@@ -2387,9 +2488,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         var containerInsets = insets
         if let dismissAsOverlayLayout = self.dismissAsOverlayLayout {
-            if let inputNodeHeightAndOverflow = inputNodeHeightAndOverflow {
+            if let (inputNodeHeight, overflow) = inputNodeHeightAndOverflow {
                 containerInsets = dismissAsOverlayLayout.insets(options: [])
-                containerInsets.bottom = max(inputNodeHeightAndOverflow.0 + inputNodeHeightAndOverflow.1, insets.bottom)
+                containerInsets.bottom = max(inputNodeHeight + overflow, insets.bottom)
             } else {
                 containerInsets = dismissAsOverlayLayout.insets(options: [.input])
             }
@@ -2448,7 +2549,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
         }
         
-        var inputBackgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - bottomOverflowOffset - inputPanelsHeight - inputPanelsInset), size: CGSize(width: layout.size.width, height: inputPanelsHeight))
+        var inputBackgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - insets.bottom - inputPanelsHeight - inputPanelsInset), size: CGSize(width: layout.size.width, height: inputPanelsHeight))
         if self.dismissedAsOverlay {
             inputBackgroundFrame.origin.y = layout.size.height
         }
@@ -2456,46 +2557,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             if self.inputPanelNode == nil {
                 inputBackgroundFrame.origin.y = layout.size.height
             }
-        }
-        
-        let edgeEffectAlpha: CGFloat
-        if case .image = self.chatPresentationInterfaceState.chatWallpaper {
-            edgeEffectAlpha = 0.7
-        } else {
-            edgeEffectAlpha = self.chatPresentationInterfaceState.chatWallpaper.singleColor != nil ? 0.85 : 0.75
-        }
-        
-        var bottomBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?
-        if self.historyNode.rotated && !isOverlay {
-            if let current = self.bottomBackgroundEdgeEffectNode {
-                bottomBackgroundEdgeEffectNode = current
-            } else {
-                if let value = self.backgroundNode.makeEdgeEffectNode() {
-                    bottomBackgroundEdgeEffectNode = value
-                    self.bottomBackgroundEdgeEffectNode = value
-                    value.isUserInteractionEnabled = false
-                    self.historyNodeContainer.view.superview?.insertSubview(value.view, aboveSubview: self.messageTransitionNode.view)
-                }
-            }
-        } else {
-            if let bottomBackgroundEdgeEffectNode = self.bottomBackgroundEdgeEffectNode {
-                self.bottomBackgroundEdgeEffectNode = nil
-                bottomBackgroundEdgeEffectNode.view.removeFromSuperview()
-            }
-        }
-        if let bottomBackgroundEdgeEffectNode {
-            var blurFrame = inputBackgroundFrame
-            blurFrame.origin.y -= 20.0
-            blurFrame.size.height = max(100.0, layout.size.height - blurFrame.origin.y)
-            transition.updateFrame(node: bottomBackgroundEdgeEffectNode, frame: blurFrame)
-            bottomBackgroundEdgeEffectNode.update(
-                rect: blurFrame,
-                edge: WallpaperEdgeEffectEdge(edge: .bottom, size: min(60.0, blurFrame.height)),
-                alpha: edgeEffectAlpha,
-                blur: false,
-                containerSize: wallpaperBounds.size,
-                transition: transition
-            )
         }
         
         let additionalScrollDistance: CGFloat = 0.0
@@ -2610,7 +2671,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         
         if displayTopDimNode {
-            let inputPanelOrigin = layout.size.height - insets.bottom - bottomOverflowOffset - inputPanelsHeight
+            let inputPanelOrigin = layout.size.height - insets.bottom - inputPanelsHeight
             
             if expandTopDimNode {
                 let exandedFrame = CGRect(origin: CGPoint(x: 0.0, y: inputPanelOrigin - layout.size.height), size: CGSize(width: layout.size.width, height: layout.size.height))
@@ -2640,7 +2701,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         } else {
             if let expandedInputDimNode = self.expandedInputDimNode {
                 self.expandedInputDimNode = nil
-                let inputPanelOrigin = layout.size.height - insets.bottom - bottomOverflowOffset - inputPanelsHeight
+                let inputPanelOrigin = layout.size.height - insets.bottom - inputPanelsHeight
                 let exandedFrame = CGRect(origin: CGPoint(x: 0.0, y: inputPanelOrigin - layout.size.height), size: CGSize(width: layout.size.width, height: layout.size.height))
                 transition.updateFrame(node: expandedInputDimNode, frame: exandedFrame)
                 transition.updateAlpha(node: expandedInputDimNode, alpha: 0.0, completion: { [weak expandedInputDimNode] _ in
@@ -2671,39 +2732,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 strongSelf.notifyTransitionCompletionListeners(transition: transition)
             }
         })
-        
-        var topBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?
-        if self.historyNode.rotated && !isOverlay {
-            if let current = self.topBackgroundEdgeEffectNode {
-                topBackgroundEdgeEffectNode = current
-            } else {
-                if let value = self.backgroundNode.makeEdgeEffectNode() {
-                    topBackgroundEdgeEffectNode = value
-                    self.topBackgroundEdgeEffectNode = value
-                    value.isUserInteractionEnabled = false
-                    self.historyNodeContainer.view.superview?.insertSubview(value.view, aboveSubview: self.messageTransitionNode.view)
-                }
-            }
-        } else {
-            if let topBackgroundEdgeEffectNode = self.topBackgroundEdgeEffectNode {
-                self.topBackgroundEdgeEffectNode = nil
-                topBackgroundEdgeEffectNode.view.removeFromSuperview()
-            }
-        }
-        if let topBackgroundEdgeEffectNode {
-            let topExtent: CGFloat = 34.0
-            var blurFrame = CGRect(origin: CGPoint(), size: CGSize(width: layout.size.width, height: max(100.0, listInsets.bottom + topExtent)))
-            blurFrame.origin.y = listInsets.bottom + topExtent - blurFrame.height
-            transition.updateFrame(node: topBackgroundEdgeEffectNode, frame: blurFrame)
-            topBackgroundEdgeEffectNode.update(
-                rect: blurFrame,
-                edge: WallpaperEdgeEffectEdge(edge: .top, size: 80.0),
-                alpha: edgeEffectAlpha,
-                blur: true,
-                containerSize: wallpaperBounds.size,
-                transition: transition
-            )
-        }
         
         if self.isScrollingLockedAtTop {
             switch self.historyNode.visibleContentOffset() {
@@ -2764,6 +2792,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         transition.updatePosition(node: self.inputPanelOverlayNode, position: CGRect(origin: apparentInputBackgroundFrame.origin, size: layout.size).center, beginWithCurrentState: true)
         transition.updateBounds(node: self.inputPanelOverlayNode, bounds: CGRect(origin: CGPoint(x: 0.0, y: apparentInputBackgroundFrame.origin.y), size: layout.size), beginWithCurrentState: true)
         transition.updateFrame(node: self.inputPanelBackgroundNode, frame: apparentInputBackgroundFrame, beginWithCurrentState: true)
+        let hasInputPanel = apparentInputBackgroundFrame.height > 0.0 && !self.dismissedAsOverlay
+        let inputVisible = (layout.inputHeight ?? 0.0) > 0.0 || self.inputNode != nil
+        let bottom = layout.size.height - (inputVisible ? insets.bottom : 0.0)
+        let backdropSize = CGSize(width: apparentInputBackgroundFrame.width, height: max(apparentInputBackgroundFrame.height, bottom - apparentInputBackgroundFrame.minY))
+        self.inputPanelBackgroundNode.update(size: hasInputPanel ? backdropSize : .zero, transition: transition)
+        self.inputPanelBackgroundNode.isHidden = !hasInputPanel
+        transition.updateFrame(node: self.inputPanelSeparator, frame: CGRect(x: 0.0, y: 0.0, width: backdropSize.width, height: UIScreenPixel))
         
         if let headerPanelsComponentView = self.headerPanelsView?.view, let headerPanelsSize {
             sidePanelTopInset += 8.0
@@ -2771,7 +2806,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             var headerPanelsTransition = ComponentTransition(transition)
             if headerPanelsComponentView.superview == nil {
                 headerPanelsTransition.animateAlpha(view: headerPanelsComponentView, from: 0.0, to: 1.0)
-                headerPanelsTransition.animateScale(view: headerPanelsComponentView, from: 0.001, to: 1.0)
                 headerPanelsTransition = headerPanelsTransition.withAnimation(.none)
                 self.floatingTopicsPanelContainer.view.addSubview(headerPanelsComponentView)
             }
@@ -2898,8 +2932,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
         }
         
-        if let inputNode = self.inputNode, let effectiveInputNodeHeight = effectiveInputNodeHeight, let inputNodeHeightAndOverflow = inputNodeHeightAndOverflow {
-            let inputNodeHeight = effectiveInputNodeHeight + inputNodeHeightAndOverflow.1
+        if let inputNode = self.inputNode, let inputNodeHeight = occupiedInputNodeHeight {
             let inputNodeFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - inputNodeHeight), size: CGSize(width: layout.size.width, height: inputNodeHeight))
             if immediatelyLayoutInputNodeAndAnimateAppearance {
                 var adjustedForPreviousInputHeightFrame = inputNodeFrame
@@ -3491,6 +3524,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                             
                             self.loadMoreSearchResultsDisposable?.dispose()
                             self.loadMoreSearchResultsDisposable = (self.context.engine.messages.searchMessages(location: currentSearchState.location, query: currentSearchState.query, state: currentResultsState.state)
+                            |> map { result, state -> (SearchMessagesResult, SearchMessagesState) in
+                                return (TelegramShadowBan.filteringHidden(result), state)
+                            }
                             |> deliverOnMainQueue).startStrict(next: { [weak self] results, updatedState in
                                 guard let self, let controller = self.controller else {
                                     return
@@ -3543,8 +3579,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     inlineSearchResultsView.layer.allowsGroupOpacity = true
                     if let emptyNode = self.emptyNode {
                         self.contentContainerNode.contentNode.view.insertSubview(inlineSearchResultsView, aboveSubview: emptyNode.view)
-                    } else if let bottomBackgroundEdgeEffectNode = self.bottomBackgroundEdgeEffectNode {
-                        self.contentContainerNode.contentNode.view.insertSubview(inlineSearchResultsView, aboveSubview: bottomBackgroundEdgeEffectNode.view)
                     } else {
                         self.contentContainerNode.contentNode.view.insertSubview(inlineSearchResultsView, aboveSubview: self.historyNodeContainer.view)
                     }
@@ -3693,16 +3727,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
         
-    // `EmptyInputView` is exported publicly by both ChatEntityKeyboardInputNode and
-    // TextFieldComponent, and both module names are also type names here, so neither can be used as
-    // a disambiguating qualifier. The class is trivial, so keep a private one.
-    private final class EmptyKeyboardInputView: UIView, UIInputViewAudioFeedback {
+    // Local empty keyboard stand-in — TextFieldComponent and
+    // ChatEntityKeyboardInputNode both export a public EmptyInputView.
+    private final class MediaModeEmptyInputView: UIView, UIInputViewAudioFeedback {
         var enableInputClicksWhenVisible: Bool {
             return true
         }
     }
-
-    private let emptyInputView = EmptyKeyboardInputView()
+    private let emptyInputView = MediaModeEmptyInputView()
     private func chatPresentationInterfaceStateInputView(_ state: ChatPresentationInterfaceState) -> UIView? {
         switch state.inputMode {
         case .text:
@@ -3790,6 +3822,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     self.plainInputSeparatorAlpha = nil
                 }
                                 
+                let inputPanelTheme = self.chatPresentationInterfaceState.theme.chat.inputPanel
+                self.inputPanelBackgroundNode.updateColor(color: self.usePlainInputSeparator ? inputPanelTheme.panelBackgroundColorNoWallpaper : inputPanelTheme.panelBackgroundColor, transition: .immediate)
+                self.inputPanelSeparator.backgroundColor = inputPanelTheme.panelSeparatorColor
                 self.updatePlainInputSeparator(transition: .immediate)
 
                 self.backgroundNode.updateBubbleTheme(bubbleTheme: chatPresentationInterfaceState.theme, bubbleCorners: chatPresentationInterfaceState.bubbleCorners)
@@ -4016,7 +4051,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     @objc func tapGesture(_ recognizer: UITapGestureRecognizer) {
         if recognizer.state == .ended {
             if case .standard(.previewing) = self.chatPresentationInterfaceState.mode {
-                self.controller?.animateFromPreviewing()
+                self.controller?.openFromPreviewing()
             } else {
                 self.dismissInput(view: self.view, location: recognizer.location(in: self.contentContainerNode.view))
             }
@@ -4112,7 +4147,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             interaction: ChatEntityKeyboardInputNode.Interaction(chatControllerInteraction: self.controllerInteraction, panelInteraction: interfaceInteraction),
             chatPeerId: peerId,
             stateContext: self.inputMediaNodeStateContext,
-            displayBottomPanel: self.chatPresentationInterfaceState.focusedPollAddOptionMessageId == nil
+            displayBottomPanel: self.chatPresentationInterfaceState.focusedPollAddOptionMessageId == nil,
+            keepsComposerVisibleOnPackExpansion: true
         )
         self.openStickersBeginWithEmoji = false
         
@@ -4875,6 +4911,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     }
 
     func openAICompose() {
+        guard !ForkAIFeaturesSettings.hidden else {
+            return
+        }
         Task { @MainActor [weak self] in
             guard let self else {
                 return
@@ -4926,24 +4965,16 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 mode: .edit(
                     saveRestoreStateId: self.chatLocation.peerId,
                     completion: { [weak self] text in
-                        guard let self, let controller = self.controller else {
+                        guard let self else {
                             return
                         }
-                        controller.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
-                            return state.updatedInterfaceState { interfaceState in
-                                return interfaceState.withUpdatedEffectiveInputState(chatTextInputState(fromComposedRichMessage: text))
-                            }.updatedInputMode({ _ in return .text })
-                        })
+                        self.applyAIComposeResult(text, activateInput: true)
                     },
                     send: { [weak self] text in
-                        guard let self, let controller = self.controller else {
+                        guard let self else {
                             return
                         }
-                        controller.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
-                            return state.updatedInterfaceState { interfaceState in
-                                return interfaceState.withUpdatedEffectiveInputState(chatTextInputState(fromComposedRichMessage: text))
-                            }
-                        })
+                        self.applyAIComposeResult(text, activateInput: false)
                         self.sendCurrentMessage()
                     },
                     sendContextActions: isEdit ? nil : self.chatLocation.peerId.flatMap { peerId in return TextProcessingScreen.SendContextActions(
@@ -4952,11 +4983,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                 guard let self, let controller = self.controller else {
                                     return
                                 }
-                                controller.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
-                                    return state.updatedInterfaceState { interfaceState in
-                                        return interfaceState.withUpdatedEffectiveInputState(chatTextInputState(fromComposedRichMessage: text))
-                                    }
-                                })
+                                self.applyAIComposeResult(text, activateInput: false)
                                 switch mode {
                                 case .generic:
                                     controller.controllerInteraction?.sendCurrentMessage(false, parameters?.effect.flatMap(ChatSendMessageEffect.init))
@@ -4978,11 +5005,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                 guard let self, let controller = self.controller else {
                                     return
                                 }
-                                controller.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
-                                    return state.updatedInterfaceState { interfaceState in
-                                        return interfaceState.withUpdatedEffectiveInputState(chatTextInputState(fromComposedRichMessage: text))
-                                    }
-                                })
+                                self.applyAIComposeResult(text, activateInput: false)
                                 controller.controllerInteraction?.scheduleCurrentMessage(params)
                             }
                         )
@@ -5005,6 +5028,54 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
     
+    /// Puts the AI editor's result (Apply, Send and its long-press variants) into the input field. It goes the way the
+    /// input menu's Translate does, which works: one undoable change through `updateTextInputStateAndMode`. The editor
+    /// is then checked directly, since Send reads the editor and not the chat's copy, and once more after the sheet has
+    /// gone, because the chat lays out again as it reappears. Before this the chat's copy was set and the field kept the
+    /// old text, so Apply changed nothing and Send sent the original.
+    func applyAIComposeResult(_ text: ComposedRichMessage, activateInput: Bool) {
+        let state = chatTextInputState(fromComposedRichMessage: text)
+        let previousContent = self.textInputPanelNode?.inputTextState.content
+        if let interfaceInteraction = self.interfaceInteraction {
+            interfaceInteraction.updateTextInputStateAndMode { _, inputMode in
+                return (state, activateInput ? .text : inputMode)
+            }
+        } else {
+            self.controller?.updateChatPresentationInterfaceState(animated: true, interactive: true, { current in
+                return current.updatedInterfaceState { interfaceState in
+                    return interfaceState.withUpdatedEffectiveInputState(state)
+                }.updatedInputMode({ inputMode in activateInput ? .text : inputMode })
+            })
+        }
+        self.syncAIComposeResultIntoEditor(state)
+        Logger.shared.log("AICompose", "apply \(state.content.length) chars, field \(self.textInputPanelNode?.inputTextState.content.length ?? -1)")
+        if activateInput {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                // Only when the field is back to the text the editor started from: anything else is the user typing.
+                guard let self, let previousContent, self.textInputPanelNode?.inputTextState.content == previousContent else {
+                    return
+                }
+                if self.syncAIComposeResultIntoEditor(state) {
+                    Logger.shared.log("AICompose", "field reverted after the sheet closed, applied again")
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    private func syncAIComposeResultIntoEditor(_ state: ChatTextInputState) -> Bool {
+        guard let textInputPanelNode = self.textInputPanelNode, textInputPanelNode.inputTextState.content != state.content else {
+            return false
+        }
+        textInputPanelNode.updateInputTextState(state)
+        self.controller?.updateChatPresentationInterfaceState(animated: false, interactive: false, { current in
+            return current.updatedInterfaceState { interfaceState in
+                return interfaceState.withUpdatedEffectiveInputState(state)
+            }
+        })
+        return true
+    }
+
     func maybeSendEphemeralMessage(sendNormally: @escaping () -> Void) {
         var isScheduledMessages = false
         if case .scheduledMessages = self.chatPresentationInterfaceState.subject {
@@ -5083,7 +5154,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             
             var messages: [EnqueueMessage] = []
             
-            let effectiveInputText: NSAttributedString
+            var effectiveInputText: NSAttributedString
             let composeContent = effectivePresentationInterfaceState.interfaceState.composeInputState.content
             let isNewMessage = effectivePresentationInterfaceState.interfaceState.editMessage == nil
             let requiresPremiumRichContent = isNewMessage
@@ -5148,6 +5219,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 content: composeContent,
                 isNewMessage: effectivePresentationInterfaceState.interfaceState.editMessage == nil,
                 sendWithoutFormatting: sendWithoutFormatting) == .rich
+
+            if isNewMessage && !sendAsRichMessage && self.context.sharedContext.immediateForkExtrasSettings.stripTrackingParameters {
+                effectiveInputText = forkTextWithoutTrackingLinks(effectiveInputText)
+            }
             
             var inlineStickers: [MediaId: Media] = [:]
             var firstLockedPremiumEmoji: TelegramMediaFile?
@@ -5327,9 +5402,17 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     // Markdown conversion, trim, the 4096 split and each piece's entities:
                     // `chatComposerTextMessages` (TextFormat), shared with the composer harness's send-path oracle.
                     let textMessages = chatComposerTextMessages(effectiveInputText: effectiveInputText, businessLinkSetup: isBusinessLinkSetup)
-                    for (text, entities) in textMessages.pieces {
+                    for (text, pieceEntities) in textMessages.pieces {
                         do {
                             var attributes: [MessageAttribute] = []
+                            var entities = pieceEntities
+                            if !isBusinessLinkSetup {
+                                // Regram default send formatting (Extras ▸ Messages ▸ Input); off by default.
+                                let defaultSendFormatting = self.context.sharedContext.immediateForkExtrasSettings.defaultSendFormatting
+                                if defaultSendFormatting != 0 && !sendWithoutFormatting {
+                                    entities = forkApplyDefaultSendFormatting(text: text.string, entities: entities, style: defaultSendFormatting)
+                                }
+                            }
                             if !entities.isEmpty {
                                 attributes.append(TextEntitiesMessageAttribute(entities: entities))
                             }
@@ -5560,7 +5643,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             resolvedValue = 1.0
         }
         
-        resolvedValue = resolvedValue * (1.0 - self.inputPanelContainerNode.expansionFraction)
+        resolvedValue *= 1.0 - self.inputPanelContainerNode.expansionFraction
+        transition.updateAlpha(node: self.inputPanelSeparator, alpha: resolvedValue)
     }
     
     private var previousConfettiAnimationTimestamp: Double?

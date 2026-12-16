@@ -193,7 +193,7 @@ private final class LazySectionView: UIView {
         self.itemLayout = WalletItemsLayout(itemHeights: items.map(\.height))
         self.configuration = ListSectionContentView.Configuration(
             theme: theme,
-            style: .glass,
+            style: .legacy,
             displaySeparators: true,
             extendsItemHighlightToSection: false,
             background: .all
@@ -348,19 +348,22 @@ private final class WalletNavigationBalanceComponent: Component {
     let fiatCurrency: WalletContext.FiatCurrency
     let fiatRate: WalletContext.FiatRate?
     let dateTimeFormat: PresentationDateTimeFormat
+    let fontSize: CGFloat
 
     init(
         theme: PresentationTheme,
         balance: Int64?,
         fiatCurrency: WalletContext.FiatCurrency,
         fiatRate: WalletContext.FiatRate?,
-        dateTimeFormat: PresentationDateTimeFormat
+        dateTimeFormat: PresentationDateTimeFormat,
+        fontSize: CGFloat
     ) {
         self.theme = theme
         self.balance = balance
         self.fiatCurrency = fiatCurrency
         self.fiatRate = fiatRate
         self.dateTimeFormat = dateTimeFormat
+        self.fontSize = fontSize
     }
 
     static func ==(lhs: WalletNavigationBalanceComponent, rhs: WalletNavigationBalanceComponent) -> Bool {
@@ -374,6 +377,9 @@ private final class WalletNavigationBalanceComponent: Component {
             return false
         }
         if lhs.dateTimeFormat != rhs.dateTimeFormat {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -424,6 +430,7 @@ private final class WalletNavigationBalanceComponent: Component {
             environment: Environment<Empty>,
             transition: ComponentTransition
         ) -> CGSize {
+            let fontSize = component.fontSize
             let formattedBalance: String
             if let balance = component.balance {
                 formattedBalance = formatTonAmountText(
@@ -463,13 +470,13 @@ private final class WalletNavigationBalanceComponent: Component {
             )
             let balanceSpacing: CGFloat = 2.0
             let balanceAttributedString = NSMutableAttributedString(string: formattedBalance, attributes: [
-                .font: Font.with(size: 17.0, weight: .semibold, traits: .monospacedNumbers),
+                .font: Font.with(size: fontSize, weight: .semibold, traits: .monospacedNumbers),
                 .foregroundColor: primaryColor
             ])
             if let decimalRange = formattedBalance.range(of: component.dateTimeFormat.decimalSeparator) {
                 balanceAttributedString.addAttribute(
                     .font,
-                    value: Font.with(size: 14.0, weight: .semibold, traits: .monospacedNumbers),
+                    value: Font.with(size: floor(fontSize * 14.0 / 17.0), weight: .semibold, traits: .monospacedNumbers),
                     range: NSRange(decimalRange.lowerBound ..< formattedBalance.endIndex, in: formattedBalance)
                 )
             }
@@ -490,7 +497,7 @@ private final class WalletNavigationBalanceComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: formattedFiatBalance,
-                        font: Font.regular(13.0),
+                        font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                         textColor: secondaryColor
                     )),
                     maximumNumberOfLines: 1
@@ -1256,11 +1263,15 @@ private final class WalletScreenComponent: Component {
             width: CGFloat,
             transition: ComponentTransition
         ) -> CGFloat {
+            guard let component = self.component else {
+                return 0.0
+            }
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             var items: [AnyComponentWithIdentity<Empty>] = []
             func appendItem(id: String, title: NSAttributedString, action: @escaping () -> Void) {
                 items.append(AnyComponentWithIdentity(id: id, component: AnyComponent(ListActionItemComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(MultilineTextComponent(
                         text: .plain(title),
                         maximumNumberOfLines: 0
@@ -1272,12 +1283,12 @@ private final class WalletScreenComponent: Component {
                 ))))
             }
 
-            let font = Font.medium(15.0)
+            let font = Font.medium(floor(fontSize * 15.0 / 17.0))
             let textColor = environment.theme.list.itemPrimaryTextColor
             if self.existingWaltBalance?.hasBalance == true {
                 items.append(AnyComponentWithIdentity(id: "walt", component: AnyComponent(ListActionItemComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Wallet_WaltBalance,
@@ -1363,7 +1374,7 @@ private final class WalletScreenComponent: Component {
                 transition: sectionTransition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: environment.theme.overallDarkAppearance ? environment.theme.list.itemBlocksBackgroundColor : textColor.withMultipliedAlpha(0.04),
                     header: nil,
                     footer: nil,
@@ -1683,10 +1694,12 @@ private final class WalletScreenComponent: Component {
 
         private func updateGramTooltip() {
             guard let tooltip = self.gramTooltip,
+                  let component = self.component,
                   let environment = self.environment,
                   let cardView = self.card.view as? WalletCardComponent.View else {
                 return
             }
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let leftInset = environment.safeInsets.left + 26.0
             let rightInset = environment.safeInsets.right + 26.0
             let availableWidth = self.scrollView.bounds.width - leftInset - rightInset
@@ -1700,7 +1713,8 @@ private final class WalletScreenComponent: Component {
                     colors: (
                         cardView.giftStyled(WalletTooltipComponent.defaultColors.0) ?? WalletTooltipComponent.defaultColors.0,
                         cardView.giftStyled(WalletTooltipComponent.defaultColors.1) ?? WalletTooltipComponent.defaultColors.1
-                    )
+                    ),
+                    fontSize: fontSize
                 )),
                 environment: {},
                 containerSize: CGSize(width: min(614.0, availableWidth), height: 10000.0)
@@ -1885,7 +1899,8 @@ private final class WalletScreenComponent: Component {
                     selectedTab: self.selectedSection == .transactions ? transactionsTabId : collectiblesTabId,
                     isEditing: false,
                     layout: .fill,
-                    liftWhileSwitching: environment.deviceMetrics.type == .phone
+                    liftWhileSwitching: environment.deviceMetrics.type == .phone,
+                    listsFontSizeBase: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 )),
                 environment: {},
                 containerSize: CGSize(width: containerWidth, height: 40.0)
@@ -2986,15 +3001,16 @@ private final class WalletScreenComponent: Component {
                 component: AnyComponent(NavigationBarComponent(
                     theme: NavigationBarTheme(rootControllerTheme: environment.theme),
                     strings: NavigationBarStrings(presentationStrings: environment.strings),
-                    leftInset: 16.0 + environment.safeInsets.left,
-                    rightInset: 16.0 + environment.safeInsets.right,
+                    leftInset: PresentationLayoutMetrics.listHorizontalInset + environment.safeInsets.left,
+                    rightInset: PresentationLayoutMetrics.listHorizontalInset + environment.safeInsets.right,
                     trailingButtonsInset: environment.navigationBarTrailingButtonsInset,
                     primaryContent: primaryContent,
                     secondaryContent: nil,
-                    secondaryTransition: 0.0
+                    secondaryTransition: 0.0,
+                    titleFontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 )),
                 environment: {},
-                containerSize: CGSize(width: availableSize.width, height: 44.0)
+                containerSize: CGSize(width: availableSize.width, height: PresentationLayoutMetrics.minimumInteractiveSize)
             )
             let headerOriginY: CGFloat
             if environment.metrics.widthClass == .regular {
@@ -3022,7 +3038,7 @@ private final class WalletScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(Text(
                     text: environment.strings.Settings_Money,
-                    font: Font.semibold(17.0),
+                    font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                     color: environment.theme.rootController.navigationBar.primaryTextColor
                 )),
                 environment: {},
@@ -3053,7 +3069,8 @@ private final class WalletScreenComponent: Component {
                     balance: self.displayBalance,
                     fiatCurrency: self.walletState?.fiat.selectedCurrency ?? .usd,
                     fiatRate: self.walletState?.fiat.selectedRate,
-                    dateTimeFormat: environment.dateTimeFormat
+                    dateTimeFormat: environment.dateTimeFormat,
+                    fontSize: 17.0
                 )),
                 environment: {},
                 containerSize: CGSize(
@@ -3087,8 +3104,8 @@ private final class WalletScreenComponent: Component {
                     availableSize.width - environment.safeInsets.left - environment.safeInsets.right - 200.0
                 )
                 let hitSize = CGSize(
-                    width: max(44.0, min(maximumHitWidth, navigationBalanceSize.width + 16.0)),
-                    height: max(44.0, headerSize.height)
+                    width: max(PresentationLayoutMetrics.minimumInteractiveSize, min(maximumHitWidth, navigationBalanceSize.width + 16.0)),
+                    height: max(PresentationLayoutMetrics.minimumInteractiveSize, headerSize.height)
                 )
                 transition.setFrame(
                     view: self.navigationBalanceButton,
@@ -3133,6 +3150,7 @@ private final class WalletScreenComponent: Component {
             }
 
             let environment = environment[EnvironmentType.self].value
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             if self.component?.context !== component.context || self.walletContext !== component.walletContext {
                 self.dismissGramTooltip(animated: false)
                 self.gramTooltipWalletAddress = nil
@@ -3342,6 +3360,7 @@ private final class WalletScreenComponent: Component {
                     fiatCurrency: fiatCurrency,
                     fiatRate: fiatRate,
                     dateTimeFormat: environment.dateTimeFormat,
+                    fontSize: fontSize,
                     name: self.accountName,
                     address: walletAddress ?? "",
                     isVisible: environment.isVisible,
@@ -3401,7 +3420,7 @@ private final class WalletScreenComponent: Component {
             let sendButtonWidth = cardWidth - buttonsSpacing - addFundsButtonWidth
             let buttonsOriginY = cardOriginY + cardSize.height + self.cardSpacing
             let buttonBackground = ButtonComponent.Background(
-                style: .glass,
+                style: .legacy,
                 color: environment.theme.list.itemCheckColors.fillColor,
                 foreground: environment.theme.list.itemCheckColors.foregroundColor,
                 pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -3416,7 +3435,7 @@ private final class WalletScreenComponent: Component {
                         id: "title",
                         component: AnyComponent(Text(
                             text: environment.strings.Wallet_AddFunds,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                             color: environment.theme.list.itemCheckColors.foregroundColor
                         ))
                     ),
@@ -3454,7 +3473,7 @@ private final class WalletScreenComponent: Component {
                         id: "title",
                         component: AnyComponent(Text(
                             text: environment.strings.Wallet_Send,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                             color: environment.theme.list.itemCheckColors.foregroundColor
                         ))
                     ),
@@ -3506,17 +3525,17 @@ private final class WalletScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: [
                             AnyComponentWithIdentity(id: "accountProtection", component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
                                         string: environment.strings.Wallet_ProtectAccount,
-                                        font: Font.regular(17.0),
+                                        font: Font.regular(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                                         textColor: environment.theme.list.itemDestructiveColor
                                     )),
                                     maximumNumberOfLines: 1
@@ -3600,7 +3619,7 @@ private final class WalletScreenComponent: Component {
                         component: { [weak self] in
                             return AnyComponent(ListActionItemComponent(
                                 theme: itemTheme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(WalletTransactionItemComponent(
                                     context: itemContext,
                                     theme: itemTheme,
@@ -3643,7 +3662,7 @@ private final class WalletScreenComponent: Component {
                     footer: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Wallet_HiddenTransactions(formattedMinAmount).string,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             textColor: environment.theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -3704,7 +3723,7 @@ private final class WalletScreenComponent: Component {
                     let footerSize = self.collectiblesFooter.update(
                         transition: .immediate,
                         component: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: environment.strings.Wallet_Sticker_GridFooter, font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)),
+                            text: .plain(NSAttributedString(string: environment.strings.Wallet_Sticker_GridFooter, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)),
                             horizontalAlignment: .center,
                             maximumNumberOfLines: 0,
                             lineSpacing: 0.1
@@ -3750,7 +3769,8 @@ private final class WalletScreenComponent: Component {
                             textColor: textColor,
                             accentColor: accentColor,
                             iconName: "Wallet/InfoFast",
-                            iconColor: accentColor
+                            iconColor: accentColor,
+                            fontSize: fontSize
                         ))
                     ),
                     AnyComponentWithIdentity(
@@ -3762,7 +3782,8 @@ private final class WalletScreenComponent: Component {
                             textColor: textColor,
                             accentColor: accentColor,
                             iconName: "Wallet/InfoCheap",
-                            iconColor: accentColor
+                            iconColor: accentColor,
+                            fontSize: fontSize
                         ))
                     ),
                     AnyComponentWithIdentity(
@@ -3774,7 +3795,8 @@ private final class WalletScreenComponent: Component {
                             textColor: textColor,
                             accentColor: accentColor,
                             iconName: "Wallet/InfoVerified",
-                            iconColor: accentColor
+                            iconColor: accentColor,
+                            fontSize: fontSize
                         ))
                     )
                 ]
@@ -3819,9 +3841,9 @@ private final class WalletScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(MultilineTextComponent(
                         text: .markdown(text: environment.strings.Wallet_TermsText, attributes: MarkdownAttributes(
-                            body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: textColor),
-                            bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: textColor),
-                            link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: accentColor),
+                            body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: textColor),
+                            bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: textColor),
+                            link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: accentColor),
                             linkAttribute: { contents in
                                 return (TelegramTextAttributes.URL, contents)
                             }

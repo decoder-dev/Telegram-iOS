@@ -55,6 +55,8 @@
 
 - (instancetype _Nonnull)initWithDisableRecording:(bool)disableRecording enableSystemMute:(bool)enableSystemMute;
 
+- (bool)canReuseCompletedVoiceCaptureWithDisableRecording:(bool)disableRecording NS_SWIFT_NAME(canReuseCompletedVoiceCapture(disableRecording:));
+
 + (void)setupAudioSession;
 
 /// Server killswitch `ios_killswitch_disable_call_audio_device_fixes`. When enabled, devices created
@@ -165,6 +167,9 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 @property (nonatomic, readonly) int32_t port;
 @property (nonatomic, strong, readonly) NSString * _Nullable username;
 @property (nonatomic, strong, readonly) NSString * _Nullable password;
+/// When set, the proxy is an authenticated on-device SOCKS5 bridge (loopback):
+/// call media is routed exclusively through it via tgcalls' managed transports.
+@property (nonatomic) BOOL managed;
 
 - (instancetype _Nonnull)initWithHost:(NSString * _Nonnull)host port:(int32_t)port username:(NSString * _Nullable)username password:(NSString * _Nullable)password;
 
@@ -272,6 +277,8 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 
 @end
 
+typedef void (^JokerAudioRecordingHandler)(const int16_t * _Nonnull samples, size_t numFrames, uint32_t numChannels, uint32_t sampleRate, BOOL isCapture);
+
 @interface OngoingCallThreadLocalContextWebrtc : NSObject
 
 + (void)logMessage:(NSString * _Nonnull)string;
@@ -335,6 +342,7 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 - (void)switchAudioOutput:(NSString * _Nonnull)deviceId;
 - (void)switchAudioInput:(NSString * _Nonnull)deviceId;
 - (void)addExternalAudioData:(NSData * _Nonnull)data;
+- (void)setJokerAudioRecordingHandler:(JokerAudioRecordingHandler _Nullable)handler;
 - (void)deactivateIncomingAudio;
 
 @end
@@ -456,6 +464,7 @@ typedef NS_ENUM(int32_t, OngoingGroupCallRequestedVideoQuality) {
 @property (nonatomic, copy) void (^ _Nullable signalBarsChanged)(int32_t);
 
 - (instancetype _Nonnull)initWithQueue:(id<OngoingCallThreadLocalContextQueueWebrtc> _Nonnull)queue
+    proxy:(VoipProxyServerWebrtc * _Nullable)proxy
     networkStateUpdated:(void (^ _Nonnull)(GroupCallNetworkState))networkStateUpdated
     audioLevelsUpdated:(void (^ _Nonnull)(NSArray<NSNumber *> * _Nonnull))audioLevelsUpdated
     activityUpdated:(void (^ _Nonnull)(NSArray<NSNumber *> * _Nonnull))activityUpdated
@@ -507,6 +516,7 @@ useReferenceImpl:(bool)useReferenceImpl;
 - (GroupCallDisposable * _Nonnull)addVideoOutputWithEndpointId:(NSString * _Nonnull)endpointId sink:(void (^_Nonnull)(CallVideoFrameData * _Nonnull))sink;
 
 - (void)addExternalAudioData:(NSData * _Nonnull)data;
+- (void)setJokerAudioRecordingHandler:(JokerAudioRecordingHandler _Nullable)handler;
 
 - (void)getStats:(void (^ _Nonnull)(OngoingGroupCallStats * _Nonnull))completion;
 

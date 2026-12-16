@@ -13,8 +13,6 @@ import ComponentDisplayAdapters
 import AppBundle
 import ActivityIndicator
 
-private let searchBarFont = Font.regular(17.0)
-
 final class GroupStickerSearchNavigationContentNode: NavigationBarContentNode, ItemListControllerSearchNavigationContentNode {
     private struct Params: Equatable {
         let size: CGSize
@@ -30,6 +28,7 @@ final class GroupStickerSearchNavigationContentNode: NavigationBarContentNode, I
     
     private var theme: PresentationTheme
     private let strings: PresentationStrings
+    private let contentFontSize: CGFloat
     
     private let cancel: () -> Void
     
@@ -53,9 +52,10 @@ final class GroupStickerSearchNavigationContentNode: NavigationBarContentNode, I
         }
     }
     
-    init(theme: PresentationTheme, strings: PresentationStrings, cancel: @escaping () -> Void, updateActivity: @escaping(@escaping(Bool)->Void) -> Void) {
+    init(theme: PresentationTheme, strings: PresentationStrings, contentFontSize: CGFloat, cancel: @escaping () -> Void, updateActivity: @escaping(@escaping(Bool)->Void) -> Void) {
         self.theme = theme
         self.strings = strings
+        self.contentFontSize = contentFontSize
         
         self.cancel = cancel
         
@@ -85,7 +85,8 @@ final class GroupStickerSearchNavigationContentNode: NavigationBarContentNode, I
             fieldStyle: .inlineNavigation,
             forceSeparator: false,
             displayBackground: false,
-            cancelText: nil
+            cancelText: nil,
+            contentFontSize: contentFontSize
         )
         
         super.init()
@@ -127,12 +128,12 @@ final class GroupStickerSearchNavigationContentNode: NavigationBarContentNode, I
     
     func updateTheme(_ theme: PresentationTheme) {
         self.theme = theme
-        self.searchBar.updateThemeAndStrings(theme: SearchBarNodeTheme(theme: self.theme), presentationTheme: self.theme, strings: self.strings)
+        self.searchBar.updateThemeAndStrings(theme: SearchBarNodeTheme(theme: self.theme), presentationTheme: self.theme, strings: self.strings, contentFontSize: self.contentFontSize)
         self.updatePlaceholder()
     }
     
     func updatePlaceholder() {
-        self.searchBar.placeholderString = NSAttributedString(string: self.strings.Common_Search, font: searchBarFont, textColor: self.theme.rootController.navigationSearchBar.inputPlaceholderTextColor)
+        self.searchBar.placeholderString = NSAttributedString(string: self.strings.Common_Search, font: Font.regular(self.contentFontSize), textColor: self.theme.rootController.navigationSearchBar.inputPlaceholderTextColor)
     }
     
     override var nominalHeight: CGFloat {
@@ -144,8 +145,10 @@ final class GroupStickerSearchNavigationContentNode: NavigationBarContentNode, I
         
         let transition = ComponentTransition(transition)
         
-        let backgroundFrame = CGRect(origin: CGPoint(x: leftInset + 16.0, y: 6.0), size: CGSize(width: size.width - 16.0 * 2.0 - leftInset - rightInset - 44.0 - 8.0, height: 44.0))
-        let closeFrame = CGRect(origin: CGPoint(x: size.width - 16.0 - rightInset - 44.0, y: backgroundFrame.minY), size: CGSize(width: 44.0, height: 44.0))
+        let sideInset = PresentationLayoutMetrics.listHorizontalInset
+        let controlSize = PresentationLayoutMetrics.minimumInteractiveSize
+        let backgroundFrame = CGRect(origin: CGPoint(x: leftInset + sideInset, y: 6.0), size: CGSize(width: size.width - sideInset * 2.0 - leftInset - rightInset - controlSize - 8.0, height: controlSize))
+        let closeFrame = CGRect(origin: CGPoint(x: size.width - sideInset - rightInset - controlSize, y: backgroundFrame.minY), size: CGSize(width: controlSize, height: controlSize))
         
         transition.setFrame(view: self.backgroundContainer, frame: CGRect(origin: CGPoint(), size: size))
         self.backgroundContainer.update(size: size, isDark: self.theme.overallDarkAppearance, transition: transition)
@@ -187,7 +190,7 @@ final class GroupStickerSearchNavigationContentNode: NavigationBarContentNode, I
         }
         self.iconView.isHidden = self.activity
         
-        let searchBarFrame = CGRect(origin: CGPoint(x: 36.0, y: 0.0), size: CGSize(width: backgroundFrame.width - 36.0 - 4.0, height: 44.0))
+        let searchBarFrame = CGRect(origin: CGPoint(x: 36.0, y: 0.0), size: CGSize(width: backgroundFrame.width - 36.0 - 4.0, height: controlSize))
         transition.setFrame(view: self.searchBar.view, frame: searchBarFrame)
         self.searchBar.updateLayout(boundingSize: searchBarFrame.size, leftInset: 0.0, rightInset: 0.0, transition: transition.containedViewLayoutTransition)
         

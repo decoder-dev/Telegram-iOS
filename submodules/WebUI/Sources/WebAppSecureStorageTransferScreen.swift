@@ -82,7 +82,7 @@ private final class SheetContent: CombinedComponent {
             let sideInset: CGFloat = 16.0 + environment.safeInsets.left
             let textSideInset: CGFloat = 32.0 + environment.safeInsets.left
             
-            let titleFont = Font.semibold(17.0)
+            let titleFont = Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
             let textFont = Font.regular(13.0)
             let boldTextFont = Font.semibold(13.0)
             let textColor = theme.actionSheet.primaryTextColor
@@ -167,7 +167,6 @@ private final class SheetContent: CombinedComponent {
             contentSize.height += text.size.height
             contentSize.height += 29.0
             
-            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
             
             var items: [AnyComponentWithIdentity<Empty>] = []
             for key in component.existingKeys {
@@ -176,7 +175,7 @@ private final class SheetContent: CombinedComponent {
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: key.accountName,
-                            font: Font.semibold(presentationData.listsFontSize.itemListBaseFontSize),
+                            font: Font.semibold(17.0),
                             textColor: environment.theme.list.itemPrimaryTextColor
                         )),
                         maximumNumberOfLines: 1
@@ -186,7 +185,7 @@ private final class SheetContent: CombinedComponent {
                     AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.WebApp_ImportData_CreatedOn(stringForMediumCompactDate(timestamp: key.timestamp, strings: strings, dateTimeFormat: environment.dateTimeFormat)).string,
-                            font: Font.regular(floor(presentationData.listsFontSize.itemListBaseFontSize * 15.0 / 17.0)),
+                            font: Font.regular(15.0),
                             textColor: environment.theme.list.itemSecondaryTextColor
                         )),
                         maximumNumberOfLines: 1
@@ -194,7 +193,7 @@ private final class SheetContent: CombinedComponent {
                 )
                 items.append(AnyComponentWithIdentity(id: key.uuid, component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack(titleComponents, alignment: .left, spacing: 3.0)),
                     contentInsets: UIEdgeInsets(top: 10.0, left: 0.0, bottom: 10.0, right: 0.0),
                     leftIcon: .check(ListActionItemComponent.LeftIcon.Check(isSelected: key.uuid == state.selectedUuid, isEnabled: true, toggle: nil)),
@@ -211,11 +210,11 @@ private final class SheetContent: CombinedComponent {
             let keys = keys.update(
                 component: ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.WebApp_ImportData_AccountHeader.uppercased(),
-                            font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                            font: Font.regular(13.0),
                             textColor: environment.theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -236,7 +235,7 @@ private final class SheetContent: CombinedComponent {
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -244,7 +243,7 @@ private final class SheetContent: CombinedComponent {
                     content: AnyComponentWithIdentity(
                         id: AnyHashable("import"),
                         component: AnyComponent(
-                            MultilineTextComponent(text: .plain(NSAttributedString(string: strings.WebApp_ImportData_Import, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)))
+                            MultilineTextComponent(text: .plain(NSAttributedString(string: strings.WebApp_ImportData_Import, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)))
                         )
                     ),
                     isEnabled: state.selectedUuid != nil,
@@ -335,7 +334,7 @@ private final class SheetContainerComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(theme.list.blocksBackgroundColor),
                     followContentSizeChanges: true,
                     externalState: sheetExternalState,

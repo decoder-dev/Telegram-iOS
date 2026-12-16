@@ -2143,6 +2143,11 @@ public final class GroupCallParticipantsContext {
     }
     
     public func ensureHaveParticipants(ssrcs: Set<UInt32>) {
+        // The audio levels use zero for the local speaker. Only remote sources need a lookup.
+        let ssrcs = ssrcs.subtracting([0])
+        guard !ssrcs.isEmpty else {
+            return
+        }
         var missingSsrcs = Set<UInt32>()
         
         var existingSsrcs = Set<UInt32>()
@@ -2189,7 +2194,7 @@ public final class GroupCallParticipantsContext {
             
             strongSelf.missingSsrcs.subtract(ssrcs)
 
-            Logger.shared.log("GroupCallParticipantsContext", "did receive response for ssrcs=\(ssrcs), \(state.participants)")
+            Logger.shared.log("GroupCallParticipantsContext", "did receive response for ssrcs=\(ssrcs), count=\(state.participants.count)")
             
             var updatedState = strongSelf.stateValue.state
             
@@ -3609,6 +3614,12 @@ private func serializeGroupCallMessage(randomId: Int64, text: String, entities: 
     }
 }
 
+private func validatedEntityRange(offset: Int32, length: Int32) -> Range<Int> {
+    let safeOffset = max(0, Int(offset))
+    let safeLength = max(0, Int(length))
+    return safeOffset ..< (safeOffset + safeLength)
+}
+
 private func deserializeGroupCallMessage(data: Data) -> (randomId: Int64, text: String, entities: [MessageTextEntity])? {
     guard let jsonObject = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
         return nil
@@ -3670,7 +3681,7 @@ private func deserializeGroupCallMessage(data: Data) -> (randomId: Int64, text: 
                 return nil
             }
             
-            let range = Int(offset)..<(Int(offset) + Int(length))
+            let range = validatedEntityRange(offset: offset, length: length)
             
             let messageEntityType: MessageTextEntityType
             switch entityType {

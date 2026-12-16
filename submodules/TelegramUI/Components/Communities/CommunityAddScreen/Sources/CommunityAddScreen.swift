@@ -122,13 +122,14 @@ private final class CommunityAddPeerItemComponent: Component {
 
             let textLeft = 16.0 + avatarSize.width + 16.0
             let textWidth = max(1.0, availableSize.width - textLeft - 16.0)
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
 
             let titleSize = self.title.update(
                 transition: transition,
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: component.peer.compactDisplayTitle,
-                        font: Font.semibold(18.0),
+                        font: Font.semibold(floor(fontSize * 18.0 / 17.0)),
                         textColor: component.theme.list.itemPrimaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -144,7 +145,7 @@ private final class CommunityAddPeerItemComponent: Component {
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: component.strings.Conversation_StatusMembers(memberCount),
-                            font: Font.regular(15.0),
+                            font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                             textColor: component.theme.list.itemSecondaryTextColor
                         )),
                         maximumNumberOfLines: 1
@@ -265,7 +266,7 @@ private final class CommunityAddContentComponent: Component {
         ) -> AnyComponentWithIdentity<Empty> {
             return AnyComponentWithIdentity(id: id, component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: "title", component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -278,7 +279,7 @@ private final class CommunityAddContentComponent: Component {
                     AnyComponentWithIdentity(id: "subtitle", component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: subtitle,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)),
                             textColor: theme.list.itemSecondaryTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -340,7 +341,7 @@ private final class CommunityAddContentComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Community_Add_Title,
-                        font: Font.semibold(17.0),
+                        font: Font.semibold(presentationData.listsFontSize.baseDisplaySize),
                         textColor: theme.list.itemPrimaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -370,7 +371,7 @@ private final class CommunityAddContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: [
@@ -399,7 +400,7 @@ private final class CommunityAddContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Community_Add_VisibilityHeader,
@@ -411,7 +412,7 @@ private final class CommunityAddContentComponent: Component {
                     footer: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Community_Add_VisibilityInfo,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)),
                             textColor: theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -454,7 +455,7 @@ private final class CommunityAddContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -742,7 +743,7 @@ private final class CommunityAddScreenComponent: Component {
                             self?.performAdd()
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

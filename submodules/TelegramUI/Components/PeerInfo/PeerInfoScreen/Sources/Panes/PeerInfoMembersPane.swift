@@ -5,6 +5,7 @@ import Display
 import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
+import PresentationDataUtils
 import AccountContext
 import ContextUI
 import PhotoResources
@@ -22,6 +23,14 @@ private struct PeerMembersListTransaction {
     let insertions: [ListViewInsertItem]
     let updates: [ListViewUpdateItem]
     let animated: Bool
+    let entries: [PeerMembersListEntry]
+}
+
+private func isAccessibilitySubtreeFocused(in view: UIView) -> Bool {
+    if view.isAccessibilityElement && view.accessibilityElementIsFocused() {
+        return true
+    }
+    return view.subviews.contains(where: { isAccessibilitySubtreeFocused(in: $0) })
 }
 
 enum PeerMembersListAction {
@@ -35,33 +44,39 @@ enum PeerMembersListAction {
 }
 
 private enum PeerMembersListEntryStableId: Hashable {
+    case banAll
     case addMember
     case peer(EnginePeer.Id)
 }
 
 private enum PeerMembersListEntry: Comparable, Identifiable {
+    case banAll(PresentationTheme, String)
     case addMember(PresentationTheme, String)
-    case member(theme: PresentationTheme, index: Int, member: PeerInfoMember)
+    case member(theme: PresentationTheme, index: Int, member: PeerInfoMember, displayRank: String?)
         
     var stableId: PeerMembersListEntryStableId {
         switch self {
+            case .banAll: return .banAll
             case .addMember:
                 return .addMember
-            case let .member(_, _, member):
+            case let .member(_, _, member, _):
                 return .peer(member.id)
         }
     }
     
     static func ==(lhs: PeerMembersListEntry, rhs: PeerMembersListEntry) -> Bool {
         switch lhs {
+            case let .banAll(lhsTheme, lhsText):
+                if case let .banAll(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText { return true }
+                return false
             case let .addMember(lhsTheme, lhsText):
                 if case let .addMember(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
                     return true
                 } else {
                     return false
                 }
-            case let .member(lhsTheme, lhsIndex, lhsMember):
-                if case let .member(rhsTheme, rhsIndex, rhsMember) = rhs, lhsTheme === rhsTheme, lhsIndex == rhsIndex, lhsMember == rhsMember {
+            case let .member(lhsTheme, lhsIndex, lhsMember, lhsRank):
+                if case let .member(rhsTheme, rhsIndex, rhsMember, rhsRank) = rhs, lhsTheme === rhsTheme, lhsIndex == rhsIndex, lhsMember == rhsMember, lhsRank == rhsRank {
                     return true
                 } else {
                     return false
@@ -71,34 +86,41 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
     
     static func <(lhs: PeerMembersListEntry, rhs: PeerMembersListEntry) -> Bool {
         switch lhs {
+            case .banAll:
+                if case .banAll = rhs { return false }
+                return true
             case .addMember:
                 switch rhs {
+                    case .banAll: return false
                     case .addMember:
                         return false
                     case .member:
                         return true
                 }
-            case let .member(_, lhsIndex, _):
+            case let .member(_, lhsIndex, _, _):
                 switch rhs {
+                    case .banAll: return false
                     case .addMember:
                         return false
-                    case let .member(_, rhsIndex, _):
+                    case let .member(_, rhsIndex, _, _):
                         return lhsIndex < rhsIndex
                 }
         }
     }
     
-    func item(context: AccountContext, presentationData: PresentationData, enclosingPeer: EnginePeer, addMemberAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void, contextAction: ((PeerInfoMember, ASDisplayNode, ContextGesture?) -> Void)?) -> ListViewItem {
+    func item(context: AccountContext, presentationData: PresentationData, enclosingPeer: EnginePeer, addMemberAction: @escaping () -> Void, banAllAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void, contextAction: ((PeerInfoMember, ASDisplayNode, ContextGesture?) -> Void)?) -> ListViewItem {
         switch self {
+            case let .banAll(_, text):
+                return ItemListPeerActionItem(presentationData: ItemListPresentationData(presentationData), icon: PresentationResourcesItemList.addPersonIcon(presentationData.theme), title: text, alwaysPlain: true, sectionId: 0, height: .compactPeerList, color: .destructive, editing: false, action: { banAllAction() })
             case let .addMember(_, text):
                 return ItemListPeerActionItem(presentationData: ItemListPresentationData(presentationData), icon: PresentationResourcesItemList.addPersonIcon(presentationData.theme), title: text, alwaysPlain: true, sectionId: 0, height: .compactPeerList, color: .accent, editing: false, action: {
                     addMemberAction()
                 })
-            case let .member(_, _, member):
+            case let .member(_, _, member, displayRank):
                 var labelColor = presentationData.theme.list.itemSecondaryTextColor
                 var labelBackground = false
                 let label: String?
-                if let rank = member.rank {
+                if let rank = displayRank {
                     label = rank
                 } else {
                     switch member.role {
@@ -181,7 +203,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 return ContactsPeerItem(
                     presentationData: ItemListPresentationData(presentationData),
                     style: .plain,
-                    systemStyle: .glass,
+                    systemStyle: .legacy,
                     sectionId: 0,
                     sortOrder: presentationData.nameSortOrder,
                     displayOrder: presentationData.nameDisplayOrder,
@@ -267,14 +289,14 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
     }
 }
 
-private func preparedTransition(from fromEntries: [PeerMembersListEntry], to toEntries: [PeerMembersListEntry], context: AccountContext, presentationData: PresentationData, enclosingPeer: EnginePeer, addMemberAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void, contextAction: ((PeerInfoMember, ASDisplayNode, ContextGesture?) -> Void)?) -> PeerMembersListTransaction {
+private func preparedTransition(from fromEntries: [PeerMembersListEntry], to toEntries: [PeerMembersListEntry], context: AccountContext, presentationData: PresentationData, enclosingPeer: EnginePeer, addMemberAction: @escaping () -> Void, banAllAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void, contextAction: ((PeerInfoMember, ASDisplayNode, ContextGesture?) -> Void)?) -> PeerMembersListTransaction {
     let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromEntries, rightList: toEntries)
     
     let deletions = deleteIndices.map { ListViewDeleteItem(index: $0, directionHint: nil) }
-    let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, enclosingPeer: enclosingPeer, addMemberAction: addMemberAction, action: action, contextAction: contextAction), directionHint: nil) }
-    let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, enclosingPeer: enclosingPeer, addMemberAction: addMemberAction, action: action, contextAction: contextAction), directionHint: nil) }
+    let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, enclosingPeer: enclosingPeer, addMemberAction: addMemberAction, banAllAction: banAllAction, action: action, contextAction: contextAction), directionHint: nil) }
+    let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, enclosingPeer: enclosingPeer, addMemberAction: addMemberAction, banAllAction: banAllAction, action: action, contextAction: contextAction), directionHint: nil) }
     
-    return PeerMembersListTransaction(deletions: deletions, insertions: insertions, updates: updates, animated: toEntries.count < fromEntries.count)
+    return PeerMembersListTransaction(deletions: deletions, insertions: insertions, updates: updates, animated: toEntries.count < fromEntries.count, entries: toEntries)
 }
 
 final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
@@ -289,9 +311,12 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     private let listMaskView: UIImageView
     private let listNode: ListView
     private var currentEntries: [PeerMembersListEntry] = []
+    private var displayedEntries: [PeerMembersListEntry] = []
     private var enclosingPeer: EnginePeer?
+    private let peerId: EnginePeer.Id
     private var currentState: PeerInfoMembersState?
     private var canLoadMore: Bool = false
+    private var isLoadingAllForBanAll = false
     private var enqueuedTransactions: [PeerMembersListTransaction] = []
     
     private var currentParams: (size: CGSize, isScrollingLockedAtTop: Bool)?
@@ -319,14 +344,11 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     init(context: AccountContext, peerId: EnginePeer.Id, membersContext: PeerInfoMembersContext, addMemberAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void) {
         self.context = context
         self.membersContext = membersContext
+        self.peerId = peerId
         self.addMemberAction = addMemberAction
         self.action = action
         
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         self.listNode = ListViewImpl()
-        self.listNode.accessibilityPageScrolledString = { row, count in
-            return presentationData.strings.VoiceOver_ScrollStatus(row, count).string
-        }
         
         self.listBackgroundView = UIImageView()
         self.listBackgroundView.image = generateStretchableFilledCircleImage(diameter: 26.0 * 2.0, color: .white)?.withRenderingMode(.alwaysTemplate)
@@ -408,6 +430,9 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
         let isFirstLayout = self.currentParams == nil
         self.currentParams = (size, isScrollingLockedAtTop)
+        self.listNode.accessibilityPageScrolledString = { row, count in
+            return presentationData.strings.VoiceOver_ScrollStatus(row, count).string
+        }
         self.presentationDataPromise.set(.single(presentationData))
         
         self.ignoreListBackgroundUpdates = true
@@ -440,15 +465,20 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     
     private func updateState(enclosingPeer: EnginePeer, state: PeerInfoMembersState, presentationData: PresentationData) {
         var entries: [PeerMembersListEntry] = []
+        if self.canBanAll(enclosingPeer: enclosingPeer) {
+            let language = presentationData.strings.primaryComponent.languageCode.lowercased()
+            entries.append(.banAll(presentationData.theme, language.hasPrefix("ru") ? "Забанить всех" : "Ban All"))
+        }
         if state.canAddMembers {
             entries.append(.addMember(presentationData.theme, presentationData.strings.GroupInfo_AddParticipant))
         }
         for member in state.members {
-            entries.append(.member(theme: presentationData.theme, index: entries.count, member: member))
+            entries.append(.member(theme: presentationData.theme, index: entries.count, member: member, displayRank: member.forkDisplayRank))
         }
         
         let transaction = preparedTransition(from: self.currentEntries, to: entries, context: self.context, presentationData: presentationData, enclosingPeer: enclosingPeer, addMemberAction: { [weak self] in
             self?.addMemberAction()
+        }, banAllAction: { [weak self] in self?.confirmBanAll(presentationData: presentationData)
         }, action: { [weak self] member, action in
             guard let self else {
                 return
@@ -485,6 +515,7 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
         self.currentEntries = entries
         self.enqueuedTransactions.append(transaction)
         self.dequeueTransaction()
+        self.continueBanAllIfNeeded()
     }
     
     private func dequeueTransaction() {
@@ -500,10 +531,32 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
         } else {
             options.insert(.Synchronous)
         }
+
+        var focusedEntryId: PeerMembersListEntryStableId?
+        if UIAccessibility.isVoiceOverRunning {
+            for itemNode in self.listNode.visibleItemNodes() {
+                guard let index = itemNode.index, self.displayedEntries.indices.contains(index) else {
+                    continue
+                }
+                if isAccessibilitySubtreeFocused(in: itemNode.view) {
+                    focusedEntryId = self.displayedEntries[index].stableId
+                    break
+                }
+            }
+        }
         
         self.listNode.transaction(deleteIndices: transaction.deletions, insertIndicesAndItems: transaction.insertions, updateIndicesAndItems: transaction.updates, options: options, updateSizeAndInsets: nil, updateOpaqueState: nil, completion: { [weak self] _ in
             guard let strongSelf = self else {
                 return
+            }
+            strongSelf.displayedEntries = transaction.entries
+            if let focusedEntryId, let index = transaction.entries.firstIndex(where: { $0.stableId == focusedEntryId }) {
+                for itemNode in strongSelf.listNode.visibleItemNodes() {
+                    if itemNode.index == index, !isAccessibilitySubtreeFocused(in: itemNode.view) {
+                        UIAccessibility.post(notification: .layoutChanged, argument: firstAccessibilityElement(in: itemNode.view) ?? itemNode.view)
+                        break
+                    }
+                }
             }
             if !strongSelf.didSetReady {
                 strongSelf.didSetReady = true
@@ -565,6 +618,60 @@ final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     }
     
     func updateSelectedMessages(animated: Bool) {
+    }
+}
+
+extension PeerInfoMembersPaneNode {
+    // Joker Mod: admin-only 'Ban All'.
+    func canBanAll(enclosingPeer: EnginePeer) -> Bool {
+        switch enclosingPeer {
+        case let .channel(channel):
+            return channel.hasPermission(.banMembers)
+        case let .legacyGroup(group):
+            switch group.role {
+            case .creator: return true
+            case let .admin(rights, _): return rights.rights.contains(.canBanUsers)
+            default: return false
+            }
+        default:
+            return false
+        }
+    }
+
+    func confirmBanAll(presentationData: PresentationData) {
+        guard let enclosingPeer = self.enclosingPeer, self.canBanAll(enclosingPeer: enclosingPeer), !self.isLoadingAllForBanAll else { return }
+        let members = (self.currentState?.members ?? []).filter { $0.id != self.context.account.peerId && $0.role != .creator && $0.role != .admin }
+        guard !members.isEmpty else { return }
+        let russian = presentationData.strings.primaryComponent.languageCode.lowercased().hasPrefix("ru")
+        let alert = textAlertController(context: self.context, title: russian ? "Забанить всех участников?" : "Ban all members?", text: russian ? "Администраторы и владелец не будут затронуты." : "Admins and the owner will be preserved.", actions: [
+            TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+            TextAlertAction(type: .destructiveAction, title: russian ? "Забанить всех" : "Ban All", action: { [weak self] in self?.beginBanAll() })
+        ])
+        self.parentController?.present(alert, in: .window(.root))
+    }
+
+    private func beginBanAll() {
+        if self.canLoadMore {
+            self.isLoadingAllForBanAll = true
+            self.membersContext.loadMore()
+        } else { self.performBanAllLoaded() }
+    }
+
+    private func continueBanAllIfNeeded() {
+        guard self.isLoadingAllForBanAll else { return }
+        if self.canLoadMore { self.membersContext.loadMore() } else {
+            self.isLoadingAllForBanAll = false
+            self.performBanAllLoaded()
+        }
+    }
+
+    private func performBanAllLoaded() {
+        guard let enclosingPeer = self.enclosingPeer, self.canBanAll(enclosingPeer: enclosingPeer) else { return }
+        let ctx = self.context
+        for member in self.currentState?.members ?? [] {
+            if member.id == ctx.account.peerId || member.role == .creator || member.role == .admin { continue }
+            let _ = ctx.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: ctx.engine, peerId: self.peerId, memberId: member.id, bannedRights: TelegramChatBannedRights(flags: [.banReadMessages], untilDate: Int32.max)).start(completed: {})
+        }
     }
 }
 

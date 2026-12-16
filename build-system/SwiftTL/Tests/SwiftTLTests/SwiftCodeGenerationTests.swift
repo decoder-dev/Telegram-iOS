@@ -76,6 +76,20 @@ final class SwiftCodeGenerationTests: XCTestCase {
         XCTAssertTrue(functions.contains("return tlFunction(_tlObject)"))
     }
 
+    func testSwiftKeywordUsedAsFunctionArgumentIsEscaped() throws {
+        let schema = """
+        policy#11111111 flags:# guard:flags.0?int = Policy;
+        ---functions---
+        bots.setPolicy#22222222 flags:# guard:flags.0?int = Policy;
+        """
+        let files = try generatedFiles(schema: schema)
+        let functions = try XCTUnwrap(files.values.first { $0.contains("static func setPolicy(") })
+        XCTAssertTrue(functions.contains("func setPolicy(flags: Int32, `guard`: Int32?)"))
+        XCTAssertTrue(functions.contains("if let _tlValue = `guard` {"))
+        let types = try XCTUnwrap(files["Api1.swift"])
+        XCTAssertTrue(types.contains("var `guard`: Int32?"))
+    }
+
     /// TL fields named like the generator's locals must still store themselves, not the locals:
     /// `tlStore` is generic, so a shadowed `object`/`present` would compile and corrupt storage.
     func testFieldNamesCannotShadowGeneratedLocals() throws {

@@ -171,6 +171,10 @@ public struct Namespaces {
         public static let feed: Int8 = 60
         public static let shareThemeBackdrops: Int8 = 61
         public static let cachedUniqueStarGifts: Int8 = 62
+        // BananaSpyStorage collections (local records that are never sent anywhere).
+        public static let bananaDisappearedGifts: Int8 = 100
+        public static let bananaPresence: Int8 = 101
+        public static let bananaBannedChats: Int8 = 102
     }
     
     public struct UnorderedItemList {
@@ -217,6 +221,7 @@ public extension GlobalMessageTags {
 public extension LocalMessageTags {
     static let OutgoingLiveLocation = LocalMessageTags(rawValue: 1 << 0)
     static let OutgoingDeliveredToServer = LocalMessageTags(rawValue: 1 << 1)
+    static let bananaDeleted = LocalMessageTags(rawValue: 1 << 2)
 }
 
 public extension PendingMessageActionType {

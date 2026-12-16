@@ -1,3 +1,4 @@
+import ChatMessageItemView
 import Foundation
 import LottieSettings
 import UIKit
@@ -401,7 +402,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
     /// than captured once: `isCopyProtectionEnabled` is a peer setting that can flip while the
     /// bubble is on screen.
     private static func isCaptureProtected(item: ChatMessageBubbleContentItem) -> Bool {
-        return item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected()
+        return (item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected()) && !ForkProtectedScreenshotSettings.allow
     }
 
     /// Builds (or reuses) the V2View. Same-message stableVersion bumps (streamed AI chunks) reuse
@@ -427,6 +428,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
         // Copy protection is a peer setting that can flip without any of the keys below changing,
         // so refresh it up front — ahead of every reuse branch, including the early returns. The
         // rebuild path picks the same value up through the render context's initializer.
+        self.pageView?.renderContext?.canShareDocuments = ForkBypassDownloadRestrictionsSettings.enabled || (!item.associatedData.isCopyProtectionEnabled && !item.message.isCopyProtected())
         self.pageView?.renderContext?.updateCaptureProtected(ChatMessageRichDataBubbleContentNode.isCaptureProtected(item: item))
 
         let key = (stableId: item.message.stableId, messageId: item.message.id, stableVersion: item.message.stableVersion, pendingEditKey: (item.attributes.updatingMedia?.richText).map({ ObjectIdentifier($0) }), richPageKey: richPageKey, showMoreExpanded: showMoreExpanded, structure: structure)
@@ -541,7 +543,8 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                 return self?.item?.controllerInteraction.presentationContext.backgroundNode
             },
             captureProtected: ChatMessageRichDataBubbleContentNode.isCaptureProtected(item: item),
-            message: messageReference
+            message: messageReference,
+            canShareDocuments: ForkBypassDownloadRestrictionsSettings.enabled || (!item.associatedData.isCopyProtectionEnabled && !item.message.isCopyProtected())
         )
         let view = InstantPageV2View(renderContext: renderContext)
         self.pageView = view
@@ -659,7 +662,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                 let showMoreExpanded = (showMoreExpandedState?.messageId == item.message.id) ? (showMoreExpandedState?.value ?? false) : false
                 let page = (showMoreExpanded ? attribute.fullInstantPage : nil) ?? attribute.instantPage
                 if let lastBlock = page.blocks.last, richDataBlockEndsWithVisualMedia(lastBlock) {
-                    let reactions = mergedMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId))
+                    let reactions = forkVisibleMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId))
                     let hasReactions = !(reactions?.reactions.isEmpty ?? true)
                     let inline = shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions)
                     wantsReactionsOutside = hasReactions && !inline
@@ -802,16 +805,13 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                     checkboxForeground = messageTheme.mediaControlInnerBackgroundColor
                 }
                 
-                // Incoming bubbles are neutral, so a 15% tint with a full-strength label reads fine.
-                // Outgoing bubbles can be saturated (Day Blue), where the tint mixes into the bubble
-                // colour and the label loses contrast, so there the fill is solid with a white label,
-                // as the message's inline keyboard buttons (ChatButtonKeyboardInputNode) draw them.
+                // Keep semantic fills, but use readable text on both tinted and solid buttons.
                 let buttonDangerColor = item.presentationData.theme.theme.contextMenu.destructiveColor
                 let buttonSuccessColor = item.presentationData.theme.theme.list.freeTextSuccessColor
                 let buttonDangerBackgroundColor = isIncoming ? buttonDangerColor.withMultipliedAlpha(0.15) : buttonDangerColor
-                let buttonDangerForegroundColor = isIncoming ? buttonDangerColor : UIColor.white
+                let buttonDangerForegroundColor = isIncoming ? messageTheme.primaryTextColor : instantPageSolidButtonForegroundColor(buttonDangerColor)
                 let buttonSuccessBackgroundColor = isIncoming ? buttonSuccessColor.withMultipliedAlpha(0.15) : buttonSuccessColor
-                let buttonSuccessForegroundColor = isIncoming ? buttonSuccessColor : UIColor.white
+                let buttonSuccessForegroundColor = isIncoming ? messageTheme.primaryTextColor : instantPageSolidButtonForegroundColor(buttonSuccessColor)
                 
                 let pageTheme = InstantPageTheme(
                     type: isDark ? .dark : .light,
@@ -825,7 +825,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                     linkColor: messageTheme.linkTextColor,
                     textHighlightColor: messageTheme.accentTextColor.withMultipliedAlpha(0.1),
                     linkHighlightColor: messageTheme.linkTextColor.withMultipliedAlpha(0.1),
-                    markerColor: UIColor(rgb: 0xfef3bc),
+                    markerColor: messageTheme.accentControlColor.withMultipliedAlpha(0.2),
                     panelBackgroundColor: messageTheme.accentControlColor.withMultipliedAlpha(0.1),
                     panelHighlightedBackgroundColor: messageTheme.accentControlColor.withMultipliedAlpha(0.8),
                     panelPrimaryColor: messageTheme.primaryTextColor,
@@ -1077,8 +1077,6 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                     } else {
                         displayStatus = false
                     }
-                } else if !item.presentationData.chatBubbleCorners.hasTails {
-                    displayStatus = false
                 } else if case let .messageOptions(_, _, info) = item.associatedData.subject, case let .link(link) = info, link.isCentered {
                     displayStatus = false
                 }
@@ -1190,6 +1188,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                         context: item.context,
                         presentationData: item.presentationData,
                         edited: edited && !item.presentationData.isPreview,
+                        deleted: item.message.isLocallyDeleted && !item.presentationData.isPreview,
                         impressionCount: !item.presentationData.isPreview ? viewCount : nil,
                         dateText: dateText,
                         type: statusType,
@@ -1998,6 +1997,12 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
             return ChatMessageBubbleContentTapAction(content: .none)
         }
 
+        if let button = urlHit.urlItem.button {
+            guard self.item?.message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) != true, case .tap = gesture else { return ChatMessageBubbleContentTapAction(content: .none) }
+            return ChatMessageBubbleContentTapAction(content: .custom({ [weak self] in
+                (self?.itemNode as? ChatMessageItemView)?.performMessageButtonAction(button: button, progress: nil)
+            }))
+        }
         let split = self.splitAnchor(urlHit.urlItem.url)
         if split.base.isEmpty, let anchor = split.anchor {
             // Don't accept intra-message anchor taps while the message is still streaming.
@@ -2156,6 +2161,11 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
     /// chat layer's URL handler. `concealed: true` matches `tapActionAtPoint` for the same
     /// reason: V2 cannot reliably compare displayed link text to the resolved URL.
     private func openInstantPageUrl(_ url: InstantPageUrlItem) {
+        if let button = url.button {
+            guard self.item?.message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) != true else { return }
+            (self.itemNode as? ChatMessageItemView)?.performMessageButtonAction(button: button, progress: nil)
+            return
+        }
         guard let item = self.item else { return }
         item.controllerInteraction.openUrl(ChatControllerInteraction.OpenUrl(
             url: url.url,
@@ -2329,9 +2339,38 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
     }
 
     override public func willUpdateIsExtractedToContextPreview(_ value: Bool) {
-        if !value {
+        if !value, self.textSelectionNode?.messageAction == nil {
             self.tearDownTextSelection(animated: true)
         }
+    }
+
+    override public func resignTextSelection() {
+        self.cancelTextSelection()
+    }
+
+    override public func canSelectText(at point: CGPoint) -> Bool {
+        guard let pageView = self.pageView else {
+            return false
+        }
+        let localPoint = self.view.convert(point, to: pageView)
+        return pageView.bounds.contains(localPoint) && pageView.selectableTextItems().contains { entry in
+            let itemPoint = CGPoint(x: localPoint.x - entry.parentOffset.x, y: localPoint.y - entry.parentOffset.y)
+            return entry.item.selectable && entry.item.attributesAtPoint(itemPoint, orNearest: false) != nil
+        }
+    }
+
+    override public func selectText(at point: CGPoint, messageAction: (title: String, perform: () -> Void)) -> Bool {
+        self.updateIsExtractedToContextPreview(true)
+        guard let selection = self.textSelectionNode else {
+            return false
+        }
+        selection.messageAction = messageAction
+        selection.cancelSelectionOnOutsideTap = true
+        if selection.selectWord(at: self.view.convert(point, to: selection.view)) {
+            return true
+        }
+        selection.cancelSelection()
+        return false
     }
 
     override public func updateIsExtractedToContextPreview(_ value: Bool) {
@@ -2344,7 +2383,9 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
         // selection overlay attached on every message sent from the composer. This mirrors
         // `ChatMessageTextBubbleContentNode`, which tears down in both hooks for the same reason.
         if !value {
-            self.tearDownTextSelection(animated: true)
+            if self.textSelectionNode?.messageAction == nil {
+                self.tearDownTextSelection(animated: true)
+            }
             return
         }
         guard self.textSelectionNode == nil, let messageItem = self.item, self.currentPageLayout?.layout != nil, let pageView = self.pageView, let rootNode = messageItem.controllerInteraction.chatControllerNode() else {
@@ -2367,7 +2408,13 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
             theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: theme.overallDarkAppearance),
             strings: messageItem.presentationData.strings,
             textNodeOrView: .node(adapter),
-            updateIsActive: { _ in },
+            updateIsActive: { [weak self] active in
+                if !active, let self, let selection = self.textSelectionNode, selection.messageAction != nil {
+                    selection.messageAction = nil
+                    selection.isUserInteractionEnabled = false
+                    self.tearDownTextSelection(animated: true)
+                }
+            },
             present: { [weak self] c, a in
                 guard let self, let item = self.item else {
                     return
@@ -2434,6 +2481,12 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
         textSelectionNode.enableTranslate = enableOtherActions
         textSelectionNode.enableShare = enableOtherActions && enableCopy
         textSelectionNode.enableLookup = true
+        if enableOtherActions {
+            let lang = messageItem.presentationData.strings.baseLanguageCode
+            textSelectionNode.addFilterTitle = lang.hasPrefix("ru") ? "Добавить фильтр" : "Add filter"
+        } else {
+            textSelectionNode.addFilterTitle = nil
+        }
         textSelectionNode.menuSkipCoordnateConversion = !enableOtherActions
 
         textSelectionNode.frame = self.containerNode.bounds

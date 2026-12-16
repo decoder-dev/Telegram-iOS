@@ -5,19 +5,24 @@ import SwiftSignalKit
 import TelegramCore
 import MtProtoKit
 import TelegramPresentationData
+import TelegramUIPreferences
 import ItemListUI
 import PresentationDataUtils
 import AccountContext
 import UrlEscaping
 import UrlHandling
 import QrCodeUI
+import WebProxyTransport
+import TelegramVLESS
 
 private final class ProxyServerSettingsControllerArguments {
+    let context: AccountContext?
     let updateState: ((ProxyServerSettingsControllerState) -> ProxyServerSettingsControllerState) -> Void
     let share: () -> Void
     let usePasteboardSettings: () -> Void
     
-    init(updateState: @escaping ((ProxyServerSettingsControllerState) -> ProxyServerSettingsControllerState) -> Void, share: @escaping () -> Void, usePasteboardSettings: @escaping () -> Void) {
+    init(context: AccountContext?, updateState: @escaping ((ProxyServerSettingsControllerState) -> ProxyServerSettingsControllerState) -> Void, share: @escaping () -> Void, usePasteboardSettings: @escaping () -> Void) {
+        self.context = context
         self.updateState = updateState
         self.share = share
         self.usePasteboardSettings = usePasteboardSettings
@@ -34,14 +39,19 @@ private enum ProxySettingsSection: Int32 {
 
 private enum ProxySettingsEntry: ItemListNodeEntry {
     case usePasteboardSettings(PresentationTheme, String)
-    case usePasteboardInfo(PresentationTheme, String)
     
     case modeSocks5(PresentationTheme, String, Bool)
     case modeMtp(PresentationTheme, String, Bool)
     case modeWeb(PresentationTheme, String, Bool)
+    case webInfo(PresentationTheme, String)
+    case modeVless(PresentationTheme, String, Bool)
+    case vlessInfo(PresentationTheme, VlessEditorFeedback)
+    case socks5Info(PresentationTheme, String)
+    case mtpInfo(PresentationTheme, String)
     
     case connectionHeader(PresentationTheme, String)
     case connectionServer(PresentationTheme, PresentationStrings, String, String)
+    case connectionVless(PresentationTheme, String)
     case connectionPort(PresentationTheme, PresentationStrings, String, String)
     
     case credentialsHeader(PresentationTheme, String)
@@ -53,11 +63,11 @@ private enum ProxySettingsEntry: ItemListNodeEntry {
     
     var section: ItemListSectionId {
         switch self {
-            case .usePasteboardSettings, .usePasteboardInfo:
+            case .usePasteboardSettings:
                 return ProxySettingsSection.pasteboard.rawValue
-            case .modeSocks5, .modeMtp, .modeWeb:
+            case .modeSocks5, .modeMtp, .modeWeb, .webInfo, .modeVless, .socks5Info, .mtpInfo:
                 return ProxySettingsSection.mode.rawValue
-            case .connectionHeader, .connectionServer, .connectionPort:
+            case .connectionHeader, .connectionServer, .connectionVless, .vlessInfo, .connectionPort:
                 return ProxySettingsSection.connection.rawValue
             case .credentialsHeader, .credentialsUsername, .credentialsPassword, .credentialsSecret:
                 return ProxySettingsSection.credentials.rawValue
@@ -68,35 +78,27 @@ private enum ProxySettingsEntry: ItemListNodeEntry {
     
     var stableId: Int32 {
         switch self {
-            case .usePasteboardSettings:
-                return 0
-            case .usePasteboardInfo:
-                return 1
-            case .modeSocks5:
-                return 2
-            case .modeMtp:
-                return 3
-            case .modeWeb:
-                return 4
-            case .connectionHeader:
-                return 5
-            case .connectionServer:
-                return 6
-            case .connectionPort:
-                return 7
-            case .credentialsHeader:
-                return 8
-            case .credentialsUsername:
-                return 9
-            case .credentialsPassword:
-                return 10
-            case .credentialsSecret:
-                return 11
-            case .share:
-                return 13
+            case .usePasteboardSettings: return 0
+            case .modeSocks5: return 2
+            case .socks5Info: return 3
+            case .modeMtp: return 4
+            case .mtpInfo: return 5
+            case .modeWeb: return 6
+            case .webInfo: return 7
+            case .modeVless: return 8
+            case .vlessInfo: return 12
+            case .connectionHeader: return 9
+            case .connectionServer: return 10
+            case .connectionVless: return 11
+            case .connectionPort: return 13
+            case .credentialsHeader: return 14
+            case .credentialsUsername: return 15
+            case .credentialsPassword: return 16
+            case .credentialsSecret: return 17
+            case .share: return 18
         }
     }
-    
+
     static func <(lhs: ProxySettingsEntry, rhs: ProxySettingsEntry) -> Bool {
         return lhs.stableId < rhs.stableId
     }
@@ -105,41 +107,73 @@ private enum ProxySettingsEntry: ItemListNodeEntry {
         let arguments = arguments as! ProxyServerSettingsControllerArguments
         switch self {
             case let .usePasteboardSettings(_, title):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                     arguments.usePasteboardSettings()
                 })
-            case let .usePasteboardInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .modeSocks5(_, text, value):
-                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
+                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .legacy, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
                     arguments.updateState { state in
                         return state.withMode(.socks5)
                     }
                 })
             case let .modeMtp(_, text, value):
-                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
+                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .legacy, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
                     arguments.updateState { state in
                         return state.withMode(.mtp)
                     }
                 })
             case let .modeWeb(_, text, value):
-                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
+                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .legacy, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
                     arguments.updateState { state in
                         return state.withMode(.web)
                     }
                 })
+            case let .modeVless(_, text, value):
+                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .legacy, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
+                    arguments.updateState { state in
+                        var state = state
+                        state.mode = .vless
+                        return state
+                    }
+                })
+            case let .vlessInfo(_, feedback):
+                if feedback.isError {
+                    if let context = arguments.context {
+                        let text = NSAttributedString(string: feedback.text, font: Font.regular(presentationData.fontSize.itemListBaseHeaderFontSize), textColor: presentationData.theme.list.itemDestructiveColor)
+                        return ItemListTextItem(presentationData: presentationData, text: .custom(context: context, string: text), sectionId: self.section)
+                    } else {
+                        return ItemListTextItem(presentationData: presentationData, text: .plain(feedback.text), sectionId: self.section)
+                    }
+                }
+                return ItemListTextItem(presentationData: presentationData, text: .plain(feedback.text), sectionId: self.section)
+            case let .socks5Info(_, text):
+                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            case let .mtpInfo(_, text):
+                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            case let .webInfo(_, text):
+                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .connectionHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .connectionServer(_, _, placeholder, text):
-                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(), text: text, placeholder: placeholder, type: .regular(capitalization: false, autocorrection: false), sectionId: self.section, textUpdated: { value in
+                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(), text: text, placeholder: placeholder, type: .regular(capitalization: false, autocorrection: false), sectionId: self.section, textUpdated: { value in
                     arguments.updateState { current in
                         var state = current
                         state.host = value
                         return state
                     }
                 }, action: {})
+            case let .connectionVless(_, text):
+                // Preserve the complete pasted link: the parser reports oversize input
+                // instead of silently truncating credentials or transport parameters.
+                return ItemListMultilineInputItem(presentationData: presentationData, systemStyle: .legacy, text: text, placeholder: "vless://…", maxLength: nil, sectionId: self.section, style: .blocks, capitalization: false, autocorrection: false, textUpdated: { value in
+                    arguments.updateState { current in
+                        var state = current
+                        state.host = value
+                        return state
+                    }
+                })
             case let .connectionPort(_, _, placeholder, text):
-                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(), text: text, placeholder: placeholder, type: .number, sectionId: self.section, textUpdated: { value in
+                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(), text: text, placeholder: placeholder, type: .number, sectionId: self.section, textUpdated: { value in
                     arguments.updateState { current in
                         var state = current
                         state.port = value
@@ -149,7 +183,7 @@ private enum ProxySettingsEntry: ItemListNodeEntry {
             case let .credentialsHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .credentialsUsername(_, _, placeholder, text):
-                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(), text: text, placeholder: placeholder, sectionId: self.section, textUpdated: { value in
+                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(), text: text, placeholder: placeholder, sectionId: self.section, textUpdated: { value in
                     arguments.updateState { current in
                         var state = current
                         state.username = value
@@ -157,7 +191,7 @@ private enum ProxySettingsEntry: ItemListNodeEntry {
                     }
                 }, action: {})
             case let .credentialsPassword(_, _, placeholder, text):
-                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(), text: text, placeholder: placeholder, type: .password, sectionId: self.section, textUpdated: { value in
+                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(), text: text, placeholder: placeholder, type: .password, sectionId: self.section, textUpdated: { value in
                     arguments.updateState { current in
                         var state = current
                         state.password = value
@@ -165,7 +199,7 @@ private enum ProxySettingsEntry: ItemListNodeEntry {
                     }
                 }, action: {})
             case let .credentialsSecret(_, _, placeholder, text):
-                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(), text: text, placeholder: placeholder, type: .regular(capitalization: false, autocorrection: false), sectionId: self.section, textUpdated: { value in
+                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(), text: text, placeholder: placeholder, type: .regular(capitalization: false, autocorrection: false), sectionId: self.section, textUpdated: { value in
                     arguments.updateState { current in
                         var state = current
                         state.secret = value
@@ -173,7 +207,7 @@ private enum ProxySettingsEntry: ItemListNodeEntry {
                     }
                 }, action: {})
             case let .share(_, text, enabled):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: enabled ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: text, kind: enabled ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                     arguments.share()
                 })
         }
@@ -184,6 +218,27 @@ enum ProxyServerSettingsControllerMode {
     case socks5
     case mtp
     case web
+    case vless
+}
+
+public enum ProxyServerSettingsPreferredMode {
+    case socks5
+    case mtp
+    case web
+    case vless
+}
+
+private func mapPreferredMode(_ mode: ProxyServerSettingsPreferredMode) -> ProxyServerSettingsControllerMode {
+    switch mode {
+    case .socks5:
+        return .socks5
+    case .mtp:
+        return .mtp
+    case .web:
+        return .web
+    case .vless:
+        return .vless
+    }
 }
 
 /// A WEB proxy is host + secret only: its port is always 443, so the editor omits the
@@ -194,13 +249,29 @@ func proxyServerSettingsControllerMode(for connection: ProxyServerConnection) ->
             return .socks5
         case .mtp:
             return .mtp
+        case .vless:
+            return .vless
         case .web:
             return .web
     }
 }
 
 struct ProxyServerSettingsControllerState: Equatable {
-    var mode: ProxyServerSettingsControllerMode
+    var mode: ProxyServerSettingsControllerMode {
+        didSet {
+            if oldValue != mode {
+                if oldValue == .vless {
+                    vlessDraft = host
+                    host = serverDraft
+                } else if mode == .vless {
+                    serverDraft = host
+                    host = vlessDraft
+                }
+            }
+        }
+    }
+    var vlessDraft = ""
+    var serverDraft = ""
     var host: String
     var port: String
     var username: String
@@ -222,7 +293,7 @@ struct ProxyServerSettingsControllerState: Equatable {
     }
 
     var isComplete: Bool {
-        if self.host.isEmpty {
+        if self.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return false
         }
         switch self.mode {
@@ -230,23 +301,23 @@ struct ProxyServerSettingsControllerState: Equatable {
                 if self.port.isEmpty || Int(self.port) == nil {
                     return false
                 }
-            case .web:
+            case .web, .vless:
                 break
         }
         switch self.mode {
             case .socks5:
-                break
+                if Int(self.port).map({ (1...65535).contains($0) }) != true {
+                    return false
+                }
             case .mtp:
-                let secretIsValid = MTProxySecret.parse(self.secret) != nil
-                if !secretIsValid {
-                    return false
-                }
+                if MTProxySecret.parse(self.secret) == nil { return false }
             case .web:
-                // Deliberately not MTProxySecret.parse: that accepts `ee` and domain
-                // secret forms the WEB transport cannot carry.
-                if canonicalWebProxyAddress(self.host) == nil || parseWebProxySecret(self.secret) == nil {
-                    return false
-                }
+                if canonicalWebProxyAddress(self.host) == nil || parseWebProxySecret(self.secret) == nil { return false }
+            case .vless:
+                if !isValidVlessProxyURL(self.host.trimmingCharacters(in: .whitespacesAndNewlines)) { return false }
+        }
+        if self.mode != .web && self.mode != .vless {
+            if Int(self.port).map({ (1...65535).contains($0) }) != true { return false }
         }
         return true
     }
@@ -260,26 +331,49 @@ private func proxyServerSettingsControllerEntries(presentationData: Presentation
     }
     
     entries.append(.modeSocks5(presentationData.theme, presentationData.strings.SocksProxySetup_ProxySocks5, state.mode == .socks5))
+    if state.mode == .socks5 {
+        entries.append(.socks5Info(presentationData.theme, ForkProxyDescriptionStrings.socks5))
+    }
     entries.append(.modeMtp(presentationData.theme, presentationData.strings.SocksProxySetup_ProxyTelegram, state.mode == .mtp))
-    entries.append(.modeWeb(presentationData.theme, presentationData.strings.SocksProxySetup_ProxyWeb, state.mode == .web))
+    if state.mode == .mtp {
+        entries.append(.mtpInfo(presentationData.theme, ForkProxyDescriptionStrings.mtp))
+    }
+    entries.append(.modeWeb(presentationData.theme, ForkWebProxyStrings.proxyType, state.mode == .web))
+    if state.mode == .web {
+        entries.append(.webInfo(presentationData.theme, ForkWebProxyStrings.callsNote))
+    }
+    entries.append(.modeVless(presentationData.theme, "VLESS", state.mode == .vless))
     
-    entries.append(.connectionHeader(presentationData.theme, presentationData.strings.SocksProxySetup_Connection.uppercased()))
-    entries.append(.connectionServer(presentationData.theme, presentationData.strings, presentationData.strings.SocksProxySetup_Hostname, state.host))
-    if case .web = state.mode {
-        // A WEB relay is always HTTPS on 443; ProxyServerSettings.init pins it.
+    let connectionHeaderTitle = state.mode == .vless ? "URL" : presentationData.strings.SocksProxySetup_Connection.uppercased()
+    entries.append(.connectionHeader(presentationData.theme, connectionHeaderTitle))
+    let serverPlaceholder: String
+    if state.mode == .web {
+        serverPlaceholder = ForkWebProxyStrings.maskingSite
+    } else if state.mode == .vless {
+        serverPlaceholder = "vless://…"
     } else {
+        serverPlaceholder = presentationData.strings.SocksProxySetup_Hostname
+    }
+    
+    if state.mode == .vless {
+        entries.append(.connectionVless(presentationData.theme, state.host))
+        entries.append(.vlessInfo(presentationData.theme, vlessEditorInfo(state.host)))
+    } else {
+        entries.append(.connectionServer(presentationData.theme, presentationData.strings, serverPlaceholder, state.host))
+    }
+    
+    if state.mode != .web && state.mode != .vless {
         entries.append(.connectionPort(presentationData.theme, presentationData.strings, presentationData.strings.SocksProxySetup_Port, state.port))
     }
     
     switch state.mode {
+        case .vless:
+            break
         case .socks5:
             entries.append(.credentialsHeader(presentationData.theme, presentationData.strings.SocksProxySetup_Credentials))
             entries.append(.credentialsUsername(presentationData.theme, presentationData.strings, presentationData.strings.SocksProxySetup_Username, state.username))
             entries.append(.credentialsPassword(presentationData.theme, presentationData.strings, presentationData.strings.SocksProxySetup_Password, state.password))
-        case .mtp:
-            entries.append(.credentialsHeader(presentationData.theme, presentationData.strings.SocksProxySetup_RequiredCredentials))
-            entries.append(.credentialsSecret(presentationData.theme, presentationData.strings, presentationData.strings.SocksProxySetup_SecretPlaceholder, state.secret))
-        case .web:
+        case .mtp, .web:
             entries.append(.credentialsHeader(presentationData.theme, presentationData.strings.SocksProxySetup_RequiredCredentials))
             entries.append(.credentialsSecret(presentationData.theme, presentationData.strings, presentationData.strings.SocksProxySetup_SecretPlaceholder, state.secret))
     }
@@ -289,40 +383,46 @@ private func proxyServerSettingsControllerEntries(presentationData: Presentation
     return entries
 }
 
-func proxyServerSettings(with state: ProxyServerSettingsControllerState) -> ProxyServerSettings? {
+private func proxyServerSettings(with state: ProxyServerSettingsControllerState) -> ProxyServerSettings? {
     guard state.isComplete else {
-        return nil
-    }
-    if case .web = state.mode {
-        return makeWebProxySettings(address: state.host, secret: state.secret)
-    }
-    guard let port = Int32(state.port) else {
         return nil
     }
     switch state.mode {
         case .socks5:
+            guard let port = Int32(state.port) else {
+                return nil
+            }
             return ProxyServerSettings(host: state.host, port: port, connection: .socks5(username: state.username.isEmpty ? nil : state.username, password: state.password.isEmpty ? nil : state.password))
         case .mtp:
-            if let parsedSecret = MTProxySecret.parse(state.secret) {
-                return ProxyServerSettings(host: state.host, port: port, connection: .mtp(secret: parsedSecret.serialize()))
+            guard let port = Int32(state.port), let parsedSecret = MTProxySecret.parse(state.secret) else {
+                return nil
             }
-            return nil
+            return ProxyServerSettings(host: state.host, port: port, connection: .mtp(secret: parsedSecret.serialize()))
+        case .vless:
+            let url = state.host.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isValidVlessProxyURL(url), let data = url.data(using: .utf8),
+                  let components = URLComponents(string: url), let host = components.host, let port = components.port else {
+                return nil
+            }
+            // host/port are stored for display; the full URL in the secret is the source of truth.
+            return ProxyServerSettings(host: host, port: Int32(port), connection: .vless(secret: data))
         case .web:
-            return nil
+            return makeWebProxySettings(address: state.host, secret: state.secret)
     }
 }
 
-public func proxyServerSettingsController(context: AccountContext, currentSettings: ProxyServerSettings? = nil) -> ViewController {
+public func proxyServerSettingsController(context: AccountContext, currentSettings: ProxyServerSettings? = nil, preferredInitialMode: ProxyServerSettingsPreferredMode? = nil) -> ViewController {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-    return proxyServerSettingsController(sharedContext: context.sharedContext, context: context, presentationData: presentationData, updatedPresentationData: context.sharedContext.presentationData, accountManager: context.sharedContext.accountManager, network: context.account.network, currentSettings: currentSettings)
+    return proxyServerSettingsController(sharedContext: context.sharedContext, context: context, presentationData: presentationData, updatedPresentationData: context.sharedContext.presentationData, accountManager: context.sharedContext.accountManager, network: context.account.network, currentSettings: currentSettings, preferredInitialMode: preferredInitialMode)
 }
 
-func proxyServerSettingsController(sharedContext: SharedAccountContext, context: AccountContext? = nil, presentationData: PresentationData, updatedPresentationData: Signal<PresentationData, NoError>, accountManager: AccountManager<TelegramAccountManagerTypes>, network: Network, currentSettings: ProxyServerSettings?) -> ViewController {
-    var currentMode: ProxyServerSettingsControllerMode = .socks5
+func proxyServerSettingsController(sharedContext: SharedAccountContext, context: AccountContext? = nil, presentationData: PresentationData, updatedPresentationData: Signal<PresentationData, NoError>, accountManager: AccountManager<TelegramAccountManagerTypes>, network: Network, currentSettings: ProxyServerSettings?, preferredInitialMode: ProxyServerSettingsPreferredMode? = nil) -> ViewController {
+    var currentMode: ProxyServerSettingsControllerMode = preferredInitialMode.map(mapPreferredMode) ?? .socks5
     var currentAddress: String?
     var currentUsername: String?
     var currentPassword: String?
     var currentSecret: String?
+    var currentVlessURL: String?
     var pasteboardSettings: ProxyServerSettings?
     if let currentSettings = currentSettings {
         switch currentSettings.connection {
@@ -339,12 +439,24 @@ func proxyServerSettingsController(sharedContext: SharedAccountContext, context:
                 currentAddress = currentSettings.webProxyAddress
                 currentSecret = webProxySecretString(secret)
                 currentMode = .web
+            case let .vless(secret):
+                currentMode = .vless
+                currentVlessURL = String(data: secret, encoding: .utf8)
+        }
+    } else if let preferredInitialMode = preferredInitialMode {
+        currentMode = mapPreferredMode(preferredInitialMode)
+        if currentMode == .web {
+            currentSecret = ""
         }
     } else {
-        let pasteboardText = UIPasteboard.general.string ?? ""
-        if let webSettings = parseWebProxySettingsLink(pasteboardText) {
+        let pasteboardUrl = UIPasteboard.general.string ?? ""
+        let trimmedPasteboardUrl = pasteboardUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedPasteboardUrl.lowercased().hasPrefix("vless://"), isValidVlessProxyURL(trimmedPasteboardUrl),
+           let data = trimmedPasteboardUrl.data(using: .utf8), let components = URLComponents(string: trimmedPasteboardUrl), let host = components.host, let port = components.port {
+            pasteboardSettings = ProxyServerSettings(host: host, port: Int32(port), connection: .vless(secret: data))
+        } else if let webSettings = parseWebProxySettingsLink(pasteboardUrl) {
             pasteboardSettings = webSettings
-        } else if let proxy = parseProxyUrl(sharedContext: sharedContext, url: pasteboardText) {
+        } else if let proxy = parseProxyUrl(sharedContext: sharedContext, url: pasteboardUrl) {
             if let secret = proxy.secret, let parsedSecret = MTProxySecret.parseData(secret) {
                 pasteboardSettings = ProxyServerSettings(host: proxy.host, port: proxy.port, connection: .mtp(secret: parsedSecret.serialize()))
             } else {
@@ -353,7 +465,13 @@ func proxyServerSettingsController(sharedContext: SharedAccountContext, context:
         }
     }
 
-    let initialState = ProxyServerSettingsControllerState(mode: currentMode, host: currentAddress ?? currentSettings?.host ?? "", port: (currentSettings?.port).flatMap { "\($0)" } ?? "", username: currentUsername ?? "", password: currentPassword ?? "", secret: currentSecret ?? "")
+    let initialHost: String
+    if currentMode == .vless {
+        initialHost = currentVlessURL ?? ""
+    } else {
+        initialHost = currentAddress ?? currentSettings?.host ?? ""
+    }
+    let initialState = ProxyServerSettingsControllerState(mode: currentMode, host: initialHost, port: (currentSettings?.port).flatMap { "\($0)" } ?? "", username: currentUsername ?? "", password: currentPassword ?? "", secret: currentSecret ?? "")
     let stateValue = Atomic(value: initialState)
     let statePromise = ValuePromise(initialState, ignoreRepeated: true)
     let updateState: ((ProxyServerSettingsControllerState) -> ProxyServerSettingsControllerState) -> Void = { f in
@@ -365,7 +483,7 @@ func proxyServerSettingsController(sharedContext: SharedAccountContext, context:
     
     var shareImpl: (() -> Void)?
     
-    let arguments = ProxyServerSettingsControllerArguments(updateState: { f in
+    let arguments = ProxyServerSettingsControllerArguments(context: context, updateState: { f in
         updateState(f)
     }, share: {
         shareImpl?()
@@ -373,20 +491,24 @@ func proxyServerSettingsController(sharedContext: SharedAccountContext, context:
         if let pasteboardSettings = pasteboardSettings {
             updateState { state in
                 var state = state
-                state.host = pasteboardSettings.host
                 state.port = "\(pasteboardSettings.port)"
                 switch pasteboardSettings.connection {
                     case let .socks5(username, password):
                         state.mode = .socks5
+                        state.host = pasteboardSettings.host
                         state.username = username ?? ""
                         state.password = password ?? ""
                     case let .mtp(secret):
                         state.mode = .mtp
+                        state.host = pasteboardSettings.host
                         state.secret = hexString(secret)
                     case let .web(secret, _):
                         state.mode = .web
                         state.host = pasteboardSettings.webProxyAddress ?? pasteboardSettings.host
                         state.secret = webProxySecretString(secret)
+                    case let .vless(secret):
+                        state.mode = .vless
+                        state.host = String(data: secret, encoding: .utf8) ?? ""
                 }
                 return state
             }
@@ -395,7 +517,7 @@ func proxyServerSettingsController(sharedContext: SharedAccountContext, context:
     
     let signal = combineLatest(updatedPresentationData, statePromise.get())
     |> deliverOnMainQueue
-    |> map { presentationData, state -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state -> (ItemListControllerState, (ItemListNodeState, ProxyServerSettingsControllerArguments)) in
         var presentationData = presentationData
         let updatedTheme = presentationData.theme.withModalBlocksBackground()
         presentationData = presentationData.withUpdated(theme: updatedTheme)
@@ -436,7 +558,7 @@ func proxyServerSettingsController(sharedContext: SharedAccountContext, context:
         return (controllerState, (listState, arguments))
     }
     
-    let controller = ItemListController(presentationData: ItemListPresentationData(presentationData), updatedPresentationData: updatedPresentationData |> map(ItemListPresentationData.init(_:)), state: signal, tabBarItem: nil)
+    let controller = ItemListController(presentationData: ItemListPresentationData(presentationData), updatedPresentationData: updatedPresentationData |> map { ItemListPresentationData($0) }, state: signal, tabBarItem: nil)
     controller.navigationPresentation = .modal
     pushControllerImpl = { [weak controller] c in
         controller?.push(c)

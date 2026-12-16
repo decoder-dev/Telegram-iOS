@@ -605,9 +605,10 @@ public final class ListComposePollOptionComponent: Component {
             }
             self.wasEditing = isEditing
 
-            let verticalInset: CGFloat = 16.0
-            var leftInset: CGFloat = 16.0
-            var rightInset: CGFloat = 16.0
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            let verticalInset = PresentationLayoutMetrics.listHorizontalInset
+            var leftInset = PresentationLayoutMetrics.listHorizontalInset
+            var rightInset = PresentationLayoutMetrics.listHorizontalInset
             let modeSelectorSize = CGSize(width: 32.0, height: 32.0)
             
             if component.hasLeftInset {
@@ -633,7 +634,7 @@ public final class ListComposePollOptionComponent: Component {
                     theme: component.theme,
                     strings: component.strings,
                     externalState: component.externalState ?? TextFieldComponent.ExternalState(),
-                    fontSize: 17.0,
+                    fontSize: fontSize,
                     textColor: component.theme.list.itemPrimaryTextColor,
                     accentColor: component.theme.list.itemPrimaryTextColor,
                     insets: UIEdgeInsets(top: verticalInset, left: 8.0, bottom: verticalInset, right: 8.0),
@@ -643,7 +644,7 @@ public final class ListComposePollOptionComponent: Component {
                     resetText: component.resetText.flatMap { resetText in
                         let result = NSMutableAttributedString(attributedString: resetText.value)
                         result.addAttributes([
-                            .font: Font.regular(17.0),
+                            .font: Font.regular(fontSize),
                             .foregroundColor: component.theme.list.itemPrimaryTextColor
                         ], range: NSRange(location: 0, length: result.length))
                         return result
@@ -688,7 +689,7 @@ public final class ListComposePollOptionComponent: Component {
                 containerSize: CGSize(width: availableSize.width - leftInset - rightInset + 8.0 * 2.0, height: availableSize.height)
             )
             
-            let size = CGSize(width: availableSize.width, height: textFieldSize.height - 1.0)
+            let size = CGSize(width: availableSize.width, height: max(textFieldSize.height - 1.0, max(52.0, PresentationLayoutMetrics.minimumInteractiveSize, fontSize + 28.0)))
             
             var hasReorderIcon = false
             if component.canReorder, let externalState = component.externalState, externalState.hasText {
@@ -824,8 +825,8 @@ public final class ListComposePollOptionComponent: Component {
                 transition.setScale(view: checkView, scale: 0.01)
             }
                 
-            var rightIconsInset: CGFloat = 16.0
-            let minHeight: CGFloat = 52.0
+            var rightIconsInset: CGFloat = PresentationLayoutMetrics.listHorizontalInset
+            let minHeight = max(52.0, PresentationLayoutMetrics.minimumInteractiveSize, fontSize + 28.0)
             
             if let attachment = component.attachment, attachment.alwaysDisplayAttachButton || component.externalState?.hasText == true {
                 var attachButtonTransition = transition
@@ -892,7 +893,7 @@ public final class ListComposePollOptionComponent: Component {
             }
             
             let imageNodeSize = CGSize(width: 40.0, height: 40.0)
-            let imageNodeFrame = CGRect(origin: CGPoint(x: size.width - 16.0 - imageNodeSize.width, y: size.height - minHeight + floor((minHeight - imageNodeSize.height) * 0.5)), size: imageNodeSize)
+            let imageNodeFrame = CGRect(origin: CGPoint(x: size.width - PresentationLayoutMetrics.listHorizontalInset - imageNodeSize.width, y: size.height - minHeight + floor((minHeight - imageNodeSize.height) * 0.5)), size: imageNodeSize)
             
             var isSticker = false
             if let attachment = component.attachment, let file = attachment.media?.media as? TelegramMediaFile, file.isSticker || file.isCustomEmoji {
@@ -1013,7 +1014,7 @@ public final class ListComposePollOptionComponent: Component {
                             let context = DrawingContext(size: size)!
                             context.withFlippedContext { context in
                                 context.clear(CGRect(origin: .zero, size: size))
-                                if let image = extensionImage(fileExtension: fileExtension), let cgImage = image.cgImage {
+                                if let image = extensionImage(fileExtension: fileExtension, fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), let cgImage = image.cgImage {
                                     context.draw(cgImage, in: CGRect(origin: .zero, size: size))
                                 }
                             }
@@ -1309,9 +1310,10 @@ public final class ListComposePollOptionComponent: Component {
                 return
             }
             
-            let verticalInset: CGFloat = 16.0
-            var leftInset: CGFloat = 16.0
-            let rightInset: CGFloat = 16.0
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            let verticalInset = PresentationLayoutMetrics.listHorizontalInset
+            var leftInset = PresentationLayoutMetrics.listHorizontalInset
+            let rightInset = PresentationLayoutMetrics.listHorizontalInset
             
             if component.hasLeftInset {
                 leftInset += 46.0
@@ -1335,7 +1337,7 @@ public final class ListComposePollOptionComponent: Component {
                 let placeholderSize = customPlaceholder.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: value.isEmpty ? " " : value, font: Font.regular(17.0), textColor: component.theme.list.itemPlaceholderTextColor))
+                        text: .plain(NSAttributedString(string: value.isEmpty ? " " : value, font: Font.regular(fontSize), textColor: component.theme.list.itemPlaceholderTextColor))
                     )),
                     environment: {},
                     containerSize: CGSize(width: size.width - leftInset - rightInset, height: 100.0)
@@ -1370,9 +1372,15 @@ public final class ListComposePollOptionComponent: Component {
     }
 }
 
-private let extensionFont = Font.with(size: 15.0, design: .round, weight: .bold)
-private let mediumExtensionFont = Font.with(size: 14.0, design: .round, weight: .bold)
-private let smallExtensionFont = Font.with(size: 12.0, design: .round, weight: .bold)
+private func extensionFont(fontSize: CGFloat) -> UIFont {
+    Font.with(size: floor(fontSize * 15.0 / 17.0), design: .round, weight: .bold)
+}
+private func mediumExtensionFont(fontSize: CGFloat) -> UIFont {
+    Font.with(size: floor(fontSize * 14.0 / 17.0), design: .round, weight: .bold)
+}
+private func smallExtensionFont(fontSize: CGFloat) -> UIFont {
+    Font.with(size: floor(fontSize * 12.0 / 17.0), design: .round, weight: .bold)
+}
 
 private let redColors: (UInt32, UInt32) = (0xff875f, 0xff5069)
 private let greenColors: (UInt32, UInt32) = (0x99de6f, 0x5fb84f)
@@ -1395,7 +1403,7 @@ private let extensionColorsMap: [String: (UInt32, UInt32)] = [
     "ai": yellowColors
 ]
 
-private func generateExtensionImage(colors: (UInt32, UInt32), fileExtension: String) -> UIImage? {
+private func generateExtensionImage(colors: (UInt32, UInt32), fileExtension: String, fontSize: CGFloat) -> UIImage? {
     return generateImage(CGSize(width: 40.0, height: 40.0), rotatedContext: { size, context in
         context.clear(CGRect(origin: CGPoint(), size: size))
         
@@ -1436,13 +1444,13 @@ private func generateExtensionImage(colors: (UInt32, UInt32), fileExtension: Str
         context.restoreGState()
         
         UIGraphicsPushContext(context)
-        let extensionText = NSAttributedString(string: fileExtension, font: fileExtension.count > 3 ? mediumExtensionFont : extensionFont, textColor: .white, paragraphAlignment: .center)
+        let extensionText = NSAttributedString(string: fileExtension, font: fileExtension.count > 3 ? mediumExtensionFont(fontSize: fontSize) : extensionFont(fontSize: fontSize), textColor: .white, paragraphAlignment: .center)
         extensionText.draw(in: CGRect(origin: CGPoint(x: 0.0, y: 15.0), size: size))
         UIGraphicsPopContext()
     })
 }
 
-private func extensionImage(fileExtension: String?) -> UIImage? {
+private func extensionImage(fileExtension: String?, fontSize: CGFloat) -> UIImage? {
     let colors: (UInt32, UInt32)
     if let fileExtension = fileExtension {
         if let extensionColors = extensionColorsMap[fileExtension] {
@@ -1453,5 +1461,5 @@ private func extensionImage(fileExtension: String?) -> UIImage? {
     } else {
         colors = blueColors
     }
-    return generateExtensionImage(colors: colors, fileExtension: fileExtension ?? "")
+    return generateExtensionImage(colors: colors, fileExtension: fileExtension ?? "", fontSize: fontSize)
 }

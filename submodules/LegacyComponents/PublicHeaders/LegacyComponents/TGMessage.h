@@ -2,35 +2,12 @@
 
 #import <Foundation/Foundation.h>
 
-#import <LegacyComponents/TGActionMediaAttachment.h>
 #import <LegacyComponents/TGMediaAttachment.h>
 #import <LegacyComponents/TGImageMediaAttachment.h>
-#import <LegacyComponents/TGLocationMediaAttachment.h>
-#import <LegacyComponents/TGLocalMessageMetaMediaAttachment.h>
 #import <LegacyComponents/TGVideoMediaAttachment.h>
-#import <LegacyComponents/TGContactMediaAttachment.h>
-#import <LegacyComponents/TGForwardedMessageMediaAttachment.h>
-#import <LegacyComponents/TGUnsupportedMediaAttachment.h>
 #import <LegacyComponents/TGDocumentMediaAttachment.h>
-#import <LegacyComponents/TGAudioMediaAttachment.h>
-#import <LegacyComponents/TGReplyMessageMediaAttachment.h>
-#import <LegacyComponents/TGWebPageMediaAttachment.h>
-#import <LegacyComponents/TGReplyMarkupAttachment.h>
-#import <LegacyComponents/TGMessageEntitiesAttachment.h>
-#import <LegacyComponents/TGBotContextResultAttachment.h>
-#import <LegacyComponents/TGViaUserAttachment.h>
-#import <LegacyComponents/TGGameMediaAttachment.h>
-#import <LegacyComponents/TGInvoiceMediaAttachment.h>
-#import <LegacyComponents/TGAuthorSignatureMediaAttachment.h>
-
-#import <LegacyComponents/TGMessageViewCountContentProperty.h>
-
-#import <LegacyComponents/TGBotReplyMarkup.h>
 
 #import <LegacyComponents/PSCoding.h>
-
-#import <LegacyComponents/TGMessageHole.h>
-#import <LegacyComponents/TGMessageGroup.h>
 
 typedef enum {
     TGMessageDeliveryStateDelivered = 0,
@@ -197,22 +174,15 @@ static inline TGMessageSortKey TGTaggedMessageSortKeyExtract(NSData *data, int32
 @property (nonatomic) int64_t fromUid;
 @property (nonatomic) int64_t toUid;
 @property (nonatomic) int64_t cid;
-@property (nonatomic) int64_t groupedId;
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic) NSTimeInterval date;
-@property (nonatomic) NSTimeInterval editDate;
 @property (nonatomic, strong) NSArray *mediaAttachments;
 
 @property (nonatomic) int32_t realDate;
 @property (nonatomic) int64_t randomId;
 
-@property (nonatomic, readonly) int64_t forwardPeerId;
-
 @property (nonatomic) bool containsMention;
 @property (nonatomic) bool containsUnseenMention;
-
-@property (nonatomic, strong) TGActionMediaAttachment *actionInfo;
-@property (nonatomic, readonly) TGLocationMediaAttachment *locationAttachment;
 
 @property (nonatomic, strong) NSArray *textCheckingResults;
 
@@ -224,31 +194,17 @@ static inline TGMessageSortKey TGTaggedMessageSortKeyExtract(NSData *data, int32
 @property (nonatomic) bool isBroadcast;
 @property (nonatomic) NSUInteger layer;
 
-@property (nonatomic, strong) TGBotReplyMarkup *replyMarkup;
-@property (nonatomic) bool hideReplyMarkup;
 @property (nonatomic) bool forceReply;
 
 @property (nonatomic) bool isSilent;
 @property (nonatomic) bool isEdited;
 
-@property (nonatomic, strong) TGMessageViewCountContentProperty *viewCount;
-
-@property (nonatomic, strong) NSArray *entities;
-@property (nonatomic, strong, readonly) NSString *authorSignature;
-@property (nonatomic, strong, readonly) NSString *forwardAuthorSignature;
-
 @property (nonatomic, strong) NSDictionary *contentProperties;
-
-@property (nonatomic, strong) TGMessageHole *hole;
-@property (nonatomic, strong) TGMessageGroup *group;
-
-- (NSArray *)effectiveTextAndEntities;
 
 - (bool)local;
 
 + (void)registerMediaAttachmentParser:(int)type parser:(id<TGMediaAttachmentParser>)parser;
 + (NSArray *)textCheckingResultsForText:(NSString *)text highlightMentionsAndTags:(bool)highlightMentionsAndTags highlightCommands:(bool)highlightCommands entities:(NSArray *)entities;
-+ (NSArray *)entitiesForMarkedUpText:(NSString *)text resultingText:(__autoreleasing NSString **)resultingText;
 + (NSArray *)textCheckingResultsForText:(NSString *)text highlightMentionsAndTags:(bool)highlightMentionsAndTags highlightCommands:(bool)highlightCommands entities:(NSArray *)entities highlightAsExternalMentionsAndHashtags:(bool)highlightAsExternalMentionsAndHashtags;
 
 - (NSData *)serializeMediaAttachments:(bool)includeMeta;
@@ -262,7 +218,6 @@ static inline TGMessageSortKey TGTaggedMessageSortKeyExtract(NSData *data, int32
 + (NSData *)serializeContentProperties:(NSDictionary *)contentProperties;
 + (NSDictionary *)parseContentProperties:(NSData *)data;
 
-- (void)removeReplyAndMarkup;
 
 - (void)filterOutExpiredMedia;
 - (bool)hasExpiredMedia;

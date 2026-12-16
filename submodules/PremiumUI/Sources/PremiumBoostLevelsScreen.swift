@@ -518,7 +518,7 @@ private final class SheetContent: CombinedComponent {
                 let boostButton = boostButton.update(
                     component: ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: theme.list.itemCheckColors.fillColor,
                             foreground: theme.list.itemCheckColors.foregroundColor,
                             pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
@@ -535,7 +535,7 @@ private final class SheetContent: CombinedComponent {
                 let copyButton = copyButton.update(
                     component: ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: theme.list.itemCheckColors.fillColor,
                             foreground: theme.list.itemCheckColors.foregroundColor,
                             pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
@@ -1415,7 +1415,7 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
                         AnyComponent(
                             ButtonComponent(
                                 background: ButtonComponent.Background(
-                                    style: .glass,
+                                    style: .legacy,
                                     color: theme.list.itemCheckColors.fillColor,
                                     foreground: theme.list.itemCheckColors.foregroundColor,
                                     pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

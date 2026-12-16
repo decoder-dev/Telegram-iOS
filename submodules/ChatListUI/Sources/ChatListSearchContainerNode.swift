@@ -121,6 +121,8 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     private let communityId: EnginePeer.Id?
     private var folder: (Int32, String)?
     private let displaySearchFilters: Bool
+    private let filtersAtTop: Bool
+    private let filterBarHeight: CGFloat = 40.0
     private let hasDownloads: Bool
     private var interaction: ChatListSearchInteraction?
     private let openMessage: (EnginePeer, Int64?, EngineMessage.Id, Bool) -> Void
@@ -184,7 +186,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     private var recentAppsDisposable: Disposable?
     private var refreshedGlobalPostSearchStateDisposable: Disposable?
     
-    public init(context: AccountContext, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, filter: ChatListNodePeersFilter, requestPeerType: [ReplyMarkupButtonRequestPeerType]?, excludedPeerIds: Set<EnginePeer.Id> = [], location: ChatListControllerLocation, communityId: EnginePeer.Id? = nil, folder: (Int32, String)?, displaySearchFilters: Bool, hasDownloads: Bool, initialFilter: ChatListSearchFilter = .chats, openPeer originalOpenPeer: @escaping (EnginePeer, EnginePeer?, Int64?, Bool) -> Void, openDisabledPeer: @escaping (EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void, openRecentPeerOptions: @escaping (EnginePeer) -> Void, openMessage originalOpenMessage: @escaping (EnginePeer, Int64?, EngineMessage.Id, Bool) -> Void, addContact: ((String) -> Void)?, peerContextAction: ((EnginePeer, ChatListSearchContextActionSource, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?, present: @escaping (ViewController, Any?) -> Void, presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void, navigationController: NavigationController?, parentController: @escaping () -> ViewController?) {
+    public init(context: AccountContext, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, filter: ChatListNodePeersFilter, requestPeerType: [ReplyMarkupButtonRequestPeerType]?, excludedPeerIds: Set<EnginePeer.Id> = [], location: ChatListControllerLocation, communityId: EnginePeer.Id? = nil, folder: (Int32, String)?, displaySearchFilters: Bool, filtersAtTop: Bool = false, hasDownloads: Bool, initialFilter: ChatListSearchFilter = .chats, openPeer originalOpenPeer: @escaping (EnginePeer, EnginePeer?, Int64?, Bool) -> Void, openDisabledPeer: @escaping (EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void, openRecentPeerOptions: @escaping (EnginePeer) -> Void, openMessage originalOpenMessage: @escaping (EnginePeer, Int64?, EngineMessage.Id, Bool) -> Void, addContact: ((String) -> Void)?, peerContextAction: ((EnginePeer, ChatListSearchContextActionSource, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?, present: @escaping (ViewController, Any?) -> Void, presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void, navigationController: NavigationController?, parentController: @escaping () -> ViewController?) {
         var initialFilter = initialFilter
         if case .chats = initialFilter, case .forum = location {
             initialFilter = .topics
@@ -203,6 +205,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         self.folder = folder
         
         self.displaySearchFilters = displaySearchFilters
+        self.filtersAtTop = filtersAtTop
         self.hasDownloads = hasDownloads
         self.navigationController = navigationController
         self.presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
@@ -757,8 +760,9 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         self.selectedFilterPromise.set(.single(self.selectedFilter))
         self.transitionFraction = transitionFraction
         
-        if let (layout, _) = self.validLayout {
-            self.updateFilterContainerNode(layout: layout, transition: transition)
+        if let (layout, navigationBarHeight) = self.validLayout {
+            let frame = self.filterContainerFrame(layout: layout, navigationBarHeight: navigationBarHeight)
+            self.updateFilterContainerNode(size: frame.size, transition: transition)
         }
     }
     
@@ -811,7 +815,13 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     /// The search filter bar's frame at the bottom (above the keyboard when it is up). Each side keeps clear of a corner
     /// block level with the bar (iPhone Duo's side strip: the folded screen's bottom-right block in landscape) and of
     /// any other safe inset; with equal side insets it is centred as before.
-    private func filterContainerFrame(layout: ContainerViewLayout) -> CGRect {
+    private func filterContainerFrame(layout: ContainerViewLayout, navigationBarHeight: CGFloat) -> CGRect {
+        if self.filtersAtTop {
+            let insets = layout.sideInsets(forBandFrom: navigationBarHeight, to: navigationBarHeight + self.filterBarHeight)
+            let left = insets.left + 12.0
+            let right = insets.right + 12.0
+            return CGRect(x: left, y: navigationBarHeight, width: max(0.0, layout.size.width - left - right), height: self.filterBarHeight)
+        }
         var filtersInsets = UIEdgeInsets(top: 0.0, left: 12.0, bottom: layout.insets(options: [.input]).bottom, right: 12.0)
         if filtersInsets.bottom == 84.0 {
             filtersInsets.bottom -= 6.0
@@ -830,7 +840,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         if self.stateValue.selectedMessageIds != nil {
             filtersInsets.bottom += 48.0
         }
-        let height: CGFloat = 40.0
+        let height = self.filterBarHeight
         let minY = layout.size.height - filtersInsets.bottom - height
         let sideInsets = layout.sideInsets(forBandFrom: minY, to: minY + height)
         let left = sideInsets.left + filtersInsets.left
@@ -838,7 +848,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         return CGRect(origin: CGPoint(x: left, y: minY), size: CGSize(width: layout.size.width - left - right, height: height))
     }
     
-    private func updateFilterContainerNode(layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
+    private func updateFilterContainerNode(size: CGSize, transition: ContainedViewLayoutTransition) {
         var isForum = false
         if case .forum = self.location {
             isForum = true
@@ -851,7 +861,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             filters = defaultAvailableSearchPanes(isForum: isForum, hasDownloads: self.hasDownloads, hasPublicPosts: self.showPublicPostsTab).map(\.filter)
         }
         
-        self.filterContainerNode.update(size: self.filterContainerFrame(layout: layout).size, sideInset: 0.0, filters: filters.map { .filter($0) }, displayGlobalPostsNewBadge: self.displayGlobalPostsNewBadge, selectedFilter: self.selectedFilter?.id, transitionFraction: self.transitionFraction, presentationData: self.presentationData, transition: .animated(duration: 0.4, curve: .spring))
+        self.filterContainerNode.update(size: size, sideInset: 0.0, filters: filters.map { .filter($0) }, displayGlobalPostsNewBadge: self.displayGlobalPostsNewBadge, selectedFilter: self.selectedFilter?.id, transitionFraction: self.transitionFraction, presentationData: self.presentationData, transition: .animated(duration: 0.4, curve: .spring))
     }
 
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
@@ -860,10 +870,11 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         let isFirstTime = self.validLayout == nil
         self.validLayout = (layout, navigationBarHeight)
         
-        let topInset = navigationBarHeight
-        
-        transition.updateFrame(node: self.filterContainerNode, frame: self.filterContainerFrame(layout: layout))
-        self.updateFilterContainerNode(layout: layout, transition: transition)
+        let filterFrame = self.filterContainerFrame(layout: layout, navigationBarHeight: navigationBarHeight)
+        let topInset = self.filtersAtTop && self.displaySearchFilters ? filterFrame.maxY : navigationBarHeight
+
+        transition.updateFrame(node: self.filterContainerNode, frame: filterFrame)
+        self.updateFilterContainerNode(size: filterFrame.size, transition: transition)
         
         self.filterContainerNode.isHidden = !self.displaySearchFilters
         
@@ -1047,13 +1058,15 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             availablePanes = isForum ? [.topics] : [.chats]
         }
         
-        bottomInset += 44.0
-        
+        if !self.filtersAtTop {
+            bottomInset += 44.0
+        }
+
         let edgeEffectHeight: CGFloat = bottomInset + 8.0
         let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - edgeEffectHeight), size: CGSize(width: layout.size.width, height: edgeEffectHeight))
         transition.updateFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
         self.edgeEffectView.update(content: self.presentationData.theme.list.plainBackgroundColor, rect: edgeEffectFrame, edge: .bottom, edgeSize: min(edgeEffectHeight, 50.0), transition: ComponentTransition(transition))
-        transition.updateAlpha(layer: self.edgeEffectView.layer, alpha: edgeEffectHeight > 21.0 ? 1.0 : 0.0)
+        transition.updateAlpha(layer: self.edgeEffectView.layer, alpha: !self.filtersAtTop && edgeEffectHeight > 21.0 ? 1.0 : 0.0)
 
         // Per side: on iPhone Duo the right (or left) safe inset is the side strip, which the results must not
         // run under; elsewhere the two are equal and this is the old symmetric inset.

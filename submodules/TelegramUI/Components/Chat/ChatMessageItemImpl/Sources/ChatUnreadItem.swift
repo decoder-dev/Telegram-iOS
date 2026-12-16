@@ -6,7 +6,6 @@ import Display
 import SwiftSignalKit
 import TelegramPresentationData
 import AccountContext
-import WallpaperBackgroundNode
 import ChatControllerInteraction
 import ChatMessageItem
 import ChatMessageItemCommon
@@ -84,11 +83,6 @@ public class ChatUnreadItemNode: ListViewItemNode {
     public let labelNode: TextNode
     
     public let activateArea: AccessibilityAreaNode
-    
-    private var wallpaperBackgroundNode: WallpaperBackgroundNode?
-    private var backgroundContent: WallpaperBubbleBackgroundNode?
-    
-    private var absolutePosition: (CGRect, CGSize)?
     
     private var theme: ChatPresentationThemeData?
     
@@ -174,37 +168,10 @@ public class ChatUnreadItemNode: ListViewItemNode {
                     let labelFrame = CGRect(origin: CGPoint(x: params.leftInset + floorToScreenPixels((backgroundSize.width - params.leftInset - params.rightInset - size.size.width) / 2.0), y: floorToScreenPixels((backgroundSize.height - size.size.height) / 2.0)), size: size.size)
                     animation.animator.updatePosition(layer: strongSelf.labelNode.layer, position: labelFrame.center, completion: nil)
                     strongSelf.labelNode.bounds = CGRect(origin: CGPoint(), size: labelFrame.size)
-                    
-                    if item.controllerInteraction.presentationContext.backgroundNode?.hasExtraBubbleBackground() == true {
-                        if strongSelf.backgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
-                            backgroundContent.clipsToBounds = true
 
-                            strongSelf.backgroundContent = backgroundContent
-                            strongSelf.insertSubnode(backgroundContent, at: 0)
-                        }
-                    } else {
-                        strongSelf.backgroundContent?.removeFromSupernode()
-                        strongSelf.backgroundContent = nil
-                    }
-                    
-                    if let backgroundContent = strongSelf.backgroundContent {
-                        strongSelf.backgroundNode.isHidden = true
-                        backgroundContent.frame = strongSelf.backgroundNode.frame
-                        if let (rect, containerSize) = strongSelf.absolutePosition {
-                            strongSelf.updateAbsoluteRect(rect, within: containerSize)
-                        }
-                    } else {
-                        strongSelf.backgroundNode.isHidden = false
-                    }
                 }
             })
         }
-    }
-    
-    override public func updateAbsoluteRect(_ rect: CGRect, within containerSize: CGSize) {
-        super.updateAbsoluteRect(rect, within: containerSize)
-        
-        self.absolutePosition = (rect, containerSize)
     }
     
     override public func headers() -> [ListViewItemHeader]? {

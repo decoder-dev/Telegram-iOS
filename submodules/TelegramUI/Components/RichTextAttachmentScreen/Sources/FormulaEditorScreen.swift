@@ -323,7 +323,6 @@ private final class FormulaEditorSheetContent: Component {
 
             let environment = environment[EnvironmentType.self].value
             let theme = environment.theme.withModalBlocksBackground()
-            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
 
             let sideInset: CGFloat = 16.0
             var contentSize = CGSize(width: availableSize.width, height: 38.0)
@@ -410,7 +409,7 @@ private final class FormulaEditorSheetContent: Component {
                 transition: .immediate,
                 component: AnyComponent(Text(
                     text: component.isEditing ? environment.strings.RichText_FormulaEdit : environment.strings.RichText_FormulaAdd,
-                    font: Font.bold(17.0),
+                    font: Font.bold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                     color: theme.list.itemPrimaryTextColor
                 )),
                 environment: {},
@@ -425,13 +424,13 @@ private final class FormulaEditorSheetContent: Component {
             contentSize.height += titleSize.height
             contentSize.height += 40.0
 
-            let headerFont = Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize)
+            let headerFont = Font.regular(13.0)
             let sectionWidth = availableSize.width - sideInset * 2.0
             let latexSectionSize = self.latexSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.RichText_FormulaSectionSourceTitle,
@@ -444,7 +443,7 @@ private final class FormulaEditorSheetContent: Component {
                     items: [
                         AnyComponentWithIdentity(id: "latex", component: AnyComponent(
                             ListTextFieldItemComponent(
-                                style: .glass,
+                                style: .legacy,
                                 theme: theme,
                                 initialText: component.initialLatex,
                                 placeholder: component.placeholderLatex,
@@ -500,7 +499,7 @@ private final class FormulaEditorSheetContent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.RichText_FormulaSectionResultTitle,
@@ -707,7 +706,7 @@ private final class FormulaEditorSheetComponent: Component {
                             self?.dismiss(animated: true)
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .blur(.dark),
                     followContentSizeChanges: true,
                     clipsContent: true,

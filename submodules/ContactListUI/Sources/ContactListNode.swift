@@ -23,6 +23,41 @@ import ContextUI
 import PhoneNumberFormat
 import LocalizedPeerData
 import ContextUI
+import Postbox
+
+func archiveLockedPeerIdsSignal(context: AccountContext) -> Signal<Set<EnginePeer.Id>, NoError> {
+    let passwordConfigured = context.engine.data.subscribe(
+        TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
+    )
+    |> map { preference -> Bool in
+        let settings = preference?.get(ChatArchiveSettings.self) ?? .default
+        return settings.isPasswordConfigured
+    }
+    |> distinctUntilChanged
+    
+    // An open Archive hides nothing from the screen that opened it.
+    let accountPeerId = context.account.peerId
+    let archiveUnlocked = ArchiveLockSession.shared.unlockedSignal
+    |> map { _ -> Bool in
+        return ArchiveLockSession.shared.isUnlocked(accountPeerId: accountPeerId)
+    }
+    |> distinctUntilChanged
+
+    return combineLatest(
+        passwordConfigured,
+        archiveUnlocked,
+        context.engine.messages.chatList(group: .archive, count: 100)
+    )
+    |> mapToSignal { configured, unlocked, _ -> Signal<Set<EnginePeer.Id>, NoError> in
+        if !configured || unlocked {
+            return .single([])
+        }
+        return context.account.postbox.transaction { transaction in
+            return archiveLockedPeerIds(transaction: transaction)
+        }
+    }
+    |> distinctUntilChanged
+}
 
 private let dropDownIcon = { () -> UIImage in
     UIGraphicsBeginImageContextWithOptions(CGSize(width: 12.0, height: 12.0), false, 0.0)
@@ -158,7 +193,7 @@ private enum ContactListNodeEntry: Comparable, Identifiable {
                     style = .generic
                     height = .tall
                 }
-                return ContactListActionItem(presentationData: ItemListPresentationData(presentationData), systemStyle: .glass, title: option.title, subtitle: option.subtitle, icon: option.icon, actionStyle: style, height: height, clearHighlightAutomatically: option.clearHighlightAutomatically, header: header, action: option.action)
+                return ContactListActionItem(presentationData: ItemListPresentationData(presentationData), systemStyle: .legacy, title: option.title, subtitle: option.subtitle, icon: option.icon, actionStyle: style, height: height, clearHighlightAutomatically: option.clearHighlightAutomatically, header: header, action: option.action)
             case let .header(_, header):
                 var sectionId: Int32 = 0
                 var text = ""
@@ -245,7 +280,7 @@ private enum ContactListNodeEntry: Comparable, Identifiable {
                 if case .blocks = listStyle, let id = header?.id.id.base as? Int64 {
                     sectionId = Int32(clamping: id)
                 }
-                return ContactsPeerItem(presentationData: ItemListPresentationData(presentationData), style: listStyle, systemStyle: .glass, sectionId: listStyle == .blocks ? sectionId : 0, sortOrder: nameSortOrder, displayOrder: nameDisplayOrder, context: context, peerMode: isSearch ? .generalSearch(isSavedMessages: false) : .peer, peer: itemPeer, status: status, requiresPremiumForMessaging: requiresPremiumForMessaging, enabled: enabled, selection: selection, selectionPosition: .left, editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false), additionalActions: additionalActions, index: nil, header: listStyle == .blocks ? nil : header, action: { _ in
+                return ContactsPeerItem(presentationData: ItemListPresentationData(presentationData), style: listStyle, systemStyle: .legacy, sectionId: listStyle == .blocks ? sectionId : 0, sortOrder: nameSortOrder, displayOrder: nameDisplayOrder, context: context, peerMode: isSearch ? .generalSearch(isSavedMessages: false) : .peer, peer: itemPeer, status: status, requiresPremiumForMessaging: requiresPremiumForMessaging, enabled: enabled, selection: selection, selectionPosition: .left, editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false), additionalActions: additionalActions, index: nil, header: listStyle == .blocks ? nil : header, action: { _ in
                         interaction.openPeer(peer, .generic, nil, nil)
                 }, disabledAction: { _ in
                     if case let .peer(peer, _, _) = peer {
@@ -867,8 +902,8 @@ private func contactListNodeEntries(
     return entries
 }
 
-private func preparedContactListNodeTransition(context: AccountContext, presentationData: PresentationData, from fromEntries: [ContactListNodeEntry], to toEntries: [ContactListNodeEntry], interaction: ContactListNodeInteraction, firstTime: Bool, isEmpty: Bool, hasOptions: Bool, generateIndexSections: Bool, animation: ContactListAnimation, isSearch: Bool, listStyle: ItemListStyle) -> ContactsListNodeTransition {
-    let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromEntries, rightList: toEntries)
+private func preparedContactListNodeTransition(context: AccountContext, presentationData: PresentationData, forceUpdate: Bool, from fromEntries: [ContactListNodeEntry], to toEntries: [ContactListNodeEntry], interaction: ContactListNodeInteraction, firstTime: Bool, isEmpty: Bool, hasOptions: Bool, generateIndexSections: Bool, animation: ContactListAnimation, isSearch: Bool, listStyle: ItemListStyle) -> ContactsListNodeTransition {
+    let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromEntries, rightList: toEntries, allUpdated: forceUpdate)
     
     let deletions = deleteIndices.map { ListViewDeleteItem(index: $0, directionHint: nil) }
     let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, interaction: interaction, isSearch: isSearch, listStyle: listStyle), directionHint: nil) }
@@ -913,7 +948,7 @@ private func preparedContactListNodeTransition(context: AccountContext, presenta
         scrollToItem = ListViewScrollToItem(index: 0, position: .top(-50.0), animated: false, curve: .Default(duration: 0.0), directionHint: .Up)
     }
     
-    return ContactsListNodeTransition(deletions: deletions, insertions: insertions, updates: updates, indexSections: indexSections, firstTime: firstTime, isEmpty: isEmpty, hasOptions: hasOptions, scrollToItem: scrollToItem, animation: animation)
+    return ContactsListNodeTransition(deletions: deletions, insertions: insertions, updates: updates, indexSections: indexSections, firstTime: firstTime, isEmpty: isEmpty, hasOptions: hasOptions, scrollToItem: scrollToItem, animation: animation, entries: toEntries)
 }
 
 private struct ContactsListNodeTransition {
@@ -926,6 +961,14 @@ private struct ContactsListNodeTransition {
     let hasOptions: Bool
     let scrollToItem: ListViewScrollToItem?
     let animation: ContactListAnimation
+    let entries: [ContactListNodeEntry]
+}
+
+private func isAccessibilitySubtreeFocused(in view: UIView) -> Bool {
+    if view.isAccessibilityElement && view.accessibilityElementIsFocused() {
+        return true
+    }
+    return view.subviews.contains(where: { isAccessibilitySubtreeFocused(in: $0) })
 }
 
 public enum ContactListPresentation {
@@ -1023,6 +1066,7 @@ public final class ContactListNode: ASDisplayNode {
     private var indexSections: [String]?
     
     private var queuedTransitions: [ContactsListNodeTransition] = []
+    private var displayedEntries: [ContactListNodeEntry] = []
     private var validLayout: (ContainerViewLayout, UIEdgeInsets, CGFloat)?
     
     private var _ready = ValuePromise<Bool>()
@@ -1301,6 +1345,7 @@ public final class ContactListNode: ASDisplayNode {
         
         let processingQueue = Queue()
         let previousEntries = Atomic<[ContactListNodeEntry]?>(value: nil)
+        let previousPresentationData = Atomic<PresentationData?>(value: nil)
         let previousSelectionState = Atomic<ContactListNodeGroupSelectionState?>(value: nil)
         let previousPendingRemovalPeerIds = Atomic<Set<EnginePeer.Id>?>(value: nil)
         
@@ -1544,12 +1589,19 @@ public final class ContactListNode: ASDisplayNode {
                     let foundPeers = Promise<FoundPeers>()
                     foundPeers.set(combineLatest(
                         foundLocalContacts,
-                        foundRemoteContacts
+                        foundRemoteContacts,
+                        archiveLockedPeerIdsSignal(context: context)
                     )
-                   |> map { foundLocalContacts, foundRemoteContacts -> FoundPeers in
+                   |> map { foundLocalContacts, foundRemoteContacts, lockedArchivePeerIds -> FoundPeers in
                         return FoundPeers(
-                            foundLocalContacts: foundLocalContacts,
-                            foundRemoteContacts: foundRemoteContacts
+                            foundLocalContacts: (
+                                foundLocalContacts.0.filter { !lockedArchivePeerIds.contains($0.peer.id) },
+                                foundLocalContacts.1.filter { !lockedArchivePeerIds.contains($0.key) }
+                            ),
+                            foundRemoteContacts: (
+                                foundRemoteContacts.0.filter { !lockedArchivePeerIds.contains($0.peer.id) },
+                                foundRemoteContacts.1.filter { !lockedArchivePeerIds.contains($0.peer.id) }
+                            )
                         )
                     })
                     
@@ -1778,7 +1830,9 @@ public final class ContactListNode: ASDisplayNode {
                                 interaction: interaction
                             )
                             let previous = previousEntries.swap(entries)
-                            return .single(preparedContactListNodeTransition(context: context, presentationData: presentationData, from: previous ?? [], to: entries, interaction: interaction, firstTime: previous == nil, isEmpty: false, hasOptions: false, generateIndexSections: generateSections, animation: .none, isSearch: isSearch, listStyle: listStyle))
+                            let previousData = previousPresentationData.swap(presentationData)
+                            let forceUpdate = previousData?.listsFontSize != presentationData.listsFontSize || previousData?.reduceMotion != presentationData.reduceMotion
+                            return .single(preparedContactListNodeTransition(context: context, presentationData: presentationData, forceUpdate: forceUpdate, from: previous ?? [], to: entries, interaction: interaction, firstTime: previous == nil, isEmpty: false, hasOptions: false, generateIndexSections: generateSections, animation: .none, isSearch: isSearch, listStyle: listStyle))
                         }
                         
                         if OSAtomicCompareAndSwap32(1, 0, &firstTime) {
@@ -1922,7 +1976,8 @@ public final class ContactListNode: ASDisplayNode {
                         contactsAuthorization.get(),
                         contactsWarningSuppressed.get(),
                         self.storySubscriptions.get(),
-                        topPeers
+                        topPeers,
+                        archiveLockedPeerIdsSignal(context: context)
                     )
                     |> mapToQueue {
                         view,
@@ -1933,7 +1988,8 @@ public final class ContactListNode: ASDisplayNode {
                         authorizationStatus,
                         warningSuppressed,
                         storySubscriptions,
-                        topPeers -> Signal<ContactsListNodeTransition, NoError> in
+                        topPeers,
+                        lockedArchivePeerIds -> Signal<ContactsListNodeTransition, NoError> in
                         let signal = deferred { () -> Signal<ContactsListNodeTransition, NoError> in
                             if !view.2.isEmpty {
                                 context.account.viewTracker.refreshCanSendMessagesForPeerIds(peerIds: Array(view.2.keys))
@@ -1941,6 +1997,9 @@ public final class ContactListNode: ASDisplayNode {
                             
                             var peers = view.0.peers.map({ ContactListPeer.peer(peer: $0, isGlobal: false, participantCount: nil) })
                             for (peer, memberCount) in chatListPeers {
+                                if lockedArchivePeerIds.contains(peer.id) {
+                                    continue
+                                }
                                 peers.append(.peer(peer: peer, isGlobal: false, participantCount: memberCount))
                             }
                             var existingPeerIds = Set<EnginePeer.Id>()
@@ -1971,7 +2030,7 @@ public final class ContactListNode: ASDisplayNode {
                                             return false
                                         }
                                     }
-                                    return !existingPeerIds.contains(peer.id) && !pendingRemovalPeerIds.contains(peer.id)
+                                    return !existingPeerIds.contains(peer.id) && !pendingRemovalPeerIds.contains(peer.id) && !lockedArchivePeerIds.contains(peer.id)
                                 default:
                                     return true
                                 }
@@ -2009,13 +2068,14 @@ public final class ContactListNode: ASDisplayNode {
                                 displaySortOptions: displaySortOptions,
                                 displayCallIcons: displayCallIcons,
                                 storySubscriptions: storySubscriptions,
-                                topPeers: topPeers.map { $0.peer
-                                },
+                                topPeers: topPeers.compactMap { lockedArchivePeerIds.contains($0.peer.id) ? nil : $0.peer },
                                 topPeersPresentation: displayTopPeers,
                                 isPeerEnabled: isPeerEnabled,
                                 interaction: interaction
                             )
                             let previous = previousEntries.swap(entries)
+                            let previousData = previousPresentationData.swap(presentationData)
+                            let forceUpdate = previousData?.listsFontSize != presentationData.listsFontSize || previousData?.reduceMotion != presentationData.reduceMotion
                             let previousSelection = previousSelectionState.swap(selectionState)
                             let previousPendingRemovalPeerIds = previousPendingRemovalPeerIds.swap(pendingRemovalPeerIds)
                             
@@ -2055,7 +2115,7 @@ public final class ContactListNode: ASDisplayNode {
                                 animation = .none
                             }
                             
-                            return .single(preparedContactListNodeTransition(context: context, presentationData: presentationData, from: previous ?? [], to: entries, interaction: interaction, firstTime: previous == nil, isEmpty: isEmpty, hasOptions: optionsCount != 0, generateIndexSections: generateSections, animation: animation, isSearch: isSearch, listStyle: listStyle))
+                            return .single(preparedContactListNodeTransition(context: context, presentationData: presentationData, forceUpdate: forceUpdate, from: previous ?? [], to: entries, interaction: interaction, firstTime: previous == nil, isEmpty: isEmpty, hasOptions: optionsCount != 0, generateIndexSections: generateSections, animation: animation, isSearch: isSearch, listStyle: listStyle))
                         }
             
                     if OSAtomicCompareAndSwap32(1, 0, &firstTime) {
@@ -2077,6 +2137,8 @@ public final class ContactListNode: ASDisplayNode {
             if let strongSelf = self {
                 let previousTheme = strongSelf.presentationData.theme
                 let previousStrings = strongSelf.presentationData.strings
+                let previousFontSize = strongSelf.presentationData.listsFontSize
+                let previousReduceMotion = strongSelf.presentationData.reduceMotion
                 
                 strongSelf.presentationData = presentationData
                 
@@ -2113,6 +2175,12 @@ public final class ContactListNode: ASDisplayNode {
                         }
                     })
                     
+                    if let (validLayout, headerInsets, storiesInset) = strongSelf.validLayout {
+                        strongSelf.containerLayoutUpdated(validLayout, headerInsets: headerInsets, storiesInset: storiesInset, transition: .immediate)
+                    }
+                } else if previousFontSize != presentationData.listsFontSize || previousReduceMotion != presentationData.reduceMotion {
+                    strongSelf.presentationDataPromise.set(.single(presentationData))
+                    strongSelf.authorizationNode.updatePresentationData(presentationData)
                     if let (validLayout, headerInsets, storiesInset) = strongSelf.validLayout {
                         strongSelf.containerLayoutUpdated(validLayout, headerInsets: headerInsets, storiesInset: storiesInset, transition: .immediate)
                     }
@@ -2302,8 +2370,30 @@ public final class ContactListNode: ASDisplayNode {
                     self.indexNode.isUserInteractionEnabled = !transition.indexSections.isEmpty
                 }
                 
+                var focusedEntryId: ContactListNodeEntryId?
+                if UIAccessibility.isVoiceOverRunning {
+                    for itemNode in self.listNode.visibleItemNodes() {
+                        guard let index = itemNode.index, self.displayedEntries.indices.contains(index) else {
+                            continue
+                        }
+                        if isAccessibilitySubtreeFocused(in: itemNode.view) {
+                            focusedEntryId = self.displayedEntries[index].stableId
+                            break
+                        }
+                    }
+                }
+
                 self.listNode.transaction(deleteIndices: transition.deletions, insertIndicesAndItems: transition.insertions, updateIndicesAndItems: transition.updates, options: options, scrollToItem: transition.scrollToItem, updateOpaqueState: nil, completion: { [weak self] _ in
                     if let strongSelf = self {
+                        strongSelf.displayedEntries = transition.entries
+                        if let focusedEntryId, let index = transition.entries.firstIndex(where: { $0.stableId == focusedEntryId }) {
+                            for itemNode in strongSelf.listNode.visibleItemNodes() {
+                                if itemNode.index == index, !isAccessibilitySubtreeFocused(in: itemNode.view) {
+                                    UIAccessibility.post(notification: .layoutChanged, argument: firstAccessibilityElement(in: itemNode.view) ?? itemNode.view)
+                                    break
+                                }
+                            }
+                        }
                         if !strongSelf.didSetReady {
                             strongSelf.didSetReady = true
                             strongSelf._ready.set(true)

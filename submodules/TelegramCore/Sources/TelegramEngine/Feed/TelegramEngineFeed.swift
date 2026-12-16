@@ -2,9 +2,7 @@ import Foundation
 import SwiftSignalKit
 import Postbox
 
-/// Whether this build talks the feed API (`TELEGRAM_NEWS_FEED_API`). The feed is parked at layer 232: while this is
-/// false nothing is sent, and the app hides News (`isNewsFeedEnabled`). Bringing it back needs the define on the tests
-/// module too: CLAUDE.md, "News feed: parked at layer 232".
+/// Whether this build supports the feed schema. News separately follows the account's server configuration.
 #if TELEGRAM_NEWS_FEED_API
 public let newsFeedApiIsAvailable = true
 #else
@@ -19,16 +17,20 @@ public extension TelegramEngine {
             self.account = account
         }
 
-        public func addedFeedContext(filterId: Int32) -> AddedFeedContext {
-            return AddedFeedContext(account: self.account, filterId: filterId)
+        public func addedFeedContext(filterId: Int32, requestsHeld: Bool = false) -> AddedFeedContext {
+            return AddedFeedContext(account: self.account, filterId: filterId, requestsHeld: requestsHeld)
         }
 
-        public func forYouFeedContext() -> ForYouFeedContext {
-            return ForYouFeedContext(account: self.account)
+        public func forYouFeedContext(requestsHeld: Bool = false) -> ForYouFeedContext {
+            return ForYouFeedContext(account: self.account, requestsHeld: requestsHeld)
         }
 
         public func interestCategories() -> Signal<EngineInterestCategories?, NoError> {
             return _internal_feedInterestCategories(account: self.account)
+        }
+
+        public func refreshInterestCategories() -> Signal<Never, NoError> {
+            return _internal_refreshFeedInterestCategories(account: self.account)
         }
 
         public func setInterestCategories(ids: [Int32]) -> Signal<Never, NoError> {

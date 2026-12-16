@@ -191,11 +191,11 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
         
         self.topButtons = ComponentView<Empty>()
         self.buttonsContainerNode = SparseNode()
-        self.blurButtonNode = WallpaperOptionButtonNode(title: self.presentationData.strings.WallpaperPreview_Blurred, value: .check(false))
+        self.blurButtonNode = WallpaperOptionButtonNode(title: self.presentationData.strings.WallpaperPreview_Blurred, value: .check(false), fontSize: self.presentationData.listsFontSize.baseDisplaySize)
         self.blurButtonNode.setEnabled(false)
-        self.motionButtonNode = WallpaperOptionButtonNode(title: self.presentationData.strings.WallpaperPreview_Motion, value: .check(false))
+        self.motionButtonNode = WallpaperOptionButtonNode(title: self.presentationData.strings.WallpaperPreview_Motion, value: .check(false), fontSize: self.presentationData.listsFontSize.baseDisplaySize)
         self.motionButtonNode.setEnabled(false)
-        self.patternButtonNode = WallpaperOptionButtonNode(title: self.presentationData.strings.WallpaperPreview_Pattern, value: .check(false))
+        self.patternButtonNode = WallpaperOptionButtonNode(title: self.presentationData.strings.WallpaperPreview_Pattern, value: .check(false), fontSize: self.presentationData.listsFontSize.baseDisplaySize)
         self.patternButtonNode.setEnabled(false)
         
         self.serviceBackgroundNode = NavigationBackgroundNode(color: UIColor(rgb: 0x333333, alpha: 0.35))
@@ -205,8 +205,8 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
             sliderValueChangedImpl?(value)
         })
 
-        self.colorsButtonNode = WallpaperOptionButtonNode(title: self.presentationData.strings.WallpaperPreview_WallpaperColors, value: .colors(false, [.clear]))
-        self.toolbarNode = WallpaperGalleryToolbarNode(theme: self.presentationData.theme, strings: self.presentationData.strings)
+        self.colorsButtonNode = WallpaperOptionButtonNode(title: self.presentationData.strings.WallpaperPreview_WallpaperColors, value: .colors(false, [.clear]), fontSize: self.presentationData.listsFontSize.baseDisplaySize)
+        self.toolbarNode = WallpaperGalleryToolbarNode(theme: self.presentationData.theme, strings: self.presentationData.strings, listFontSize: self.presentationData.listsFontSize.baseDisplaySize)
 
         self.playButtonPlayImage = generateImage(CGSize(width: 48.0, height: 48.0), rotatedContext: { size, context in
             context.clear(CGRect(origin: CGPoint(), size: size))
@@ -235,7 +235,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
 
         self.playButtonRotateImage = generateTintedImage(image: UIImage(bundleImageName: "Settings/ThemeColorRotateIcon"), color: .white)
 
-        self.playButtonNode = WallpaperNavigationButtonNode(content: .icon(image: self.playButtonPlayImage, size: CGSize(width: 48.0, height: 48.0)), dark: true)
+        self.playButtonNode = WallpaperNavigationButtonNode(content: .icon(image: self.playButtonPlayImage, size: CGSize(width: 48.0, height: 48.0)), dark: true, fontSize: self.presentationData.listsFontSize.baseDisplaySize)
         
         super.init()
         
@@ -1330,7 +1330,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
     }
 
     func updateToolbarThemeAndStrings(theme: PresentationTheme, strings: PresentationStrings) {
-        self.toolbarNode.updateThemeAndStrings(theme: theme, strings: strings)
+        self.toolbarNode.updateThemeAndStrings(theme: theme, strings: strings, listFontSize: self.presentationData.listsFontSize.baseDisplaySize)
         self.toolbarNode.setDoneEnabled(self.toolbarDoneEnabled)
     }
 
@@ -1374,7 +1374,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
             }
         }
         if canEditIntensity && self.isDarkAppearance {
-            additionalYOffset -= 44.0
+            additionalYOffset -= PresentationLayoutMetrics.minimumInteractiveSize
         }
 
         let buttonSpacing: CGFloat = 18.0
@@ -1576,7 +1576,8 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
         // top row keeps the other controls.
         let sideColumnCloseFrame = layout.sideColumnNavigationButtonFrame
 
-        let topButtonSideInset: CGFloat = 16.0
+        let topButtonSideInset = PresentationLayoutMetrics.listHorizontalInset
+        let topButtonHeight = PresentationLayoutMetrics.minimumInteractiveSize
         let topButtonsSize = self.topButtons.update(
             transition: ComponentTransition(transition),
             component: AnyComponent(GlassControlPanelComponent(
@@ -1594,7 +1595,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
                 isDark: self.controlsGlassIsDark
             )),
             environment: {},
-            containerSize: CGSize(width: layout.size.width - topButtonSideInset * 2.0 - layout.safeInsets.left - layout.safeInsets.right, height: 44.0)
+            containerSize: CGSize(width: layout.size.width - topButtonSideInset * 2.0 - layout.safeInsets.left - layout.safeInsets.right, height: topButtonHeight)
         )
         let topButtonsFrame = CGRect(origin: CGPoint(x: topButtonSideInset + layout.safeInsets.left + offset.x, y: topButtonSideInset), size: topButtonsSize)
         if let topButtonsView = self.topButtons.view {
@@ -1618,7 +1619,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
                     isDark: self.controlsGlassIsDark
                 )),
                 environment: {},
-                containerSize: CGSize(width: 44.0, height: 44.0)
+                containerSize: CGSize(width: topButtonHeight, height: topButtonHeight)
             )
             let closeButtonFrame = CGRect(origin: CGPoint(x: sideColumnCloseFrame.midX - closeButtonSize.width / 2.0 + offset.x, y: sideColumnCloseFrame.midY - closeButtonSize.height / 2.0), size: closeButtonSize)
             if let closeButtonView = self.sideColumnCloseButton.view {
@@ -1759,7 +1760,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
         }
 
         if canEditIntensity && self.isDarkAppearance {
-            bottomInset += 44.0
+            bottomInset += PresentationLayoutMetrics.minimumInteractiveSize
         }
         
         let theme = self.presentationData.theme

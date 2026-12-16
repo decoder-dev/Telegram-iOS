@@ -293,6 +293,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
             let state = context.state
             let environment = context.environment[EnvironmentType.self].value
             let theme = environment.theme
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
 
             let safeContentWidth = max(
                 0.0,
@@ -333,7 +334,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
                 component: BalancedTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Wallet_Connect_Title(component.request.applicationName).string,
-                        font: Font.bold(22.0),
+                        font: Font.bold(floor(fontSize * 22.0 / 17.0)),
                         textColor: primaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -354,7 +355,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
                 id: "domain",
                 component: AnyComponent(Text(
                     text: component.request.domain,
-                    font: Font.semibold(15.0),
+                    font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
                     color: accentColor
                 ))
             )]
@@ -382,7 +383,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
                 component: BalancedTextComponent(
                     text: .plain(NSAttributedString(
                         string: permissionText,
-                        font: Font.regular(15.0),
+                        font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                         textColor: primaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -415,6 +416,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
                     fiatCurrency: fiatCurrency,
                     fiatRate: fiatRate,
                     dateTimeFormat: environment.dateTimeFormat,
+                    fontSize: fontSize,
                     name: state.accountName,
                     address: walletInfo?.address ?? "",
                     isVisible: environment.isVisible,
@@ -445,7 +447,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
                 component: BalancedTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Wallet_Connect_Disclaimer(component.request.applicationName).string,
-                        font: Font.regular(13.0),
+                        font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                         textColor: secondaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -479,7 +481,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
             let cancelButton = cancelButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.1),
                         foreground: theme.list.itemPrimaryTextColor,
                         pressedColor: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.16),
@@ -489,7 +491,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
                         id: "cancel",
                         component: AnyComponent(Text(
                             text: environment.strings.Common_Cancel,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                             color: theme.list.itemPrimaryTextColor
                         ))
                     ),
@@ -509,7 +511,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
             let connectButton = connectButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -519,7 +521,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
                         id: "connect",
                         component: AnyComponent(Text(
                             text: environment.strings.Wallet_Connect_Action,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                             color: theme.list.itemCheckColors.foregroundColor
                         ))
                     ),
@@ -624,7 +626,7 @@ private final class WalletConnectSheetComponent: CombinedComponent {
                         animateOut: animateOut,
                         getController: controller
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

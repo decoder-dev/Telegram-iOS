@@ -31,13 +31,14 @@ public enum ManagedAudioSessionType: Equatable {
     case ambient
     case play(mixWithOthers: Bool)
     case playWithPossiblePortOverride
+    case playWithPossiblePortOverrideAndMixWithOthers
     case record(speaker: Bool, video: Bool, withOthers: Bool)
     case voiceCall
     case videoCall
     
     var isPlay: Bool {
         switch self {
-        case .play, .ambient, .playWithPossiblePortOverride:
+        case .play, .ambient, .playWithPossiblePortOverride, .playWithPossiblePortOverrideAndMixWithOthers:
             return true
         default:
             return false
@@ -73,7 +74,7 @@ private func nativeCategoryForType(_ type: ManagedAudioSessionType, headphones: 
         return .playback
     case .record, .voiceCall, .videoCall:
         return .playAndRecord
-    case .playWithPossiblePortOverride:
+    case .playWithPossiblePortOverride, .playWithPossiblePortOverrideAndMixWithOthers:
         if headphones {
             return .playback
         } else {
@@ -341,6 +342,9 @@ public var sharedManagedAudioSession: ManagedAudioSession? {
 }
 
 public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
+    /// This module has no visibility into ForkExtrasSettings/AccountContext — MediaManager.swift
+    /// (the sole construction site of this class) pushes the setting down here whenever it changes.
+    public static var forceBuiltInMic: Bool = false
     /// When enabled, recording sessions (voice messages, video messages, the story camera) never pin
     /// a preferred input port and instead follow the system-wide microphone selection
     /// (Settings ▸ Sounds & Haptics ▸ Input, or the iOS 26 Control Center input picker).
@@ -782,10 +786,15 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
                 index += 1
             }
             
-            var lastIsRecordWithOthers = false
+            var lastMixesWithOthers = false
             if let lastHolder = self.holders.last {
-                if case let .record(_, _, withOthers) = lastHolder.audioSessionType {
-                    lastIsRecordWithOthers = withOthers
+                switch lastHolder.audioSessionType {
+                case let .record(_, _, withOthers), let .play(withOthers):
+                    lastMixesWithOthers = withOthers
+                case .playWithPossiblePortOverrideAndMixWithOthers:
+                    lastMixesWithOthers = true
+                default:
+                    break
                 }
             }
             if !deactivating {
@@ -799,13 +808,9 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
                         }
                     } else {
                         if activeIndex != self.holders.count - 1 {
-                            if self.holders[activeIndex].audioSessionType == .voiceCall {
-                                // A call keeps its session against anything pushed on top of it,
-                                // including a recording that mixes with other audio: deactivating the
-                                // call's holder, even temporarily, makes PresentationCall drop its
-                                // audio-session control and tear down the call's audio device.
+                            if self.holders[activeIndex].audioSessionType == .voiceCall || self.holders[activeIndex].audioSessionType == .videoCall {
                                 deactivate = false
-                            } else if lastIsRecordWithOthers {
+                            } else if lastMixesWithOthers {
                                 deactivate = true
                                 temporary = true
                             } else {
@@ -949,24 +954,35 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
                     }
                 case .ambient:
                     options.insert(.mixWithOthers)
-                case .playWithPossiblePortOverride:
+                case .playWithPossiblePortOverride, .playWithPossiblePortOverrideAndMixWithOthers:
                     if case .playAndRecord = nativeCategory {
                         options.insert(.allowBluetoothA2DP)
                     }
+                    if type == .playWithPossiblePortOverrideAndMixWithOthers {
+                        options.insert(.mixWithOthers)
+                    }
                 case .voiceCall, .videoCall:
-                    #if canImport(AlarmKit) //Xcode 26
-                    options.insert(.allowBluetoothHFP)
-                    #else
-                    options.insert(.allowBluetooth)
-                    #endif
+                    // "Force built-in microphone": without HFP no Bluetooth device can be the input, while A2DP still
+                    // lets a Bluetooth headset play the audio.
+                    if !ManagedAudioSessionImpl.forceBuiltInMic {
+                        #if canImport(AlarmKit) //Xcode 26
+                        options.insert(.allowBluetoothHFP)
+                        #else
+                        options.insert(.allowBluetooth)
+                        #endif
+                    }
                     options.insert(.allowBluetoothA2DP)
                     options.insert(.mixWithOthers)
                 case let .record(_, video, mixWithOthers):
-                    #if canImport(AlarmKit) //Xcode 26
-                    options.insert(.allowBluetoothHFP)
-                    #else
-                    options.insert(.allowBluetooth)
-                    #endif
+                    if !ManagedAudioSessionImpl.forceBuiltInMic {
+                        #if canImport(AlarmKit) //Xcode 26
+                        options.insert(.allowBluetoothHFP)
+                        #else
+                        options.insert(.allowBluetooth)
+                        #endif
+                    } else {
+                        options.insert(.allowBluetoothA2DP)
+                    }
                     if video {
                         options.insert(.allowBluetoothA2DP)
                     }
@@ -1018,6 +1034,16 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
                         break
                     }
                 }
+                if ManagedAudioSessionImpl.forceBuiltInMic {
+                    switch type {
+                    case .voiceCall, .videoCall, .record:
+                        if let inputs = AVAudioSession.sharedInstance().availableInputs, let builtIn = inputs.first(where: { $0.portType == .builtInMic }) {
+                            let _ = try? AVAudioSession.sharedInstance().setPreferredInput(builtIn)
+                        }
+                    default:
+                        break
+                    }
+                }
             } catch let error {
                 managedAudioSessionLog("ManagedAudioSession setup error \(error)")
             }
@@ -1061,12 +1087,25 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
                     }
                     try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
                 case .headphones:
-                    break
+                    // Force built-in mic: this branch otherwise leaves whatever input
+                    // (possibly a connected Bluetooth device) was already active untouched.
+                    if ManagedAudioSessionImpl.forceBuiltInMic, let routes = AVAudioSession.sharedInstance().availableInputs {
+                        for route in routes {
+                            if route.portType == .builtInMic {
+                                let _ = try? AVAudioSession.sharedInstance().setPreferredInput(route)
+                                break
+                            }
+                        }
+                    }
                 case let .port(port):
                     try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
                     if let routes = AVAudioSession.sharedInstance().availableInputs {
+                        // Force built-in mic overrides the specifically requested input port —
+                        // output routing (overrideOutputAudioPort above) is unaffected, matching
+                        // the setting's scope (mic only, not speaker/earpiece).
+                        let wantsBuiltIn = ManagedAudioSessionImpl.forceBuiltInMic
                         for route in routes {
-                            if route.uid == port.uid {
+                            if wantsBuiltIn ? route.portType == .builtInMic : route.uid == port.uid {
                                 let _ = try? AVAudioSession.sharedInstance().setPreferredInput(route)
                                 break
                             }
@@ -1157,7 +1196,7 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
             switch updatedType {
                 case .record(false, _, _):
                     try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
-                case .voiceCall, .playWithPossiblePortOverride, .record(true, _, _):
+                case .voiceCall, .playWithPossiblePortOverride, .playWithPossiblePortOverrideAndMixWithOthers, .record(true, _, _):
                     try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
                     if ManagedAudioSessionImpl.respectsSystemRecordingInput, updatedType.isRecord {
                         // Recording follows the system-wide microphone selection. Pinning a preferred
@@ -1168,7 +1207,7 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
                         let _ = try? AVAudioSession.sharedInstance().setPreferredInput(nil)
                     } else if let routes = AVAudioSession.sharedInstance().availableInputs {
                         var alreadySet = false
-                        if self.isHeadsetPluggedInValue {
+                        if self.isHeadsetPluggedInValue && !ManagedAudioSessionImpl.forceBuiltInMic {
                             if case .voiceCall = updatedType, case .custom(.builtin) = outputMode {
                             } else {
                                 loop: for route in routes {

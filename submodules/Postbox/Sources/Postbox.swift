@@ -221,6 +221,17 @@ public final class Transaction {
         self.postbox?.confirmSynchronizedIncomingReadState(peerId)
     }
     
+    /// The pending synchronization of the peer's read state with the server.
+    public func getPeerReadStateSynchronizationOperation(_ peerId: PeerId) -> PeerReadStateSynchronizationOperation? {
+        assert(!self.disposed)
+        guard let postbox = self.postbox else {
+            return nil
+        }
+        return postbox.synchronizeReadStateTable.get(peerId, getCombinedPeerReadState: { peerId in
+            return postbox.readStateTable.getCombinedState(peerId)
+        })
+    }
+
     public func applyIncomingReadMaxId(_ messageId: MessageId) {
         assert(!self.disposed)
         self.postbox?.applyIncomingReadMaxId(messageId)
@@ -938,6 +949,10 @@ public final class Transaction {
         }
         for (peerId, included) in includedPeerIds {
             if !included {
+                // Skip archived peers so folder counts match the visible list.
+                if postbox.getPeerChatListInclusion(peerId).groupId?.rawValue == 1 {
+                    continue
+                }
                 if postbox.chatListTable.getPeerChatListIndex(peerId: peerId) != nil {
                     count += 1
                 }
@@ -969,6 +984,17 @@ public final class Transaction {
         self.postbox?.replaceGlobalMessageTagsHole(transaction: self, globalTags: globalTags, index: index, with: updatedIndex, messages: messages)
     }
     
+    /// Reads the persistent local-tag index, filtering peer ids before rendering messages.
+    public func getMessagesWithLocalTag(_ tag: LocalMessageTags, peerId: PeerId) -> [Message] {
+        assert(!self.disposed)
+        guard let postbox = self.postbox else {
+            return []
+        }
+        return postbox.localMessageHistoryTagsTable.get(tag: tag)
+            .filter { $0.peerId == peerId }
+            .compactMap { postbox.getMessage($0) }
+    }
+
     public func searchMessages(peerId: PeerId?, query: String, tags: MessageTags?) -> [Message] {
         assert(!self.disposed)
         if let postbox = self.postbox {
@@ -1235,6 +1261,11 @@ public final class Transaction {
         assert(!self.disposed)
         self.postbox?.clearTimestampBasedAttribute(id: id, tag: tag)
     }
+
+    public func getTimestampBasedAttributeEntries(tag: UInt16, upToTimestamp: Int32, limit: Int) -> [TimestampBasedMessageAttributesEntry] {
+        assert(!self.disposed)
+        return self.postbox?.getTimestampBasedAttributeEntries(tag: tag, upToTimestamp: upToTimestamp, limit: limit) ?? []
+    }
     
     public func removePeerTimeoutAttributeEntry(peerId: PeerId, timestamp: UInt32) {
         assert(!self.disposed)
@@ -1424,6 +1455,24 @@ public final class Transaction {
         }
     }
     
+    /// Reject late packets for a stopped generation, including its all-topics mirror.
+    public func stopTypingDraft(location: PeerAndThreadId, id: Int64, keep: Bool, attributes: [MessageAttribute]) {
+        assert(!self.disposed)
+        var locations: Set<PeerAndThreadId> = [location]
+        locations.insert(PeerAndThreadId(peerId: location.peerId, threadId: nil))
+        for key in locations {
+            guard self.postbox!.currentTypingDrafts[key]?.id == id else { continue }
+            self.postbox!.combineTypingDrafts(locations: [key], update: { _, current in
+                guard var current, current.id == id else { return current }
+                if !keep { return nil }
+                current.attributes = attributes
+                current.isStopped = true
+                return current
+            })
+            self.postbox!.stoppedTypingDrafts[key, default: [:]][id] = CFAbsoluteTimeGetCurrent()
+        }
+    }
+
     public func combineTypingDrafts(locations: Set<PeerAndThreadId>, update: (PeerAndThreadId, (id: Int64, namespace: MessageId.Namespace, threadId: Int64?, authorId: PeerId, timestamp: Int32, text: String, attributes: [MessageAttribute], isStopped: Bool)?) -> (id: Int64, namespace: MessageId.Namespace, threadId: Int64?, authorId: PeerId, timestamp: Int32, text: String, attributes: [MessageAttribute], isStopped: Bool)?) {
         assert(!self.disposed)
         self.postbox!.combineTypingDrafts(locations: locations, update: update)
@@ -1601,6 +1650,26 @@ public func openPostbox(basePath: String, seedConfiguration: SeedConfiguration, 
     }
 }
 
+/// The parameters a shared whole-namespace item collections view is kept under (`PostboxImpl.sharedItemCollectionsView`).
+private struct SharedItemCollectionsViewKey: Hashable {
+    let orderedItemListCollectionIds: [Int32]
+    let namespaces: [ItemCollectionId.Namespace]
+    let count: Int
+}
+
+private final class SharedItemCollectionsView {
+    let trackerIndex: Bag<(MutableItemCollectionsView, ValuePipe<ItemCollectionsView>)>.Index
+    var latest: ItemCollectionsView
+    let subscribers = Bag<(ItemCollectionsView) -> Void>()
+    var updatesDisposable: Disposable?
+    var releaseTimer: SwiftSignalKit.Timer?
+
+    init(trackerIndex: Bag<(MutableItemCollectionsView, ValuePipe<ItemCollectionsView>)>.Index, latest: ItemCollectionsView) {
+        self.trackerIndex = trackerIndex
+        self.latest = latest
+    }
+}
+
 final class PostboxImpl {
     public let queue: Queue
     public let seedConfiguration: SeedConfiguration
@@ -1613,6 +1682,8 @@ final class PostboxImpl {
     private var transactionStateVersion: Int64 = 0
     
     private var viewTracker: ViewTracker!
+    /// Whole-namespace item collections views shared by their subscribers (`sharedItemCollectionsView`); queue only.
+    private var sharedItemCollectionsViews: [SharedItemCollectionsViewKey: SharedItemCollectionsView] = [:]
     private var nextViewId = 0
     
     private var currentUpdatedState: PostboxCoding?
@@ -1745,6 +1816,7 @@ final class PostboxImpl {
         var value: TypingDraft?
     }
     
+    fileprivate var stoppedTypingDrafts: [PeerAndThreadId: [Int64: Double]] = [:]
     fileprivate(set) var currentTypingDrafts: [PeerAndThreadId: TypingDraft] = [:]
     private var currentUpdatedTypingDrafts: [PeerAndThreadId: TypingDraftUpdate] = [:]
     private var nextTypingDraftExpirationTimestamp: Double?
@@ -2353,7 +2425,7 @@ final class PostboxImpl {
     }
     
     fileprivate func setNeedsIncomingReadStateSynchronization(_ peerId: PeerId) {
-        self.synchronizeReadStateTable.set(peerId, operation: .Validate, operations: &self.currentUpdatedSynchronizeReadStateOperations)
+        self.synchronizeReadStateTable.setValidate(peerId, getCombinedPeerReadState: { self.readStateTable.getCombinedState($0) }, operations: &self.currentUpdatedSynchronizeReadStateOperations)
     }
     
     fileprivate func confirmSynchronizedIncomingReadState(_ peerId: PeerId) {
@@ -2526,6 +2598,16 @@ final class PostboxImpl {
             } else {
                 updated = update(location, nil)
             }
+            // Keep the blocklist bounded; typing updates older than 60s are rejected upstream.
+            let now = CFAbsoluteTimeGetCurrent()
+            for (key, values) in self.stoppedTypingDrafts {
+                let retainedId = self.currentTypingDrafts[key]?.id
+                let values = values.filter { $0.key == retainedId || now - $0.value < 120.0 }
+                self.stoppedTypingDrafts[key] = values.isEmpty ? nil : values
+            }
+            if let updated, self.stoppedTypingDrafts[location]?[updated.id] != nil {
+                continue
+            }
             if let updated {
                 let stableId: UInt32
                 let stableVersion: UInt32
@@ -2552,10 +2634,8 @@ final class PostboxImpl {
         let expirationTimeout: Double = 20.0
         
         var nextTypingDraftExpirationTimestamp: Double?
-        for (_, draft) in self.currentTypingDrafts {
-            if draft.isStopped {
-                continue
-            }
+        for (key, draft) in self.currentTypingDrafts {
+            if draft.isStopped || self.stoppedTypingDrafts[key]?[draft.id] != nil { continue }
             if let nextTypingDraftExpirationTimestampValue = nextTypingDraftExpirationTimestamp {
                 nextTypingDraftExpirationTimestamp = min(draft.addedAtTimestamp + expirationTimeout, nextTypingDraftExpirationTimestampValue)
             } else {
@@ -2568,7 +2648,8 @@ final class PostboxImpl {
                 let timeout = nextTypingDraftExpirationTimestamp - CFAbsoluteTimeGetCurrent()
                 
                 self.nextTypingDraftExpirationTimer?.invalidate()
-                self.nextTypingDraftExpirationTimer = SwiftSignalKit.Timer(timeout: max(0.0, timeout), repeat: false, completion: { [weak self] in
+                self.nextTypingDraftExpirationTimestamp = nextTypingDraftExpirationTimestamp
+                self.nextTypingDraftExpirationTimer = SwiftSignalKit.Timer(timeout: max(0.01, timeout), repeat: false, completion: { [weak self] in
                     guard let self else {
                         return
                     }
@@ -2600,9 +2681,7 @@ final class PostboxImpl {
         let timestamp = CFAbsoluteTimeGetCurrent()
         var removedKeys: [PeerAndThreadId] = []
         for (key, draft) in self.currentTypingDrafts {
-            if draft.isStopped {
-                continue
-            }
+            if draft.isStopped || self.stoppedTypingDrafts[key]?[draft.id] != nil { continue }
             if timestamp - draft.addedAtTimestamp >= expirationTimeout {
                 removedKeys.append(key)
             }
@@ -3306,13 +3385,21 @@ final class PostboxImpl {
         let transaction = Transaction(queue: self.queue, postbox: self)
         self.afterBegin(transaction: transaction)
         let result = f(transaction)
+        let userCallbackTime = CFAbsoluteTimeGetCurrent()
         let (updatedTransactionState, updatedMasterClientId) = self.beforeCommit(currentTransaction: transaction)
+        let beforeCommitTime = CFAbsoluteTimeGetCurrent()
         transaction.disposed = true
         self.valueBox.commit()
         
         let endTime = CFAbsoluteTimeGetCurrent()
         let transactionDuration = endTime - startTime
-        if transactionDuration > 0.01 {
+        if transactionDuration > 0.1 {
+            // R03: Phase-level breakdown for slow transactions (>100ms)
+            let userMs = (userCallbackTime - startTime) * 1000.0
+            let commitMs = (beforeCommitTime - userCallbackTime) * 1000.0
+            let sqliteMs = (endTime - beforeCommitTime) * 1000.0
+            postboxLog("Postbox SLOW transaction \(transactionDuration * 1000.0) ms [user=\(String(format: "%.1f", userMs))ms commit=\(String(format: "%.1f", commitMs))ms sqlite=\(String(format: "%.1f", sqliteMs))ms], from: \(file):\(line)")
+        } else if transactionDuration > 0.05 {
             postboxLog("Postbox transaction took \(transactionDuration * 1000.0) ms, from: \(file):\(line)")
         }
         
@@ -3918,6 +4005,13 @@ final class PostboxImpl {
             contactPeerIds = contactPeerIds.filter(filterImpl)
         }
         
+        // Always hide archived chats from peer search (folders / frequent / search consistency).
+        let notArchived: (PeerId) -> Bool = { peerId in
+            return self.chatListIndexTable.get(peerId: peerId).inclusion.groupId?.rawValue != 1
+        }
+        chatPeerIds = chatPeerIds.filter(notArchived)
+        contactPeerIds = contactPeerIds.filter(notArchived)
+        
         for peerId in chatPeerIds {
             if let peer = self.peerTable.get(peerId) {
                 var peers = SimpleDictionary<PeerId, Peer>()
@@ -4102,7 +4196,10 @@ final class PostboxImpl {
             let disposable = MetaDisposable()
             self.queue.async {
                 disposable.set(self.viewTracker.unsentMessageIdsViewSignal().start(next: { view in
-                    postboxLog("unsentMessageIdsView contents: \(view.ids)")
+                    // Empty is the steady state, and it was 1256 lines of it in one 13-hour log.
+                    if !view.ids.isEmpty && ForkInstrumentation.isEnabled {
+                        postboxLog("unsentMessageIdsView contents: \(view.ids)")
+                    }
                     subscriber.putNext(view)
                 }))
             }
@@ -4123,6 +4220,9 @@ final class PostboxImpl {
     }
     
     public func itemCollectionsView(orderedItemListCollectionIds: [Int32], namespaces: [ItemCollectionId.Namespace], aroundIndex: ItemCollectionViewEntryIndex?, count: Int) -> Signal<ItemCollectionsView, NoError> {
+        if aroundIndex == nil {
+            return self.sharedItemCollectionsView(key: SharedItemCollectionsViewKey(orderedItemListCollectionIds: orderedItemListCollectionIds, namespaces: namespaces, count: count))
+        }
         return self.transactionSignal { [self] subscriber, transaction in
             let itemListViews = orderedItemListCollectionIds.map { collectionId -> MutableOrderedItemListView in
                 return MutableOrderedItemListView(postbox: self, collectionId: collectionId)
@@ -4149,6 +4249,82 @@ final class PostboxImpl {
         }
     }
     
+    /// How long a whole-namespace item collections view nobody watches is kept, so the next screen that asks for it
+    /// (the next chat's sticker and emoji keyboard) gets it at once instead of building it again. A minute was too
+    /// short: build 4374 still rebuilt it 58 times a day at 140 ms each, mostly after a pause between chats. It
+    /// holds what an open chat holds anyway, and replay keeps it current while it waits.
+    static let sharedItemCollectionsViewLinger: Double = 10.0 * 60.0
+
+    /// A view of whole namespaces (no `aroundIndex`) is the same for every subscriber that asks with the same
+    /// parameters, and building one decodes every item of every pack: every chat's input panel asked for the installed
+    /// emoji and stickers, ~120 ms on this queue per chat opened (device log, 148 times in a day). Such views are
+    /// built once, kept current by the view tracker like any other, given to every subscriber and kept for a while
+    /// after the last one leaves. `MutableItemCollectionsView.replay` reloads the view from the tables on any change
+    /// to its namespaces, so a shared view always equals a freshly built one.
+    ///
+    /// Everything here runs on `self.queue`.
+    private func sharedItemCollectionsView(key: SharedItemCollectionsViewKey) -> Signal<ItemCollectionsView, NoError> {
+        return self.transactionSignal { [self] subscriber, transaction in
+            let shared: SharedItemCollectionsView
+            if let existing = self.sharedItemCollectionsViews[key] {
+                shared = existing
+                existing.releaseTimer?.invalidate()
+                existing.releaseTimer = nil
+            } else {
+                let itemListViews = key.orderedItemListCollectionIds.map { collectionId -> MutableOrderedItemListView in
+                    return MutableOrderedItemListView(postbox: self, collectionId: collectionId)
+                }
+                let mutableView = MutableItemCollectionsView(postbox: self, orderedItemListsViews: itemListViews, namespaces: key.namespaces, aroundIndex: nil, count: key.count)
+                let (index, signal) = self.viewTracker.addItemCollectionView(mutableView)
+                let created = SharedItemCollectionsView(trackerIndex: index, latest: ItemCollectionsView(mutableView))
+                created.updatesDisposable = signal.start(next: { [weak created] next in
+                    guard let created else {
+                        return
+                    }
+                    created.latest = next
+                    for subscriber in created.subscribers.copyItems() {
+                        subscriber(next)
+                    }
+                })
+                self.sharedItemCollectionsViews[key] = created
+                shared = created
+            }
+
+            subscriber.putNext(shared.latest)
+            let index = shared.subscribers.add({ next in
+                subscriber.putNext(next)
+            })
+
+            return ActionDisposable { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.queue.async {
+                    shared.subscribers.remove(index)
+                    if shared.subscribers.isEmpty {
+                        self.scheduleSharedItemCollectionsViewRelease(key: key, shared: shared)
+                    }
+                }
+            }
+        }
+    }
+
+    private func scheduleSharedItemCollectionsViewRelease(key: SharedItemCollectionsViewKey, shared: SharedItemCollectionsView) {
+        shared.releaseTimer?.invalidate()
+        let timer = SwiftSignalKit.Timer(timeout: PostboxImpl.sharedItemCollectionsViewLinger, repeat: false, completion: { [weak self, weak shared] in
+            guard let self, let shared, shared.subscribers.isEmpty, self.sharedItemCollectionsViews[key] === shared else {
+                return
+            }
+            shared.releaseTimer = nil
+            shared.updatesDisposable?.dispose()
+            shared.updatesDisposable = nil
+            self.viewTracker.removeItemCollectionView(shared.trackerIndex)
+            self.sharedItemCollectionsViews.removeValue(forKey: key)
+        }, queue: self.queue)
+        shared.releaseTimer = timer
+        timer.start()
+    }
+
     public func mergedOperationLogView(tag: PeerOperationLogTag, filterByPeerId: PeerId?, limit: Int) -> Signal<PeerMergedOperationLogView, NoError> {
         return self.transactionSignal { [self] subscriber, transaction in
             let view = MutablePeerMergedOperationLogView(postbox: self, tag: tag, filterByPeerId: filterByPeerId, limit: limit)
@@ -4603,6 +4779,10 @@ final class PostboxImpl {
 
     fileprivate func clearTimestampBasedAttribute(id: MessageId, tag: UInt16) {
         self.timestampBasedMessageAttributesTable.remove(tag: tag, id: id, operations: &self.currentTimestampBasedMessageAttributesOperations)
+    }
+
+    fileprivate func getTimestampBasedAttributeEntries(tag: UInt16, upToTimestamp: Int32, limit: Int) -> [TimestampBasedMessageAttributesEntry] {
+        return self.timestampBasedMessageAttributesTable.entries(tag: tag, upToTimestamp: upToTimestamp, limit: limit)
     }
     
     fileprivate func removePeerTimeoutAttributeEntry(peerId: PeerId, timestamp: UInt32) {

@@ -9,6 +9,7 @@ private let appLogEventsBatchDelay: Double = 30.0
 private let appLogEventsBatchMaxBytes = 256 * 1024
 
 func managedSynchronizeAppLogEventsOperations(postbox: Postbox, network: Network) -> Signal<Void, NoError> {
+    guard ForkTelegramStatisticsSettings.enabled else { return .complete() }
     let tag: PeerOperationLogTag = OperationLogTags.SynchronizeAppLogEvents
     let queue = Queue()
 

@@ -3,8 +3,10 @@ import UIKit
 import Display
 import AccountContext
 import TelegramPresentationData
+import TelegramUIPreferences
 import TelegramCore
 import PhoneNumberFormat
+import AccountUtils
 import ItemListUI
 import SwiftSignalKit
 import PhotoResources
@@ -24,6 +26,7 @@ enum SettingsSection: Int, CaseIterable {
     case apps
     case shortcuts
     case advanced
+    case bananaGram
     case payment
     case extra
     case support
@@ -81,6 +84,7 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         }))
     }
     
+    var bananaProxyItem: PeerInfoScreenItem?
     if let settings = data.globalSettings {
         if settings.premiumGracePeriod {
             items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: "Your access to Telegram Premium will expire soon!", text: .markdown("Unfortunately, your latest payment didn't come through. To keep your access to exclusive features, please renew the subscription."), isWarning: true, linkAction: nil))
@@ -88,7 +92,8 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
                 interaction.openSettings(.premiumManagement)
             }))
         } else if settings.suggestPhoneNumberConfirmation, case let .user(peer) = data.peer {
-            let phoneNumber = formatPhoneNumber(context: context, number: peer.phone ?? "")
+            let hideOwnIdentity = forkHidesOwnIdentity(accountPeerId: context.account.peerId, peerId: peer.id, settings: context.sharedContext.immediateForkExtrasSettings)
+            let phoneNumber = hideOwnIdentity ? ForkExtrasSettings.streamerHiddenLabel : formatPhoneNumber(context: context, number: peer.phone ?? "")
             items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: presentationData.strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: .markdown(presentationData.strings.Settings_CheckPhoneNumberText), linkAction: { link in
                 if case .tap = link {
                     interaction.openFaq(presentationData.strings.Settings_CheckPhoneNumberFAQAnchor)
@@ -175,24 +180,27 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
             }))
         }
         
-        if !settings.proxySettings.servers.isEmpty {
-            let proxyType: String
-            if settings.proxySettings.enabled, let activeServer = settings.proxySettings.activeServer {
-                switch activeServer.connection {
-                case .mtp:
-                    proxyType = presentationData.strings.SocksProxySetup_ProxyTelegram
-                case .web:
-                    proxyType = presentationData.strings.SocksProxySetup_ProxyWeb
-                case .socks5:
-                    proxyType = presentationData.strings.SocksProxySetup_ProxySocks5
-                }
-            } else {
-                proxyType = presentationData.strings.Settings_ProxyDisabled
+        let proxyType: String
+        if settings.proxySettings.autoFetchPublicMtProxy, settings.proxySettings.enabled {
+            proxyType = ForkProxySettingsStrings.autoFetchValue
+        } else if settings.proxySettings.enabled, let activeServer = settings.proxySettings.activeServer {
+            switch activeServer.connection {
+            case .mtp:
+                proxyType = presentationData.strings.SocksProxySetup_ProxyTelegram
+            case .socks5:
+                proxyType = presentationData.strings.SocksProxySetup_ProxySocks5
+            case .web:
+                proxyType = ForkWebProxyStrings.proxyType
+            case .vless:
+                proxyType = "VLESS"
             }
-            items[.proxy]!.append(PeerInfoScreenDisclosureItem(id: 0, label: .text(proxyType), text: presentationData.strings.Settings_Proxy, icon: PresentationResourcesSettings.proxy, action: {
-                interaction.openSettings(.proxy)
-            }))
+        } else {
+            proxyType = presentationData.strings.Settings_ProxyDisabled
         }
+        // Scene 24: the proxy row sits in the BananaGram group, after Extras (appended there below).
+        bananaProxyItem = PeerInfoScreenDisclosureItem(id: 13, label: .text(proxyType), text: presentationData.strings.Settings_Proxy, icon: PresentationResourcesSettings.proxy, action: {
+            interaction.openSettings(.proxy)
+        })
     }
     
     var appIndex = 1000
@@ -222,9 +230,11 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         }
     }
     
-    items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_SavedMessages, icon: PresentationResourcesSettings.savedMessages, action: {
-        interaction.openSettings(.savedMessages)
-    }))
+    if ArchiveLockSession.shared.isSavedMessagesListed {
+        items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_SavedMessages, icon: PresentationResourcesSettings.savedMessages, action: {
+            interaction.openSettings(.savedMessages)
+        }))
+    }
     items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 2, text: presentationData.strings.CallSettings_RecentCalls, icon: PresentationResourcesSettings.recentCalls, action: {
         interaction.openSettings(.recentCalls)
     }))
@@ -262,10 +272,6 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 2, text: presentationData.strings.Settings_ChatSettings, icon: PresentationResourcesSettings.dataAndStorage, action: {
         interaction.openSettings(.dataAndStorage)
     }))
-    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 3, text: presentationData.strings.Settings_Appearance, icon: PresentationResourcesSettings.appearance, action: {
-        interaction.openSettings(.appearance)
-    }))
-    
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 6, label: .text(data.isPowerSavingEnabled == true ? presentationData.strings.Settings_PowerSavingOn : presentationData.strings.Settings_PowerSavingOff), text: presentationData.strings.Settings_PowerSaving, icon: PresentationResourcesSettings.powerSaving, action: {
         interaction.openSettings(.powerSaving)
     }))
@@ -274,7 +280,27 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 4, label: .text(languageName.isEmpty ? presentationData.strings.Localization_LanguageName : languageName), text: presentationData.strings.Settings_AppLanguage, icon: PresentationResourcesSettings.language, action: {
         interaction.openSettings(.language)
     }))
-    
+
+    // Appearance and icons and Developer Mode live here, not inside Extras: they are not feature switches.
+    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 9, text: forkCustomizationSettingsTitle(presentationData.strings), icon: PresentationResourcesSettings.appearance, action: {
+        interaction.openSettings(.appearance)
+    }))
+    // BananaGram's own group (handoff scene 24): its features and the anti-takeover switches. The protected Archive is
+    // set up only from the Archive's own settings (its "…" menu), which open from inside an unlocked Archive.
+    items[.bananaGram]!.append(PeerInfoScreenDisclosureItem(id: 8, text: forkExtrasSettingsTitle(presentationData.strings), icon: PresentationResourcesSettings.forkExtras, action: {
+        interaction.openSettings(.forkExtras)
+    }))
+    if let bananaProxyItem {
+        items[.bananaGram]!.append(bananaProxyItem)
+    }
+    let bananaRussian = ForkPresentationLanguage.prefersRussianStrings
+    items[.bananaGram]!.append(PeerInfoScreenDisclosureItem(id: 12, text: bananaRussian ? "Защита BananaGram" : "BananaGram Protection", icon: renderSettingsSymbolIcon(systemName: "checkmark.shield.fill", color: .systemGreen), action: {
+        interaction.openSettings(.bananaSecurity)
+    }))
+    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 10, text: forkDeveloperModeSettingsTitle(presentationData.strings), icon: PresentationResourcesSettings.developerMode, action: {
+        interaction.openSettings(.debug)
+    }))
+
     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
     let isPremiumDisabled = premiumConfiguration.isPremiumDisabled
     if !isPremiumDisabled || context.isPremium {
@@ -342,15 +368,10 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         }
     }
     
-    items[.support]!.append(PeerInfoScreenDisclosureItem(id: 0, text: presentationData.strings.Settings_Support, icon: PresentationResourcesSettings.support, action: {
-        interaction.openSettings(.support)
-    }))
-    items[.support]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_FAQ, icon: PresentationResourcesSettings.faq, action: {
-        interaction.openSettings(.faq)
-    }))
-    items[.support]!.append(PeerInfoScreenDisclosureItem(id: 2, text: presentationData.strings.Settings_Tips, icon: PresentationResourcesSettings.tips, action: {
-        interaction.openSettings(.tips)
-    }))
+    // Ask a Question, Telegram FAQ and Telegram Features are not offered in this client: only its version stays here.
+    let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    let appBuild = Bundle.main.infoDictionary?[kCFBundleVersionKey as String] as? String ?? ""
+    items[.support]!.append(PeerInfoScreenCommentItem(id: 100, text: "Telegram \(appVersion) (\(appBuild))\ndecoder-dev"))
     
     var result: [(AnyHashable, [PeerInfoScreenItem])] = []
     for section in SettingsSection.allCases {
@@ -470,13 +491,16 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
     }
     
     if case let .user(user) = data.peer {
-        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(user.phone.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? ""), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
+        let hideOwnIdentity = forkHidesOwnIdentity(accountPeerId: context.account.peerId, peerId: user.id, settings: context.sharedContext.immediateForkExtrasSettings)
+        let phoneLabel = hideOwnIdentity ? ForkExtrasSettings.streamerHiddenLabel : (user.phone.flatMap({ formatPhoneNumber(context: context, number: forkDisplayedPhone(accountPeerId: context.account.peerId, peerId: user.id, phone: $0, settings: context.sharedContext.immediateForkExtrasSettings)) }) ?? "")
+        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(phoneLabel), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
             interaction.openSettings(.phoneNumber)
         }))
     }
     var username = ""
     if let addressName = data.peer?.addressName, !addressName.isEmpty {
-        username = "@\(addressName)"
+        let hideOwnIdentity = forkHidesOwnIdentity(accountPeerId: context.account.peerId, peerId: data.peer?.id ?? context.account.peerId, settings: context.sharedContext.immediateForkExtrasSettings)
+        username = hideOwnIdentity ? ForkExtrasSettings.streamerHiddenLabel : "@\(addressName)"
     }
     items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemUsername, label: .text(username), text: presentationData.strings.Settings_Username, icon: PresentationResourcesSettings.email, action: {
           interaction.openSettings(.username)
@@ -537,22 +561,14 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
         interaction.openSettings(.addAccount)
     }))
     
-    var hasPremiumAccounts = false
-    if data.peer?.isPremium == true && !context.account.testingEnvironment {
-        hasPremiumAccounts = true
+    let addAccountHelpText: String
+    switch String(presentationData.strings.primaryComponent.languageCode.prefix(2)).lowercased() {
+    case "ru", "uk", "be":
+        addAccountHelpText = "Можно добавить до \(maximumNumberOfAccounts) аккаунтов с разными номерами телефонов."
+    default:
+        addAccountHelpText = "You can add up to \(maximumNumberOfAccounts) accounts with different phone numbers."
     }
-    if let settings = data.globalSettings {
-        for (accountContext, peer, _) in settings.accountsAndPeers {
-            if !accountContext.account.testingEnvironment {
-                if peer.isPremium {
-                    hasPremiumAccounts = true
-                    break
-                }
-            }
-        }
-    }
-    
-    items[.account]!.append(PeerInfoScreenCommentItem(id: ItemAddAccountHelp, text: hasPremiumAccounts ? presentationData.strings.Settings_AddAnotherAccount_PremiumHelp : presentationData.strings.Settings_AddAnotherAccount_Help))
+    items[.account]!.append(PeerInfoScreenCommentItem(id: ItemAddAccountHelp, text: addAccountHelpText))
     
     items[.logout]!.append(PeerInfoScreenActionItem(id: ItemLogout, text: presentationData.strings.Settings_Logout, color: .destructive, alignment: .center, action: {
         interaction.openSettings(.logout)

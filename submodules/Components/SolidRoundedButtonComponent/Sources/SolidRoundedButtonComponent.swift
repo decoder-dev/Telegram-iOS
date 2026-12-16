@@ -60,7 +60,7 @@ public final class SolidRoundedButtonComponent: Component {
         self.height = height
         self.cornerRadius = cornerRadius
         self.gloss = gloss
-        self.glass = glass
+        self.glass = false
         self.isEnabled = isEnabled
         self.iconName = iconName
         self.animationName = animationName

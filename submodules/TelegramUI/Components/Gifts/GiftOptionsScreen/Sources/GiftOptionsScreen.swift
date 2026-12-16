@@ -723,7 +723,7 @@ final class GiftOptionsScreenComponent: Component {
                                     content: AnyComponent(
                                         GiftItemComponent(
                                             context: component.context,
-                                            style: .glass,
+                                            style: .legacy,
                                             theme: theme,
                                             strings: environment.strings,
                                             peer: nil,
@@ -1013,6 +1013,7 @@ final class GiftOptionsScreenComponent: Component {
         }
         
         func update(component: GiftOptionsScreenComponent, availableSize: CGSize, state: State, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.isUpdating = true
             defer {
                 self.isUpdating = false
@@ -1076,8 +1077,8 @@ final class GiftOptionsScreenComponent: Component {
             let textColor = theme.list.itemPrimaryTextColor
             let accentColor = theme.list.itemAccentColor
             
-            let textFont = Font.regular(15.0)
-            let boldTextFont = Font.semibold(15.0)
+            let textFont = Font.regular(floor(fontSize * 15.0 / 17.0))
+            let boldTextFont = Font.semibold(floor(fontSize * 15.0 / 17.0))
             
             let bottomContentInset: CGFloat = 24.0
             // iPhone Duo: one side's safe inset is the side strip; the right margin is its own and centered
@@ -1217,7 +1218,7 @@ final class GiftOptionsScreenComponent: Component {
                         PlainButtonComponent(
                             content: AnyComponent(
                                 MultilineTextComponent(
-                                    text: .plain(NSAttributedString(string: strings.Common_Cancel, font: Font.regular(17.0), textColor: theme.rootController.navigationBar.accentTextColor)),
+                                    text: .plain(NSAttributedString(string: strings.Common_Cancel, font: Font.regular(fontSize), textColor: theme.rootController.navigationBar.accentTextColor)),
                                     horizontalAlignment: .center
                                 )
                             ),
@@ -1245,7 +1246,7 @@ final class GiftOptionsScreenComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: strings.Stars_Purchase_Balance,
-                        font: Font.regular(14.0),
+                        font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                         textColor: theme.actionSheet.primaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -1255,8 +1256,8 @@ final class GiftOptionsScreenComponent: Component {
             )
             
             let formattedBalance = formatStarsAmountText(self.starsState?.balance ?? StarsAmount.zero, dateTimeFormat: environment.dateTimeFormat)
-            let smallLabelFont = Font.regular(11.0)
-            let labelFont = Font.semibold(14.0)
+            let smallLabelFont = Font.regular(floor(fontSize * 11.0 / 17.0))
+            let labelFont = Font.semibold(floor(fontSize * 14.0 / 17.0))
             let balanceText = tonAmountAttributedString(formattedBalance, integralFont: labelFont, fractionalFont: smallLabelFont, color: theme.actionSheet.primaryTextColor, decimalSeparator: environment.dateTimeFormat.decimalSeparator)
             
             var balanceInset: CGFloat = 16.0
@@ -1310,7 +1311,7 @@ final class GiftOptionsScreenComponent: Component {
             let premiumTitleSize = self.premiumTitle.update(
                 transition: transition,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: premiumTitleString, font: Font.bold(28.0), textColor: theme.rootController.navigationBar.primaryTextColor)),
+                    text: .plain(NSAttributedString(string: premiumTitleString, font: Font.bold(floor(fontSize * 28.0 / 17.0)), textColor: theme.rootController.navigationBar.primaryTextColor)),
                     horizontalAlignment: .center
                 )),
                 environment: {},
@@ -1472,7 +1473,7 @@ final class GiftOptionsScreenComponent: Component {
                         
                         let giftItemComponent = GiftItemComponent(
                             context: component.context,
-                            style: .glass,
+                            style: .legacy,
                             theme: theme,
                             strings: environment.strings,
                             peer: nil,
@@ -1565,7 +1566,7 @@ final class GiftOptionsScreenComponent: Component {
                     let starsTitleSize = self.starsTitle.update(
                         transition: transition,
                         component: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: strings.Gift_Options_Gift_Title, font: Font.bold(28.0), textColor: theme.rootController.navigationBar.primaryTextColor)),
+                            text: .plain(NSAttributedString(string: strings.Gift_Options_Gift_Title, font: Font.bold(floor(fontSize * 28.0 / 17.0)), textColor: theme.rootController.navigationBar.primaryTextColor)),
                             horizontalAlignment: .center
                         )),
                         environment: {},
@@ -1693,6 +1694,7 @@ final class GiftOptionsScreenComponent: Component {
                             simple: true
                         ),
                         theme: theme,
+                        fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                         items: tabSelectorItems,
                         selectedId: AnyHashable(self.starsFilter.rawValue),
                         setSelectedId: { [weak self] id in

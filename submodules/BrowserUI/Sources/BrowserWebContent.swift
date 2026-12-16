@@ -26,6 +26,7 @@ import PassKit
 import AlertComponent
 import UIKitRuntimeUtils
 import AuthConfirmationScreen
+import WalletContext
 
 private final class TonSchemeHandler: NSObject, WKURLSchemeHandler {
     private final class PendingTask {
@@ -147,7 +148,7 @@ final class WebView: WKWebView {
     
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         var result = super.point(inside: point, with: event)
-        if !result && point.x > 0.0 && point.y < self.frame.width && point.y > 0.0 && point.y < self.frame.height + 83.0 {
+        if !result && point.x > 0.0 && point.x < self.frame.width && point.y > 0.0 && point.y < self.frame.height + 83.0 {
             result = true
         }
         return result
@@ -294,8 +295,9 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
                     let pwaPath = rootPath + "/pwa"
                     let uuidPath = pwaPath + "/uuid_\(host)"
                     let uuid: UUID
-                    if let value = try? String(contentsOf: URL(fileURLWithPath: uuidPath), encoding: .utf8) {
-                        uuid = UUID(uuidString: value)!
+                    if let value = try? String(contentsOf: URL(fileURLWithPath: uuidPath), encoding: .utf8),
+                       let storedIdentifier = UUID(uuidString: value) {
+                        uuid = storedIdentifier
                     } else {
                         uuid = UUID()
                         let _ = try? FileManager.default.createDirectory(at: URL(fileURLWithPath: pwaPath), withIntermediateDirectories: true)
@@ -351,6 +353,10 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
         self.webView.allowsBackForwardNavigationGestures = true
         self.webView.scrollView.delegate = self
         self.webView.scrollView.clipsToBounds = false
+
+        let refreshControl = UIRefreshControl()
+        refreshControl.addTarget(self, action: #selector(self.handlePullToRefresh), for: .valueChanged)
+        self.webView.scrollView.refreshControl = refreshControl
 
         self.webView.navigationDelegate = self
         self.webView.uiDelegate = self
@@ -737,7 +743,29 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
     func reload() {
         self.webView.reload()
     }
-    
+
+    @objc private func handlePullToRefresh() {
+        self.webView.reload()
+    }
+
+    private(set) var prefersDesktop = false
+
+    func setPrefersDesktop(_ value: Bool) {
+        guard value != self.prefersDesktop else {
+            return
+        }
+        self.prefersDesktop = value
+        // The mobile UA comes from configuration.applicationNameForUserAgent;
+        // assigning customUserAgent replaces the whole string, so a desktop UA
+        // makes responsive sites serve their desktop layout.
+        if value {
+            self.webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4.1 Safari/605.1.15"
+        } else {
+            self.webView.customUserAgent = nil
+        }
+        self.webView.reload()
+    }
+
     func navigateBack() {
         self.webView.goBack()
     }
@@ -951,7 +979,7 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
                 if (navigationAction.targetFrame == nil || navigationAction.targetFrame?.isMainFrame == true) && (isTelegramMeLink(url) || url.hasPrefix("tg://")) && !url.contains("/auth/push?") && !self._state.url.contains("/auth/push?") {
                     decisionHandler(.cancel, preferences)
                     if !url.contains("domain=oauth") {
-                        self.minimize()
+                        self.minimizeBeforeOpening(url)
                     }
                     self.openAppUrl(url)
                 } else {
@@ -1002,7 +1030,7 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
         if let url = navigationAction.request.url?.absoluteString {
             if (navigationAction.targetFrame == nil || navigationAction.targetFrame?.isMainFrame == true) && (isTelegramMeLink(url) || isTelegraPhLink(url) || url.hasPrefix("tg://")) {
                 decisionHandler(.cancel)
-                self.minimize()
+                self.minimizeBeforeOpening(url)
                 self.openAppUrl(url)
             } else {
                 self.updatePendingMainFrameUrl(for: navigationAction)
@@ -1034,7 +1062,7 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
         self.downloadArguments = (path, suggestedFilename)
         completionHandler(URL(fileURLWithPath: path))
         
-        let downloadController = progressAlertController(sharedContext: self.context.sharedContext, title: "", cancel: { [weak download] in
+        let downloadController = progressAlertController(sharedContext: self.context.sharedContext, title: suggestedFilename, cancel: { [weak download] in
             download?.cancel()
         })
         self.downloadController = downloadController
@@ -1137,6 +1165,14 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
     private var instantPage: TelegramMediaWebpage?
     private var instantPageResources: [Any]?
     
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        // A server redirect changes the origin the page is loaded from; credentials requested by the
+        // redirect target are then asked for by the top-level page, not by a subresource.
+        if let url = webView.url, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+            self.pendingMainFrameUrl = url
+        }
+    }
+    
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         self.pendingMainFrameUrl = nil
         if let _ = self.currentError {
@@ -1154,6 +1190,7 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
     }
     
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        self.webView.scrollView.refreshControl?.endRefreshing()
         self.updateState {$0
             .withUpdatedBackList(webView.backForwardList.backList.map { BrowserContentState.HistoryItem(webItem: $0) })
             .withUpdatedForwardList(webView.backForwardList.forwardList.map { BrowserContentState.HistoryItem(webItem: $0) })
@@ -1310,7 +1347,7 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
                                     in: WKContentWorld.defaultClient) { result in
             switch result {
             case .success(let dataUrl):
-                guard let url = URL(string: dataUrl as! String) else {
+                guard let dataUrl = dataUrl as? String, let url = URL(string: dataUrl) else {
                     print("Failed to get data")
                     return
                 }
@@ -1388,6 +1425,7 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
     
     
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        self.webView.scrollView.refreshControl?.endRefreshing()
         self.pendingMainFrameUrl = nil
         if [-1003, -1100].contains((error as NSError).code) {
             if let url = (error as NSError).userInfo["NSErrorFailingURLKey"] as? URL, url.absoluteString.hasPrefix("itms-appss:") {
@@ -1406,7 +1444,7 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
         if navigationAction.targetFrame == nil {
             if let url = navigationAction.request.url?.absoluteString {
                 if isTelegramMeLink(url) || isTelegraPhLink(url) || url.hasPrefix("tg://") {
-                    self.minimize()
+                    self.minimizeBeforeOpening(url)
                     self.openAppUrl(url)
                 } else {
                     return self.open(url: url, configuration: configuration, new: true)
@@ -1414,6 +1452,13 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
             }
         }
         return nil
+    }
+    
+    // A TON Connect request presents its sheet over the page, which stays open behind it.
+    private func minimizeBeforeOpening(_ url: String) {
+        if !WalletContext.isTonConnectUrl(url) {
+            self.minimize()
+        }
     }
     
     func webViewDidClose(_ webView: WKWebView) {

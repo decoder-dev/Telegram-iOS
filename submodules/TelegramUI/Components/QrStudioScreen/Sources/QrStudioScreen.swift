@@ -894,6 +894,9 @@ final class QrStudioScreenComponent: Component {
         }
 
         private func showToast(_ icon: QrStudioToastIcon, _ text: String, action: QrStudioToast.Action? = nil) {
+            if let component = self.component {
+                self.toastView.fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            }
             if self.toastView.superview == nil {
                 if let component = self.component {
                     self.toastView.lottieSettings = component.context.lottieRenderingSettings
@@ -1563,6 +1566,8 @@ final class QrStudioScreenComponent: Component {
             guard sheetSize.width > 0.0, sheetSize.height > 0.0 else {
                 return
             }
+            let listFontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            self.toastView.fontSize = listFontSize
 
             let colorsTab: QrStudioColorsTabView
             if let current = self.colorsTab {
@@ -1616,7 +1621,7 @@ final class QrStudioScreenComponent: Component {
             } else {
                 colorsSelection = nil
             }
-            colorsTab.update(size: sheetSize, theme: self.sheetTheme(environment.theme), strings: environment.strings, themes: self.look.themes, palettes: self.look.backdrops, selection: colorsSelection, revealSelection: revealTab == .color)
+            colorsTab.update(size: sheetSize, theme: self.sheetTheme(environment.theme), strings: environment.strings, themes: self.look.themes, palettes: self.look.backdrops, selection: colorsSelection, revealSelection: revealTab == .color, fontSize: listFontSize)
 
             let emojiTab: QrStudioEmojiTabView
             if let current = self.emojiTab {
@@ -1687,7 +1692,7 @@ final class QrStudioScreenComponent: Component {
                 self.sheetView.setContent(giftsTab, for: .gift)
                 self.sheetView.attachScrollView(giftsTab.scrollView)
             }
-            giftsTab.update(size: sheetSize, context: component.context, theme: self.sheetTheme(environment.theme), strings: environment.strings, gifts: self.look.gifts, isLoaded: self.areGiftsLoaded, selectedId: self.look.kind == .gift || shownTab == .gift ? self.look.giftId : nil, revealSelection: revealTab == .gift, scrollsToSelection: self.pinnedGiftId == nil || self.look.giftId != self.pinnedGiftId)
+            giftsTab.update(size: sheetSize, context: component.context, theme: self.sheetTheme(environment.theme), strings: environment.strings, gifts: self.look.gifts, isLoaded: self.areGiftsLoaded, selectedId: self.look.kind == .gift || shownTab == .gift ? self.look.giftId : nil, revealSelection: revealTab == .gift, scrollsToSelection: self.pinnedGiftId == nil || self.look.giftId != self.pinnedGiftId, fontSize: listFontSize)
         }
 
         private func presentPremiumEmojiToast() {
@@ -2183,7 +2188,7 @@ final class QrStudioScreenComponent: Component {
             controller.push(QrCodeScanScreen(context: component.context, subject: .peer))
         }
 
-        private func updateGlassButton(_ button: QrStudioGlassButtonView, icon: String? = nil, title: String? = nil, isDark: Bool, glassTint: GlassBackgroundView.TintColor, frame: CGRect, transition: ComponentTransition, action: @escaping () -> Void) {
+        private func updateGlassButton(_ button: QrStudioGlassButtonView, icon: String? = nil, title: String? = nil, isDark: Bool, glassTint: GlassBackgroundView.TintColor, frame: CGRect, fontSize: CGFloat, transition: ComponentTransition, action: @escaping () -> Void) {
             if button.superview == nil {
                 self.presentationContainer.addSubview(button)
                 button.action = { _ in
@@ -2191,7 +2196,7 @@ final class QrStudioScreenComponent: Component {
                 }
             }
             transition.setFrame(view: button, frame: frame)
-            button.update(size: frame.size, isDark: isDark, glassTint: glassTint, icon: icon, title: title, transition: transition)
+            button.update(size: frame.size, isDark: isDark, glassTint: glassTint, icon: icon, title: title, fontSize: fontSize, transition: transition)
         }
 
         func update(component: QrStudioScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
@@ -2204,6 +2209,7 @@ final class QrStudioScreenComponent: Component {
             self.component = component
             self.state = state
             self.environment = environment
+            let listFontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.presentationContainer.bounds = CGRect(origin: CGPoint(), size: availableSize)
             if let expansionBackgroundView = self.expansionBackgroundView {
                 expansionBackgroundView.backgroundColor = self.look.backdrop.baseColor.uiColor
@@ -2309,7 +2315,8 @@ final class QrStudioScreenComponent: Component {
                     ink: ink,
                     isLight: backdrop.isLight,
                     bounceToken: backdrop.cardSignature + link,
-                    fillSource: fillSource
+                    fillSource: fillSource,
+                    fontSize: listFontSize
                 )),
                 environment: {},
                 containerSize: availableSize
@@ -2341,6 +2348,7 @@ final class QrStudioScreenComponent: Component {
                 isDark: isDark,
                 glassTint: glassTint,
                 frame: closeFrame,
+                fontSize: listFontSize,
                 transition: transition,
                 action: { [weak self] in
                     self?.dismiss()
@@ -2348,13 +2356,14 @@ final class QrStudioScreenComponent: Component {
             )
 
             let scanTitle = environment.strings.PeerInfo_QRCode_Scan
-            let scanWidth = QrStudioGlassButtonView.width(title: scanTitle, height: buttonSide)
+            let scanWidth = QrStudioGlassButtonView.width(title: scanTitle, height: buttonSide, fontSize: listFontSize)
             self.updateGlassButton(
                 self.scanButton,
                 title: scanTitle,
                 isDark: isDark,
                 glassTint: glassTint,
                 frame: CGRect(x: availableSize.width - 16.5 - environment.safeInsets.right - environment.navigationBarTrailingButtonsInset - scanWidth, y: closeTop, width: scanWidth, height: buttonSide),
+                fontSize: listFontSize,
                 transition: transition,
                 action: { [weak self] in
                     self?.scan()
@@ -2382,6 +2391,7 @@ final class QrStudioScreenComponent: Component {
                 isDark: isDark,
                 glassTint: glassTint,
                 frame: CGRect(x: availableSize.width - sideInset - bottomSideInsets.right - buttonSide, y: bottomRowY, width: buttonSide, height: buttonSide),
+                fontSize: listFontSize,
                 transition: transition,
                 action: { [weak self] in
                     self?.saveImage()
@@ -2414,6 +2424,7 @@ final class QrStudioScreenComponent: Component {
                             return strings.QrStudio_Pill_ExpiresIn(value).string
                         }
                     ),
+                    fontSize: listFontSize,
                     transition: isAppearing ? .immediate : transition
                 )
                 if isAppearing {

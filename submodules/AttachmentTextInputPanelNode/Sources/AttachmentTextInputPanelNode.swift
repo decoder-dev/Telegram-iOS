@@ -51,7 +51,7 @@ private func calclulateTextFieldMinHeight(_ presentationInterfaceState: ChatPres
     }
 
     if glass {
-        result = max(38.0, result)
+        result = max(40.0, result)
     }
 
     return result
@@ -59,25 +59,27 @@ private func calclulateTextFieldMinHeight(_ presentationInterfaceState: ChatPres
 
 private func calculateTextFieldRealInsets(_ presentationInterfaceState: ChatPresentationInterfaceState, glass: Bool = false) -> UIEdgeInsets {
     let baseFontSize = max(minInputFontSize, presentationInterfaceState.fontSize.baseDisplaySize)
+    if glass {
+        // Match ChatTextInputPanelNode: centre one line in the 40pt capsule.
+        let capsuleHeight: CGFloat = 40.0
+        let lineHeight = Font.regular(max(baseFontSize, 17.0)).lineHeight
+        let verticalInset = max(0.0, capsuleHeight - lineHeight) / 2.0
+        return UIEdgeInsets(top: max(0.0, verticalInset - 0.5), left: 0.0, bottom: verticalInset + 0.5, right: 32.0)
+    }
     let top: CGFloat
     let bottom: CGFloat
-    if glass {
-        top = 4.0
+    if baseFontSize.isEqual(to: 14.0) {
+        top = 2.0
         bottom = 1.0
+    } else if baseFontSize.isEqual(to: 15.0) {
+        top = 1.0
+        bottom = 1.0
+    } else if baseFontSize.isEqual(to: 16.0) {
+        top = 0.5
+        bottom = 0.0
     } else {
-        if baseFontSize.isEqual(to: 14.0) {
-            top = 2.0
-            bottom = 1.0
-        } else if baseFontSize.isEqual(to: 15.0) {
-            top = 1.0
-            bottom = 1.0
-        } else if baseFontSize.isEqual(to: 16.0) {
-            top = 0.5
-            bottom = 0.0
-        } else {
-            top = 0.0
-            bottom = 0.0
-        }
+        top = 0.0
+        bottom = 0.0
     }
     return UIEdgeInsets(top: 4.5 + top, left: 0.0, bottom: 5.5 + bottom, right: 32.0)
 }
@@ -1341,14 +1343,16 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
                 isMinimized = !self.isAttachment || inputHasText || self.glass
                 text = presentationInterfaceState.strings.MediaPicker_Send
             }
-            actionButtonsSize = self.actionButtons.updateLayout(size: CGSize(width: 44.0, height: minimalHeight), transition: transition, minimized: isMinimized, text: text, interfaceState: presentationInterfaceState)
-            textBackgroundInset = actionButtonsSize.width - 44.0
+            let actionButtonSide: CGFloat = self.glass ? 40.0 : 44.0
+            actionButtonsSize = self.actionButtons.updateLayout(size: CGSize(width: actionButtonSide, height: self.glass ? 40.0 : minimalHeight), transition: transition, minimized: isMinimized, text: text, interfaceState: presentationInterfaceState)
+            textBackgroundInset = actionButtonsSize.width - actionButtonSide
         } else {
-            actionButtonsSize = CGSize(width: 44.0, height: minimalHeight)
+            actionButtonsSize = CGSize(width: self.glass ? 40.0 : 44.0, height: self.glass ? 40.0 : minimalHeight)
         }
 
         let actionButtonsOriginOffset: CGFloat = self.glass ? -6.0 : 0.0
-        let actionButtonsFrame = CGRect(origin: CGPoint(x: width - rightInset - actionButtonsSize.width + 1.0 - UIScreenPixel + composeButtonsOffset + actionButtonsOriginOffset, y: panelOriginY + panelHeight - minimalHeight - 1.0), size: actionButtonsSize)
+        let actionButtonsYOffset: CGFloat = self.glass ? 0.0 : -1.0
+        let actionButtonsFrame = CGRect(origin: CGPoint(x: width - rightInset - actionButtonsSize.width + 1.0 - UIScreenPixel + composeButtonsOffset + actionButtonsOriginOffset, y: panelOriginY + panelHeight - minimalHeight + actionButtonsYOffset), size: actionButtonsSize)
         transition.updateFrame(node: self.actionButtons, frame: actionButtonsFrame)
 
         let textInputHeight = panelHeight - textFieldInsets.top - textFieldInsets.bottom
@@ -1358,7 +1362,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
         transition.updateFrame(layer: self.textInputBackgroundNode.layer, frame: CGRect(x: leftInset + textFieldInsets.left, y: panelOriginY + textFieldInsets.top, width: baseWidth - textFieldInsets.left - textFieldInsets.right + composeButtonsOffset - textBackgroundInset, height: panelHeight - textFieldInsets.top - textFieldInsets.bottom))
         transition.updateFrame(layer: self.textInputBackgroundImageNode.layer, frame: CGRect(x: 0.0, y: 0.0, width: baseWidth - textFieldInsets.left - textFieldInsets.right + composeButtonsOffset - textBackgroundInset, height: panelHeight - textFieldInsets.top - textFieldInsets.bottom))
 
-        if self.isAIEnabled {
+        if self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton {
             let aiButton: (button: HighlightTrackingButton, icon: UIImageView)
             if let current = self.aiButton {
                 aiButton = current
@@ -1940,7 +1944,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
                     self.actionButtons.setImage(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme))
                 } else {
                     if case .scheduledMessages = interfaceState.subject {
-                        self.actionButtons.setImage(PresentationResourcesChat.chatInputPanelScheduleButtonImage(interfaceState.theme))
+                        self.actionButtons.setImage(PresentationResourcesChat.chatInputPanelScheduleIconImage(interfaceState.theme))
                     } else {
                         self.actionButtons.setImage(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme))
                     }

@@ -8,6 +8,18 @@ import SwitchNode
 import AppBundle
 import ComponentFlow
 
+
+/// The width a switch row keeps clear for its switch, from the title's trailing edge: the switch, its 15 pt trailing
+/// margin and an 8 pt gap. The iOS 26 switch is 63 pt wide where the old one was 51, so the old fixed 64 pt let a long
+/// title run under the switch ("Show Data Center & Registration Dat…" in Extras, measured on the iOS 26 simulator).
+public let itemListSwitchReservedWidth: CGFloat = {
+    if #available(iOS 26.0, *) {
+        return 63.0 + 15.0 + 8.0
+    } else {
+        return 64.0
+    }
+}()
+
 public enum ItemListSwitchItemNodeType {
     case regular
     case icon
@@ -308,12 +320,12 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
             case .plain:
                 itemBackgroundColor = item.presentationData.theme.list.plainBackgroundColor
                 itemSeparatorColor = item.presentationData.theme.list.itemPlainSeparatorColor
-                contentSize = CGSize(width: params.width, height: 44.0)
+                contentSize = CGSize(width: params.width, height: PresentationLayoutMetrics.minimumInteractiveSize)
                 insets = itemListNeighborsPlainInsets(neighbors)
             case .blocks:
                 itemBackgroundColor = item.presentationData.theme.list.itemBlocksBackgroundColor
                 itemSeparatorColor = item.presentationData.theme.list.itemBlocksSeparatorColor
-                contentSize = CGSize(width: params.width, height: 44.0)
+                contentSize = CGSize(width: params.width, height: PresentationLayoutMetrics.minimumInteractiveSize)
                 insets = itemListNeighborsGroupedInsets(neighbors, params)
             }
             
@@ -330,7 +342,7 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                 topInset += 4.0
             }
             
-            var leftInset = 16.0 + params.leftInset
+            var leftInset = PresentationLayoutMetrics.listHorizontalInset + params.leftInset
             if let _ = item.icon {
                 leftInset += 43.0
             }
@@ -340,7 +352,16 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                 insets.bottom = 0.0
             }
             
-            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.title, font: titleFont, textColor: item.presentationData.theme.list.itemPrimaryTextColor), backgroundColor: nil, maximumNumberOfLines: item.maximumNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - params.rightInset - 64.0, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let usesLargeTextLayout = item.presentationData.fontSize.itemListBaseFontSize >= PresentationLayoutMetrics.multilineTextThreshold
+            // A long title (Russian Extras toggles run past the width) takes a second line rather than an ellipsis; at large
+            // text sizes it takes as many as it needs. The row height and the switch follow the measured title.
+            let maximumTitleLines: Int
+            if item.maximumNumberOfLines == 1 {
+                maximumTitleLines = usesLargeTextLayout ? 0 : 2
+            } else {
+                maximumTitleLines = item.maximumNumberOfLines
+            }
+            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.title, font: titleFont, textColor: item.presentationData.theme.list.itemPrimaryTextColor), backgroundColor: nil, maximumNumberOfLines: maximumTitleLines, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - params.rightInset - itemListSwitchReservedWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             
             contentSize.height = max(contentSize.height, titleLayout.size.height + topInset * 2.0)
             
@@ -354,7 +375,7 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                 case .accent:
                     textColor = item.presentationData.theme.list.itemAccentColor
                 }
-                let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: text, font: textFont, textColor: textColor), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - params.rightInset - 84.0, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: text, font: textFont, textColor: textColor), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - params.rightInset - max(84.0, itemListSwitchReservedWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 contentSize.height += -1.0 + textLayout.size.height
                 textLayoutAndApply = (textLayout, textApply)
             }

@@ -151,6 +151,8 @@ private final class DebugLogsContextReferenceContentSource: ContextReferenceCont
 private enum DebugLogDestination {
     case telegram
     case email
+    /// Fork: the files zipped as they are (`ForkLogExport.saveArchive`), handed to the share sheet.
+    case saveArchive
 }
 
 private enum DebugLogAction {
@@ -187,371 +189,87 @@ private enum DebugLogAction {
         }
     }
 
+    /// Fork: sends through `ForkLogExport` (off the main thread, with a progress screen) rather than reading the files inline.
+    private func deliver(logs: [(String, String)], compressed: Bool, fileName: String, mailFileName: String? = nil, mailLogs: [(String, String)]? = nil, arguments: DebugControllerArguments, destination: DebugLogDestination) {
+        if destination == .telegram, let context = arguments.context, context.sharedContext.applicationBindings.isMainApp {
+            let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled]))
+            controller.peerSelected = { [weak controller] peer, _ in
+                let peerId = peer.id
+
+                if let strongController = controller {
+                    strongController.dismiss()
+
+                    ForkLogExport.sendLogs(logs, compressed: compressed, fileName: fileName, to: peerId, context: context, presentProgress: { arguments.presentController($0, nil) })
+                }
+            }
+            arguments.pushController(controller)
+        }
+        if destination == .saveArchive {
+            let archiveName = (mailFileName ?? fileName).replacingOccurrences(of: ".txt.zip", with: ".zip").replacingOccurrences(of: ".txt", with: ".zip")
+            ForkLogExport.saveArchive(mailLogs ?? logs, fileName: archiveName, sharedContext: arguments.sharedContext, presentProgress: { arguments.presentController($0, nil) }, completion: { tempZip in
+                guard let rootController = arguments.getRootController() else {
+                    EngineTempBox.shared.dispose(tempZip)
+                    return
+                }
+                let activityController = UIActivityViewController(activityItems: [URL(fileURLWithPath: tempZip.path)], applicationActivities: nil)
+                activityController.completionWithItemsHandler = { _, _, _, _ in
+                    EngineTempBox.shared.dispose(tempZip)
+                }
+                if let popoverPresentationController = activityController.popoverPresentationController {
+                    popoverPresentationController.sourceView = rootController.view
+                    popoverPresentationController.sourceRect = CGRect(origin: CGPoint(x: rootController.view.bounds.width / 2.0, y: rootController.view.bounds.height - 1.0), size: CGSize(width: 1.0, height: 1.0))
+                }
+                rootController.present(activityController, animated: true, completion: nil)
+            })
+        }
+        if destination == .email {
+            ForkLogExport.composeMail(mailLogs ?? logs, fileName: mailFileName ?? fileName, delegate: arguments.mailComposeDelegate, sharedContext: arguments.sharedContext, presentProgress: { arguments.presentController($0, nil) }, present: { composeController in
+                arguments.getRootController()?.present(composeController, animated: true, completion: nil)
+            })
+        }
+    }
+
     func perform(arguments: DebugControllerArguments, destination: DebugLogDestination) {
         switch self {
         case .sendLogs:
             let _ = (Logger.shared.collectLogs()
             |> deliverOnMainQueue).start(next: { logs in
-
-                if destination == .telegram, let context = arguments.context, context.sharedContext.applicationBindings.isMainApp {
-                    let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled]))
-                    controller.peerSelected = { [weak controller] peer, _ in
-                        let peerId = peer.id
-
-                        if let strongController = controller {
-                            strongController.dismiss()
-
-                            let lineFeed = "\n".data(using: .utf8)!
-                            var rawLogData: Data = Data()
-                            for (name, path) in logs {
-                                if !rawLogData.isEmpty {
-                                    rawLogData.append(lineFeed)
-                                    rawLogData.append(lineFeed)
-                                }
-
-                                rawLogData.append("------ File: \(name) ------\n".data(using: .utf8)!)
-
-                                if let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
-                                    rawLogData.append(data)
-                                }
-                            }
-
-                            let tempSource = EngineTempBox.shared.tempFile(fileName: "Log.txt")
-                            let tempZip = EngineTempBox.shared.tempFile(fileName: "destination.zip")
-
-                            let _ = try? rawLogData.write(to: URL(fileURLWithPath: tempSource.path))
-
-                            SSZipArchive.createZipFile(atPath: tempZip.path, withFilesAtPaths: [tempSource.path])
-
-                            guard let gzippedData = try? Data(contentsOf: URL(fileURLWithPath: tempZip.path)) else {
-                                return
-                            }
-
-                            EngineTempBox.shared.dispose(tempSource)
-                            EngineTempBox.shared.dispose(tempZip)
-
-                            let id = Int64.random(in: Int64.min ... Int64.max)
-                            let fileResource = LocalFileMediaResource(fileId: id, size: Int64(gzippedData.count), isSecretRelated: false)
-                            context.engine.resources.storeResourceData(id: EngineMediaResource.Id(fileResource.id), data: gzippedData)
-
-                            let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: fileResource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/text", size: Int64(gzippedData.count), attributes: [.FileName(fileName: "Log-iOS-Full.txt.zip")], alternativeRepresentations: [])
-                            let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-
-                            let _ = enqueueMessages(account: context.account, peerId: peerId, messages: [message]).start()
-                        }
-                    }
-                    arguments.pushController(controller)
-                }
-                if destination == .email {
-                    let composeController = MFMailComposeViewController()
-                    composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                    composeController.setSubject("Telegram Logs")
-                    for (name, path) in logs {
-                        if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
-                            composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
-                        }
-                    }
-                    arguments.getRootController()?.present(composeController, animated: true, completion: nil)
-                }
-
+                self.deliver(logs: logs, compressed: true, fileName: "Log-iOS-Full.txt.zip", arguments: arguments, destination: destination)
             })
         case .sendOneLog:
             let _ = (Logger.shared.collectLogs()
-                |> deliverOnMainQueue).start(next: { logs in
-
-                    if destination == .telegram, let context = arguments.context, context.sharedContext.applicationBindings.isMainApp {
-                        let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled]))
-                        controller.peerSelected = { [weak controller] peer, _ in
-                            let peerId = peer.id
-
-                            if let strongController = controller {
-                                strongController.dismiss()
-
-                                let lineFeed = "\n".data(using: .utf8)!
-                                var logData: Data = Data()
-
-                                var latestLogs: [(String, String)] = []
-                                if logs.count < 2 {
-                                    latestLogs = logs
-                                } else {
-                                    for i in (logs.count - 2) ..< logs.count {
-                                        latestLogs.append(logs[i])
-                                    }
-                                }
-
-                                for (name, path) in latestLogs {
-                                    if !logData.isEmpty {
-                                        logData.append(lineFeed)
-                                        logData.append(lineFeed)
-                                    }
-
-                                    logData.append("------ File: \(name) ------\n".data(using: .utf8)!)
-
-                                    if let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
-                                        logData.append(data)
-                                    }
-                                }
-
-                                let id = Int64.random(in: Int64.min ... Int64.max)
-                                let fileResource = LocalFileMediaResource(fileId: id, size: Int64(logData.count), isSecretRelated: false)
-                                context.engine.resources.storeResourceData(id: EngineMediaResource.Id(fileResource.id), data: logData)
-
-                                let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: fileResource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/text", size: Int64(logData.count), attributes: [.FileName(fileName: "Log-iOS-Short.txt")], alternativeRepresentations: [])
-                                let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-
-                                let _ = enqueueMessages(account: context.account, peerId: peerId, messages: [message]).start()
-                            }
-                        }
-                        arguments.pushController(controller)
+            |> deliverOnMainQueue).start(next: { logs in
+                var latestLogs: [(String, String)] = []
+                if logs.count < 2 {
+                    latestLogs = logs
+                } else {
+                    for i in (logs.count - 2) ..< logs.count {
+                        latestLogs.append(logs[i])
                     }
-
-                    if destination == .email {
-                        let composeController = MFMailComposeViewController()
-                        composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                        composeController.setSubject("Telegram Logs")
-                        for (name, path) in logs {
-                            if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
-                                composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
-                            }
-                        }
-                        arguments.getRootController()?.present(composeController, animated: true, completion: nil)
-                    }
-
-                })
+                }
+                self.deliver(logs: latestLogs, compressed: false, fileName: "Log-iOS-Short.txt", mailFileName: "Log-iOS-Full.txt.zip", mailLogs: logs, arguments: arguments, destination: destination)
+            })
         case .sendShareLogs:
             let _ = (Logger.shared.collectLogs(prefix: "/logs/share-logs")
             |> deliverOnMainQueue).start(next: { logs in
-
-                if destination == .telegram, let context = arguments.context, context.sharedContext.applicationBindings.isMainApp {
-                    let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled]))
-                    controller.peerSelected = { [weak controller] peer, _ in
-                        let peerId = peer.id
-
-                        if let strongController = controller {
-                            strongController.dismiss()
-
-                            let lineFeed = "\n".data(using: .utf8)!
-                            var rawLogData: Data = Data()
-                            for (name, path) in logs {
-                                if !rawLogData.isEmpty {
-                                    rawLogData.append(lineFeed)
-                                    rawLogData.append(lineFeed)
-                                }
-
-                                rawLogData.append("------ File: \(name) ------\n".data(using: .utf8)!)
-
-                                if let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
-                                    rawLogData.append(data)
-                                }
-                            }
-
-                            let tempSource = EngineTempBox.shared.tempFile(fileName: "Log.txt")
-                            let tempZip = EngineTempBox.shared.tempFile(fileName: "destination.zip")
-
-                            let _ = try? rawLogData.write(to: URL(fileURLWithPath: tempSource.path))
-
-                            SSZipArchive.createZipFile(atPath: tempZip.path, withFilesAtPaths: [tempSource.path])
-
-                            guard let gzippedData = try? Data(contentsOf: URL(fileURLWithPath: tempZip.path)) else {
-                                return
-                            }
-
-                            EngineTempBox.shared.dispose(tempSource)
-                            EngineTempBox.shared.dispose(tempZip)
-
-                            let id = Int64.random(in: Int64.min ... Int64.max)
-                            let fileResource = LocalFileMediaResource(fileId: id, size: Int64(gzippedData.count), isSecretRelated: false)
-                            context.engine.resources.storeResourceData(id: EngineMediaResource.Id(fileResource.id), data: gzippedData)
-
-                            let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: fileResource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/text", size: Int64(gzippedData.count), attributes: [.FileName(fileName: "Log-iOS-Full.txt.zip")], alternativeRepresentations: [])
-                            let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-
-                            let _ = enqueueMessages(account: context.account, peerId: peerId, messages: [message]).start()
-                        }
-                    }
-                    arguments.pushController(controller)
-                }
-                if destination == .email {
-                    let composeController = MFMailComposeViewController()
-                    composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                    composeController.setSubject("Telegram Logs")
-                    for (name, path) in logs {
-                        if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
-                            composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
-                        }
-                    }
-                    arguments.getRootController()?.present(composeController, animated: true, completion: nil)
-                }
-
+                self.deliver(logs: logs, compressed: true, fileName: "Log-iOS-Share.txt.zip", arguments: arguments, destination: destination)
             })
         case .sendGroupCallLogs:
             let _ = (Logger.shared.collectLogs(basePath: arguments.context!.account.basePath + "/group-calls")
             |> deliverOnMainQueue).start(next: { logs in
-
-                if destination == .telegram, let context = arguments.context, context.sharedContext.applicationBindings.isMainApp {
-                    let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled]))
-                    controller.peerSelected = { [weak controller] peer, _ in
-                        let peerId = peer.id
-
-                        if let strongController = controller {
-                            strongController.dismiss()
-
-                            let lineFeed = "\n".data(using: .utf8)!
-                            var rawLogData: Data = Data()
-                            for (name, path) in logs {
-                                if !rawLogData.isEmpty {
-                                    rawLogData.append(lineFeed)
-                                    rawLogData.append(lineFeed)
-                                }
-
-                                rawLogData.append("------ File: \(name) ------\n".data(using: .utf8)!)
-
-                                if let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
-                                    rawLogData.append(data)
-                                }
-                            }
-
-                            let tempSource = EngineTempBox.shared.tempFile(fileName: "Log.txt")
-                            let tempZip = EngineTempBox.shared.tempFile(fileName: "destination.zip")
-
-                            let _ = try? rawLogData.write(to: URL(fileURLWithPath: tempSource.path))
-
-                            SSZipArchive.createZipFile(atPath: tempZip.path, withFilesAtPaths: [tempSource.path])
-
-                            guard let gzippedData = try? Data(contentsOf: URL(fileURLWithPath: tempZip.path)) else {
-                                return
-                            }
-
-                            EngineTempBox.shared.dispose(tempSource)
-                            EngineTempBox.shared.dispose(tempZip)
-
-                            let id = Int64.random(in: Int64.min ... Int64.max)
-                            let fileResource = LocalFileMediaResource(fileId: id, size: Int64(gzippedData.count), isSecretRelated: false)
-                            context.engine.resources.storeResourceData(id: EngineMediaResource.Id(fileResource.id), data: gzippedData)
-
-                            let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: fileResource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/text", size: Int64(gzippedData.count), attributes: [.FileName(fileName: "Log-iOS-Full.txt.zip")], alternativeRepresentations: [])
-                            let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-
-                            let _ = enqueueMessages(account: context.account, peerId: peerId, messages: [message]).start()
-                        }
-                    }
-                    arguments.pushController(controller)
-                }
-                if destination == .email {
-                    let composeController = MFMailComposeViewController()
-                    composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                    composeController.setSubject("Telegram Logs")
-                    for (name, path) in logs {
-                        if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
-                            composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
-                        }
-                    }
-                    arguments.getRootController()?.present(composeController, animated: true, completion: nil)
-                }
-
+                self.deliver(logs: logs, compressed: true, fileName: "Log-iOS-GroupCalls.txt.zip", arguments: arguments, destination: destination)
             })
         case .sendNotificationLogs:
             let logsPath = arguments.sharedContext.basePath + "/logs/notification-logs"
             let _ = (Logger(rootPath: logsPath, basePath: logsPath).collectLogs()
-                |> deliverOnMainQueue).start(next: { logs in
-
-                if destination == .telegram, let context = arguments.context, context.sharedContext.applicationBindings.isMainApp {
-                    let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled]))
-                    controller.peerSelected = { [weak controller] peer, _ in
-                        let peerId = peer.id
-
-                        if let strongController = controller {
-                            strongController.dismiss()
-
-                            let lineFeed = "\n".data(using: .utf8)!
-                            var rawLogData: Data = Data()
-                            for (name, path) in logs {
-                                if !rawLogData.isEmpty {
-                                    rawLogData.append(lineFeed)
-                                    rawLogData.append(lineFeed)
-                                }
-
-                                rawLogData.append("------ File: \(name) ------\n".data(using: .utf8)!)
-
-                                if let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
-                                    rawLogData.append(data)
-                                }
-                            }
-
-                            let tempSource = EngineTempBox.shared.tempFile(fileName: "Log.txt")
-                            let tempZip = EngineTempBox.shared.tempFile(fileName: "destination.zip")
-
-                            let _ = try? rawLogData.write(to: URL(fileURLWithPath: tempSource.path))
-
-                            SSZipArchive.createZipFile(atPath: tempZip.path, withFilesAtPaths: [tempSource.path])
-
-                            guard let gzippedData = try? Data(contentsOf: URL(fileURLWithPath: tempZip.path)) else {
-                                return
-                            }
-
-                            EngineTempBox.shared.dispose(tempSource)
-                            EngineTempBox.shared.dispose(tempZip)
-
-                            let id = Int64.random(in: Int64.min ... Int64.max)
-                            let fileResource = LocalFileMediaResource(fileId: id, size: Int64(gzippedData.count), isSecretRelated: false)
-                            context.engine.resources.storeResourceData(id: EngineMediaResource.Id(fileResource.id), data: gzippedData)
-
-                            let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: fileResource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/text", size: Int64(gzippedData.count), attributes: [.FileName(fileName: "Log-iOS-Full.txt.zip")], alternativeRepresentations: [])
-                            let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-
-                            let _ = enqueueMessages(account: context.account, peerId: peerId, messages: [message]).start()
-                        }
-                    }
-                    arguments.pushController(controller)
-                }
-                if destination == .email {
-                    let composeController = MFMailComposeViewController()
-                    composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                    composeController.setSubject("Telegram Logs")
-                    for (name, path) in logs {
-                        if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
-                            composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
-                        }
-                    }
-                    arguments.getRootController()?.present(composeController, animated: true, completion: nil)
-                }
-
+            |> deliverOnMainQueue).start(next: { logs in
+                self.deliver(logs: logs, compressed: true, fileName: "Log-iOS-Notifications.txt.zip", arguments: arguments, destination: destination)
             })
         case .sendCriticalLogs:
             let _ = (Logger.shared.collectShortLogFiles()
-                |> deliverOnMainQueue).start(next: { logs in
-
-                    if destination == .telegram, let context = arguments.context, context.sharedContext.applicationBindings.isMainApp {
-                        let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled]))
-                        controller.peerSelected = { [weak controller] peer, _ in
-                            let peerId = peer.id
-
-                            if let strongController = controller {
-                                strongController.dismiss()
-
-                                let messages = logs.map { (name, path) -> EnqueueMessage in
-                                    let id = Int64.random(in: Int64.min ... Int64.max)
-                                    let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: LocalFileReferenceMediaResource(localFilePath: path, randomId: id), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/text", size: nil, attributes: [.FileName(fileName: name)], alternativeRepresentations: [])
-                                    return .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-                                }
-                                let _ = enqueueMessages(account: context.account, peerId: peerId, messages: messages).start()
-                            }
-                        }
-                        arguments.pushController(controller)
-                    }
-
-                    if destination == .email {
-                        let composeController = MFMailComposeViewController()
-                        composeController.mailComposeDelegate = arguments.mailComposeDelegate
-                        composeController.setSubject("Telegram Logs")
-                        for (name, path) in logs {
-                            if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
-                                composeController.addAttachmentData(data, mimeType: "application/text", fileName: name)
-                            }
-                        }
-                        arguments.getRootController()?.present(composeController, animated: true, completion: nil)
-                    }
-                })
+            |> deliverOnMainQueue).start(next: { logs in
+                self.deliver(logs: logs, compressed: true, fileName: "Log-iOS-Critical.txt.zip", arguments: arguments, destination: destination)
+            })
         case .sendAllLogs:
             let logTypes: [String] = [
                 "app-logs",
@@ -575,7 +293,6 @@ private enum DebugLogAction {
 
             let _ = (allLogs
             |> deliverOnMainQueue).start(next: { allLogs in
-
                 if destination == .telegram, let context = arguments.context, context.sharedContext.applicationBindings.isMainApp {
                     let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled]))
                     controller.peerSelected = { [weak controller] peer, _ in
@@ -584,53 +301,11 @@ private enum DebugLogAction {
                         if let strongController = controller {
                             strongController.dismiss()
 
-                            let lineFeed = "\n".data(using: .utf8)!
-
-                            var tempSources: [EngineTempBox.File] = []
-                            for (type, logItems) in allLogs {
-                                let tempSource = EngineTempBox.shared.tempFile(fileName: "Log-\(type).txt")
-
-                                var rawLogData: Data = Data()
-                                for (name, path) in logItems {
-                                    if !rawLogData.isEmpty {
-                                        rawLogData.append(lineFeed)
-                                        rawLogData.append(lineFeed)
-                                    }
-
-                                    rawLogData.append("------ File: \(name) ------\n".data(using: .utf8)!)
-
-                                    if let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
-                                        rawLogData.append(data)
-                                    }
-                                }
-
-                                let _ = try? rawLogData.write(to: URL(fileURLWithPath: tempSource.path))
-                                tempSources.append(tempSource)
-                            }
-
-                            let tempZip = EngineTempBox.shared.tempFile(fileName: "destination.zip")
-                            SSZipArchive.createZipFile(atPath: tempZip.path, withFilesAtPaths: tempSources.map(\.path))
-
-                            guard let gzippedData = try? Data(contentsOf: URL(fileURLWithPath: tempZip.path)) else {
-                                return
-                            }
-
-                            tempSources.forEach(EngineTempBox.shared.dispose)
-                            EngineTempBox.shared.dispose(tempZip)
-
-                            let id = Int64.random(in: Int64.min ... Int64.max)
-                            let fileResource = LocalFileMediaResource(fileId: id, size: Int64(gzippedData.count), isSecretRelated: false)
-                            context.engine.resources.storeResourceData(id: EngineMediaResource.Id(fileResource.id), data: gzippedData)
-
-                            let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: fileResource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/zip", size: Int64(gzippedData.count), attributes: [.FileName(fileName: "Log-iOS-All.txt.zip")], alternativeRepresentations: [])
-                            let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-
-                            let _ = enqueueMessages(account: context.account, peerId: peerId, messages: [message]).start()
+                            ForkLogExport.sendLogGroups(allLogs, fileName: "Log-iOS-All.txt.zip", to: peerId, context: context, presentProgress: { arguments.presentController($0, nil) })
                         }
                     }
                     arguments.pushController(controller)
                 }
-
             })
         case .sendStorageStats:
             guard let context = arguments.context, context.sharedContext.applicationBindings.isMainApp else {
@@ -727,7 +402,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case knockoutWallpaper(PresentationTheme, Bool)
     case experimentalCompatibility(Bool)
     case enableDebugDataDisplay(Bool)
-    case fakeGlass(Bool)
     case forceClearGlass(Bool)
     case debugRipple(Bool)
     case inputDecTextBackend(Bool)
@@ -756,7 +430,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case pwa(Bool)
     case enableLocalTranslation(Bool)
     case disableVideoAspectScaling(Bool)
-    case enableNetworkFramework(Bool)
     case enableNetworkExperiments(Bool)
     case rustMTProtoEngine(Bool)
     case networkEngineInfo(String)
@@ -786,13 +459,13 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.web.rawValue
         case .experimentsHeader, .keepChatNavigationStack, .skipReadHistory, .alwaysDisplayTyping, .debugRatingLayout, .crashOnSlowQueries, .crashOnMemoryPressure:
             return DebugControllerSection.experiments.rawValue
-        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .forceRLottieBackend, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .liveStreamV2, .experimentalCallMute, .groupCallReferenceEngine, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
+        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .forceRLottieBackend, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .liveStreamV2, .experimentalCallMute, .groupCallReferenceEngine, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
         case .inputDecTextBackend, .springSendAnimation, .fakeWalletTransfers:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
-        case .disableVideoAspectScaling, .enableNetworkFramework, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo:
+        case .disableVideoAspectScaling, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo:
             return DebugControllerSection.videoExperiments2.rawValue
         case .versionInfo:
             return DebugControllerSection.appInfo.rawValue
@@ -889,8 +562,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 45
         case .enableDebugDataDisplay:
             return 46
-        case .fakeGlass:
-            return 47
         case .forceClearGlass:
             return 48
         case .debugRipple:
@@ -949,8 +620,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 74
         case .disableVideoAspectScaling:
             return 104
-        case .enableNetworkFramework:
-            return 105
         case .enableNetworkExperiments:
             return 106
         case .rustMTProtoEngine:
@@ -998,7 +667,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         let arguments = arguments as! DebugControllerArguments
         switch self {
         case .testStickerImport:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Simulate Stickers Import", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.simulateStickersImport, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
@@ -1021,40 +690,40 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .experimentsHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: "EXPERIMENTAL SETTINGS", sectionId: self.section)
         case .sendLogs:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Send Logs", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: "Send Logs", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.openLogs()
             }, tag: DebugControllerItemTag.sendLogs)
         case .accounts:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Accounts", label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.accounts, label: "", sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
                 arguments.pushController(debugAccountsController(context: context, accountManager: arguments.sharedContext.accountManager))
             })
         case let .logToFile(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Log to File", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.logToFile, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateLoggingSettings(accountManager: arguments.sharedContext.accountManager, {
                     $0.withUpdatedLogToFile(value)
                 }).start()
             })
         case let .logToConsole(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Log to Console", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.logToConsole, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateLoggingSettings(accountManager: arguments.sharedContext.accountManager, {
                     $0.withUpdatedLogToConsole(value)
                 }).start()
             })
         case .crashReports:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Crash Logs", label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: "Crash Logs", label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.pushController(crashReportsController(sharedContext: arguments.sharedContext, context: arguments.context))
             })
         case let .redactSensitiveData(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Remove Sensitive Data", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.removeSensitiveData, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateLoggingSettings(accountManager: arguments.sharedContext.accountManager, {
                     $0.withUpdatedRedactSensitiveData(value)
                 }).start()
             })
         case let .keepChatNavigationStack(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Keep Chat Stack", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.keepChatStack, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.keepChatNavigationStack = value
@@ -1062,7 +731,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .skipReadHistory(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Skip read history", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.skipReadHistory, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.skipReadHistory = value
@@ -1070,7 +739,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .alwaysDisplayTyping(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Show Typing", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.showTyping, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.alwaysDisplayTyping = value
@@ -1078,7 +747,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .debugRatingLayout(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Rating Debug", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.ratingDebug, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.debugRatingLayout = value
@@ -1086,7 +755,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .crashOnSlowQueries(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Crash when slow", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.crashWhenSlow, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.crashOnLongQueries = value
@@ -1094,7 +763,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .crashOnMemoryPressure(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Crash on memory pressure", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.crashOnMemoryPressure, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.crashOnMemoryPressure = value
@@ -1102,7 +771,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case .clearTips:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Clear Tips", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.clearTips, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 let _ = (arguments.sharedContext.accountManager.transaction { transaction -> Void in
                     transaction.clearNotices()
                 }).start()
@@ -1116,7 +785,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }
             })
         case let .logTranslationRecognition(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Log Language Recognition", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.logLanguageRecognition, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.logLanguageRecognition = value
@@ -1124,7 +793,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case .resetTranslationStates:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Reset Translation States", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.resetTranslationStates, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 if let context = arguments.context {
                     let _ = context.engine.itemCache.clear(collectionIds: [
                         ApplicationSpecificItemCacheCollectionId.translationState
@@ -1132,24 +801,24 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }
             })
         case .resetNotifications:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Reset Notifications", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.resetNotifications, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 UIApplication.shared.unregisterForRemoteNotifications()
                 
                 if let context = arguments.context {
-                    let controller = textAlertController(context: context, title: nil, text: "Now restart the app", actions: [TextAlertAction(type: .genericAction, title: "OK", action: {})])
+                    let controller = textAlertController(context: context, title: nil, text: DebugLocalizedString.restartAppNow, actions: [TextAlertAction(type: .genericAction, title: DebugLocalizedString.ok, action: {})])
                     arguments.presentController(controller, nil)
                 }
             })
         case .crash:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Crash", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.crash, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 preconditionFailure()
             })
         case .testPasscodeMigration:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Test Passcode Migration", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: "Test Passcode Migration", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 presentPasscodeMigrationTest(arguments: arguments)
             })
         case .fillLocalSavedMessageCache:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Reload Saved Messages", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.reloadSavedMessages, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
@@ -1162,15 +831,15 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 })
             })
         case .resetDatabase:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Clear Database", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.clearDatabase, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
                 let actionSheet = ActionSheetController(presentationData: presentationData)
                 actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: "All secret chats will be lost."),
-                    ActionSheetButtonItem(title: "Clear Database", color: .destructive, action: { [weak actionSheet] in
+                    ActionSheetTextItem(title: DebugLocalizedString.secretChatsLost),
+                    ActionSheetButtonItem(title: DebugLocalizedString.clearDatabase, color: .destructive, action: { [weak actionSheet] in
                         actionSheet?.dismissAnimated()
                         let databasePath = context.account.basePath + "/postbox/db"
                         let _ = try? FileManager.default.removeItem(atPath: databasePath)
@@ -1184,15 +853,15 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 arguments.presentController(actionSheet, nil)
             })
         case .resetDatabaseAndCache:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Clear Database and Cache", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.clearDatabaseAndCache, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
                 let actionSheet = ActionSheetController(presentationData: presentationData)
                 actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: "All secret chats will be lost."),
-                    ActionSheetButtonItem(title: "Clear Database", color: .destructive, action: { [weak actionSheet] in
+                    ActionSheetTextItem(title: DebugLocalizedString.secretChatsLost),
+                    ActionSheetButtonItem(title: DebugLocalizedString.clearDatabase, color: .destructive, action: { [weak actionSheet] in
                         actionSheet?.dismissAnimated()
                         let databasePath = context.account.basePath + "/postbox"
                         let _ = try? FileManager.default.removeItem(atPath: databasePath)
@@ -1206,7 +875,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 arguments.presentController(actionSheet, nil)
             })
         case .resetHoles:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Reset Holes", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.resetHoles, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
@@ -1219,7 +888,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 })
             })
         case .resetTagHoles:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Reset Tag Holes", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.resetTagHoles, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
@@ -1232,7 +901,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 })
             })
         case .reindexUnread:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Reindex Unread Counters", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.reindexUnread, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
@@ -1245,7 +914,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 })
             })
         case .resetCacheIndex:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Reset Cache Index [!]", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.resetCacheIndex, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
@@ -1253,7 +922,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 context.engine.resources.resetStorageIndex()
             })
         case .reindexCache:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Reindex Cache", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.reindexCache, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
@@ -1293,13 +962,13 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }))
             })
         case .resetBiometricsData:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Reset Biometrics Data", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.resetBiometrics, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 let _ = updatePresentationPasscodeSettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     return settings.withUpdatedBiometricsDomainState(nil).withUpdatedShareBiometricsDomainState(nil)
                 }).start()
             })
         case let .webViewInspection(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Allow Web View Inspection", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.allowWebViewInspection, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.allowWebViewInspection = value
@@ -1307,7 +976,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case .resetWebViewCache:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Clear Web View Cache", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.clearWebViewCache, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 WKWebsiteDataStore.default().removeData(ofTypes: [
                     WKWebsiteDataTypeDiskCache,
                     WKWebsiteDataTypeOfflineWebApplicationCache,
@@ -1322,7 +991,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 ], modifiedSince: Date(timeIntervalSince1970: 0), completionHandler:{ })
             })
         case .optimizeDatabase:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Optimize Database", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.optimizeDatabase, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 guard let context = arguments.context else {
                     return
                 }
@@ -1338,7 +1007,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 })
             })
         case let .photoPreview(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Media Preview (Updated)", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.mediaPreviewUpdated, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1348,7 +1017,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .knockoutWallpaper(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Knockout Wallpaper", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.knockoutWallpaper, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1358,7 +1027,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .experimentalCompatibility(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Experimental Compatibility", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.experimentalCompatibility, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1368,7 +1037,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .enableDebugDataDisplay(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Debug Data Display", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.debugDataDisplay, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1377,18 +1046,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .fakeGlass(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Fake glass", value: value, sectionId: self.section, style: .blocks, updated: { value in
-                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
-                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
-                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
-                        settings.fakeGlass = value
-                        return EnginePreferencesEntry(settings)
-                    })
-                }).start()
-            })
         case let .forceClearGlass(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Force clear glass", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.forceClearGlass, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1398,7 +1057,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .debugRipple(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Debug Ripple", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.debugRipple, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1408,7 +1067,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .inputDecEngineEditor(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Input V3", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Input V3", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1418,7 +1077,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .inputDecTextBackend(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Text Field v2: InputDec backend", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Text Field v2: InputDec backend", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1428,7 +1087,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .coreListChatBackend(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Chat: CoreList backend (PoC)", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Chat: CoreList backend (PoC)", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1438,7 +1097,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .springSendAnimation(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Chat: spring send animation", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Chat: spring send animation", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1448,7 +1107,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .fakeWalletTransfers(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Wallet: fake transfers", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Wallet: fake transfers", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1458,7 +1117,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .forceRLottieBackend(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Lottie: force rlottie", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Lottie: force rlottie", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1468,7 +1127,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .respectSystemMicrophone(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Recording: respect system microphone", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Recording: respect system microphone", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1478,7 +1137,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .useModernVideoMessagePipeline(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Use Modern Video Message Pipeline", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Use Modern Video Message Pipeline", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1491,7 +1150,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .videoMessageCameraMode(value):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Video Message Camera", label: value.debugTitle, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: "Video Message Camera", label: value.debugTitle, sectionId: self.section, style: .blocks, action: {
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
                 let actionSheet = ActionSheetController(presentationData: presentationData)
                 var items: [ActionSheetItem] = [
@@ -1519,7 +1178,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 arguments.presentController(actionSheet, nil)
             })
         case let .browserExperiment(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Inline UI", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.inlineUI, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1529,7 +1188,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .allForumsHaveTabs(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Forum Tabs Debug", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.forumTabsDebug, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1539,7 +1198,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .enableReactionOverrides(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Effect Overrides", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.effectOverrides, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1553,7 +1212,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .compressedEmojiCache(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Compressed Emoji Cache", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.compressedEmojiCache, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1563,7 +1222,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .storiesJpegExperiment(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "JPEG X", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.jpegX, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1573,7 +1232,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .checkSerializedData(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Check Serialized Data", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.checkSerializedData, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1583,7 +1242,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .enableQuickReactionSwitch(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Enable Quick Reaction", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.enableQuickReaction, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1593,7 +1252,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .liveStreamV2(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Live Stream V2", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.liveStreamV2, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1603,7 +1262,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .experimentalCallMute(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "[WIP] OS mic mute", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.osMicMute, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1613,7 +1272,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .groupCallReferenceEngine(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Group calls: reference engine", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Group calls: reference engine", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1623,7 +1282,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .playerV2(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "PlayerV2", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.playerV2, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1633,7 +1292,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .devRequests(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "DevRequests", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.devRequests, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1643,7 +1302,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .enableUpdates(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Enable Updates", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.enableUpdates, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1653,7 +1312,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .pwa(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Test1", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.pwa, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1663,7 +1322,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .enableLocalTranslation(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Local Translation", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.localTranslation, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1673,7 +1332,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .disableVideoAspectScaling(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Video Cropping Optimization", value: !value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.videoCroppingOptimization, value: !value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1682,18 +1341,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .enableNetworkFramework(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Network X [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
-                if let context = arguments.context {
-                    let _ = updateNetworkSettingsInteractively(postbox: context.account.postbox, network: context.account.network, { settings in
-                        var settings = settings
-                        settings.useNetworkFramework = value
-                        return settings
-                    }).start()
-                }
-            })
         case let .enableNetworkExperiments(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Download X [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.downloadXRestart, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 if let context = arguments.context {
                     let _ = updateNetworkSettingsInteractively(postbox: context.account.postbox, network: context.account.network, { settings in
                         var settings = settings
@@ -1703,7 +1352,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }
             })
         case let .rustMTProtoEngine(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Rust MTProto [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Rust MTProto [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateNetworkEngineSettings(accountManager: arguments.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.engine = value ? .rust : .mtProtoKit
@@ -1713,23 +1362,23 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case let .networkEngineInfo(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case .restorePurchases:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Restore Purchases", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.restorePurchases, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.context?.inAppPurchaseManager?.restorePurchases(completion: { state in
                     let text: String
                     switch state {
                         case .succeed:
-                            text = "Done"
+                            text = DebugLocalizedString.done
                         case .failed:
-                            text = "Failed"
+                            text = DebugLocalizedString.failed
                     }
                     if let context = arguments.context {
-                        let controller = textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .genericAction, title: "OK", action: {})])
+                        let controller = textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .genericAction, title: DebugLocalizedString.ok, action: {})])
                         arguments.presentController(controller, nil)
                     }
                 })
             })
         case let .disableReloginTokens(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Disable Relogin Tokens", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.disableReloginTokens, value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.disableReloginTokens = value
@@ -1745,7 +1394,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             let bundleBuild = bundle.infoDictionary?[kCFBundleVersionKey as String] ?? ""
             return ItemListTextItem(presentationData: presentationData, text: .plain("Telegram for iOS \(bundleVersion) (\(bundleBuild))\n\(bundleId)"), sectionId: self.section, textAlignment: .center)
         case .collectCpuProfile:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Collect CPU Profile (10s)", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: "Collect CPU Profile (10s)", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
                 let statusController = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
                 arguments.presentController(statusController, nil)
@@ -1777,7 +1426,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 })
             })
         case .sendProfileLogs:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Send Profile Logs", label: "", sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: "Send Profile Logs", label: "", sectionId: self.section, style: .blocks, action: {
                 let logsPath = arguments.sharedContext.basePath + "/logs/profile-logs"
                 let _ = (Logger(rootPath: logsPath, basePath: logsPath).collectLogs()
                     |> deliverOnMainQueue).start(next: { logs in
@@ -1919,7 +1568,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
     entries.append(.coreListChatBackend(experimentalSettings.coreListChatBackend))
     entries.append(.forceRLottieBackend(experimentalSettings.forceRLottieBackend))
     entries.append(.respectSystemMicrophone(experimentalSettings.respectSystemMicrophone))
-    let useModernVideoMessagePipeline = (experimentalSettings.useModernVideoMessagePipeline ?? (context?.getAppConfigValue("ios_killswitch_disable_neo_round_camera_v2") == nil)) && experimentalSettings.videoMessageCameraMode != .legacy
+    let useModernVideoMessagePipeline = experimentalSettings.resolvedUseModernVideoMessagePipeline && experimentalSettings.videoMessageCameraMode != .legacy
     entries.append(.useModernVideoMessagePipeline(useModernVideoMessagePipeline))
     entries.append(.videoMessageCameraMode(useModernVideoMessagePipeline ? experimentalSettings.videoMessageCameraMode : .legacy))
     entries.append(.crashOnSlowQueries(presentationData.theme, experimentalSettings.crashOnLongQueries))
@@ -1934,21 +1583,21 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.knockoutWallpaper(presentationData.theme, experimentalSettings.knockoutWallpaper))
         entries.append(.experimentalCompatibility(experimentalSettings.experimentalCompatibility))
         entries.append(.enableDebugDataDisplay(experimentalSettings.enableDebugDataDisplay))
-        entries.append(.fakeGlass(experimentalSettings.fakeGlass))
         entries.append(.forceClearGlass(experimentalSettings.forceClearGlass))
         entries.append(.debugRipple(experimentalSettings.debugRipple))
         entries.append(.inputDecEngineEditor(experimentalSettings.useInputDecEngine))
-        #if DEBUG
+        // Shown unconditionally. This screen is reached from a Settings row now, and reaching it
+        // at all is the opt-in; hiding half of its rows behind the build type only means the
+        // fork's App Store-configured build - is_appstore_build is true, so appBuildType resolves
+        // to .public - opens a Developer Mode screen with pieces missing.
+        //
+        // Gated here rather than by flipping appBuildType, which has three other readers: a
+        // commented-out no-op in ChatListNode, the video quality debug overlay, and the default
+        // for automatic call-reflector benchmarking in AppDelegate. That last one starts periodic
+        // network work, which is not something a Settings row should switch on as a side effect.
         entries.append(.browserExperiment(experimentalSettings.browserExperiment))
-        #else
-        if sharedContext.applicationBindings.appBuildType == .internal {
-            entries.append(.browserExperiment(experimentalSettings.browserExperiment))
-        }
-        #endif
         entries.append(.allForumsHaveTabs(experimentalSettings.allForumsHaveTabs))
-        if case .internal = sharedContext.applicationBindings.appBuildType {
-            entries.append(.enableReactionOverrides(experimentalSettings.enableReactionOverrides))
-        }
+        entries.append(.enableReactionOverrides(experimentalSettings.enableReactionOverrides))
         
         entries.append(.compressedEmojiCache(experimentalSettings.compressedEmojiCache))
         entries.append(.storiesJpegExperiment(experimentalSettings.storiesJpegExperiment))
@@ -1998,7 +1647,6 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.resetWebViewCache(presentationData.theme))
 
         entries.append(.disableVideoAspectScaling(experimentalSettings.disableVideoAspectScaling))
-        entries.append(.enableNetworkFramework(networkSettings?.useNetworkFramework ?? useBetaFeatures))
         entries.append(.enableNetworkExperiments(networkSettings?.useExperimentalDownload ?? true))
         entries.append(.rustMTProtoEngine(networkEngineSettings.engine == .rust))
         if let context {
@@ -2010,7 +1658,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
     }
 
     if let backupHostOverride = networkSettings?.backupHostOverride {
-        entries.append(.hostInfo(presentationData.theme, "Host: \(backupHostOverride)"))
+        entries.append(.hostInfo(presentationData.theme, "\(DebugLocalizedString.hostPrefix) \(backupHostOverride)"))
     }
     
     entries.append(.collectCpuProfile)
@@ -2085,7 +1733,7 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
             useBetaFeatures = context.account.network.useBetaFeatures
         }
         
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Debug Settings"), leftNavigationButton: leftNavigationButton, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
+        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(DebugLocalizedString.title), leftNavigationButton: leftNavigationButton, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, networkEngineSettings: networkEngineSettings, hasLegacyAppData: hasLegacyAppData, useBetaFeatures: useBetaFeatures), style: .blocks)
         
         return (controllerState, (listState, arguments))
@@ -2130,6 +1778,13 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
                             option.perform(arguments: arguments, destination: .email)
                         })
                     })))
+                    subItems.append(.action(ContextMenuActionItem(text: DebugLocalizedString.saveArchive, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Item List/Icons/Email"), color: theme.contextMenu.primaryColor)
+                    }, action: { menu, _ in
+                        menu?.dismiss(completion: {
+                            option.perform(arguments: arguments, destination: .saveArchive)
+                        })
+                    })))
                 }
                 menu?.pushItems(items: .single(ContextController.Items(content: .list(subItems))))
             }))
@@ -2170,48 +1825,12 @@ public func triggerDebugSendLogsUI(context: AccountContext, additionalInfo: Stri
             if let strongController = controller {
                 strongController.dismiss()
 
-                let lineFeed = "\n".data(using: .utf8)!
-                var rawLogData: Data = Data()
-                for (name, path) in logs {
-                    if !rawLogData.isEmpty {
-                        rawLogData.append(lineFeed)
-                        rawLogData.append(lineFeed)
+                ForkLogExport.sendLogs(logs, additionalInfo: additionalInfo, compressed: true, fileName: "Log-iOS-Full.txt.zip", to: peerId, context: context, presentProgress: { progressController in
+                    guard let window = context.sharedContext.mainWindow else {
+                        return
                     }
-
-                    rawLogData.append("------ File: \(name) ------\n".data(using: .utf8)!)
-
-                    if let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
-                        rawLogData.append(data)
-                    }
-                }
-                
-                if !additionalInfo.isEmpty {
-                    rawLogData.append("------ Additional Info ------\n".data(using: .utf8)!)
-                    rawLogData.append("\(additionalInfo)".data(using: .utf8)!)
-                }
-                
-                let tempSource = EngineTempBox.shared.tempFile(fileName: "Log.txt")
-                let tempZip = EngineTempBox.shared.tempFile(fileName: "destination.zip")
-                
-                let _ = try? rawLogData.write(to: URL(fileURLWithPath: tempSource.path))
-                
-                SSZipArchive.createZipFile(atPath: tempZip.path, withFilesAtPaths: [tempSource.path])
-
-                guard let gzippedData = try? Data(contentsOf: URL(fileURLWithPath: tempZip.path)) else {
-                    return
-                }
-                
-                EngineTempBox.shared.dispose(tempSource)
-                EngineTempBox.shared.dispose(tempZip)
-
-                let id = Int64.random(in: Int64.min ... Int64.max)
-                let fileResource = LocalFileMediaResource(fileId: id, size: Int64(gzippedData.count), isSecretRelated: false)
-                context.engine.resources.storeResourceData(id: EngineMediaResource.Id(fileResource.id), data: gzippedData)
-
-                let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: fileResource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/text", size: Int64(gzippedData.count), attributes: [.FileName(fileName: "Log-iOS-Full.txt.zip")], alternativeRepresentations: [])
-                let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-
-                let _ = enqueueMessages(account: context.account, peerId: peerId, messages: [message]).start()
+                    window.present(progressController, on: .root)
+                })
             }
         }
         pushController(controller)

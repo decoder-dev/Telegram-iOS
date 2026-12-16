@@ -27,6 +27,9 @@ public enum PostboxAccessChallengeData: PostboxCoding, Equatable, Codable {
     enum CodingKeys: String, CodingKey {
         case numericalPassword
         case plaintextPassword
+        case numericalPasswordHash
+        case numericalPasswordHashDigits
+        case plaintextPasswordHash
         case secured
     }
 
@@ -36,8 +39,18 @@ public enum PostboxAccessChallengeData: PostboxCoding, Equatable, Codable {
     }
     
     case none
+    /// Legacy storage that carries the raw passcode in the (SQLCipher-encrypted) postbox
+    /// metadata. Kept only so existing installs keep unlocking; a successful verification
+    /// transparently rewrites the challenge to `numericalPasswordHash`.
     case numericalPassword(value: String)
+    /// Legacy storage; see `numericalPassword`.
     case plaintextPassword(value: String)
+    /// The passcode is stored only as a PBKDF2-HMAC-SHA256 digest blob (see
+    /// `PostboxAccessChallengeDataHashing.swift`), together with the digit count the
+    /// passcode was set with (4 or 6 — selects the entry field).
+    case numericalPasswordHash(value: String, digits: Int32)
+    /// The passcode is stored only as a PBKDF2-HMAC-SHA256 digest blob.
+    case plaintextPasswordHash(value: String)
     case secured(id: String, kind: Kind)
     
     public init(decoder: PostboxDecoder) {
@@ -49,6 +62,14 @@ public enum PostboxAccessChallengeData: PostboxCoding, Equatable, Codable {
             case 2:
                 self = .plaintextPassword(value: decoder.decodeStringForKey("t", orElse: ""))
             case 3:
+                if let id = decoder.decodeOptionalStringForKey("id") {
+                    self = .secured(id: id, kind: Kind(rawValue: decoder.decodeStringForKey("kind", orElse: "")) ?? .alphanumeric)
+                } else {
+                    self = .numericalPasswordHash(value: decoder.decodeStringForKey("t", orElse: ""), digits: decoder.decodeInt32ForKey("d", orElse: 6))
+                }
+            case 4:
+                self = .plaintextPasswordHash(value: decoder.decodeStringForKey("t", orElse: ""))
+            case 5:
                 self = .secured(id: decoder.decodeStringForKey("id", orElse: "invalid"), kind: Kind(rawValue: decoder.decodeStringForKey("kind", orElse: "")) ?? .alphanumeric)
             default:
                 self = .secured(id: "invalid", kind: .alphanumeric)
@@ -65,10 +86,21 @@ public enum PostboxAccessChallengeData: PostboxCoding, Equatable, Codable {
             case let .plaintextPassword(text):
                 encoder.encodeInt32(2, forKey: "r")
                 encoder.encodeString(text, forKey: "t")
+            case let .numericalPasswordHash(value, digits):
+                encoder.encodeInt32(3, forKey: "r")
+                encoder.encodeString(value, forKey: "t")
+                encoder.encodeInt32(digits, forKey: "d")
+            case let .plaintextPasswordHash(value):
+                encoder.encodeInt32(4, forKey: "r")
+                encoder.encodeString(value, forKey: "t")
             case let .secured(id, kind):
+                // Older BananaGram reads tag 3 as a digest. Keep it locked on
+                // downgrade rather than letting an unknown tag become `.none`.
                 encoder.encodeInt32(3, forKey: "r")
                 encoder.encodeString(id, forKey: "id")
                 encoder.encodeString(kind.rawValue, forKey: "kind")
+                encoder.encodeString("credential:\(id)", forKey: "t")
+                encoder.encodeInt32(kind == .digits4 ? 4 : 6, forKey: "d")
         }
     }
     
@@ -81,6 +113,11 @@ public enum PostboxAccessChallengeData: PostboxCoding, Equatable, Codable {
             self = .numericalPassword(value: try container.decode(String.self, forKey: .numericalPassword))
         } else if container.contains(.plaintextPassword) {
             self = .plaintextPassword(value: try container.decode(String.self, forKey: .plaintextPassword))
+        } else if let value = try? container.decode(String.self, forKey: .numericalPasswordHash) {
+            let digits = (try? container.decode(Int32.self, forKey: .numericalPasswordHashDigits)) ?? 6
+            self = .numericalPasswordHash(value: value, digits: digits)
+        } else if let value = try? container.decode(String.self, forKey: .plaintextPasswordHash) {
+            self = .plaintextPasswordHash(value: value)
         } else {
             guard try decoder.container(keyedBy: AnyCodingKey.self).allKeys.isEmpty else {
                 throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown passcode metadata version"))
@@ -98,7 +135,14 @@ public enum PostboxAccessChallengeData: PostboxCoding, Equatable, Codable {
             try container.encode(value, forKey: .numericalPassword)
         case let .plaintextPassword(value):
             try container.encode(value, forKey: .plaintextPassword)
+        case let .numericalPasswordHash(value, digits):
+            try container.encode(value, forKey: .numericalPasswordHash)
+            try container.encode(digits, forKey: .numericalPasswordHashDigits)
+        case let .plaintextPasswordHash(value):
+            try container.encode(value, forKey: .plaintextPasswordHash)
         case let .secured(id, kind):
+            try container.encode("credential:\(id)", forKey: .numericalPasswordHash)
+            try container.encode(kind == .digits4 ? 4 : 6, forKey: .numericalPasswordHashDigits)
             var secured = container.nestedContainer(keyedBy: SecuredCodingKeys.self, forKey: .secured)
             try secured.encode(id, forKey: .id)
             try secured.encode(kind, forKey: .kind)
@@ -121,6 +165,10 @@ public enum PostboxAccessChallengeData: PostboxCoding, Equatable, Codable {
             return "legacy-numerical:\(value.count)"
         case let .plaintextPassword(value):
             return "legacy-alphanumeric:\(value.count)"
+        case let .numericalPasswordHash(value, digits):
+            return "hashed-numerical:\(digits):\(value)"
+        case let .plaintextPasswordHash(value):
+            return "hashed-alphanumeric:\(value)"
         case let .secured(id, kind):
             return "credential:\(id):\(kind.rawValue)"
         }
@@ -131,6 +179,8 @@ public enum PostboxAccessChallengeData: PostboxCoding, Equatable, Codable {
         case .none: return nil
         case let .numericalPassword(value): return value.count == 6 ? .digits6 : .digits4
         case .plaintextPassword: return .alphanumeric
+        case let .numericalPasswordHash(_, digits): return digits == 4 ? .digits4 : .digits6
+        case .plaintextPasswordHash: return .alphanumeric
         case let .secured(_, kind): return kind
         }
     }

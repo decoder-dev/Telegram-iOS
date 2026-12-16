@@ -289,10 +289,10 @@ public enum ReplyMarkupButtonAction: PostboxCoding, Equatable {
                 self = .openWebView(url: decoder.decodeStringForKey("u", orElse: ""), simple: decoder.decodeInt32ForKey("s", orElse: 0) != 0)
             case 12:
                 self = .requestPeer(peerType: decoder.decode(ReplyMarkupButtonRequestPeerType.self, forKey: "pt") ?? ReplyMarkupButtonRequestPeerType.user(ReplyMarkupButtonRequestPeerType.User(isBot: nil, isPremium: nil)), buttonId: decoder.decodeInt32ForKey("b", orElse: 0), maxQuantity: decoder.decodeInt32ForKey("q", orElse: 1))
-            case 13:
-                self = .copyText(payload: decoder.decodeStringForKey("p", orElse: ""))
             case 14:
                 self = .disabled
+            case 13:
+                self = .copyText(payload: decoder.decodeStringForKey("p", orElse: ""))
             default:
                 self = .text
         }
@@ -345,11 +345,11 @@ public enum ReplyMarkupButtonAction: PostboxCoding, Equatable {
             encoder.encodeInt32(buttonId, forKey: "b")
             encoder.encode(peerType, forKey: "pt")
             encoder.encodeInt32(maxQuantity, forKey: "q")
+        case .disabled:
+            encoder.encodeInt32(14, forKey: "v")
         case let .copyText(payload):
             encoder.encodeInt32(13, forKey: "v")
             encoder.encodeString(payload, forKey: "p")
-        case .disabled:
-            encoder.encodeInt32(14, forKey: "v")
         }
     }
 }

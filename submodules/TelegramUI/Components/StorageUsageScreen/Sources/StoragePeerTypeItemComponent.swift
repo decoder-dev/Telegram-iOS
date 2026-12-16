@@ -26,6 +26,7 @@ final class StoragePeerTypeItemComponent: Component {
     let subtitle: String?
     let value: String
     let hasNext: Bool
+    let fontSize: CGFloat
     let action: (View) -> Void
     
     init(
@@ -35,6 +36,7 @@ final class StoragePeerTypeItemComponent: Component {
         subtitle: String?,
         value: String,
         hasNext: Bool,
+        fontSize: CGFloat,
         action: @escaping (View) -> Void
     ) {
         self.theme = theme
@@ -43,6 +45,7 @@ final class StoragePeerTypeItemComponent: Component {
         self.subtitle = subtitle
         self.value = value
         self.hasNext = hasNext
+        self.fontSize = fontSize
         self.action = action
     }
     
@@ -63,6 +66,9 @@ final class StoragePeerTypeItemComponent: Component {
             return false
         }
         if lhs.hasNext != rhs.hasNext {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -160,12 +166,14 @@ final class StoragePeerTypeItemComponent: Component {
             
             let leftInset: CGFloat = 62.0
             let rightInset: CGFloat = 32.0
+            let titleFontSize = component.fontSize
+            let subtitleFontSize = floor(component.fontSize * 15.0 / 17.0)
             
             var availableWidth: CGFloat = availableSize.width - leftInset - rightInset
             
             let labelSize = self.label.update(
                 transition: transition,
-                component: AnyComponent(Text(text: component.value, font: Font.regular(17.0), color: component.theme.list.itemSecondaryTextColor)),
+                component: AnyComponent(Text(text: component.value, font: Font.regular(titleFontSize), color: component.theme.list.itemSecondaryTextColor)),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
@@ -173,7 +181,7 @@ final class StoragePeerTypeItemComponent: Component {
             
             let titleSize = self.title.update(
                 transition: transition,
-                component: AnyComponent(Text(text: component.title, font: Font.regular(17.0), color: component.theme.list.itemPrimaryTextColor)),
+                component: AnyComponent(Text(text: component.title, font: Font.regular(titleFontSize), color: component.theme.list.itemPrimaryTextColor)),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
@@ -190,7 +198,7 @@ final class StoragePeerTypeItemComponent: Component {
                 
                 let subtitleSizeValue = subtitle.update(
                     transition: transition,
-                    component: AnyComponent(Text(text: subtitleValue, font: Font.regular(15.0), color: component.theme.list.itemSecondaryTextColor)),
+                    component: AnyComponent(Text(text: subtitleValue, font: Font.regular(subtitleFontSize), color: component.theme.list.itemSecondaryTextColor)),
                     environment: {},
                     containerSize: CGSize(width: availableWidth, height: 100.0)
                 )
@@ -202,9 +210,11 @@ final class StoragePeerTypeItemComponent: Component {
                 }
             }
             
-            var height: CGFloat = 52.0
-            if subtitleSize != nil {
-                height = 64.0
+            var height: CGFloat = max(52.0, PresentationLayoutMetrics.minimumInteractiveSize)
+            if let subtitleSize {
+                height = max(64.0, PresentationLayoutMetrics.minimumInteractiveSize, titleSize.height + subtitleSize.height + 14.0)
+            } else {
+                height = max(height, titleSize.height + 20.0)
             }
             
             let titleFrame: CGRect

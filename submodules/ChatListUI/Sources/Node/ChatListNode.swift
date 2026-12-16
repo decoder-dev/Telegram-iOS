@@ -355,7 +355,7 @@ public struct ChatListNodeState: Equatable {
         if lhs.selectedPeerIds != rhs.selectedPeerIds {
             return false
         }
-        if areFoundPeerArraysEqual(lhs.foundPeers, rhs.foundPeers) {
+        if !areFoundPeerArraysEqual(lhs.foundPeers, rhs.foundPeers) {
             return false
         }
         if lhs.selectedPeerMap != rhs.selectedPeerMap {
@@ -754,7 +754,8 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                             stats: storyState.stats,
                             hasUnseenCloseFriends: storyState.hasUnseenCloseFriends
                         )
-                    }
+                    },
+                    contentsHidden: groupReferenceEntry.contentsHidden
                 )),
                 editing: groupReferenceEntry.editing,
                 hasActiveRevealControls: false,
@@ -797,7 +798,7 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
         case let .ArchiveIntro(presentationData):
             return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListArchiveInfoItem(theme: presentationData.theme, strings: presentationData.strings), directionHint: entry.directionHint)
         case let .EmptyIntro(presentationData):
-            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyInfoItem(theme: presentationData.theme, strings: presentationData.strings, lottieSettings: context.lottieRenderingSettings), directionHint: entry.directionHint)
+            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyInfoItem(theme: presentationData.theme, strings: presentationData.strings, lottieSettings: context.lottieRenderingSettings, titleFontSize: 17.0), directionHint: entry.directionHint)
         case let .SectionHeader(presentationData, displayHide):
             return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListSectionHeaderItem(theme: presentationData.theme, strings: presentationData.strings, hide: displayHide ? {
                 hideChatListContacts(context: context)
@@ -1076,7 +1077,8 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                                     stats: storyState.stats,
                                     hasUnseenCloseFriends: storyState.hasUnseenCloseFriends
                                 )
-                            }
+                            },
+                            contentsHidden: groupReferenceEntry.contentsHidden
                         )),
                         editing: groupReferenceEntry.editing,
                         hasActiveRevealControls: false,
@@ -1119,7 +1121,7 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
             case let .ArchiveIntro(presentationData):
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListArchiveInfoItem(theme: presentationData.theme, strings: presentationData.strings), directionHint: entry.directionHint)
             case let .EmptyIntro(presentationData):
-                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyInfoItem(theme: presentationData.theme, strings: presentationData.strings, lottieSettings: context.lottieRenderingSettings), directionHint: entry.directionHint)
+                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyInfoItem(theme: presentationData.theme, strings: presentationData.strings, lottieSettings: context.lottieRenderingSettings, titleFontSize: 17.0), directionHint: entry.directionHint)
             case let .SectionHeader(presentationData, displayHide):
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListSectionHeaderItem(theme: presentationData.theme, strings: presentationData.strings, hide: displayHide ? {
                     hideChatListContacts(context: context)
@@ -1188,6 +1190,12 @@ private func mappedChatListNodeViewListTransition(
     return ChatListNodeListViewTransition(chatListView: transition.chatListView, deleteItems: transition.deleteItems, insertItems: mappedInsertEntries(context: context, nodeInteraction: nodeInteraction, location: location, isPremium: isPremium, filterData: filterData, chatListFilters: chatListFilters, mode: mode, isPeerEnabled: isPeerEnabled, entries: transition.insertEntries, presentationData: presentationData), updateItems: mappedUpdateEntries(context: context, nodeInteraction: nodeInteraction, location: location, isPremium: isPremium, filterData: filterData, chatListFilters: chatListFilters, mode: mode, isPeerEnabled: isPeerEnabled, entries: transition.updateEntries, presentationData: presentationData), options: transition.options, scrollToItem: transition.scrollToItem, stationaryItemRange: transition.stationaryItemRange, adjustScrollToFirstItem: transition.adjustScrollToFirstItem, animateCrossfade: transition.animateCrossfade)
 }
 
+/// Which rows of the chat list the lock hides: the Archive row's contents and the Saved Messages row.
+private struct ChatListLockedRows: Equatable {
+    var archive: Bool
+    var savedMessages: Bool
+}
+
 private final class ChatListOpaqueTransactionState {
     let chatListView: ChatListNodeView
     
@@ -1219,6 +1227,8 @@ public enum ChatListNodeEmptyState: Equatable {
 }
 
 public final class ChatListNode: ListViewImpl {
+    private let forkLiveToken = ForkLiveToken(kind: "chat list node")
+
     public enum OpenStoriesSubject {
         case peer(EnginePeer.Id)
         case archive
@@ -1311,6 +1321,9 @@ public final class ChatListNode: ListViewImpl {
     }
     
     private var currentLocation: ChatListNodeLocation?
+    /// Defaults to true, as upstream: a list paginates as soon as the user scrolls it. Nothing in the main chat list
+    /// ever activated a list that started out paused, so a false default left every tab on its first page of chats.
+    private(set) var isActiveForFolderPagination: Bool = true
     public private(set) var chatListFilter: ChatListFilter? {
         didSet {
             self.chatListFilterValue.set(.single(self.chatListFilter))
@@ -1334,6 +1347,7 @@ public final class ChatListNode: ListViewImpl {
     private let chatListLocation = ValuePromise<ChatListNodeLocation>()
     private let chatListDisposable = MetaDisposable()
     private var activityStatusesDisposable: Disposable?
+    private var TelegramShadowBanObserver: NSObjectProtocol?
     
     private let scrollToTopOptionPromise = Promise<ChatListGlobalScrollOption>(.none)
     public var scrollToTopOption: Signal<ChatListGlobalScrollOption, NoError> {
@@ -1437,6 +1451,10 @@ public final class ChatListNode: ListViewImpl {
         if case .internal = context.sharedContext.applicationBindings.appBuildType {
             //self.useMainQueueTransactions = true
         }
+        
+        // Pinned rows host their backgrounds here when avatar glow is on, so a glow is never covered
+        // by the neighbouring row's background (see `ChatListItemNode.updateBackgroundPlacement`).
+        self.enableExtractedBackgrounds = true
         
         self.verticalScrollIndicatorColor = theme.list.scrollIndicatorColor
         self.verticalScrollIndicatorFollowsOverscroll = true
@@ -1595,7 +1613,7 @@ public final class ChatListNode: ListViewImpl {
                     } else {
                         location = .group(groupId._asGroup())
                     }
-                    let _ = (context.engine.peers.toggleItemPinned(location: location, itemId: itemId)
+                    let _ = (toggleChatListItemPinned(context: context, location: location, itemId: itemId)
                     |> deliverOnMainQueue).startStandalone(next: { result in
                         if let strongSelf = self {
                             switch result {
@@ -1941,18 +1959,70 @@ public final class ChatListNode: ListViewImpl {
             shouldLoadCanMessagePeer = false
         }
         
-        let chatListViewUpdate = self.chatListLocation.get()
-        |> distinctUntilChanged
-        |> mapToSignal { listLocation -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in
-            return chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
+        // Pin Beyond the Limit: All Chats lists the chats pinned on this device under the server pins.
+        let showsLocalPins: Bool
+        if case .chatList = mode, location == .chatList(groupId: .root) {
+            showsLocalPins = true
+        } else {
+            showsLocalPins = false
+        }
+        let localPinnedItems = Promise<[EngineChatList.Item]>([])
+        if showsLocalPins {
+            localPinnedItems.set(localPinnedChatListItems(context: context) |> distinctUntilChanged)
+        }
+        
+        let chatListViewUpdate = combineLatest(
+            self.chatListLocation.get() |> distinctUntilChanged,
+            bananaRemovePingsEnabled()
+        )
+        |> mapToSignal { listLocation, _ -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in
+            var viewUpdate = chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
+            if showsLocalPins && listLocation.filter == nil {
+                viewUpdate = viewUpdate
+                |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
+                    return chatListNodeViewUpdateWithLocalPins(update: update, localPinnedItems: localPinnedItems.get())
+                }
+            }
+            return viewUpdate
             |> map { update in
                 return (update, listLocation.filter)
             }
         }
         
+        struct MessageFilterSettingsFingerprint: Equatable {
+            var hideBlockedMessages: Bool
+            var regexEnabled: Bool
+            var regexCaseInsensitive: Bool
+            var regexPatterns: [String]
+            var blockedRevision: UInt64
+        }
+        let messageFilterSettings: Signal<MessageFilterSettingsFingerprint, NoError> = combineLatest(
+            forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+            |> map { settings -> (Bool, Bool, Bool, [String]) in
+                return (settings.hideBlockedMessages, settings.regexMessageFiltersEnabled, settings.regexMessageFiltersCaseInsensitive, settings.regexMessageFilterPatterns)
+            },
+            ForkBlockedPeersFilter.updates
+        )
+        |> map { extras, blockedRevision -> MessageFilterSettingsFingerprint in
+            return MessageFilterSettingsFingerprint(
+                hideBlockedMessages: extras.0,
+                regexEnabled: extras.1,
+                regexCaseInsensitive: extras.2,
+                regexPatterns: extras.3,
+                blockedRevision: blockedRevision
+            )
+        }
+        |> distinctUntilChanged
+        
+        let chatListViewUpdateForFilters = combineLatest(chatListViewUpdate, messageFilterSettings)
+        |> map { update, _ -> (ChatListNodeViewUpdate, ChatListFilter?) in
+            return update
+        }
+        
         let previousState = Atomic<ChatListNodeState>(value: self.currentState)
         let previousView = Atomic<ChatListNodeView?>(value: nil)
         let previousHideArchivedFolderByDefault = Atomic<Bool?>(value: nil)
+        let previousArchiveFolderPresentation = Atomic<ArchiveFolderPresentation?>(value: nil)
         let currentRemovingItemId = self.currentRemovingItemId
         
         let savedMessagesPeer: Signal<EnginePeer?, NoError>
@@ -1974,6 +2044,52 @@ public final class ChatListNode: ListViewImpl {
         |> map { view -> Bool in
             let settings: ChatArchiveSettings = view?.get(ChatArchiveSettings.self) ?? .default
             return settings.isHiddenByDefault
+        }
+        |> distinctUntilChanged
+        
+        // Secret archive: omit until Settings ×10; on auto-close keep the row briefly
+        // (`.collapsing`) so ChatListItem can play the official 0.4s spring hide.
+        //
+        // Only an account that actually has an Archive password gets that treatment — without one
+        // the Archive is a stock Archive and is simply always listed. The two are combined here
+        // rather than inside `ArchiveLockSession` on purpose: `combineLatest` withholds the first
+        // emission until the stored password state is known, so an unprotected account never
+        // renders the omitted state first and then animates the folder row back in.
+        //
+        // Extras "Hide archive" (Donutgram `hideArchive`) omits the row of an unprotected Archive the same way; a
+        // password-protected one keeps its Settings ×10 presentation, which is how it is reached at all.
+        let fullyHideArchive = forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+        |> map { settings -> Bool in
+            return settings.hideArchive
+        }
+        |> distinctUntilChanged
+        let archiveFolderPresentation = combineLatest(
+            ArchiveLockSession.shared.folderPresentationSignal,
+            archiveFolderLockSignal(context: context),
+            fullyHideArchive
+        )
+        |> map { (presentation, isPasswordProtected, fullyHideArchive) -> ArchiveFolderPresentation in
+            if isPasswordProtected {
+                return presentation
+            }
+            return fullyHideArchive ? .omitted : .expanded
+        }
+        |> distinctUntilChanged
+        
+        // Title-only Archive row while a password is set and the session is still locked.
+        // Combined here (not read ad hoc in the item) so Settings × 10 / unlock / relock
+        // rebuild the entry instead of leaving a previously laid-out preview on screen.
+        // The Saved Messages row follows its own lock: with only Saved Messages locked it used to stay in the list with
+        // its last message, and with only the Archive locked it was hidden for nothing.
+        let lockSources: Signal<(Bool, Bool, Bool), NoError> = combineLatest(
+            ArchiveLockSession.shared.unlockedSignal,
+            archiveFolderLockSignal(context: context),
+            savedMessagesLockSignal(context: context)
+        )
+        let archiveFolderContentsHidden: Signal<ChatListLockedRows, NoError> = lockSources
+        |> map { (values: (Bool, Bool, Bool)) -> ChatListLockedRows in
+            let (unlocked, isPasswordProtected, isSavedMessagesLocked) = values
+            return ChatListLockedRows(archive: isPasswordProtected && !unlocked, savedMessages: isSavedMessagesLocked && !unlocked)
         }
         |> distinctUntilChanged
         
@@ -2196,23 +2312,38 @@ public final class ChatListNode: ListViewImpl {
         
         let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,
             hideArchivedFolderByDefault,
+            archiveFolderPresentation,
+            archiveFolderContentsHidden,
             displayArchiveIntro,
             storageInfo,
-            savedMessagesPeer,
-            chatListViewUpdate,
+            combineLatest(savedMessagesPeer, forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+            |> map { settings -> [Bool] in [settings.hideProxySponsor, settings.hideEmptyReplyDrafts] }
+            |> distinctUntilChanged),
+            chatListViewUpdateForFilters,
             self.statePromise.get(),
             contacts,
             chatListFilters,
             accountIsPremium
         )
-        |> mapToQueue { (hideArchivedFolderByDefault, displayArchiveIntro, storageInfo, savedMessagesPeer, updateAndFilter, state, contacts, chatListFilters, accountIsPremium) -> Signal<ChatListNodeListViewTransition, NoError> in
+        |> mapToQueue { [weak self] (hideArchivedFolderByDefault, archiveFolderPresentation, archiveFolderContentsHidden, displayArchiveIntro, storageInfo, savedMessagesPeerAndSponsor, updateAndFilter, state, contacts, chatListFilters, accountIsPremium) -> Signal<ChatListNodeListViewTransition, NoError> in
+            let (savedMessagesPeer, listSwitches) = savedMessagesPeerAndSponsor
+            let hideProxySponsor = listSwitches[0]
+            let hideEmptyReplyDrafts = listSwitches[1]
+            // Weak-self gate only — the generation/staleness guard that used to touch `self`
+            // was dropped; binding `strongSelf` here tripped [#no-usage] under release Swift.
+            guard self != nil else {
+                return .complete()
+            }
             let (update, filter) = updateAndFilter
-            
             let previousHideArchivedFolderByDefaultValue = previousHideArchivedFolderByDefault.swap(hideArchivedFolderByDefault)
+            let previousArchiveFolderPresentationValue = previousArchiveFolderPresentation.swap(archiveFolderPresentation)
+            
+            let omitArchiveFolder = archiveFolderPresentation == .omitted
+            let forceArchiveCollapsed = archiveFolderPresentation == .collapsing
             
             let innerIsMainTab = location == .chatList(groupId: .root) && chatListFilter == nil
             
-            let (rawEntries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: savedMessagesPeer, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: innerIsMainTab)
+            let (rawEntries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: savedMessagesPeer, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: innerIsMainTab, omitArchiveFolder: omitArchiveFolder, forceArchiveCollapsed: forceArchiveCollapsed, redactArchiveFolderContents: archiveFolderContentsHidden.archive, hideSavedMessages: archiveFolderContentsHidden.savedMessages, hideProxySponsor: hideProxySponsor, hideEmptyReplyDrafts: hideEmptyReplyDrafts)
             var isEmpty = true
             var entries = rawEntries.filter { entry in
                 switch entry {
@@ -2638,6 +2769,12 @@ public final class ChatListNode: ListViewImpl {
                 if didIncludeHiddenByDefaultArchive != doesIncludeHiddenByDefaultArchive {
                     disableAnimations = false
                 }
+                // Secret archive auto-close / reopen-during-collapse: spring like official hide/reveal.
+                if previousArchiveFolderPresentationValue != archiveFolderPresentation {
+                    if archiveFolderPresentation == .collapsing || (previousArchiveFolderPresentationValue == .collapsing && archiveFolderPresentation == .expanded) {
+                        disableAnimations = false
+                    }
+                }
                 if previousState.hiddenItemShouldBeTemporaryRevealed != state.hiddenItemShouldBeTemporaryRevealed && doesIncludeHiddenThread {
                     disableAnimations = false
                 }
@@ -2655,9 +2792,11 @@ public final class ChatListNode: ListViewImpl {
                 searchMode = true
             }
             
+            var forceAllUpdated = false
             if filter != previousView?.filter {
                 disableAnimations = true
                 updatedScrollPosition = nil
+                forceAllUpdated = true
             }
             
             let filterData = filter.flatMap { filter -> ChatListItemFilterData? in
@@ -2668,7 +2807,6 @@ public final class ChatListNode: ListViewImpl {
                 }
             }
             
-            var forceAllUpdated = false
             let previousChatListFiltersValue = previousChatListFilters.swap(chatListFilters)
             if chatListFilters != previousChatListFiltersValue {
                 forceAllUpdated = true
@@ -2693,7 +2831,12 @@ public final class ChatListNode: ListViewImpl {
         self.displayedItemRangeChanged = { [weak self] range, transactionOpaqueState in
             if let strongSelf = self, let chatListView = (transactionOpaqueState as? ChatListOpaqueTransactionState)?.chatListView {
                 let originalList = chatListView.originalList
-                if let range = range.loadedRange {
+                // Only the tab the user is actually on advances its location: an off-screen tab
+                // moving itself to `.navigation` is paginating work nobody asked for. Everything
+                // below — story stats, the hidden-item reveal reset — is not pagination and runs
+                // for every tab, as upstream does; gating the whole callback on this flag was
+                // wider than the pause it is named for.
+                if strongSelf.isActiveForFolderPagination, let range = range.loadedRange {
                     var location: ChatListNodeLocation?
                     if range.firstIndex < 5, let lastItem = originalList.items.last, originalList.hasLater {
                         location = .navigation(index: lastItem.index, filter: strongSelf.chatListFilter)
@@ -2766,11 +2909,20 @@ public final class ChatListNode: ListViewImpl {
         let engine = context.engine
         let previousPeerCache = Atomic<[EnginePeer.Id: EnginePeer]>(value: [:])
         let previousActivities = Atomic<ChatListNodePeerInputActivities?>(value: nil)
+        let forkActivitySharedContext = context.sharedContext
         self.activityStatusesDisposable = (context.account.allPeerInputActivities()
         |> mapToSignal { activitiesByPeerId -> Signal<[ChatListNodePeerInputActivities.ItemId: [(EnginePeer, PeerInputActivity)]], NoError> in
+            let hidePrivateChatActivities = forkActivitySharedContext.immediateForkExtrasSettings.hidePrivateChatActivities
             var activitiesByPeerId = activitiesByPeerId
             for key in activitiesByPeerId.keys {
-                activitiesByPeerId[key]?.removeAll(where: { _, activity in
+                activitiesByPeerId[key]?.removeAll(where: { peerId, activity in
+                    if TelegramShadowBan.isPeerHidden(peerId, inChat: key.peerId) {
+                        return true
+                    }
+                    // Fork: "Hide typing status in private chats".
+                    if hidePrivateChatActivities && (key.peerId.namespace == Namespaces.Peer.CloudUser || key.peerId.namespace == Namespaces.Peer.SecretChat) {
+                        return true
+                    }
                     switch activity {
                     case .interactingWithEmoji:
                         return true
@@ -2978,6 +3130,10 @@ public final class ChatListNode: ListViewImpl {
                         }
                         
                         if let itemId = itemId {
+                            // A chat pinned on this device only (Pin Beyond the Limit) is not the server's to reorder.
+                            if case .group(.root) = location, !itemIds.contains(itemId) {
+                                return .single(false)
+                            }
                             itemIds = itemIds.filter({ $0 != itemId })
                             if let referenceId = referenceId {
                                 var inserted = false
@@ -3201,9 +3357,26 @@ public final class ChatListNode: ListViewImpl {
             return strongSelf.isSelectionGestureEnabled
         }
         self.view.addGestureRecognizer(selectionRecognizer)
+
+        // Previews and typing read the shadow ban at layout time: a fresh presentation data object lays out every row again,
+        // as a theme change does.
+        self.TelegramShadowBanObserver = NotificationCenter.default.addObserver(forName: ArenaSettings.shadowBanDidChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
+            guard let self else {
+                return
+            }
+            self.updateState { state in
+                var state = state
+                let current = state.presentationData
+                state.presentationData = ChatListPresentationData(theme: current.theme, fontSize: current.fontSize, strings: current.strings, dateTimeFormat: current.dateTimeFormat, nameSortOrder: current.nameSortOrder, nameDisplayOrder: current.nameDisplayOrder, disableAnimations: current.disableAnimations)
+                return state
+            }
+        })
     }
-    
+
     deinit {
+        if let TelegramShadowBanObserver = self.TelegramShadowBanObserver {
+            NotificationCenter.default.removeObserver(TelegramShadowBanObserver)
+        }
         self.chatListDisposable.dispose()
         self.activityStatusesDisposable?.dispose()
         self.updatedFilterDisposable.dispose()
@@ -3223,6 +3396,8 @@ public final class ChatListNode: ListViewImpl {
         if self.currentState.hiddenItemShouldBeTemporaryRevealed {
             return false
         }
+        // While the secret Archive is locked/collapsing, do not allow pull-to-reveal of the folder.
+        let allowArchivePullReveal = ArchiveLockSession.shared.isRevealed
         var isHiddenItemVisible = false
         self.forEachItemNode({ itemNode in
             if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
@@ -3232,7 +3407,7 @@ public final class ChatListNode: ListViewImpl {
                     }
                 }
                 if case let .groupReference(groupReference) = item.content {
-                    if groupReference.hiddenByDefault {
+                    if groupReference.hiddenByDefault && allowArchivePullReveal {
                         isHiddenItemVisible = true
                     }
                 }
@@ -3243,6 +3418,7 @@ public final class ChatListNode: ListViewImpl {
     }
     
     func revealScrollHiddenItem() {
+        let allowArchivePullReveal = ArchiveLockSession.shared.isRevealed
         var isHiddenItemVisible = false
         self.forEachItemNode({ itemNode in
             if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
@@ -3252,7 +3428,7 @@ public final class ChatListNode: ListViewImpl {
                     }
                 }
                 if case let .groupReference(groupReference) = item.content {
-                    if groupReference.hiddenByDefault {
+                    if groupReference.hiddenByDefault && allowArchivePullReveal {
                         isHiddenItemVisible = true
                     }
                 }
@@ -3328,6 +3504,16 @@ public final class ChatListNode: ListViewImpl {
         }
     }
     
+    /// Rebuilds every row with the current layout settings (compact list), without waiting for a theme or language change.
+    public func refreshItemLayout() {
+        let current = self.currentState.presentationData
+        self.updateState { state in
+            var state = state
+            state.presentationData = ChatListPresentationData(theme: current.theme, fontSize: current.fontSize, strings: current.strings, dateTimeFormat: current.dateTimeFormat, nameSortOrder: current.nameSortOrder, nameDisplayOrder: current.nameDisplayOrder, disableAnimations: current.disableAnimations)
+            return state
+        }
+    }
+    
     public func updateState(_ f: (ChatListNodeState) -> ChatListNodeState) {
         let state = f(self.currentState)
         if state != self.currentState {
@@ -3368,6 +3554,18 @@ public final class ChatListNode: ListViewImpl {
         if let (transition, completion) = self.enqueuedTransition {
             self.enqueuedTransition = nil
             
+            // NOTHING may drop a transition here, and nothing upstream of here may drop one either.
+            // Every transition is a *diff* against `previousView`, and `previousView` is advanced
+            // while the transition is computed, on the background queue — by the time one reaches
+            // this method the bookkeeping already says it was applied. Skip it and the list shows
+            // state N-1 while the next diff is computed as N → N+1, so it deletes and inserts at
+            // indices that do not match what is on screen: duplicated and mangled rows.
+            //
+            // `enqueueTransition`'s `preconditionFailure` on a double enqueue states the same
+            // invariant from the other side — transitions are strictly serialised and each one must
+            // be consumed. Upstream has no filter anywhere along this path and does not need one:
+            // `mapToSignal` disposes the previous `chatListViewForLocation` when the location
+            // changes, so a superseded view cannot arrive after the switch in the first place.
             let completion: (ListViewDisplayedItemRange) -> Void = { [weak self] visibleRange in
                 if let strongSelf = self {
                     strongSelf.chatListView = transition.chatListView
@@ -3764,6 +3962,27 @@ public final class ChatListNode: ListViewImpl {
             let location: ChatListNodeLocation = .scroll(index: .chatList(.absoluteUpperBound), sourceIndex: .chatList(.absoluteLowerBound), scrollPosition: .top(additionalDelta), animated: animated, filter: self.chatListFilter)
             self.setChatListLocation(location)
         }
+    }
+    
+    public func activateFolderPagination() {
+        self.isActiveForFolderPagination = true
+    }
+    
+    /// Flip pagination off without resetting scroll location. Used from layout passes on off-screen tabs.
+    func pauseFolderPagination() {
+        self.isActiveForFolderPagination = false
+    }
+
+    /// None of these reset the location. Upstream does not either: a tab keeps its scroll window
+    /// across switches, and only `displayedItemRangeChanged` ever moves a list to a `.navigation`
+    /// location — which is exactly what the pagination gate switches off, so a tab that was never
+    /// active cannot be sitting on one.
+    public func deactivateFolderPagination() {
+        self.isActiveForFolderPagination = false
+    }
+
+    func reconcileLocationOnTabActivation() {
+        self.activateFolderPagination()
     }
     
     private func setChatListLocation(_ location: ChatListNodeLocation) {

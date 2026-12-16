@@ -407,6 +407,8 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         self.textNode.maximumNumberOfLines = 0
         self.textNode.linkHighlightColor = UIColor(rgb: 0x5ac8fa, alpha: 0.2)
         self.textNode.displaySpoilerEffect = false
+        // Regram port: captions open with their spoilers already shown.
+        self.textNode.displaySpoilers = ForkExtrasHotFlags.autoRevealSpoilers
         
         self.backwardButton = PlaybackButtonNode()
         self.backwardButton.alpha = 0.0
@@ -586,6 +588,8 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                     }
                 })
             case .quote:
+                break
+            case .addFilter:
                 break
             }
         })
@@ -822,7 +826,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         let caption = caption.mutableCopy() as! NSMutableAttributedString
         if isAd {
             if let titleText, !titleText.isEmpty {
-                caption.insert(NSAttributedString(string: titleText + "\n", font: Font.semibold(17.0), textColor: .white), at: 0)
+                caption.insert(NSAttributedString(string: titleText + "\n", font: Font.semibold(self.presentationData.listsFontSize.baseDisplaySize), textColor: .white), at: 0)
             }
             titleText = nil
         }
@@ -866,7 +870,8 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         }
         var canFullscreen = false
         var canDelete: Bool
-        var canShare = !message.containsSecretMedia && !Namespaces.Message.allNonRegular.contains(message.id.namespace) && message.adAttribute == nil
+        // AyuGram Android: Save to Gallery unlocks when !needDrawBluredPreview() (Save Deleted on).
+        var canShare = !message.shouldDrawSecretMediaBlur && !Namespaces.Message.allNonRegular.contains(message.id.namespace) && message.adAttribute == nil
                 
         var canEdit = false
         var isImage = false
@@ -911,7 +916,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             }
         }
         
-        canEdit = canEdit && !message.containsSecretMedia
+        canEdit = canEdit && !message.shouldDrawSecretMediaBlur
         if let peer = message.peers[message.id.peerId] {
             if peer is TelegramUser || peer is TelegramSecretChat {
                 canDelete = true
@@ -946,12 +951,16 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             canEdit = false
         }
         
-        if message.isCopyProtected() || peerIsCopyProtected || message.paidContent != nil {
+        // AyuGram Desktop "No Copy & Download Restrictions": gallery share is the Camera Roll / Files path.
+        let saveRestricted = (message.isCopyProtected() || peerIsCopyProtected) && !ForkBypassDownloadRestrictionsSettings.enabled
+        if saveRestricted || message.paidContent != nil {
             canShare = false
+        }
+        if message.isCopyProtected() || peerIsCopyProtected || message.paidContent != nil {
             canEdit = false
         }
         
-        if message.containsSecretMedia {
+        if message.shouldDrawSecretMediaBlur {
             canDelete = false
         }
         
@@ -1038,7 +1047,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             
             messageText = galleryCaptionStringWithAppliedEntities(context: self.context, text: text, entities: entities, message: message, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight).mutableCopy() as! NSMutableAttributedString
             if let _ = message.adAttribute {
-                messageText.insert(NSAttributedString(string: (authorNameText ?? "") + "\n", font: Font.semibold(17.0), textColor: .white), at: 0)
+                messageText.insert(NSAttributedString(string: (authorNameText ?? "") + "\n", font: Font.semibold(self.presentationData.listsFontSize.baseDisplaySize), textColor: .white), at: 0)
             }
         }
         
@@ -1473,7 +1482,8 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                     items: rightControlItems,
                     background: .panel
                 ),
-                centerAlignmentIfPossible: true
+                centerAlignmentIfPossible: true,
+                fontSize: self.presentationData.listsFontSize.baseDisplaySize
             )),
             environment: {},
             containerSize: CGSize(width: size.width - buttonPanelInsets.left - buttonPanelInsets.right, height: 44.0)

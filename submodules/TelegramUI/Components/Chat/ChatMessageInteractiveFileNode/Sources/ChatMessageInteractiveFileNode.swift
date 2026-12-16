@@ -41,6 +41,11 @@ private struct FetchControls {
     let cancel: () -> Void
 }
 
+// Joker Mod: free on-device voice-to-text transcription (Telegram Premium unlock).
+private func jokerVoiceToTextEnabled() -> Bool {
+    return (UserDefaults.standard.object(forKey: "joker_voice_to_text") as? Bool) ?? true
+}
+
 public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     public final class Arguments {
         public let context: AccountContext
@@ -360,7 +365,11 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
         
         let transcriptionText = self.forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(message))
-        if transcriptionText == nil && !arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+        // On-device transcription doesn't use Telegram's paid server-side feature, so it bypasses
+        // the Premium paywall entirely — matches the local-transcription branch below (which
+        // treats the DEBUG-only localTranscription flag as an equivalent signal to the Extras
+        // setting, so a DEBUG build using only that flag isn't stopped by the paywall here).
+        if transcriptionText == nil && !arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost && context.sharedContext.immediateForkExtrasSettings.transcriptionBackend != .apple && !context.sharedContext.immediateExperimentalUISettings.localTranscription {
             if premiumConfiguration.audioTransciptionTrialCount > 0 {
                 if !arguments.associatedData.isPremium {
                     if self.presentAudioTranscriptionTooltip(finished: false) {
@@ -419,7 +428,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 self.audioTranscriptionState = .inProgress
                 self.requestUpdateLayout(true)
                 
-                if context.sharedContext.immediateExperimentalUISettings.localTranscription {
+                if context.sharedContext.immediateExperimentalUISettings.localTranscription || context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple {
                     let appLocale = presentationData.strings.baseLanguageCode
                     
                     let signal: Signal<LocallyTranscribedAudio?, NoError> = context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: message.id))
@@ -430,27 +439,45 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         guard let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile else {
                             return .single(nil)
                         }
-                        return context.engine.resources.data(id: EngineMediaResource.Id(file.resource.id))
+                        let resourceId = EngineMediaResource.Id(file.resource.id)
+                        return context.engine.resources.data(id: resourceId)
                         |> take(1)
                         |> mapToSignal { data -> Signal<String?, NoError> in
-                            if !data.isComplete {
-                                return .single(nil)
+                            if data.isComplete {
+                                return .single(data.path)
                             }
-                            return .single(data.path)
+                            // Joker: the voice file is not downloaded yet. Start the download and wait
+                            // for it (up to 30s) instead of failing with "No speech detected".
+                            return Signal { subscriber in
+                                let fetchDisposable = messageMediaFileInteractiveFetched(context: context, message: message._asMessage(), file: file, userInitiated: true).startStandalone()
+                                let startedAt = Date()
+                                func check() {
+                                    let _ = context.engine.resources.data(id: resourceId).startStandalone(next: { data in
+                                        if data.isComplete {
+                                            subscriber.putNext(data.path)
+                                            subscriber.putCompletion()
+                                        } else if Date().timeIntervalSince(startedAt) > 30.0 {
+                                            subscriber.putNext(nil)
+                                            subscriber.putCompletion()
+                                        } else {
+                                            Queue.mainQueue().after(0.5, check)
+                                        }
+                                    })
+                                }
+                                check()
+                                return ActionDisposable {
+                                    fetchDisposable.dispose()
+                                }
+                            }
                         }
-                    }
-                    |> mapToSignal { result -> Signal<String?, NoError> in
-                        guard let result = result else {
-                            return .single(nil)
-                        }
-                        return convertOpusToAAC(sourcePath: result, allocateTempFile: {
-                            return EngineTempBox.shared.tempFile(fileName: "audio.m4a").path
-                        })
                     }
                     |> mapToSignal { result -> Signal<LocallyTranscribedAudio?, NoError> in
                         guard let result = result else {
                             return .single(nil)
                         }
+                        // Joker: hand the original resource path to the transcription engine. It reads
+                        // AVFoundation-compatible files (AAC/MP4) directly and only converts Opus when
+                        // needed, with its own timeout.
                         return transcribeAudio(path: result, appLocale: appLocale)
                     }
                     
@@ -463,8 +490,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         if let result = result {
                             let _ = arguments.context.engine.messages.storeLocallyTranscribedAudio(messageId: arguments.message.id, text: result.text, isFinal: result.isFinal, error: nil).startStandalone()
                         } else {
-                            strongSelf.audioTranscriptionState = .collapsed
-                            strongSelf.requestUpdateLayout(true)
+                            // Joker: surface the failure in the bubble (with a retry) instead of collapsing silently
+                            // and leaving the transcription spinner running forever.
+                            let _ = arguments.context.engine.messages.storeLocallyTranscribedAudio(messageId: arguments.message.id, text: "", isFinal: true, error: .generic).startStandalone()
                         }
                     }, completed: { [weak self] in
                         guard let strongSelf = self else {
@@ -482,7 +510,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         strongSelf.transcribeDisposable?.dispose()
                         strongSelf.transcribeDisposable = nil
                         
-                        if let arguments = strongSelf.arguments, !arguments.associatedData.isPremium && !arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                        if let arguments = strongSelf.arguments, !jokerVoiceToTextEnabled() && !arguments.associatedData.isPremium && !arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
                             Queue.mainQueue().after(0.1, {
                                 let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
                             })
@@ -509,7 +537,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     }
     
     private func presentAudioTranscriptionTooltip(finished: Bool) -> Bool {
-        guard let arguments = self.arguments, !arguments.associatedData.isPremium else {
+        guard let arguments = self.arguments, !jokerVoiceToTextEnabled() && !arguments.associatedData.isPremium else {
             return false
         }
         
@@ -751,7 +779,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 let (titleLayout, titleApply) = titleAsyncLayout(TextNodeLayoutArguments(attributedString: titleString, backgroundColor: nil, maximumNumberOfLines: hasThumbnail ? 2 : 1, truncationType: .middle, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 let (descriptionLayout, descriptionApply) = descriptionAsyncLayout(TextNodeLayoutArguments(attributedString: descriptionString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 
-                let isViewOnceMessage = isVoice && arguments.message.minAutoremoveOrClearTimeout == viewOnceTimeout
+                let isViewOnceMessage = isVoice && arguments.message.minAutoremoveOrClearTimeout == viewOnceTimeout && !MessageSavingBridge.shouldProtectSecretMedia
                 
                 let fileSizeString: String
                 if let _ = arguments.file.size {
@@ -771,7 +799,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     displayTranscribe = false
                 } else if arguments.message.id.peerId.namespace != Namespaces.Peer.SecretChat && !isViewOnceMessage && !arguments.presentationData.isPreview {
                     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
-                    if arguments.associatedData.isPremium || arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                    // On-device transcription needs no Premium.
+                    if arguments.associatedData.isPremium || arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost || arguments.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple || arguments.context.sharedContext.immediateExperimentalUISettings.localTranscription {
                         displayTranscribe = true
                     } else if premiumConfiguration.audioTransciptionTrialCount > 0 {
                         if arguments.incoming {
@@ -1043,8 +1072,22 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         fittedLayoutSize = CGSize(width: unionSize.width, height: unionSize.height)
                     }
                     
+                    // Right-hand share of the margin allowance folded into the width just below, for
+                    // the status to give back before it right-aligns itself. Zero unless that
+                    // allowance actually ended up inside the width.
+                    var transcriptionStatusRightPadding: CGFloat = 0.0
                     if textString != nil {
-                        fittedLayoutSize.width = max(fittedLayoutSize.width + horizontalInset, textLayout.size.width)
+                        let paddedContentWidth = fittedLayoutSize.width + horizontalInset
+                        fittedLayoutSize.width = max(paddedContentWidth, textLayout.size.width)
+                        // `horizontalInset` is the transcription text's left+right margin, not usable
+                        // width. When the padded term wins, that margin is inside the width, and
+                        // anything right-aligned to the width sits in the margin instead of before it.
+                        // When the transcription is itself the wider term it was already measured
+                        // against a constraint with the margin removed, so there is nothing to give
+                        // back.
+                        if fittedLayoutSize.width == paddedContentWidth {
+                            transcriptionStatusRightPadding = horizontalInset / 2.0
+                        }
                         fittedLayoutSize.height += textLayout.size.height + 5.0
                     }
                     
@@ -1260,7 +1303,11 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             if let statusSizeAndApply = statusSizeAndApply {
                                 let statusFrame: CGRect
                                 if textString != nil {
-                                    statusFrame = CGRect(origin: CGPoint(x: fittedLayoutSize.width - 6.0 - statusSizeAndApply.0.width, y: textFrame.maxY + 4.0), size: statusSizeAndApply.0)
+                                    // Without the margin give-back the status ended up 1.8pt from the
+                                    // bubble's right edge, where the fork's 18pt corner radius cuts
+                                    // the checkmark. With it the clearance is 10.1pt, matching the
+                                    // 10.3pt the same bubble shows with the transcription collapsed.
+                                    statusFrame = CGRect(origin: CGPoint(x: fittedLayoutSize.width - transcriptionStatusRightPadding - 6.0 - statusSizeAndApply.0.width, y: textFrame.maxY + 4.0), size: statusSizeAndApply.0)
                                 } else {
                                     statusFrame = CGRect(origin: CGPoint(x: statusReferenceFrame.minX, y: statusReferenceFrame.maxY + statusOffset + statusHeightAddition), size: statusSizeAndApply.0)
                                 }
@@ -1638,7 +1685,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 }
             }
         }
-        let isViewOnceMessage = isVoice && message.minAutoremoveOrClearTimeout == viewOnceTimeout
+        let isViewOnceMessage = isVoice && message.minAutoremoveOrClearTimeout == viewOnceTimeout && !MessageSavingBridge.shouldProtectSecretMedia
         
         var state: SemanticStatusNodeState
         var streamingState: SemanticStatusNodeState = .none
@@ -2059,6 +2106,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     item.controllerInteraction.performTextSelectionAction(item.message, true, text, nil, action)
                 })
                 textSelectionNode.enableQuote = false
+                if let arguments = self.arguments {
+                    let lang = arguments.presentationData.strings.baseLanguageCode
+                    textSelectionNode.addFilterTitle = lang.hasPrefix("ru") ? "Добавить фильтр" : "Add filter"
+                }
                 self.textSelectionNode = textSelectionNode
                 self.textClippingNode.addSubnode(textSelectionNode)
                 self.textClippingNode.insertSubnode(textSelectionNode.highlightAreaNode, belowSubnode: self.textNode)

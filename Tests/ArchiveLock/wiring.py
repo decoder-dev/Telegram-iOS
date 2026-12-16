@@ -1,0 +1,179 @@
+"""Structural checks for the Archive lock entry points. A merge once dropped these silently."""
+import pathlib
+import re
+
+root = pathlib.Path(__file__).resolve().parents[2]
+
+
+def read(path):
+    return (root / path).read_text(encoding="utf-8")
+
+
+chat_list = read("submodules/ChatListUI/Sources/ChatListController.swift")
+group_selected = chat_list[chat_list.index("mainContainerNode.groupSelected = {"):chat_list.index("mainContainerNode.updatePeerGrouping = {")]
+assert "ensureArchiveUnlocked(" in group_selected, "Tapping the Archive row must ask for the password"
+preview = chat_list[chat_list.index("case let .groupReference(groupReference):"):]
+preview = preview[:preview.index("case let .peer(peerData):")]
+assert "ensureArchiveUnlocked(" in preview, "The Archive long-press preview must ask for the password"
+assert "ArchiveLockSession.shared.relockedSignal" in chat_list, "An open Archive list must close on relock"
+assert "relockArchiveSessionAfterPreview(" in preview, "Closing the Archive preview must lock it again"
+leave = chat_list[chat_list.index("private var relocksArchiveOnLeave: Bool {"):]
+leave = leave[:leave.index("override public func viewWillLeaveNavigation()") + 400]
+assert "case .chatList(groupId: .archive) = self.location" in leave and "relockArchiveSessionIfLeavingArchivedSurface(" in leave, "Leaving the Archive folder must lock it again"
+assert chat_list.count("relockArchiveSessionIfLeavingArchivedSurface(leavingController: self") == 2, "Both the leave and the disappear paths must relock the Archive"
+settings_items = read("submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift")
+assert "archiveProtection" not in settings_items and "Protected Archive" not in settings_items, "The protected Archive is set up only from the Archive's own settings"
+assert chat_list.count("markArchiveLockProtected(") >= 1, "Archive settings opened from the Archive must close on relock"
+
+helpers = read("submodules/ChatListUI/Sources/ArchiveLockHelpers.swift")
+assert "presentLostArchivePasswordRecovery(" in helpers, "A password no copy can verify must be recoverable"
+assert "biometricsDomainState" in helpers, "Face ID unlock must reject a changed biometric enrollment"
+
+keychain = read("submodules/TelegramUIPreferences/Sources/ArchivePasswordKeychain.swift")
+assert re.search(r"elapsed = max\(0,", keychain), "A clock moved backwards must not extend the cooldown"
+assert "CLOCK_MONOTONIC" in keychain and "lastFailureMonotonic" in keychain, "The cooldown must not be clearable by moving the clock forward"
+
+service = read("Telegram/NotificationService/Sources/NotificationService.swift")
+assert "stagedContent.redactLockedArchive(" in service, "Unredacted text must never be staged before the Archive check"
+
+
+# Hidden accounts (HiddenAccountsSettings): an account with an Archive password hides other signed-in accounts. Every
+# way an account is listed, opened or announced goes through the hidden check.
+keys = read("submodules/TelegramUIPreferences/Sources/PostboxKeys.swift")
+assert "case hiddenAccountsSettings = 24" in keys, "The hidden accounts live in the account manager's shared data"
+
+account_utils = read("submodules/AccountUtils/Sources/AccountUtils.swift")
+assert "HiddenAccountsSession.shared.stateSignal" in account_utils and "hiddenState.listing(accountId: accountId)" in account_utils, "The account list must leave hidden accounts out"
+assert "hiddenSettings.isHidden(accountId)" in account_utils, "Before the session resolves, the stored settings decide"
+assert "accountRecords.append((account, peer, 0))" in account_utils, "A revealed but locked account must not show its unread count"
+
+shared = read("submodules/TelegramUI/Sources/SharedAccountContext.swift")
+switch = shared[shared.index("public func switchToAccount(id: AccountRecordId"):shared.index("private func performSwitchToAccount(")]
+assert "ensureHiddenAccountUnlocked(context: primary, owner: owner" in switch, "A hidden account opens with its owner's password"
+assert "state.revealedOwnerId == ownerId" in switch, "Only the owner's Settings × 10 lets it be opened"
+assert "HiddenAccountsSession.shared.unlock(accountId: id.int64)" in switch
+assert "HiddenAccountsSession.shared.updateOwners(" in shared and ".isPasswordConfigured ? id.int64 : nil" in shared, "Only owners with a password hide anything"
+assert "HiddenAccountsSession.shared.unlockAccounts(ownerAccountId:" in shared, "Opening the owner's Archive opens what it hides"
+assert "state.isLocked(accountId: primary.account.id.int64)" in shared, "A locked hidden account on screen must be left"
+assert "$0.0.int64 == ownerId" in shared, "Leaving a hidden account goes back to its owner"
+assert "WidgetDataContext(basePath: self.basePath, inForeground: self.applicationBindings.applicationInForeground, activeAccounts: visibleAccountContexts" in shared, "Widgets must not see hidden accounts"
+assert "accounts: combineLatest(enableSpotlight, visibleAccountContexts" in shared, "Spotlight must not index hidden accounts"
+assert "updateHiddenAccountsSettings(accountManager: accountManager, { $0 })" in shared, "Entries of signed-out accounts are dropped"
+
+session_source = read("submodules/TelegramUIPreferences/Sources/ChatArchiveSettings.swift")
+relock = session_source[session_source.index("public func bindBackgroundRelock("):session_source.index("public func updateChatArchiveSettings(")]
+assert "if !inForeground {\n                    HiddenAccountsSession.shared.relock()" in relock, "Hidden accounts close when the app goes to the background"
+assert "keepingAccounts(liveAccountIds)" in session_source
+
+assert "hiddenAccounts.isHidden(recordId.int64)" in service and "Account is hidden, showing nothing" in service, "A hidden account's push must show nothing"
+assert "ApplicationSpecificSharedDataKeys.hiddenAccountsSettings" in service
+app_delegate = read("submodules/TelegramUI/Sources/AppDelegate.swift")
+assert "hiddenAccountIsLocked(accountManager: sharedContext.accountManager" in app_delegate, "CallKit must not name the caller of a hidden account"
+call_manager = read("submodules/TelegramCallsUI/Sources/PresentationCallManager.swift")
+assert "hiddenAccountIsLocked(accountManager: context.sharedContext.accountManager" in call_manager
+share = read("submodules/TelegramUI/Components/ShareExtensionContext/Sources/ShareExtensionContext.swift")
+assert "hiddenAccounts.isHidden(accountContext.account.id.int64)" in share, "The share extension must not offer a hidden account"
+
+assert "if HiddenAccountsSession.shared.state.hiddenAccountIds.contains(context.account.id.int64)" in helpers, "The app switcher snapshot must not show a hidden account"
+assert "passwordPeerId: peerId" in helpers
+hide_toggle = helpers[helpers.index("public func setAccountHidden("):helpers.index("public func removeArchivePassword(")]
+assert "verifyPassword: true" in hide_toggle, "Showing a hidden account again needs the owner's password"
+assert "current.removingOwner(ownerId)" in helpers, "Removing the Archive password shows what it hid"
+
+archive_settings = read("submodules/SettingsUI/Sources/ArchiveSettingsController.swift")
+assert "setAccountHidden(context: context, hiddenAccount: hiddenAccount" in archive_settings, "The owner's Archive settings list the other accounts to hide"
+assert "if hiddenSettings.isHidden(ownerId) {" in archive_settings, "A hidden account hides nobody"
+
+root_controller = read("submodules/TelegramUI/Sources/TelegramRootController.swift")
+assert "HiddenAccountsSession.shared.reveal(ownerAccountId: accountId)" in root_controller, "Settings × 10 reveals the accounts this one hides"
+
+tab_actions = read("submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsTabActions.swift")
+preview = tab_actions[tab_actions.index("func accountContextMenu("):tab_actions.index("var selectedAccount: Account?")]
+assert "HiddenAccountsSession.shared.state.isLocked(accountId: id.int64)" in preview, "Long-pressing a locked hidden account must not preview its chats"
+switch_row = tab_actions[tab_actions.index("func switchToAccount(id: AccountRecordId)"):tab_actions.index("self.accountsAndPeers.set(.never())")]
+assert "HiddenAccountsSession.shared.state.isLocked(accountId: id.int64)" in switch_row, "A cancelled password must not leave the account list frozen"
+logout = tab_actions[tab_actions.index("func logoutAccount(id: AccountRecordId)"):tab_actions.index("let presentationData = self.presentationData", tab_actions.index("func logoutAccount(id: AccountRecordId)"))]
+assert "ensureHiddenAccountUnlocked(context: self.context, owner: owner" in logout, "Logging out a locked hidden account needs its owner's password"
+intents = read("submodules/TelegramIntents/Sources/TelegramIntents.swift")
+assert "hiddenAccounts.isHidden(account.id.int64)" in intents, "A hidden account must not donate chats to the share sheet and Siri suggestions"
+assert "clearHiddenAccountTraces(context: hiddenAccount)" in hide_toggle, "Hiding an account removes its delivered notifications and donated chats"
+
+# Search, mentions and the share sheet follow the open Archive; notifications, calls and Siri stay strict.
+for path in [
+    "submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift",
+    "submodules/ChatListSearchRecentPeersNode/Sources/ChatListSearchRecentPeersNode.swift",
+    "submodules/ShareController/Sources/SharePeersContainerNode.swift",
+    "submodules/ShareController/Sources/ShareSearchContainerNode.swift",
+    "submodules/TelegramUI/Components/MessageInputPanelComponent/Sources/InputContextQueries.swift",
+]:
+    text = read(path)
+    assert "archiveSearchShouldHide(transaction: transaction," in text, path
+    assert "archiveNotificationShouldRedact(transaction: transaction," not in text, path + " must not hide chats of an open Archive"
+assert "archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)" in service, "Notifications keep the strict check"
+for path in ["submodules/ContactListUI/Sources/ContactListNode.swift", "submodules/CallListUI/Sources/CallListControllerNode.swift"]:
+    assert "if !configured || unlocked {" in read(path), path + " must show an open Archive's chats"
+assert "accountPeerId: context.account.peerId, isPasswordConfigured:" in helpers, "The session must know its account to answer per-account unlock checks"
+
+# What the password locks (ChatArchiveSettings.locksArchive / locksSavedMessages).
+assert "return settings.isSavedMessagesLocked" in session_source and "return settings.isArchiveLocked" in session_source, "Notifications follow what the password locks"
+assert "if settings.isArchiveLocked {" in session_source and "settings.isSavedMessagesLocked, let peerId" in session_source, "The locked peers follow what the password locks"
+assert "isPasswordConfigured: archiveFolderLockSignal(context: context)" in helpers, "The folder's Settings × 10 presentation follows the Archive lock"
+assert "bindSavedMessagesLock(accountId:" in helpers
+assert "guard forSavedMessages ? settings.locksSavedMessages : settings.locksArchive else {" in helpers, "An unlocked target opens without the password"
+assert "let covered = isSavedMessages ? settings.locksSavedMessages : (group == .archive && settings.locksArchive)" in helpers
+lock_targets = helpers[helpers.index("public func setArchiveLockTargets("):helpers.index("public func removeArchivePassword(")]
+assert "verifyPassword: true" in lock_targets and "let weakens" in lock_targets, "Locking less needs the password"
+chat_list_node = read("submodules/ChatListUI/Sources/Node/ChatListNode.swift")
+assert chat_list_node.count("archiveFolderLockSignal(context: context)") == 2, "The Archive row follows the Archive lock only"
+settings_items = read("submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift")
+assert "ArchiveLockSession.shared.isSavedMessagesListed" in settings_items, "Saved Messages in Settings follows its own lock"
+assert "openSettings(.support)" not in settings_items and "openSettings(.faq)" not in settings_items and "openSettings(.tips)" not in settings_items, "Ask a Question, FAQ and Features are removed from Settings"
+searchable = read("submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift")
+assert 'id: "ask-question"' not in searchable and 'id: "faq"' not in searchable and 'id: "features"' not in searchable, "and from Settings search"
+assert "forSavedMessages: true" in searchable
+assert "setArchiveLockTargets(context: context" in archive_settings, "Archive settings choose what the password locks"
+
+# Scenes 27, 53: every unlock that opens something asks on the full-screen lock, not an alert.
+unlock = helpers[helpers.index("public func ensureArchiveUnlocked("):helpers.index("public func ensureArchivedPeerAccessible(")]
+assert "fullScreenSubject: forSavedMessages ? .savedMessages : .archive" in unlock, "Archive and Saved Messages unlock on the full screen"
+hidden_unlock = helpers[helpers.index("public func ensureHiddenAccountUnlocked("):helpers.index("public func setAccountHidden(")]
+assert "fullScreenSubject: .hiddenAccount" in hidden_unlock, "A hidden account unlocks on the full screen"
+prompt = helpers[helpers.index("private var activePasswordPrompts:"):helpers.index("private var archiveAlertThemeSubscriptionKey")]
+assert "if verifyPassword, let fullScreenSubject {" in prompt
+screen = read("submodules/ChatListUI/Sources/ArchiveUnlockScreen.swift")
+assert "isSecureTextEntry = true" in screen and "modalPresentationStyle = .fullScreen" in screen
+assert "self.reportCancelIfNeeded()" in screen, "Leaving the lock screen reports a cancellation"
+
+print("Archive lock entry points, recovery, biometrics, cooldown clamp, notification staging and hidden accounts: passed")
+
+# 2026-11-06 lock audit: each of these was a way the lock failed on a real device.
+helpers = read("submodules/ChatListUI/Sources/ArchiveLockHelpers.swift")
+assert helpers.count("ArchiveLockSession.shared.isBound(accountPeerId: context.account.peerId)") >= 2, "A correct password or Face ID after a mid-prompt relock must still unlock"
+assert "archiveBiometricsInFlight" in helpers, "Face ID must run once at a time per account"
+remove = helpers[helpers.index("public func removeArchivePassword("):]
+remove = remove[:remove.index("\npublic func ")]
+assert "startStandalone(completed:" in remove, "Removing the password must report back only after the settings write"
+change = helpers[helpers.index("public func changeArchivePassword("):]
+change = change[:change.index("\npublic func ")]
+assert "noteBackupVerifier(verifier" in change, "A changed password must replace the cached backup verifier"
+assert "didPresent" in helpers, "A password alert that UIKit did not show must release its prompt"
+assert "isUnlocked(accountPeerId: context.account.peerId) ? LocalAuth.currentBiometricsDomainState()" in helpers, "Face ID trusts an enrolment only after the password"
+session = read("submodules/TelegramUIPreferences/Sources/ChatArchiveSettings.swift")
+assert "return self.savedMessagesLocked" in session, "Saved Messages under its own lock is a locked peer"
+assert 'preconditionFailure("debug tap")' not in chat_list, "Ten taps on Chats must not crash the app"
+peer_preview = chat_list[chat_list.index("case let .peer(peerData):"):]
+assert "isLockedArchivedPeer(peer.peerId)" in peer_preview[:800], "A locked chat gets no long-press preview"
+hashtag = read("submodules/HashtagSearchUI/Sources/HashtagSearchGlobalChatContents.swift")
+assert hashtag.count("archiveLockHidesSearchResult(") == 2, "Hashtag search must not list chats behind the lock"
+peer_info = read("submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift")
+assert "archiveLockHidesSearchResult(context: strongSelf.context, peerId: peer.id)" in peer_info, "Groups in common must not preview a locked chat"
+archive_settings = read("submodules/SettingsUI/Sources/ArchiveSettingsController.swift")
+assert "markArchiveLockProtected(controller)" in archive_settings, "Every Archive settings page closes when the Archive locks again"
+assert "entries.append(.openArchive)" not in archive_settings, "Archive settings open from inside the Archive: no second Archive row"
+hidden_page = archive_settings[archive_settings.index("openPage: { page in"):]
+hidden_page = hidden_page[:hidden_page.index("openArchive: {")]
+assert "ensureArchiveUnlocked(context: context, forSavedMessages: !settings.locksArchive" in hidden_page, "The hidden accounts list asks for the password when the Archive is open without it"
+preview_relock = helpers[helpers.index("public func relockArchiveSessionAfterPreview("):]
+preview_relock = preview_relock[:preview_relock.index("\npublic func ")]
+assert "HiddenAccountsSession.shared.relock()" in preview_relock, "Hidden accounts close with the Archive preview"
+print("Lock audit fixes: relock on leave, stale generation, Face ID single-flight, password removal, Saved Messages, previews and hashtag search: passed")

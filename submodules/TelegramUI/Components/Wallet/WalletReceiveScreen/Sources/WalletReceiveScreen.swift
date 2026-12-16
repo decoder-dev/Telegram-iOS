@@ -861,13 +861,21 @@ private final class WalletReceiveAddressRingComponent: Component {
 
 private final class WalletReceiveAddressGridComponent: Component {
     let address: String
+    let listFontSize: CGFloat
 
-    init(address: String) {
+    init(address: String, listFontSize: CGFloat) {
         self.address = address
+        self.listFontSize = listFontSize
     }
 
     static func ==(lhs: WalletReceiveAddressGridComponent, rhs: WalletReceiveAddressGridComponent) -> Bool {
-        return lhs.address == rhs.address
+        if lhs.address != rhs.address {
+            return false
+        }
+        if lhs.listFontSize != rhs.listFontSize {
+            return false
+        }
+        return true
     }
 
     final class View: UIView {
@@ -900,10 +908,12 @@ private final class WalletReceiveAddressGridComponent: Component {
             transition: ComponentTransition
         ) -> CGSize {
             let groups = Self.groupedAddress(component.address)
+            let labelFontSize = floor(component.listFontSize * 17.0 / 17.0)
+            let labelFont = Font.with(size: labelFontSize, design: .monospace, weight: .semibold)
             while self.labels.count < groups.count {
                 let label = UILabel()
                 label.backgroundColor = .clear
-                label.font = Font.with(size: 17.0, design: .monospace, weight: .semibold)
+                label.font = labelFont
                 label.textAlignment = .center
                 self.labels.append(label)
                 self.addSubview(label)
@@ -923,6 +933,7 @@ private final class WalletReceiveAddressGridComponent: Component {
                 }
                 label.isHidden = false
                 label.text = groups[index]
+                label.font = labelFont
                 label.textColor = index.isMultiple(of: 2) ? .black : UIColor(rgb: 0x8e8e93)
 
                 let column = index % columnCount
@@ -1475,7 +1486,7 @@ private final class WalletReceiveSheetContent: Component {
                 if self.displaysAddress {
                     let addressGridSize = self.addressGrid.update(
                         transition: cardContentTransition,
-                        component: AnyComponent(WalletReceiveAddressGridComponent(address: component.address)),
+                        component: AnyComponent(WalletReceiveAddressGridComponent(address: component.address, listFontSize: 17.0)),
                         environment: {},
                         containerSize: CGSize(width: max(1.0, cardWidth - 52.0), height: cardHeight)
                     )
@@ -1547,7 +1558,7 @@ private final class WalletReceiveSheetContent: Component {
                     transition: .immediate,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: UIColor(rgb: 0x087cff, alpha: 0.1),
                             foreground: UIColor(rgb: 0x087cff),
                             pressedColor: UIColor(rgb: 0xc8e4ff),
@@ -1888,7 +1899,7 @@ private final class WalletReceiveSheetComponent: CombinedComponent {
                             )
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(UIColor(rgb: 0x0079ff)),
                     followContentSizeChanges: true,
                     clipsContent: true,

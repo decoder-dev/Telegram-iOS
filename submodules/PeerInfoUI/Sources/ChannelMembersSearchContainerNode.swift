@@ -218,7 +218,7 @@ private final class ChannelMembersSearchEntry: Comparable, Identifiable {
             
             return ContactsPeerItem(
                 presentationData: ItemListPresentationData(presentationData),
-                systemStyle: .glass,
+                systemStyle: .legacy,
                 sortOrder: nameSortOrder,
                 displayOrder: nameDisplayOrder,
                 context: context,
@@ -445,7 +445,7 @@ public final class ChannelMembersSearchContainerNode: SearchDisplayControllerCon
         
         self.emptyResultsTitleNode = ImmediateTextNode()
         self.emptyResultsTitleNode.displaysAsynchronously = false
-        self.emptyResultsTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.ChatList_Search_NoResults, font: Font.semibold(17.0), textColor: self.presentationData.theme.list.freeTextColor)
+        self.emptyResultsTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.ChatList_Search_NoResults, font: Font.semibold(self.presentationData.listsFontSize.baseDisplaySize), textColor: self.presentationData.theme.list.freeTextColor)
         self.emptyResultsTitleNode.textAlignment = .center
         self.emptyResultsTitleNode.isHidden = true
         

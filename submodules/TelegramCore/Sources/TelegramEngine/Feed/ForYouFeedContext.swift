@@ -6,9 +6,9 @@ internal import TelegramApi
 private let forYouSnapshotLimit = 300
 
 /// One `feed.getForYou` batch, stored and turned into items in server order. nil on a network error.
-private func fetchForYouBatch(account: Account, limit: Int32) -> Signal<[EngineForYouItem]?, NoError> {
+private func fetchForYouBatch(account: Account, limit: Int32, refresh: Bool = false) -> Signal<[EngineForYouItem]?, NoError> {
 #if TELEGRAM_NEWS_FEED_API
-    return account.network.request(Api.functions.feed.getForYou(flags: 0, query: nil, limit: limit))
+    return account.network.request(Api.functions.feed.getForYou(flags: refresh ? (1 << 1) : 0, query: nil, limit: limit))
     |> map(Optional.init)
     |> `catch` { _ -> Signal<Api.feed.ForYouFeed?, NoError> in
         return .single(nil)
@@ -39,7 +39,6 @@ private func fetchForYouBatch(account: Account, limit: Int32) -> Signal<[EngineF
         }
     }
 #else
-    // The feed API is parked (layer 232): an empty batch, nothing sent.
     return .single([])
 #endif
 }
@@ -47,6 +46,7 @@ private func fetchForYouBatch(account: Account, limit: Int32) -> Signal<[EngineF
 private final class ForYouFeedContextImpl {
     private let queue: Queue
     private let account: Account
+    private let requestHold: FeedRequestHold
 
     private var state = ForYouFeedContext.State(items: [], isLoadingMore: false, isRefreshing: false, isExhausted: false, hasError: false, didLoadSnapshot: false)
     private let statePromise = Promise<ForYouFeedContext.State>()
@@ -59,9 +59,10 @@ private final class ForYouFeedContextImpl {
         return self.statePromise.get()
     }
 
-    init(queue: Queue, account: Account) {
+    init(queue: Queue, account: Account, requestsHeld: Bool) {
         self.queue = queue
         self.account = account
+        self.requestHold = FeedRequestHold(isHeld: requestsHeld)
         self.pushState()
 
         let entryId = forYouFeedCacheEntryId()
@@ -92,6 +93,9 @@ private final class ForYouFeedContextImpl {
     }
 
     func loadMore() {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.loadMore() }) {
+            return
+        }
         guard self.state.didLoadSnapshot, !self.state.isLoadingMore, !self.state.isRefreshing, !self.state.isExhausted else {
             return
         }
@@ -120,6 +124,9 @@ private final class ForYouFeedContextImpl {
     }
 
     func refresh() {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.refresh() }) {
+            return
+        }
         guard self.state.didLoadSnapshot, !self.state.isRefreshing else {
             return
         }
@@ -128,7 +135,7 @@ private final class ForYouFeedContextImpl {
         self.state.isRefreshing = true
         self.state.hasError = false
         self.pushState()
-        self.refreshDisposable.set((fetchForYouBatch(account: self.account, limit: forYouBatchLimit(for: self.state.items))
+        self.refreshDisposable.set((fetchForYouBatch(account: self.account, limit: forYouBatchLimit(for: self.state.items), refresh: true)
         |> deliverOn(self.queue)).start(next: { [weak self] batch in
             guard let self else {
                 return
@@ -143,6 +150,10 @@ private final class ForYouFeedContextImpl {
             self.pushState()
             self.persist()
         }))
+    }
+
+    func releaseRequests() {
+        self.requestHold.release()
     }
 
     private func persist() {
@@ -184,11 +195,17 @@ public final class ForYouFeedContext {
         }
     }
 
-    init(account: Account) {
+    init(account: Account, requestsHeld: Bool) {
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return ForYouFeedContextImpl(queue: queue, account: account)
+            return ForYouFeedContextImpl(queue: queue, account: account, requestsHeld: requestsHeld)
         })
+    }
+
+    public func releaseRequests() {
+        self.impl.with { impl in
+            impl.releaseRequests()
+        }
     }
 
     public func loadMore() {

@@ -261,9 +261,27 @@ public final class SecretMediaPreviewController: ViewController {
         self.displayNodeDidLoad()
         
         self.controllerNode.statusPressed = { [weak self] _ in
-            if let self {
-                self.presentViewOnceTooltip()
+            guard let self else {
+                return
             }
+            // AyuGram Expire TTL: when countdown has started, tap flame to expire now.
+            if ForkExpireTtlSettings.enabled,
+               let message = self.messageView?.message {
+                let countdownStarted: Bool
+                if let attribute = message.autoclearAttribute {
+                    countdownStarted = attribute.countdownBeginTime != nil
+                } else if let attribute = message.autoremoveAttribute {
+                    countdownStarted = attribute.countdownBeginTime != nil
+                } else {
+                    countdownStarted = false
+                }
+                if countdownStarted {
+                    let _ = self.context.engine.messages.deleteMessagesInteractively(messageIds: [message.id], type: .forEveryone).start()
+                    self.dismiss(forceAway: true)
+                    return
+                }
+            }
+            self.presentViewOnceTooltip()
         }
         
         self.controllerNode.onDismissTransitionUpdate = { [weak self] _ in
@@ -418,11 +436,13 @@ public final class SecretMediaPreviewController: ViewController {
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         
+        // Check the current policy at capture time, including changes in another scene.
         if self.screenCaptureEventsDisposable == nil {
             self.screenCaptureEventsDisposable = (screenCaptureEvents()
             |> deliverOnMainQueue).start(next: { [weak self] _ in
-                if let strongSelf = self, strongSelf.traceVisibility() {
-                    if strongSelf.messageId.peerId.namespace == Namespaces.Peer.CloudUser {
+                if let strongSelf = self, !ForkSecretScreenshotSettings.allow, strongSelf.traceVisibility() {
+                    // Fork (Ghostgram): a screenshot notice would tell the sender that kept media was opened.
+                    if strongSelf.messageId.peerId.namespace == Namespaces.Peer.CloudUser && !ForkKeepSelfDestructingMediaSettings.enabled {
                         let _ = enqueueMessages(account: strongSelf.context.account, peerId: strongSelf.messageId.peerId, messages: [.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: TelegramMediaAction(action: TelegramMediaActionType.historyScreenshot)), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])]).start()
                     } else if strongSelf.messageId.peerId.namespace == Namespaces.Peer.SecretChat {
                         let _ = strongSelf.context.engine.messages.addSecretChatMessageScreenshot(peerId: strongSelf.messageId.peerId).start()
@@ -529,7 +549,7 @@ public final class SecretMediaPreviewController: ViewController {
                 }
                                 
                 let entry = GalleryEntry(entry: MessageHistoryEntry(message: message, isRead: false, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: false)))
-                guard let item = galleryItemForEntry(context: self.context, presentationData: self.presentationData, entry: entry, streamVideos: false, hideControls: true, isSecret: true, playbackRate: { nil }, peerIsCopyProtected: true, tempFilePath: tempFilePath, playbackCompleted: { [weak self] in
+                guard let item = galleryItemForEntry(context: self.context, presentationData: self.presentationData, entry: entry, streamVideos: false, hideControls: !ForkSecretScreenshotSettings.allow, isSecret: true, playbackRate: { nil }, peerIsCopyProtected: true, tempFilePath: tempFilePath, playbackCompleted: { [weak self] in
                     if let self {
                         if self.currentNodeMessageIsViewOnce || (duration < 30.0 && !self.currentMessageIsDismissed) {
                             if let node = self.controllerNode.pager.centralItemNode() as? UniversalVideoGalleryItemNode {

@@ -1,5 +1,4 @@
 #import <LegacyComponents/LegacyComponents.h>
-#import <LegacyComponents/TGPassportAttachMenu.h>
 #import <LegacyComponents/TGMediaAvatarMenuMixin.h>
 
 #import "LegacyComponentsInternal.h"
@@ -7,7 +6,6 @@
 #import <LegacyComponents/PGCamera.h>
 
 #import <LegacyComponents/TGMenuSheetController.h>
-#import "TGOverlayFormsheetWindow.h"
 
 #import <LegacyComponents/TGCameraPreviewView.h>
 #import <LegacyComponents/TGAttachmentCameraView.h>

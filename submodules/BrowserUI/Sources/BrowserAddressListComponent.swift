@@ -267,6 +267,7 @@ final class BrowserAddressListComponent: Component {
                                 title: sectionTitle,
                                 insets: component.insets,
                                 actionTitle: section.id == 0 ? component.strings.WebBrowser_AddressBar_RecentlyVisited_Clear : nil,
+                                fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                                 action: { [weak self] in
                                     if let self, let component = self.component {
                                         let _ = clearRecentlyVisitedLinks(engine: component.context.engine).start()
@@ -338,7 +339,7 @@ final class BrowserAddressListComponent: Component {
                                     theme: component.theme,
                                     title: AnyComponent(Text(
                                         text: component.strings.WebBrowser_AddressBar_ShowMore,
-                                        font: Font.regular(17.0),
+                                        font: Font.regular(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                                         color: component.theme.list.itemAccentColor
                                     )),
                                     leftIcon: .custom(
@@ -388,7 +389,11 @@ final class BrowserAddressListComponent: Component {
                                 continue
                             }
                         }
-                    
+
+                        guard let webPage else {
+                            continue
+                        }
+
                         let performAction = component.performAction
                         let _ = visibleItem.update(
                             transition: itemTransition,
@@ -396,12 +401,12 @@ final class BrowserAddressListComponent: Component {
                                 BrowserAddressListItemComponent(
                                     context: component.context,
                                     theme: component.theme,
-                                    webPage: webPage!,
+                                    webPage: webPage,
                                     message: itemMessage,
                                     hasNext: true,
                                     insets: component.insets,
                                     action: {
-                                        if let url = webPage?.content.url {
+                                        if let url = webPage.content.url {
                                             performAction.invoke(.navigateTo(url, false))
                                         }
                                     },

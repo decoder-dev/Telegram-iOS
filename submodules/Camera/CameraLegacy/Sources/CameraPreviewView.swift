@@ -53,6 +53,7 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
         cache.totalCostLimit = 16 * 1024 * 1024
         return cache
     }()
+    private var appliedVideoOrientation: AVCaptureVideoOrientation?
 
     func updateOrientation() {
         guard self.videoPreviewLayer.connection?.isVideoOrientationSupported == true else {
@@ -61,6 +62,10 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
         let windowScene = self.window?.windowScene ?? UIApplication.shared.connectedScenes.first(where: { $0 is UIWindowScene }) as? UIWindowScene
         let statusBarOrientation = windowScene?.interfaceOrientation ?? .portrait
         let videoOrientation = statusBarOrientation.videoOrientation
+        guard self.appliedVideoOrientation != videoOrientation else {
+            return
+        }
+        self.appliedVideoOrientation = videoOrientation
         self.videoPreviewLayer.connection?.videoOrientation = videoOrientation
         self.videoPreviewLayer.removeAllAnimations()
     }

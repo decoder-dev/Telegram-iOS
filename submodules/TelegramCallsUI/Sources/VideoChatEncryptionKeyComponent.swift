@@ -196,13 +196,18 @@ private final class EmojiContentLayer: SimpleLayer {
 }
 private final class EmojiItemComponent: Component {
     let emoji: String?
+    let fontSize: CGFloat
 
-    init(emoji: String?) {
+    init(emoji: String?, fontSize: CGFloat) {
         self.emoji = emoji
+        self.fontSize = fontSize
     }
 
     static func ==(lhs: EmojiItemComponent, rhs: EmojiItemComponent) -> Bool {
         if lhs.emoji != rhs.emoji {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -260,10 +265,11 @@ private final class EmojiItemComponent: Component {
                 motionBlurTransition = .easeInOut(duration: 0.2)
             }
 
+            let emojiFont = Font.regular(floor(component.fontSize * 40.0 / 17.0))
             let size = self.measureEmojiView.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: "👍", font: Font.regular(40.0), textColor: .white))
+                    text: .plain(NSAttributedString(string: "👍", font: emojiFont, textColor: .white))
                 )),
                 environment: {},
                 containerSize: CGSize(width: 200.0, height: 200.0)
@@ -288,7 +294,7 @@ private final class EmojiItemComponent: Component {
                     emojiLayer = EmojiContentLayer(size: size)
                     self.emojiLayer = emojiLayer
                 }
-                emojiLayer.setEmoji(emoji: emoji, font: Font.regular(40.0))
+                emojiLayer.setEmoji(emoji: emoji, font: emojiFont)
                 let emojiSize = size
                 let emojiFrame = CGRect(origin: CGPoint(x: pendingContainerInset + floor((size.width - emojiSize.width) * 0.5), y: pendingContainerInset + floor((size.height - emojiSize.height) * 0.5)), size: emojiSize)
 
@@ -363,7 +369,7 @@ private final class EmojiItemComponent: Component {
                         pendingEmojiLayer = EmojiContentLayer(size: size)
                         self.pendingEmojiLayers.append(pendingEmojiLayer)
                     }
-                    pendingEmojiLayer.setEmoji(emoji: pendingEmojiValues[i], font: Font.regular(40.0))
+                    pendingEmojiLayer.setEmoji(emoji: pendingEmojiValues[i], font: emojiFont)
                     let pendingEmojiViewSize = size
                     if pendingEmojiLayer.superlayer == nil {
                         pendingContainerView.contentView.layer.addSublayer(pendingEmojiLayer)
@@ -467,6 +473,7 @@ final class VideoChatEncryptionKeyComponent: Component {
     let emoji: [String]
     let isShort: Bool
     let isExpanded: Bool
+    let fontSize: CGFloat
     let tapAction: () -> Void
 
     init(
@@ -475,6 +482,7 @@ final class VideoChatEncryptionKeyComponent: Component {
         emoji: [String],
         isShort: Bool,
         isExpanded: Bool,
+        fontSize: CGFloat = 17.0,
         tapAction: @escaping () -> Void
     ) {
         self.theme = theme
@@ -482,6 +490,7 @@ final class VideoChatEncryptionKeyComponent: Component {
         self.emoji = emoji
         self.isShort = isShort
         self.isExpanded = isExpanded
+        self.fontSize = fontSize
         self.tapAction = tapAction
     }
 
@@ -499,6 +508,9 @@ final class VideoChatEncryptionKeyComponent: Component {
             return false
         }
         if lhs.isExpanded != rhs.isExpanded {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -627,17 +639,20 @@ final class VideoChatEncryptionKeyComponent: Component {
                 return emojiItem.update(
                     transition: transition,
                     component: AnyComponent(EmojiItemComponent(
-                        emoji: i < emoji.count ? emoji[i] : nil
+                        emoji: i < emoji.count ? emoji[i] : nil,
+                        fontSize: component.fontSize
                     )),
                     environment: {},
                     containerSize: CGSize(width: 200.0, height: 200.0)
                 )
             }
             
+            let keyCaptionFont = Font.semibold(floor(component.fontSize * 12.0 / 17.0))
+            let keyBodyFont = Font.regular(floor(component.fontSize * 12.0 / 17.0))
             let collapsedTextSize = self.collapsedText.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.isShort ? component.strings.VideoChat_EncryptionKeyLabelShort : component.strings.VideoChat_EncryptionKeyLabel, font: Font.semibold(12.0), textColor: component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: component.isShort ? component.strings.VideoChat_EncryptionKeyLabelShort : component.strings.VideoChat_EncryptionKeyLabel, font: keyCaptionFont, textColor: component.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: 1000.0, height: 1000.0)
@@ -646,7 +661,7 @@ final class VideoChatEncryptionKeyComponent: Component {
             let expandedTextSize = self.expandedText.update(
                 transition: .immediate,
                 component: AnyComponent(BalancedTextComponent(
-                    text: .plain(NSAttributedString(string: component.strings.VideoChat_EncryptionKeyText, font: Font.regular(12.0), textColor: component.theme.list.itemPrimaryTextColor)),
+                    text: .plain(NSAttributedString(string: component.strings.VideoChat_EncryptionKeyText, font: keyBodyFont, textColor: component.theme.list.itemPrimaryTextColor)),
                     maximumNumberOfLines: 0,
                     lineSpacing: 0.3
                 )),
@@ -657,7 +672,7 @@ final class VideoChatEncryptionKeyComponent: Component {
             let expandedButtonTextSize = self.expandedButtonText.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.strings.VideoChat_EncryptionKeyDone, font: Font.regular(17.0), textColor: component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: component.strings.VideoChat_EncryptionKeyDone, font: Font.regular(component.fontSize), textColor: component.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - expandedSideInset * 2.0, height: 1000.0)

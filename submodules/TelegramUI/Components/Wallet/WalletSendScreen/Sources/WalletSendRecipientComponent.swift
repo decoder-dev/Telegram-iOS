@@ -46,13 +46,14 @@ private final class WalletSendRecipientIntroView: UIView {
     private var avatarImage: UIImage?
     private var coarseAvatar: UIImage?
     private var fineAvatar: UIImage?
-    private var font: CTFont = Font.monospace(14.0) as CTFont
+    private var font: CTFont
     private var secondary = UIColor.gray
     private var primary = UIColor.black
     private var time: Double = 0.0
     private var loadingAddress = false
 
     override init(frame: CGRect) {
+        self.font = Font.monospace(floor(17.0 * 14.0 / 17.0)) as CTFont
         super.init(frame: frame)
         self.isOpaque = false
         self.isUserInteractionEnabled = false
@@ -179,6 +180,10 @@ private final class WalletSendRecipientIntroView: UIView {
         self.title = zip(views, frames).flatMap { view, frame in
             self.pieces(view, frame: frame).flatMap { $0 }.filter { !$0.space }
         }
+    }
+
+    func updateFontSize(_ fontSize: CGFloat) {
+        self.font = Font.monospace(floor(fontSize * 14.0 / 17.0)) as CTFont
     }
 
     func updateAddress(_ view: TextView, frame: CGRect, loading: Bool) {
@@ -597,6 +602,7 @@ final class WalletSendRecipientComponent: Component {
                     self.contentView.addSubview(intro)
                 }
                 intro.frame = self.contentView.bounds
+                intro.updateFontSize(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
                 let titleViews = [self.name.view, component.peer?.addressName?.isEmpty == false ? self.username.view : nil].compactMap { $0 as? TextView }
                 intro.updateTitle(titleViews, frames: titleViews.map { $0.frame },
                     primary: component.theme.list.itemPrimaryTextColor, secondary: component.theme.list.itemSecondaryTextColor)
@@ -713,6 +719,7 @@ final class WalletSendRecipientComponent: Component {
         }
 
         func update(component: WalletSendRecipientComponent, availableSize: CGSize, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.advanceAnimation(to: CACurrentMediaTime())
             let contextChanged = self.component?.context !== component.context
             if self.component?.peer?.id != component.peer?.id {
@@ -746,7 +753,7 @@ final class WalletSendRecipientComponent: Component {
             let canOpenInfo = !component.isLoading && !component.address.isEmpty
             let textOriginX: CGFloat = 60.0
             let textWidth = max(1.0, availableSize.width - textOriginX - 42.0)
-            let addressFont = Font.monospace(14.0)
+            let addressFont = Font.monospace(floor(fontSize * 14.0 / 17.0))
             let addressKerning = ("0" as NSString).size(withAttributes: [.font: addressFont]).width * 0.08
             let addressAttributes: [NSAttributedString.Key: Any] = [
                 .font: addressFont,
@@ -793,7 +800,7 @@ final class WalletSendRecipientComponent: Component {
                         component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: "@\(addressName)",
-                                font: Font.regular(14.0),
+                                font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                                 textColor: component.theme.list.itemSecondaryTextColor
                             )),
                             maximumNumberOfLines: 1
@@ -808,7 +815,7 @@ final class WalletSendRecipientComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: component.peer?.displayTitle(strings: component.strings, displayOrder: component.nameDisplayOrder) ?? component.strings.Wallet_Recipient_GramWallet,
-                        font: Font.semibold(16.0),
+                        font: Font.semibold(floor(fontSize * 16.0 / 17.0)),
                         textColor: component.theme.list.itemPrimaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -875,7 +882,7 @@ final class WalletSendRecipientComponent: Component {
                 }
                 usernameView.isAccessibilityElement = usernameText != nil
                 usernameView.accessibilityLabel = usernameText
-                let baselineOffset = floorToScreenPixels(Font.semibold(16.0).ascender) - floorToScreenPixels(Font.regular(14.0).ascender)
+                let baselineOffset = floorToScreenPixels(Font.semibold(floor(fontSize * 16.0 / 17.0)).ascender) - floorToScreenPixels(Font.regular(floor(fontSize * 14.0 / 17.0)).ascender)
                 transition.setFrame(view: usernameView, frame: CGRect(x: textOriginX + nameSize.width + 6.0, y: textOriginY + baselineOffset - 1.0, width: usernameSize.width, height: usernameSize.height))
                 transition.setAlpha(view: usernameView, alpha: usernameText == nil ? 0.0 : 1.0)
             }

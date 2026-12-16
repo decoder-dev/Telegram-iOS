@@ -4,32 +4,44 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
+import TelegramUIPreferences
 import MtProtoKit
 import ItemListUI
 import PresentationDataUtils
 import AccountContext
 import ShareController
 import UrlEscaping
+import WebProxyTransport
 
 private final class ProxySettingsControllerArguments {
     let toggleEnabled: (Bool) -> Void
-    let addNewServer: () -> Void
+    let presentAddProxyMenu: () -> Void
     let activateServer: (ProxyServerSettings) -> Void
     let editServer: (ProxyServerSettings) -> Void
     let removeServer: (ProxyServerSettings) -> Void
     let setServerWithRevealedOptions: (ProxyServerSettings?, ProxyServerSettings?) -> Void
     let toggleUseForCalls: (Bool) -> Void
+    let toggleUseLocalDNS: (Bool) -> Void
+    let toggleAutoRotate: (Bool) -> Void
+    let openRotationTimeoutPicker: () -> Void
+    let toggleAutoFetch: (Bool) -> Void
     let shareProxyList: () -> Void
-    
-    init(toggleEnabled: @escaping (Bool) -> Void, addNewServer: @escaping () -> Void, activateServer: @escaping (ProxyServerSettings) -> Void, editServer: @escaping (ProxyServerSettings) -> Void, removeServer: @escaping (ProxyServerSettings) -> Void, setServerWithRevealedOptions: @escaping (ProxyServerSettings?, ProxyServerSettings?) -> Void, toggleUseForCalls: @escaping (Bool) -> Void, shareProxyList: @escaping () -> Void) {
+    let openConnectionStatus: () -> Void
+
+    init(toggleEnabled: @escaping (Bool) -> Void, presentAddProxyMenu: @escaping () -> Void, activateServer: @escaping (ProxyServerSettings) -> Void, editServer: @escaping (ProxyServerSettings) -> Void, removeServer: @escaping (ProxyServerSettings) -> Void, setServerWithRevealedOptions: @escaping (ProxyServerSettings?, ProxyServerSettings?) -> Void, toggleUseForCalls: @escaping (Bool) -> Void, toggleUseLocalDNS: @escaping (Bool) -> Void, toggleAutoRotate: @escaping (Bool) -> Void, openRotationTimeoutPicker: @escaping () -> Void, toggleAutoFetch: @escaping (Bool) -> Void, shareProxyList: @escaping () -> Void, openConnectionStatus: @escaping () -> Void = {}) {
         self.toggleEnabled = toggleEnabled
-        self.addNewServer = addNewServer
+        self.presentAddProxyMenu = presentAddProxyMenu
         self.activateServer = activateServer
         self.editServer = editServer
         self.removeServer = removeServer
         self.setServerWithRevealedOptions = setServerWithRevealedOptions
         self.toggleUseForCalls = toggleUseForCalls
+        self.toggleUseLocalDNS = toggleUseLocalDNS
+        self.toggleAutoRotate = toggleAutoRotate
+        self.openRotationTimeoutPicker = openRotationTimeoutPicker
+        self.toggleAutoFetch = toggleAutoFetch
         self.shareProxyList = shareProxyList
+        self.openConnectionStatus = openConnectionStatus
     }
 }
 
@@ -37,6 +49,7 @@ private enum ProxySettingsControllerSection: Int32 {
     case enabled
     case servers
     case share
+    case advanced
     case calls
 }
 
@@ -73,22 +86,35 @@ public enum ProxySettingsEntryTag: ItemListItemTag, Equatable {
 }
 
 private enum ProxySettingsControllerEntry: ItemListNodeEntry {
+    /// Scene 25: how the app connects right now, from the network's own state. `detail` is the proxy's kind and
+    /// host, never a secret, a password or a link.
+    case statusCard(PresentationTheme, String, String, Bool)
     case enabled(PresentationTheme, String, Bool, Bool)
     case serversHeader(PresentationTheme, String)
-    case addServer(PresentationTheme, String, Bool)
-    case server(Int, PresentationTheme, PresentationStrings, ProxyServerSettings, Bool, DisplayProxyServerStatus, ProxySettingsServerItemEditing, Bool)
+    case addProxy(PresentationTheme, String, Bool)
+    case server(Int, PresentationTheme, PresentationStrings, ProxyServerSettings, Bool, DisplayProxyServerStatus, ProxySettingsServerItemEditing, Bool, Bool)
     case shareProxyList(PresentationTheme, String)
+    case useLocalDNS(PresentationTheme, String, Bool)
+    case useLocalDNSInfo(PresentationTheme, String)
+    case autoRotate(PresentationTheme, String, Bool)
+    case autoRotateTimeout(PresentationTheme, String, String)
+    case autoRotateTimeoutInfo(PresentationTheme, String)
+    case autoRotateInfo(PresentationTheme, String)
+    case autoFetch(PresentationTheme, String, Bool)
+    case autoFetchInfo(PresentationTheme, String)
     case useForCalls(PresentationTheme, String, Bool)
     case useForCallsInfo(PresentationTheme, String)
     
     var section: ItemListSectionId {
         switch self {
-            case .enabled:
+            case .statusCard, .enabled:
                 return ProxySettingsControllerSection.enabled.rawValue
-            case .serversHeader, .addServer, .server:
+            case .serversHeader, .addProxy, .server:
                 return ProxySettingsControllerSection.servers.rawValue
             case .shareProxyList:
                 return ProxySettingsControllerSection.share.rawValue
+            case .useLocalDNS, .useLocalDNSInfo, .autoRotate, .autoRotateTimeout, .autoRotateTimeoutInfo, .autoRotateInfo, .autoFetch, .autoFetchInfo:
+                return ProxySettingsControllerSection.advanced.rawValue
             case .useForCalls, .useForCallsInfo:
                 return ProxySettingsControllerSection.calls.rawValue
         }
@@ -96,25 +122,55 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     
     var stableId: ProxySettingsControllerEntryId {
         switch self {
+            case .statusCard:
+                return .index(20)
             case .enabled:
                 return .index(0)
             case .serversHeader:
                 return .index(1)
-            case .addServer:
+            case .addProxy:
                 return .index(2)
-            case let .server(_, _, _, settings, _, _, _, _):
-                return .server(settings.host, settings.port, settings.connection)
+            case let .server(_, _, _, settings, _, _, _, _, _):
+                let displayHost: String
+                if case .vless = settings.connection, let vlessURL = settings.vlessProxyURL {
+                    displayHost = vlessURL
+                } else {
+                    displayHost = settings.host
+                }
+                return .server(displayHost, settings.port, settings.connection)
             case .shareProxyList:
                 return .index(3)
-            case .useForCalls:
+            case .useLocalDNS:
                 return .index(4)
-            case .useForCallsInfo:
+            case .useLocalDNSInfo:
                 return .index(5)
+            case .autoRotate:
+                return .index(6)
+            case .autoRotateTimeout:
+                return .index(16)
+            case .autoRotateTimeoutInfo:
+                return .index(17)
+            case .autoRotateInfo:
+                return .index(7)
+            case .autoFetch:
+                return .index(8)
+            case .autoFetchInfo:
+                return .index(9)
+            case .useForCalls:
+                return .index(10)
+            case .useForCallsInfo:
+                return .index(11)
         }
     }
     
     static func ==(lhs: ProxySettingsControllerEntry, rhs: ProxySettingsControllerEntry) -> Bool {
         switch lhs {
+            case let .statusCard(lhsTheme, lhsTitle, lhsDetail, lhsConnected):
+                if case let .statusCard(rhsTheme, rhsTitle, rhsDetail, rhsConnected) = rhs, lhsTheme === rhsTheme, lhsTitle == rhsTitle, lhsDetail == rhsDetail, lhsConnected == rhsConnected {
+                    return true
+                } else {
+                    return false
+                }
             case let .enabled(lhsTheme, lhsText, lhsValue, lhsCreatesNew):
                 if case let .enabled(rhsTheme, rhsText, rhsValue, rhsCreatesNew) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue, lhsCreatesNew == rhsCreatesNew {
                     return true
@@ -127,20 +183,68 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
-            case let .addServer(lhsTheme, lhsText, lhsEditing):
-                if case let .addServer(rhsTheme, rhsText, rhsEditing) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsEditing == rhsEditing {
+            case let .addProxy(lhsTheme, lhsText, lhsEditing):
+                if case let .addProxy(rhsTheme, rhsText, rhsEditing) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsEditing == rhsEditing {
                     return true
                 } else {
                     return false
                 }
-            case let .server(lhsIndex, lhsTheme, lhsStrings, lhsSettings, lhsActive, lhsStatus, lhsEditing, lhsEnabled):
-                if case let .server(rhsIndex, rhsTheme, rhsStrings, rhsSettings, rhsActive, rhsStatus, rhsEditing, rhsEnabled) = rhs, lhsIndex == rhsIndex, lhsTheme === rhsTheme, lhsStrings === rhsStrings, lhsSettings == rhsSettings, lhsActive == rhsActive, lhsStatus == rhsStatus, lhsEditing == rhsEditing, lhsEnabled == rhsEnabled {
+            case let .server(lhsIndex, lhsTheme, lhsStrings, lhsSettings, lhsActive, lhsStatus, lhsEditing, lhsEnabled, lhsAutomatic):
+                if case let .server(rhsIndex, rhsTheme, rhsStrings, rhsSettings, rhsActive, rhsStatus, rhsEditing, rhsEnabled, rhsAutomatic) = rhs, lhsIndex == rhsIndex, lhsTheme === rhsTheme, lhsStrings === rhsStrings, lhsSettings == rhsSettings, lhsActive == rhsActive, lhsStatus == rhsStatus, lhsEditing == rhsEditing, lhsEnabled == rhsEnabled, lhsAutomatic == rhsAutomatic {
                     return true
                 } else {
                     return false
                 }
             case let .shareProxyList(lhsTheme, lhsText):
                 if case let .shareProxyList(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                    return true
+                } else {
+                    return false
+                }
+            case let .useLocalDNS(lhsTheme, lhsText, lhsValue):
+                if case let .useLocalDNS(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
+                    return true
+                } else {
+                    return false
+                }
+            case let .useLocalDNSInfo(lhsTheme, lhsText):
+                if case let .useLocalDNSInfo(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                    return true
+                } else {
+                    return false
+                }
+            case let .autoRotate(lhsTheme, lhsText, lhsValue):
+                if case let .autoRotate(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
+                    return true
+                } else {
+                    return false
+                }
+            case let .autoRotateTimeout(lhsTheme, lhsText, lhsValue):
+                if case let .autoRotateTimeout(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
+                    return true
+                } else {
+                    return false
+                }
+            case let .autoRotateTimeoutInfo(lhsTheme, lhsText):
+                if case let .autoRotateTimeoutInfo(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                    return true
+                } else {
+                    return false
+                }
+            case let .autoRotateInfo(lhsTheme, lhsText):
+                if case let .autoRotateInfo(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                    return true
+                } else {
+                    return false
+                }
+            case let .autoFetch(lhsTheme, lhsText, lhsValue):
+                if case let .autoFetch(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
+                    return true
+                } else {
+                    return false
+                }
+            case let .autoFetchInfo(lhsTheme, lhsText):
+                if case let .autoFetchInfo(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
                     return true
                 } else {
                     return false
@@ -160,76 +264,63 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
         }
     }
     
-    static func <(lhs: ProxySettingsControllerEntry, rhs: ProxySettingsControllerEntry) -> Bool {
-        switch lhs {
-            case .enabled:
-                switch rhs {
-                    case .enabled:
-                        return false
-                    default:
-                        return true
-                }
-            case .serversHeader:
-                switch rhs {
-                    case .enabled, .serversHeader:
-                        return false
-                    default:
-                        return true
-                }
-            case .addServer:
-                switch rhs {
-                    case .enabled, .serversHeader, .addServer:
-                        return false
-                    default:
-                        return true
-                }
-            case let .server(lhsIndex, _, _, _, _, _, _, _):
-                switch rhs {
-                    case .enabled, .serversHeader, .addServer:
-                        return false
-                    case let .server(rhsIndex, _, _, _, _, _, _, _):
-                        return lhsIndex < rhsIndex
-                    default:
-                        return true
-                }
-            case .shareProxyList:
-                switch rhs {
-                    case .enabled, .serversHeader, .addServer, .server, .shareProxyList:
-                        return false
-                    default:
-                        return true
-            }
-            case .useForCalls:
-                switch rhs {
-                    case .enabled, .serversHeader, .addServer, .server, .shareProxyList, .useForCalls:
-                        return false
-                    default:
-                        return true
-                }
-            case .useForCallsInfo:
-                return false
+    /// Position in the list; must match the order `proxySettingsControllerEntries` appends rows in. The list diff
+    /// relies on `<` agreeing with that order: Auto MTProxy is appended before Auto-rotate, while the old comparison
+    /// put Auto-rotate first, so toggling either one inserted rows without removing the old ones and the screen
+    /// showed them twice.
+    private var sortRank: Int {
+        switch self {
+            case .statusCard: return -1
+            case .enabled: return 0
+            case .serversHeader: return 1
+            case .addProxy: return 2
+            case .server: return 3
+            case .shareProxyList: return 4
+            case .useLocalDNS: return 5
+            case .useLocalDNSInfo: return 6
+            case .autoFetch: return 7
+            case .autoFetchInfo: return 8
+            case .autoRotate: return 9
+            case .autoRotateTimeout: return 10
+            case .autoRotateTimeoutInfo: return 11
+            case .autoRotateInfo: return 12
+            case .useForCalls: return 13
+            case .useForCallsInfo: return 14
         }
+    }
+    
+    static func <(lhs: ProxySettingsControllerEntry, rhs: ProxySettingsControllerEntry) -> Bool {
+        if case let .server(lhsIndex, _, _, _, _, _, _, _, _) = lhs, case let .server(rhsIndex, _, _, _, _, _, _, _, _) = rhs {
+            return lhsIndex < rhsIndex
+        }
+        return lhs.sortRank < rhs.sortRank
     }
     
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! ProxySettingsControllerArguments
         switch self {
+            case let .statusCard(_, title, _, _):
+                // A plain row with the state as its value, not a bold card with an icon: the server it goes through is
+                // on the screen it opens, and each saved proxy below shows its own state.
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: ForkPresentationLanguage.prefersRussianStrings ? "Статус соединения" : "Connection Status", label: title, sectionId: self.section, style: .blocks, action: {
+                    arguments.openConnectionStatus()
+                })
             case let .enabled(_, text, value, createsNew):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: !createsNew, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, enableInteractiveChanges: !createsNew, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
                     if createsNew {
-                        arguments.addNewServer()
+                        arguments.presentAddProxyMenu()
                     } else {
                         arguments.toggleEnabled(value)
                     }
                 }, tag: ProxySettingsEntryTag.useProxy)
             case let .serversHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-            case let .addServer(_, text, _):
-                return ProxySettingsActionItem(presentationData: presentationData, systemStyle: .glass, title: text, icon: .add, sectionId: self.section, editing: false, action: {
-                    arguments.addNewServer()
+            case let .addProxy(_, text, editing):
+                return ProxySettingsActionItem(presentationData: presentationData, systemStyle: .legacy, title: text, icon: .add, sectionId: self.section, editing: editing, action: {
+                    arguments.presentAddProxyMenu()
                 })
-            case let .server(_, theme, strings, settings, active, status, editing, enabled):
-                return ProxySettingsServerItem(theme: theme, strings: strings, systemStyle: .glass, server: settings, activity: status.activity, active: active, color: enabled ? .accent : .secondary, label: status.text, labelAccent: status.textActive, editing: editing, sectionId: self.section, action: {
+            case let .server(_, theme, strings, settings, active, status, editing, enabled, _):
+                return ProxySettingsServerItem(theme: theme, strings: strings, fontSize: presentationData.fontSize, systemStyle: .legacy, server: settings, activity: status.activity, active: active, color: enabled ? .accent : .secondary, label: status.text, labelAccent: status.textActive, editing: editing, sectionId: self.section, action: {
                     arguments.activateServer(settings)
                 }, infoAction: {
                     arguments.editServer(settings)
@@ -239,11 +330,35 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
                     arguments.removeServer(settings)
                 })
             case let .shareProxyList(_, text):
-                return ProxySettingsActionItem(presentationData: presentationData, systemStyle: .glass, title: text, sectionId: self.section, editing: false, action: {
+                return ProxySettingsActionItem(presentationData: presentationData, systemStyle: .legacy, title: text, sectionId: self.section, editing: false, action: {
                     arguments.shareProxyList()
                 }, tag: ProxySettingsEntryTag.shareList)
+            case let .useLocalDNS(_, text, value):
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                    arguments.toggleUseLocalDNS(value)
+                })
+            case let .useLocalDNSInfo(_, text):
+                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            case let .autoRotate(_, text, value):
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                    arguments.toggleAutoRotate(value)
+                })
+            case let .autoRotateTimeout(_, text, value):
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: text, label: value, labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                    arguments.openRotationTimeoutPicker()
+                })
+            case let .autoRotateTimeoutInfo(_, text):
+                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            case let .autoRotateInfo(_, text):
+                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            case let .autoFetch(_, text, value):
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                    arguments.toggleAutoFetch(value)
+                })
+            case let .autoFetchInfo(_, text):
+                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .useForCalls(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.toggleUseForCalls(value)
                 }, tag: ProxySettingsEntryTag.useForCalls)
             case let .useForCallsInfo(_, text):
@@ -255,12 +370,37 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
 private func proxySettingsControllerEntries(theme: PresentationTheme, strings: PresentationStrings, state: ProxySettingsControllerState, proxySettings: ProxySettings, statuses: [ProxyServerSettings: ProxyServerStatus], connectionStatus: ConnectionStatus) -> [ProxySettingsControllerEntry] {
     var entries: [ProxySettingsControllerEntry] = []
 
-    entries.append(.enabled(theme, strings.ChatSettings_ConnectionType_UseProxy, proxySettings.enabled, proxySettings.servers.isEmpty))
+    do {
+        let russian = ForkPresentationLanguage.prefersRussianStrings
+        let title: String
+        var connected = false
+        switch connectionStatus {
+        case .waitingForNetwork:
+            title = strings.State_WaitingForNetwork
+        case .connecting, .updating:
+            title = russian ? "Подключение…" : "Connecting…"
+        case .online:
+            title = russian ? "Подключено" : "Connected"
+            connected = true
+        }
+        let detail: String
+        if proxySettings.enabled, let server = proxySettings.effectiveActiveServer {
+            detail = "\(proxyConnectionKindTitle(server.connection)) · \(server.host)"
+        } else {
+            detail = russian ? "Без прокси" : "No proxy"
+        }
+        entries.append(.statusCard(theme, title, detail, connected))
+    }
+    entries.append(.enabled(theme, strings.ChatSettings_ConnectionType_UseProxy, proxySettings.enabled, proxySettings.servers.isEmpty && !proxySettings.autoFetchPublicMtProxy))
     entries.append(.serversHeader(theme, strings.SocksProxySetup_SavedProxies))
-    entries.append(.addServer(theme, strings.SocksProxySetup_AddProxy, state.editing))
+    entries.append(.addProxy(theme, strings.SocksProxySetup_AddProxy, state.editing))
     var index = 0
     var existingServers = Set<ProxyServerSettings>()
+    let automatic = Set(proxySettings.automaticServers)
     for server in proxySettings.servers {
+        if automatic.contains(server) {
+            continue
+        }
         if !existingServers.insert(server).inserted {
             continue
         }
@@ -269,7 +409,7 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
         if proxySettings.enabled && server == proxySettings.activeServer {
             switch connectionStatus {
                 case .waitingForNetwork:
-                    displayStatus = DisplayProxyServerStatus(activity: true, text: strings.State_WaitingForNetwork.lowercased(), textActive: false)
+                    displayStatus = DisplayProxyServerStatus(activity: true, text: strings.State_WaitingForNetwork, textActive: false)
                 case .connecting, .updating:
                     displayStatus = DisplayProxyServerStatus(activity: true, text: strings.SocksProxySetup_ProxyStatusConnecting, textActive: false)
                 case .online:
@@ -296,8 +436,12 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
                     // Unreachable - the branch above catches every WEB server - but naming it
                     // MTProto here would be wrong if that ordering ever changed.
                     text = strings.SocksProxySetup_ProxyWeb
+                case .vless:
+                    text = "VLESS"
             }
             switch status {
+                case .notChecked:
+                    displayStatus = DisplayProxyServerStatus(activity: false, text: text, textActive: false)
                 case .notAvailable:
                     text = text + ", " + strings.SocksProxySetup_ProxyStatusUnavailable
                     displayStatus = DisplayProxyServerStatus(activity: false, text: text, textActive: false)
@@ -310,18 +454,84 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
                     displayStatus = DisplayProxyServerStatus(activity: false, text: text, textActive: false)
             }
         }
-        entries.append(.server(index, theme, strings, server, server == proxySettings.activeServer, displayStatus, ProxySettingsServerItemEditing(editable: true, editing: state.editing, revealed: state.revealedServer == server), proxySettings.enabled))
+        entries.append(.server(index, theme, strings, server, server == proxySettings.activeServer, displayStatus, ProxySettingsServerItemEditing(editable: true, editing: state.editing, revealed: state.revealedServer == server), proxySettings.enabled, false))
         index += 1
     }
     if !existingServers.isEmpty {
         entries.append(.shareProxyList(theme, strings.SocksProxySetup_ShareProxyList))
     }
     
-    if let activeServer = proxySettings.activeServer, case .socks5 = activeServer.connection {
-        entries.append(.useForCalls(theme, strings.SocksProxySetup_UseForCalls, proxySettings.useForCalls))
-        entries.append(.useForCallsInfo(theme, strings.SocksProxySetup_UseForCallsHelp))
+    let useLocalDNSTitle: String
+    let useLocalDNSInfo: String
+    let autoRotateTitle: String
+    let autoRotateTimeoutTitle: String
+    let autoRotateTimeoutInfo: String
+    let autoRotateInfo: String
+    let autoFetchTitle: String
+    let autoFetchInfo: String
+    let preferRussian = ForkPresentationLanguage.prefersRussianStrings
+    if preferRussian {
+        useLocalDNSTitle = "Локальный DNS для прокси"
+        useLocalDNSInfo = "Резолвить домен прокси через системный DNS вместо Google DoH (быстрее, если DoH недоступен)."
+        autoRotateTitle = "Автосмена прокси"
+        autoRotateTimeoutTitle = "Таймаут перед сменой"
+        autoRotateTimeoutInfo = "Сколько ждать подключения через текущий прокси, прежде чем проверить остальные и переключиться на самый быстрый."
+        autoRotateInfo = "При зависании на подключении проверяет сохранённые MTProxy и SOCKS5 и переключается на самый быстрый. Не работает вместе с «Авто MTProxy»."
+        autoFetchTitle = "Авто MTProxy"
+        autoFetchInfo = "Скачивает публичные MTProxy-списки и держит соединение на самом быстром живом сервере. Только MTProxy; WEB- и SOCKS-прокси настраиваются вручную. Чужие ноды не читают чаты, но видят IP."
+    } else {
+        useLocalDNSTitle = "Local DNS for Proxy"
+        useLocalDNSInfo = "Resolve proxy hostnames via system DNS instead of Google DoH (avoids DoH timeouts)."
+        autoRotateTitle = "Auto-rotate Proxies"
+        autoRotateTimeoutTitle = "Switch Timeout"
+        autoRotateTimeoutInfo = "How long to wait while connecting via the active proxy before probing the rest and switching to the fastest live one."
+        autoRotateInfo = "When stuck connecting via the active proxy, probes saved MTProxy and SOCKS5 servers and switches to the lowest-latency live one. Cannot be used together with Auto MTProxy."
+        autoFetchTitle = "Auto MTProxy"
+        autoFetchInfo = "Downloads public MTProxy lists and keeps the connection on the fastest live server. MTProxy only — WEB and SOCKS proxies are configured manually. Third-party nodes cannot read chats, but they see your IP."
+    }
+    entries.append(.useLocalDNS(theme, useLocalDNSTitle, proxySettings.useLocalDNSForProxyHosts))
+    entries.append(.useLocalDNSInfo(theme, useLocalDNSInfo))
+    entries.append(.autoFetch(theme, autoFetchTitle, proxySettings.autoFetchPublicMtProxy))
+    entries.append(.autoFetchInfo(theme, autoFetchInfo))
+    let rotationEligibleCount = proxySettings.manualRotationEligibleServers.count
+    if rotationEligibleCount > 1 && !proxySettings.autoFetchPublicMtProxy {
+        entries.append(.autoRotate(theme, autoRotateTitle, proxySettings.autoRotateProxies))
+        if proxySettings.autoRotateProxies {
+            let timeoutIndex = max(0, min(Int(proxySettings.proxyRotationTimeoutIndex), ProxyRotationTimeouts.seconds.count - 1))
+            let timeoutSeconds = ProxyRotationTimeouts.seconds[timeoutIndex]
+            let timeoutLabel: String
+            if preferRussian {
+                timeoutLabel = "\(timeoutSeconds) с"
+            } else {
+                timeoutLabel = "\(timeoutSeconds) s"
+            }
+            entries.append(.autoRotateTimeout(theme, autoRotateTimeoutTitle, timeoutLabel))
+            entries.append(.autoRotateTimeoutInfo(theme, autoRotateTimeoutInfo))
+        }
+        entries.append(.autoRotateInfo(theme, autoRotateInfo))
     }
     
+    if let activeServer = proxySettings.activeServer {
+        switch activeServer.connection {
+            case .socks5:
+                entries.append(.useForCalls(theme, strings.SocksProxySetup_UseForCalls, proxySettings.useForCalls))
+                entries.append(.useForCallsInfo(theme, strings.SocksProxySetup_UseForCallsHelp))
+            case .web:
+                // The toggle governs the SOCKS5 bridge: with the relay-side capability the call
+                // resolves to the sidecar's loopback SOCKS5 endpoint, without it the call stays
+                // direct — which is what the help text says. MTProxy stays hidden: tgcalls cannot
+                // use it and there is no bridge for it.
+                entries.append(.useForCalls(theme, strings.SocksProxySetup_UseForCalls, proxySettings.useForCalls))
+                entries.append(.useForCallsInfo(theme, ForkWebProxyStrings.callsNote))
+            case .vless:
+                entries.append(.useForCalls(theme, strings.SocksProxySetup_UseForCalls, proxySettings.useForCalls))
+                let vlessCallsInfo = preferRussian ? "Звонки идут через встроенный VLESS-туннель (без P2P-утечек)." : "Calls go through the embedded VLESS tunnel (no P2P leaks)."
+                entries.append(.useForCallsInfo(theme, vlessCallsInfo))
+            case .mtp:
+                break
+        }
+    }
+
     return entries
 }
 
@@ -343,6 +553,7 @@ public func proxySettingsController(context: AccountContext, mode: ProxySettings
 public func proxySettingsController(accountManager: AccountManager<TelegramAccountManagerTypes>, sharedContext: SharedAccountContext, context: AccountContext? = nil, network: Network, mode: ProxySettingsControllerMode, presentationData: PresentationData, updatedPresentationData: Signal<PresentationData, NoError>, focusOnItemTag: ProxySettingsEntryTag? = nil) -> ViewController {
     var pushControllerImpl: ((ViewController) -> Void)?
     var dismissImpl: (() -> Void)?
+    var openConnectionStatusImpl: (() -> Void)?
     let stateValue = Atomic(value: ProxySettingsControllerState())
     let statePromise = ValuePromise<ProxySettingsControllerState>(stateValue.with { $0 })
     let updateState: ((ProxySettingsControllerState) -> ProxySettingsControllerState) -> Void = { f in
@@ -368,15 +579,17 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
     }
     
     var shareProxyListImpl: (() -> Void)?
-    
+    var presentAddProxyMenuImpl: (() -> Void)?
+    var presentRotationTimeoutPickerImpl: (() -> Void)?
+
     let arguments = ProxySettingsControllerArguments(toggleEnabled: { value in
         let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
             var current = current
             current.enabled = value
             return current
         }).start()
-    }, addNewServer: {
-        pushControllerImpl?(proxyServerSettingsController(sharedContext: sharedContext, presentationData: presentationData, updatedPresentationData: updatedPresentationData, accountManager: accountManager, network: network, currentSettings: nil))
+    }, presentAddProxyMenu: {
+        presentAddProxyMenuImpl?()
     }, activateServer: { server in
         let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
             var current = current
@@ -395,6 +608,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
             var current = current
             if let index = current.servers.firstIndex(of: server) {
                 current.servers.remove(at: index)
+                current.automaticServers.removeAll(where: { $0 == server })
                 if current.activeServer == server {
                     current.activeServer = nil
                     current.enabled = false
@@ -416,8 +630,36 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
             current.useForCalls = value
             return current
         }).start()
+    }, toggleUseLocalDNS: { value in
+        let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
+            var current = current
+            current.useLocalDNSForProxyHosts = value
+            return current
+        }).start()
+    }, toggleAutoRotate: { value in
+        let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
+            var current = current
+            current.autoRotateProxies = value
+            if value {
+                current.setAutoFetchPublicMtProxy(false)
+            }
+            return current
+        }).start()
+    }, openRotationTimeoutPicker: {
+        presentRotationTimeoutPickerImpl?()
+    }, toggleAutoFetch: { value in
+        let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
+            var current = current
+            current.setAutoFetchPublicMtProxy(value)
+            if value {
+                current.autoRotateProxies = false
+            }
+            return current
+        }).start()
     }, shareProxyList: {
        shareProxyListImpl?()
+    }, openConnectionStatus: {
+        openConnectionStatusImpl?()
     })
     
     let proxySettings = Promise<ProxySettings>()
@@ -432,11 +674,15 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
     
     let statusesContext = ProxyServersStatuses(network: network, servers: proxySettings.get()
     |> map { proxySettings -> [ProxyServerSettings] in
-        return proxySettings.servers
+        return proxySettings.servers.filter { !proxySettings.automaticServers.contains($0) }
     })
     
+    openConnectionStatusImpl = {
+        pushControllerImpl?(proxyConnectionStatusController(presentationData: presentationData, updatedPresentationData: updatedPresentationData, proxySettings: proxySettings.get(), statuses: statusesContext.statuses(), connectionStatus: network.connectionStatus, network: network))
+    }
+
     let signal = combineLatest(updatedPresentationData, statePromise.get(), proxySettings.get(), statusesContext.statuses(), network.connectionStatus)
-    |> map { presentationData, state, proxySettings, statuses, connectionStatus -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, proxySettings, statuses, connectionStatus -> (ItemListControllerState, (ItemListNodeState, ProxySettingsControllerArguments)) in
         var presentationData = presentationData
         let updatedTheme = presentationData.theme.withModalBlocksBackground()
         presentationData = presentationData.withUpdated(theme: updatedTheme)
@@ -475,7 +721,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
         return (controllerState, (listState, arguments))
     }
     
-    let controller = ItemListController(presentationData: ItemListPresentationData(presentationData), updatedPresentationData: updatedPresentationData |> map(ItemListPresentationData.init(_:)), state: signal, tabBarItem: nil)
+    let controller = ItemListController(presentationData: ItemListPresentationData(presentationData), updatedPresentationData: updatedPresentationData |> map { ItemListPresentationData($0) }, state: signal, tabBarItem: nil)
     controller.navigationPresentation = .modal
     pushControllerImpl = { [weak controller] c in
         (controller?.navigationController as? NavigationController)?.pushViewController(c)
@@ -485,7 +731,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
     }
     controller.setReorderEntry({ (fromIndex: Int, toIndex: Int, entries: [ProxySettingsControllerEntry]) -> Signal<Bool, NoError> in
         let fromEntry = entries[fromIndex]
-        guard case let .server(_, _, _, fromServer, _, _, _, _) = fromEntry else {
+        guard case let .server(_, _, _, fromServer, _, _, _, _, _) = fromEntry else {
             return .single(false)
         }
         var referenceServer: ProxyServerSettings?
@@ -493,7 +739,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
         var afterAll = false
         if toIndex < entries.count {
             switch entries[toIndex] {
-                case let .server(_, _, _, toServer, _, _, _, _):
+                case let .server(_, _, _, toServer, _, _, _, _, _):
                     referenceServer = toServer
                 default:
                     if entries[toIndex] < fromEntry {
@@ -545,6 +791,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
             |> deliverOnMainQueue).start(next: { settings in
                 var result = ""
                 for server in settings.servers {
+                    if settings.automaticServers.contains(server) { continue }
                     var string: String
                     switch server.connection {
                     case let .mtp(secret):
@@ -563,6 +810,8 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
                             continue
                         }
                         string = link
+                    case let .vless(secret):
+                        string = String(data: secret, encoding: .utf8) ?? ""
                     }
                     
                     if !result.isEmpty {
@@ -574,7 +823,129 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
                 presentExternalShare(context: context, text: result, parentController: strongController)
             })
     }
-    
+
+    presentAddProxyMenuImpl = { [weak controller] in
+        guard let strongController = controller else {
+            return
+        }
+        let presentationData = sharedContext.currentPresentationData.with { $0 }
+        let addServer: (ProxyServerSettingsPreferredMode) -> Void = { mode in
+            pushControllerImpl?(proxyServerSettingsController(sharedContext: sharedContext, presentationData: presentationData, updatedPresentationData: updatedPresentationData, accountManager: accountManager, network: network, currentSettings: nil, preferredInitialMode: mode))
+        }
+        let actionSheet = ActionSheetController(presentationData: presentationData)
+        actionSheet.setItemGroups([ActionSheetItemGroup(items: [
+            ActionSheetButtonItem(title: "SOCKS5", color: .accent, action: { [weak actionSheet] in
+                actionSheet?.dismissAnimated()
+                addServer(.socks5)
+            }),
+            ActionSheetTextItem(title: ForkProxyDescriptionStrings.Menu.socks5),
+            ActionSheetButtonItem(title: presentationData.strings.SocksProxySetup_ProxyTelegram, color: .accent, action: { [weak actionSheet] in
+                actionSheet?.dismissAnimated()
+                addServer(.mtp)
+            }),
+            ActionSheetTextItem(title: ForkProxyDescriptionStrings.Menu.mtp),
+            ActionSheetButtonItem(title: "VLESS", color: .accent, action: { [weak actionSheet] in
+                actionSheet?.dismissAnimated()
+                addServer(.vless)
+            }),
+            ActionSheetTextItem(title: ForkProxyDescriptionStrings.Menu.vless),
+            ActionSheetButtonItem(title: ForkWebProxyStrings.proxyType, color: .accent, action: { [weak actionSheet, weak strongController] in
+                actionSheet?.dismissAnimated()
+                // If there are catalog entries, offer a pick sheet; otherwise go straight to manual.
+                let bootstrap = WebProxyCatalog.bootstrapEntries
+                if bootstrap.isEmpty {
+                    addServer(.web)
+                    return
+                }
+                // Offer catalog + manual option.
+                WebProxyCatalog.load { entries in
+                    guard let controller = strongController else { return }
+                    let sheet = ActionSheetController(presentationData: presentationData)
+                    var items: [ActionSheetItem] = [ActionSheetTextItem(title: ForkWebProxyStrings.catalogTitle)]
+                    for entry in entries {
+                        items.append(ActionSheetButtonItem(title: entry.title, color: .accent, action: { [weak sheet] in
+                            sheet?.dismissAnimated()
+                            guard let parsedSecret = MTProxySecret.parse(entry.secretHex),
+                                  isSupportedWebProxySecret(parsedSecret.serialize()) else {
+                                addServer(.web)
+                                return
+                            }
+                            let server = ProxyServerSettings(host: entry.host, port: 443, connection: .web(secret: parsedSecret.serialize()))
+                            let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
+                                var current = current
+                                if !current.servers.contains(server) {
+                                    current.servers.insert(server, at: 0)
+                                }
+                                current.activeServer = server
+                                current.enabled = true
+                                return current
+                            }).start()
+                        }))
+                    }
+                    items.append(ActionSheetButtonItem(title: ForkWebProxyStrings.catalogManual, color: .accent, action: { [weak sheet] in
+                        sheet?.dismissAnimated()
+                        addServer(.web)
+                    }))
+                    sheet.setItemGroups([
+                        ActionSheetItemGroup(items: items),
+                        ActionSheetItemGroup(items: [
+                            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak sheet] in
+                                sheet?.dismissAnimated()
+                            })
+                        ])
+                    ])
+                    controller.present(sheet, in: .window(.root))
+                }
+            }),
+            ActionSheetTextItem(title: ForkProxyDescriptionStrings.Menu.web),
+        ]), ActionSheetItemGroup(items: [
+            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
+                actionSheet?.dismissAnimated()
+            })
+        ])])
+        strongController.present(actionSheet, in: .window(.root))
+    }
+
+    presentRotationTimeoutPickerImpl = { [weak controller] in
+        guard let strongController = controller else {
+            return
+        }
+        let presentationData = sharedContext.currentPresentationData.with { $0 }
+        let preferRussian = ForkPresentationLanguage.prefersRussianStrings
+        let _ = (proxySettings.get()
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { settings in
+            let actionSheet = ActionSheetController(presentationData: presentationData)
+            var items: [ActionSheetItem] = []
+            for (index, seconds) in ProxyRotationTimeouts.seconds.enumerated() {
+                let title: String
+                if preferRussian {
+                    title = "\(seconds) с"
+                } else {
+                    title = "\(seconds) s"
+                }
+                let selected = Int32(index) == settings.proxyRotationTimeoutIndex
+                items.append(ActionSheetButtonItem(title: selected ? "✓ \(title)" : title, color: .accent, action: { [weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                    let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
+                        var current = current
+                        current.proxyRotationTimeoutIndex = Int32(index)
+                        return current
+                    }).start()
+                }))
+            }
+            actionSheet.setItemGroups([
+                ActionSheetItemGroup(items: items),
+                ActionSheetItemGroup(items: [
+                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
+                        actionSheet?.dismissAnimated()
+                    })
+                ])
+            ])
+            strongController.present(actionSheet, in: .window(.root))
+        })
+    }
+
     if let focusOnItemTag {
         var didFocusOnItem = false
         controller.afterTransactionCompleted = { [weak controller] in

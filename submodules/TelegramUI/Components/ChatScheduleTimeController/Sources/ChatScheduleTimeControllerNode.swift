@@ -141,14 +141,16 @@ class ChatScheduleTimeControllerNode: ViewControllerTracingNode, ASScrollViewDel
             }
         }
         
+        let titleFontSize = self.presentationData.listsFontSize.baseDisplaySize
+        
         self.titleNode = ASTextNode()
-        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.bold(17.0), textColor: textColor)
+        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.bold(titleFontSize), textColor: textColor)
         self.titleNode.accessibilityLabel = title
         self.titleNode.accessibilityTraits = [.staticText]
         
         if let text {
             let textNode = ASTextNode()
-            textNode.attributedText = NSAttributedString(string: text, font: Font.regular(15.0), textColor: textColor)
+            textNode.attributedText = NSAttributedString(string: text, font: Font.regular(floor(titleFontSize * 15.0 / 17.0)), textColor: textColor)
             textNode.maximumNumberOfLines = 0
             textNode.textAlignment = .center
             textNode.lineSpacing = 0.2
@@ -161,7 +163,7 @@ class ChatScheduleTimeControllerNode: ViewControllerTracingNode, ASScrollViewDel
         
         if let subtitle {
             let subtitleNode = ASTextNode()
-            subtitleNode.attributedText = NSAttributedString(string: subtitle, font: Font.regular(15.0), textColor: textColor)
+            subtitleNode.attributedText = NSAttributedString(string: subtitle, font: Font.regular(floor(titleFontSize * 15.0 / 17.0)), textColor: textColor)
             subtitleNode.maximumNumberOfLines = 0
             subtitleNode.textAlignment = .center
             subtitleNode.lineSpacing = 0.2
@@ -173,7 +175,7 @@ class ChatScheduleTimeControllerNode: ViewControllerTracingNode, ASScrollViewDel
         }
         
         self.cancelButton = HighlightableButtonNode()
-        self.cancelButton.setTitle(self.presentationData.strings.Common_Cancel, with: Font.regular(17.0), with: accentColor, for: .normal)
+        self.cancelButton.setTitle(self.presentationData.strings.Common_Cancel, with: Font.regular(titleFontSize), with: accentColor, for: .normal)
         self.cancelButton.accessibilityLabel = self.presentationData.strings.Common_Cancel
         self.cancelButton.accessibilityTraits = [.button]
         
@@ -307,14 +309,15 @@ class ChatScheduleTimeControllerNode: ViewControllerTracingNode, ASScrollViewDel
         }
         
         self.contentBackgroundNode.backgroundColor = self.presentationData.theme.actionSheet.itemBackgroundColor
-        self.titleNode.attributedText = NSAttributedString(string: self.titleNode.attributedText?.string ?? "", font: Font.bold(17.0), textColor: self.presentationData.theme.actionSheet.primaryTextColor)
+        let titleFontSize = self.presentationData.listsFontSize.baseDisplaySize
+        self.titleNode.attributedText = NSAttributedString(string: self.titleNode.attributedText?.string ?? "", font: Font.bold(titleFontSize), textColor: self.presentationData.theme.actionSheet.primaryTextColor)
         
         if previousTheme !== presentationData.theme, let (layout, navigationBarHeight) = self.containerLayout {
             self.setupPickerView()
             self.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, transition: .immediate)
         }
         
-        self.cancelButton.setTitle(self.presentationData.strings.Common_Cancel, with: Font.regular(17.0), with: self.presentationData.theme.actionSheet.controlAccentColor, for: .normal)
+        self.cancelButton.setTitle(self.presentationData.strings.Common_Cancel, with: Font.regular(titleFontSize), with: self.presentationData.theme.actionSheet.controlAccentColor, for: .normal)
         self.doneButton.updateTheme(SolidRoundedButtonTheme(theme: self.presentationData.theme))
         self.onlineButton.updateTheme(SolidRoundedButtonTheme(backgroundColor: self.presentationData.theme.actionSheet.opaqueItemBackgroundColor, foregroundColor: self.presentationData.theme.actionSheet.controlAccentColor))
     }
@@ -590,8 +593,9 @@ class ChatScheduleTimeControllerNode: ViewControllerTracingNode, ASScrollViewDel
                 toast = ComponentView()
                 self.toast = toast
             }
-            let body = MarkdownAttributeSet(font: Font.regular(14.0), textColor: .white)
-            let bold = MarkdownAttributeSet(font: Font.semibold(14.0), textColor: .white)
+            let toastFontSize = floor(self.presentationData.listsFontSize.baseDisplaySize * 14.0 / 17.0)
+            let body = MarkdownAttributeSet(font: Font.regular(toastFontSize), textColor: .white)
+            let bold = MarkdownAttributeSet(font: Font.semibold(toastFontSize), textColor: .white)
             let playOnce = ActionSlot<Void>()
             let toastSize = toast.update(
                 transition: ComponentTransition(transition),

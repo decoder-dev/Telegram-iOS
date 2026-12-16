@@ -6,6 +6,7 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
+import TelegramUIPreferences
 import AppBundle
 import LocalizedPeerData
 import TelegramStringFormatting
@@ -29,14 +30,20 @@ private protocol ChatEmptyNodeContent {
     func updateLayout(interfaceState: ChatPresentationInterfaceState, subject: ChatEmptyNode.Subject, size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) -> CGSize
 }
 
-private let titleFont = Font.semibold(15.0)
-private let messageFont = Font.regular(13.0)
+private func chatEmptyTitleFont(_ fontSize: PresentationFontSize) -> UIFont {
+    Font.semibold(fontSize.baseDisplaySize * 15.0 / 17.0)
+}
+
+private func chatEmptyMessageFont(_ fontSize: PresentationFontSize) -> UIFont {
+    Font.regular(fontSize.baseDisplaySize * 13.0 / 17.0)
+}
 
 private final class ChatEmptyNodeRegularChatContent: ASDisplayNode, ChatEmptyNodeContent {
     private let textNode: ImmediateTextNode
     
     private var currentTheme: PresentationTheme?
     private var currentStrings: PresentationStrings?
+    private var currentFontSize: PresentationFontSize?
     
     override init() {
         self.textNode = ImmediateTextNode()
@@ -47,9 +54,10 @@ private final class ChatEmptyNodeRegularChatContent: ASDisplayNode, ChatEmptyNod
     }
     
     func updateLayout(interfaceState: ChatPresentationInterfaceState, subject: ChatEmptyNode.Subject, size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) -> CGSize {
-        if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings {
+        if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings || self.currentFontSize != interfaceState.fontSize {
             self.currentTheme = interfaceState.theme
             self.currentStrings = interfaceState.strings
+            self.currentFontSize = interfaceState.fontSize
             
             let serviceColor = serviceMessageColorComponents(theme: interfaceState.theme, wallpaper: interfaceState.chatWallpaper)
             
@@ -67,7 +75,7 @@ private final class ChatEmptyNodeRegularChatContent: ASDisplayNode, ChatEmptyNod
                 }
             }
             
-            self.textNode.attributedText = NSAttributedString(string: text, font: messageFont, textColor: serviceColor.primaryText)
+            self.textNode.attributedText = NSAttributedString(string: text, font: chatEmptyMessageFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
         }
         
         let insets = UIEdgeInsets(top: 6.0, left: 10.0, bottom: 6.0, right: 10.0)
@@ -104,6 +112,7 @@ public final class ChatEmptyNodeGreetingChatContent: ASDisplayNode, ChatEmptyNod
     private var didSetupSticker = false
     private let disposable = MetaDisposable()
     private var currentCustomStickerFile: TelegramMediaFile?
+    fileprivate var hideGreetingSticker: Bool?
         
     public init(context: AccountContext, interaction: ChatPanelInterfaceInteraction?) {
         self.context = context
@@ -168,15 +177,15 @@ public final class ChatEmptyNodeGreetingChatContent: ASDisplayNode, ChatEmptyNod
         let serviceColor = serviceMessageColorComponents(theme: interfaceState.theme, wallpaper: interfaceState.chatWallpaper)
         if case let .emptyChat(emptyChat) = subject, case let .customGreeting(stickerFile, title, text) = emptyChat {
             customStickerFile = stickerFile
-            self.titleNode.attributedText = NSAttributedString(string: title, font: titleFont, textColor: serviceColor.primaryText)
-            self.textNode.attributedText = NSAttributedString(string: text, font: messageFont, textColor: serviceColor.primaryText)
+            self.titleNode.attributedText = NSAttributedString(string: title, font: chatEmptyTitleFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
+            self.textNode.attributedText = NSAttributedString(string: text, font: chatEmptyMessageFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
         } else if let businessIntro = interfaceState.businessIntro {
-            self.titleNode.attributedText = NSAttributedString(string: !businessIntro.title.isEmpty ? businessIntro.title : interfaceState.strings.Conversation_EmptyPlaceholder, font: titleFont, textColor: serviceColor.primaryText)
-            self.textNode.attributedText = NSAttributedString(string: !businessIntro.text.isEmpty ? businessIntro.text : interfaceState.strings.Conversation_GreetingText, font: messageFont, textColor: serviceColor.primaryText)
+            self.titleNode.attributedText = NSAttributedString(string: !businessIntro.title.isEmpty ? businessIntro.title : interfaceState.strings.Conversation_EmptyPlaceholder, font: chatEmptyTitleFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
+            self.textNode.attributedText = NSAttributedString(string: !businessIntro.text.isEmpty ? businessIntro.text : interfaceState.strings.Conversation_GreetingText, font: chatEmptyMessageFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
             customStickerFile = businessIntro.stickerFile
         } else {
-            self.titleNode.attributedText = NSAttributedString(string: interfaceState.strings.Conversation_EmptyPlaceholder, font: titleFont, textColor: serviceColor.primaryText)
-            self.textNode.attributedText = NSAttributedString(string: interfaceState.strings.Conversation_GreetingText, font: messageFont, textColor: serviceColor.primaryText)
+            self.titleNode.attributedText = NSAttributedString(string: interfaceState.strings.Conversation_EmptyPlaceholder, font: chatEmptyTitleFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
+            self.textNode.attributedText = NSAttributedString(string: interfaceState.strings.Conversation_GreetingText, font: chatEmptyMessageFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
         }
         
         let previousCustomStickerFile = self.currentCustomStickerFile
@@ -196,7 +205,16 @@ public final class ChatEmptyNodeGreetingChatContent: ASDisplayNode, ChatEmptyNod
             stickerSize = dimensions.aspectFitted(stickerSize)
         }
         
-        if let item = self.stickerItem, previousCustomStickerFile == customStickerFile {
+        let hideDefaultSticker = customStickerFile == nil && (self.hideGreetingSticker ?? self.context.sharedContext.immediateForkExtrasSettings.hideGreetingSticker)
+        self.stickerNode.isHidden = hideDefaultSticker
+        if hideDefaultSticker {
+            stickerSize = .zero
+            self.disposable.set(nil)
+            self.stickerItem = nil
+            self.didSetupSticker = false
+            self.stickerNode.isVisibleInGrid = false
+            self.stickerNode.updateIsPanelVisible(false)
+        } else if let item = self.stickerItem, previousCustomStickerFile == customStickerFile {
             self.stickerNode.updateLayout(item: item, size: stickerSize, isVisible: true, synchronousLoads: true)
         } else if !self.didSetupSticker || previousCustomStickerFile != customStickerFile {
             let sticker: Signal<TelegramMediaFile?, NoError>
@@ -270,7 +288,7 @@ public final class ChatEmptyNodeGreetingChatContent: ASDisplayNode, ChatEmptyNod
         
         let insets = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
         let titleSpacing: CGFloat = 5.0
-        let stickerSpacing: CGFloat = 5.0
+        let stickerSpacing: CGFloat = hideDefaultSticker ? 0.0 : 5.0
         
         var contentWidth: CGFloat = 220.0
         var contentHeight: CGFloat = 0.0
@@ -304,6 +322,7 @@ private final class ChatEmptyNodeSecretChatContent: ASDisplayNode, ChatEmptyNode
     
     private var currentTheme: PresentationTheme?
     private var currentStrings: PresentationStrings?
+    private var currentFontSize: PresentationFontSize?
     
     override init() {
         self.titleNode = ImmediateTextNode()
@@ -326,9 +345,10 @@ private final class ChatEmptyNodeSecretChatContent: ASDisplayNode, ChatEmptyNode
     }
     
     func updateLayout(interfaceState: ChatPresentationInterfaceState, subject: ChatEmptyNode.Subject, size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) -> CGSize {
-        if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings {
+        if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings || self.currentFontSize != interfaceState.fontSize {
             self.currentTheme = interfaceState.theme
             self.currentStrings = interfaceState.strings
+            self.currentFontSize = interfaceState.fontSize
             
             var title = " "
             var incoming = false
@@ -352,9 +372,9 @@ private final class ChatEmptyNodeSecretChatContent: ASDisplayNode, ChatEmptyNode
             
             let serviceColor = serviceMessageColorComponents(theme: interfaceState.theme, wallpaper: interfaceState.chatWallpaper)
             
-            self.titleNode.attributedText = NSAttributedString(string: titleString, font: titleFont, textColor: serviceColor.primaryText)
+            self.titleNode.attributedText = NSAttributedString(string: titleString, font: chatEmptyTitleFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
             
-            self.subtitleNode.attributedText = NSAttributedString(string: interfaceState.strings.Conversation_EncryptedDescriptionTitle, font: messageFont, textColor: serviceColor.primaryText)
+            self.subtitleNode.attributedText = NSAttributedString(string: interfaceState.strings.Conversation_EncryptedDescriptionTitle, font: chatEmptyMessageFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
             
             let strings: [String] = [
                 interfaceState.strings.Conversation_EncryptedDescription1,
@@ -363,7 +383,7 @@ private final class ChatEmptyNodeSecretChatContent: ASDisplayNode, ChatEmptyNode
                 interfaceState.strings.Conversation_EncryptedDescription4
             ]
             
-            let lines: [NSAttributedString] = strings.map { NSAttributedString(string: $0, font: messageFont, textColor: serviceColor.primaryText) }
+            let lines: [NSAttributedString] = strings.map { NSAttributedString(string: $0, font: chatEmptyMessageFont(interfaceState.fontSize), textColor: serviceColor.primaryText) }
             
             let graphics = PresentationResourcesChat.additionalGraphics(interfaceState.theme, wallpaper: interfaceState.chatWallpaper, bubbleCorners: interfaceState.bubbleCorners)
             let lockIcon = graphics.chatEmptyItemLockIcon
@@ -438,6 +458,7 @@ private final class ChatEmptyNodeGroupChatContent: ASDisplayNode, ChatEmptyNodeC
     
     private var currentTheme: PresentationTheme?
     private var currentStrings: PresentationStrings?
+    private var currentFontSize: PresentationFontSize?
     
     override init() {
         self.titleNode = ImmediateTextNode()
@@ -460,17 +481,18 @@ private final class ChatEmptyNodeGroupChatContent: ASDisplayNode, ChatEmptyNodeC
     }
     
     func updateLayout(interfaceState: ChatPresentationInterfaceState, subject: ChatEmptyNode.Subject, size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) -> CGSize {
-        if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings {
+        if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings || self.currentFontSize != interfaceState.fontSize {
             self.currentTheme = interfaceState.theme
             self.currentStrings = interfaceState.strings
+            self.currentFontSize = interfaceState.fontSize
             
             let titleString: String = interfaceState.strings.EmptyGroupInfo_Title
             
             let serviceColor = serviceMessageColorComponents(theme: interfaceState.theme, wallpaper: interfaceState.chatWallpaper)
             
-            self.titleNode.attributedText = NSAttributedString(string: titleString, font: titleFont, textColor: serviceColor.primaryText)
+            self.titleNode.attributedText = NSAttributedString(string: titleString, font: chatEmptyTitleFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
             
-            self.subtitleNode.attributedText = NSAttributedString(string: interfaceState.strings.EmptyGroupInfo_Subtitle, font: messageFont, textColor: serviceColor.primaryText)
+            self.subtitleNode.attributedText = NSAttributedString(string: interfaceState.strings.EmptyGroupInfo_Subtitle, font: chatEmptyMessageFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
             
             let strings: [String] = [
                 interfaceState.strings.EmptyGroupInfo_Line1("\(interfaceState.limitsConfiguration.maxSupergroupMemberCount)").string,
@@ -479,7 +501,7 @@ private final class ChatEmptyNodeGroupChatContent: ASDisplayNode, ChatEmptyNodeC
                 interfaceState.strings.EmptyGroupInfo_Line4
             ]
             
-            let lines: [NSAttributedString] = strings.map { NSAttributedString(string: $0, font: messageFont, textColor: serviceColor.primaryText) }
+            let lines: [NSAttributedString] = strings.map { NSAttributedString(string: $0, font: chatEmptyMessageFont(interfaceState.fontSize), textColor: serviceColor.primaryText) }
             
             let graphics = PresentationResourcesChat.additionalGraphics(interfaceState.theme, wallpaper: interfaceState.chatWallpaper, bubbleCorners: interfaceState.bubbleCorners)
             let lockIcon = graphics.emptyChatListCheckIcon
@@ -558,6 +580,7 @@ private final class ChatEmptyNodeCloudChatContent: ASDisplayNode, ChatEmptyNodeC
     
     private var currentTheme: PresentationTheme?
     private var currentStrings: PresentationStrings?
+    private var currentFontSize: PresentationFontSize?
     
     private var businessLink: TelegramBusinessChatLinks.Link?
     var shareBusinessLink: ((String) -> Void)?
@@ -615,9 +638,10 @@ private final class ChatEmptyNodeCloudChatContent: ASDisplayNode, ChatEmptyNodeC
             }
         }
         
-        if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings {
+        if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings || self.currentFontSize != interfaceState.fontSize {
             self.currentTheme = interfaceState.theme
             self.currentStrings = interfaceState.strings
+            self.currentFontSize = interfaceState.fontSize
             
             let serviceColor = serviceMessageColorComponents(theme: interfaceState.theme, wallpaper: interfaceState.chatWallpaper)
             
@@ -625,7 +649,8 @@ private final class ChatEmptyNodeCloudChatContent: ASDisplayNode, ChatEmptyNodeC
             
             let titleString: String
             let strings: [String]
-            var textFontSize: CGFloat = 14.0
+            let baseDisplaySize = interfaceState.fontSize.baseDisplaySize
+            var textFontSize: CGFloat = baseDisplaySize * 14.0 / 17.0
             
             var businessLink: String?
             
@@ -660,7 +685,7 @@ private final class ChatEmptyNodeCloudChatContent: ASDisplayNode, ChatEmptyNodeC
                     iconName = "Chat/Empty Chat/BusinessLink"
                     centerText = true
                     titleString = interfaceState.strings.Business_Links_PreviewTitle
-                    textFontSize = 13.0
+                    textFontSize = baseDisplaySize * 13.0 / 17.0
                     strings = [
                         interfaceState.strings.Business_Links_PreviewText
                     ]
@@ -694,7 +719,7 @@ private final class ChatEmptyNodeCloudChatContent: ASDisplayNode, ChatEmptyNodeC
             
             self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: iconName), color: serviceColor.primaryText)
             
-            self.titleNode.attributedText = NSAttributedString(string: titleString, font: titleFont, textColor: serviceColor.primaryText)
+            self.titleNode.attributedText = NSAttributedString(string: titleString, font: chatEmptyTitleFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
             
             let lines: [NSAttributedString] = strings.map {
                 return parseMarkdownIntoAttributedString($0, attributes: MarkdownAttributes(
@@ -933,6 +958,7 @@ public final class ChatEmptyNodeTopicChatContent: ASDisplayNode, ChatEmptyNodeCo
         
     private var currentTheme: PresentationTheme?
     private var currentStrings: PresentationStrings?
+    private var currentFontSize: PresentationFontSize?
     
     private let iconView: ComponentView<Empty>
             
@@ -963,12 +989,13 @@ public final class ChatEmptyNodeTopicChatContent: ASDisplayNode, ChatEmptyNodeCo
     
     public func updateLayout(interfaceState: ChatPresentationInterfaceState, subject: ChatEmptyNode.Subject, size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) -> CGSize {
         let serviceColor = serviceMessageColorComponents(theme: interfaceState.theme, wallpaper: interfaceState.chatWallpaper)
-        if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings {
+        if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings || self.currentFontSize != interfaceState.fontSize {
             self.currentTheme = interfaceState.theme
             self.currentStrings = interfaceState.strings
+            self.currentFontSize = interfaceState.fontSize
             
-            self.titleNode.attributedText = NSAttributedString(string: interfaceState.strings.Chat_EmptyTopicPlaceholder_Title, font: titleFont, textColor: serviceColor.primaryText)
-            self.textNode.attributedText = NSAttributedString(string: interfaceState.strings.Chat_EmptyTopicPlaceholder_Text, font: messageFont, textColor: serviceColor.primaryText)
+            self.titleNode.attributedText = NSAttributedString(string: interfaceState.strings.Chat_EmptyTopicPlaceholder_Title, font: chatEmptyTitleFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
+            self.textNode.attributedText = NSAttributedString(string: interfaceState.strings.Chat_EmptyTopicPlaceholder_Text, font: chatEmptyMessageFont(interfaceState.fontSize), textColor: serviceColor.primaryText)
         }
         
         let inset: CGFloat
@@ -1110,10 +1137,11 @@ public final class ChatEmptyNodePremiumRequiredChatContent: ASDisplayNode, ChatE
         let maxWidth = min(270.0, size.width)
         
         let sideInset: CGFloat = 22.0
-        let topInset: CGFloat = 16.0
-        let bottomInset: CGFloat = 16.0
+        let listInset = PresentationLayoutMetrics.listHorizontalInset
+        let topInset: CGFloat = listInset
+        let bottomInset: CGFloat = listInset
         let iconBackgroundSize: CGFloat = 120.0
-        let iconTextSpacing: CGFloat = 16.0
+        let iconTextSpacing: CGFloat = listInset
         let textButtonSpacing: CGFloat = 12.0
         
         let peerTitle: String
@@ -1125,10 +1153,11 @@ public final class ChatEmptyNodePremiumRequiredChatContent: ASDisplayNode, ChatE
         
         let text: NSAttributedString
         var actionText: String?
+        let scaledBodyFontSize = interfaceState.fontSize.baseDisplaySize * 15.0 / 17.0
         let attributes = MarkdownAttributes(
-            body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: serviceColor.primaryText),
-            bold: MarkdownAttributeSet(font: Font.semibold(15.0), textColor: serviceColor.primaryText),
-            link: MarkdownAttributeSet(font: Font.regular(15.0), textColor: serviceColor.primaryText),
+            body: MarkdownAttributeSet(font: Font.regular(scaledBodyFontSize), textColor: serviceColor.primaryText),
+            bold: MarkdownAttributeSet(font: Font.semibold(scaledBodyFontSize), textColor: serviceColor.primaryText),
+            link: MarkdownAttributeSet(font: Font.regular(scaledBodyFontSize), textColor: serviceColor.primaryText),
             linkAttribute: { url in
                 return ("URL", url)
             }
@@ -1183,7 +1212,7 @@ public final class ChatEmptyNodePremiumRequiredChatContent: ASDisplayNode, ChatE
             buttonTitleSize = self.buttonTitle.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: actionText, font: Font.semibold(15.0), textColor: serviceColor.primaryText))
+                    text: .plain(NSAttributedString(string: actionText, font: Font.semibold(scaledBodyFontSize), textColor: serviceColor.primaryText))
                 )),
                 environment: {},
                 containerSize: CGSize(width: 250.0, height: 100.0)
@@ -1310,13 +1339,15 @@ private final class EmptyAttachedDescriptionNode: HighlightTrackingButtonNode {
     private struct Params: Equatable {
         var theme: PresentationTheme
         var strings: PresentationStrings
+        var fontSize: PresentationFontSize
         var chatWallpaper: TelegramWallpaper
         var peer: EnginePeer
         var constrainedSize: CGSize
         
-        init(theme: PresentationTheme, strings: PresentationStrings, chatWallpaper: TelegramWallpaper, peer: EnginePeer, constrainedSize: CGSize) {
+        init(theme: PresentationTheme, strings: PresentationStrings, fontSize: PresentationFontSize, chatWallpaper: TelegramWallpaper, peer: EnginePeer, constrainedSize: CGSize) {
             self.theme = theme
             self.strings = strings
+            self.fontSize = fontSize
             self.chatWallpaper = chatWallpaper
             self.peer = peer
             self.constrainedSize = constrainedSize
@@ -1327,6 +1358,9 @@ private final class EmptyAttachedDescriptionNode: HighlightTrackingButtonNode {
                 return false
             }
             if lhs.strings !== rhs.strings {
+                return false
+            }
+            if lhs.fontSize != rhs.fontSize {
                 return false
             }
             if lhs.chatWallpaper != rhs.chatWallpaper {
@@ -1421,6 +1455,7 @@ private final class EmptyAttachedDescriptionNode: HighlightTrackingButtonNode {
     func update(
         theme: PresentationTheme,
         strings: PresentationStrings,
+        fontSize: PresentationFontSize,
         chatWallpaper: TelegramWallpaper,
         peer: EnginePeer,
         wallpaperBackgroundNode: WallpaperBackgroundNode?,
@@ -1429,6 +1464,7 @@ private final class EmptyAttachedDescriptionNode: HighlightTrackingButtonNode {
         let params = Params(
             theme: theme,
             strings: strings,
+            fontSize: fontSize,
             chatWallpaper: chatWallpaper,
             peer: peer,
             constrainedSize: constrainedSize
@@ -1445,9 +1481,12 @@ private final class EmptyAttachedDescriptionNode: HighlightTrackingButtonNode {
     private func updateInternal(params: Params, wallpaperBackgroundNode: WallpaperBackgroundNode?) -> CGSize {
         let serviceColor = serviceMessageColorComponents(theme: params.theme, wallpaper: params.chatWallpaper)
         
+        let footerBodyFontSize = params.fontSize.baseDisplaySize * 13.0 / 17.0
+        let footerBadgeFontSize = params.fontSize.baseDisplaySize * 11.0 / 17.0
+        
         let textString = NSMutableAttributedString()
-        textString.append(NSAttributedString(string: params.strings.Chat_EmptyStateIntroFooter(params.peer.compactDisplayTitle).string, font: Font.regular(13.0), textColor: serviceColor.primaryText))
-        textString.append(NSAttributedString(string: "  .\(params.strings.Chat_EmptyStateIntroFooterAction)", font: Font.regular(11.0), textColor: .clear))
+        textString.append(NSAttributedString(string: params.strings.Chat_EmptyStateIntroFooter(params.peer.compactDisplayTitle).string, font: Font.regular(footerBodyFontSize), textColor: serviceColor.primaryText))
+        textString.append(NSAttributedString(string: "  .\(params.strings.Chat_EmptyStateIntroFooterAction)", font: Font.regular(footerBadgeFontSize), textColor: .clear))
         self.textNode.attributedText = textString
         
         let maxTextSize = CGSize(width: min(300.0, params.constrainedSize.width - 8.0 * 2.0), height: params.constrainedSize.height - 8.0 * 2.0)
@@ -1523,7 +1562,7 @@ private final class EmptyAttachedDescriptionNode: HighlightTrackingButtonNode {
         let textFrame = CGRect(origin: CGPoint(x: 4.0, y: 4.0), size: textLayout.size)
         self.textNode.frame = textFrame
         
-        self.badgeTextNode.attributedText = NSAttributedString(string: params.strings.Chat_EmptyStateIntroFooterAction, font: Font.regular(11.0), textColor: serviceColor.primaryText)
+        self.badgeTextNode.attributedText = NSAttributedString(string: params.strings.Chat_EmptyStateIntroFooterAction, font: Font.regular(footerBadgeFontSize), textColor: serviceColor.primaryText)
         let badgeTextSize = self.badgeTextNode.updateLayout(CGSize(width: 200.0, height: 100.0))
         if let lastLineFrame = labelRects.last {
             let badgeTextFrame = CGRect(origin: CGPoint(x: lastLineFrame.maxX - badgeTextSize.width - 3.0, y: textFrame.maxY - badgeTextSize.height - 3.0 - UIScreenPixel), size: badgeTextSize)
@@ -1588,10 +1627,36 @@ public final class ChatEmptyNode: ASDisplayNode {
     
     private var content: (ChatEmptyNodeContentType, ASDisplayNode & ChatEmptyNodeContent)?
     private var attachedDescriptionNode: EmptyAttachedDescriptionNode?
+
+    private final class LayoutParameters {
+        let interfaceState: ChatPresentationInterfaceState
+        let subject: Subject
+        weak var loadingNode: ChatLoadingNode?
+        weak var backgroundNode: WallpaperBackgroundNode?
+        let size: CGSize
+        let insets: UIEdgeInsets
+        let leftInset: CGFloat
+        let rightInset: CGFloat
+
+        init(interfaceState: ChatPresentationInterfaceState, subject: Subject, loadingNode: ChatLoadingNode?, backgroundNode: WallpaperBackgroundNode?, size: CGSize, insets: UIEdgeInsets, leftInset: CGFloat, rightInset: CGFloat) {
+            self.interfaceState = interfaceState
+            self.subject = subject
+            self.loadingNode = loadingNode
+            self.backgroundNode = backgroundNode
+            self.size = size
+            self.insets = insets
+            self.leftInset = leftInset
+            self.rightInset = rightInset
+        }
+    }
+    private var layoutParameters: LayoutParameters?
+    private var hideGreetingSticker: Bool
+    private let greetingSettingsDisposable = MetaDisposable()
     
     public init(context: AccountContext, interaction: ChatPanelInterfaceInteraction?) {
         self.context = context
         self.interaction = interaction
+        self.hideGreetingSticker = context.sharedContext.immediateForkExtrasSettings.hideGreetingSticker
         
         self.backgroundNode = NavigationBackgroundNode(color: .clear)
         
@@ -1600,6 +1665,29 @@ public final class ChatEmptyNode: ASDisplayNode {
         self.isUserInteractionEnabled = false
         
         self.addSubnode(self.backgroundNode)
+
+        self.greetingSettingsDisposable.set((forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+        |> map { $0.hideGreetingSticker }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).start(next: { [weak self] hideGreetingSticker in
+            self?.updateGreetingStickerVisibility(hideGreetingSticker)
+        }))
+    }
+
+    deinit {
+        self.greetingSettingsDisposable.dispose()
+    }
+
+    private func updateGreetingStickerVisibility(_ hideGreetingSticker: Bool) {
+        guard self.hideGreetingSticker != hideGreetingSticker else {
+            return
+        }
+        self.hideGreetingSticker = hideGreetingSticker
+        guard let parameters = self.layoutParameters else {
+            return
+        }
+        // Reuse the current safe area and wallpaper, without replaying an earlier loading animation.
+        self.updateLayout(interfaceState: parameters.interfaceState, subject: parameters.subject, loadingNode: parameters.loadingNode, backgroundNode: parameters.backgroundNode, size: parameters.size, insets: parameters.insets, leftInset: parameters.leftInset, rightInset: parameters.rightInset, transition: .immediate)
     }
     
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -1641,6 +1729,7 @@ public final class ChatEmptyNode: ASDisplayNode {
     }
     
     public func updateLayout(interfaceState: ChatPresentationInterfaceState, subject: Subject, loadingNode: ChatLoadingNode?, backgroundNode: WallpaperBackgroundNode?, size: CGSize, insets: UIEdgeInsets, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) {
+        self.layoutParameters = LayoutParameters(interfaceState: interfaceState, subject: subject, loadingNode: loadingNode, backgroundNode: backgroundNode, size: size, insets: insets, leftInset: leftInset, rightInset: rightInset)
         self.wallpaperBackgroundNode = backgroundNode
         
         if self.currentTheme !== interfaceState.theme || self.currentStrings !== interfaceState.strings {
@@ -1774,9 +1863,12 @@ public final class ChatEmptyNode: ASDisplayNode {
         
         var contentSize = CGSize()
         if let contentNode = self.content?.1 {
+            if let greetingNode = contentNode as? ChatEmptyNodeGreetingChatContent {
+                greetingNode.hideGreetingSticker = self.hideGreetingSticker
+            }
             contentSize = contentNode.updateLayout(interfaceState: interfaceState, subject: subject, size: displayRect.size, leftInset: leftInset, rightInset: rightInset, transition: contentTransition)
             
-            if updateGreetingSticker {
+            if updateGreetingSticker && !self.hideGreetingSticker {
                 self.context.prefetchManager?.prepareNextGreetingSticker()
             }
         }
@@ -1837,6 +1929,7 @@ public final class ChatEmptyNode: ASDisplayNode {
             let attachedDescriptionSize = attachedDescriptionNode.update(
                 theme: interfaceState.theme,
                 strings: interfaceState.strings,
+                fontSize: interfaceState.fontSize,
                 chatWallpaper: interfaceState.chatWallpaper,
                 peer: EnginePeer(peer),
                 wallpaperBackgroundNode: backgroundNode,

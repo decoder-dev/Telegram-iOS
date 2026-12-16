@@ -7,7 +7,6 @@ import ActivityIndicator
 import AppBundle
 
 private let passwordFont = Font.regular(16.0)
-private let buttonFont = Font.regular(17.0)
 
 final class SecureIdAuthPasswordOptionContentNode: ASDisplayNode, SecureIdAuthContentNode, UITextFieldDelegate {
     private let checkPassword: (String) -> Void
@@ -73,7 +72,7 @@ final class SecureIdAuthPasswordOptionContentNode: ASDisplayNode, SecureIdAuthCo
         self.buttonNode.addSubnode(self.buttonBackground)
         
         self.buttonLabel = ImmediateTextNode()
-        self.buttonLabel.attributedText = NSAttributedString(string: strings.Common_Next, font: buttonFont, textColor: theme.list.itemCheckColors.foregroundColor)
+        self.buttonLabel.attributedText = NSAttributedString(string: strings.Common_Next, font: Font.regular(17.0), textColor: theme.list.itemCheckColors.foregroundColor)
         self.buttonNode.addSubnode(self.buttonLabel)
         
         super.init()

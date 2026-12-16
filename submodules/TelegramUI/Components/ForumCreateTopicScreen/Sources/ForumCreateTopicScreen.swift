@@ -159,9 +159,11 @@ private final class TitleFieldComponent: Component {
         }
         
         func update(component: TitleFieldComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
+            let fontSize: CGFloat = 17.0
+            
             self.textField.textColor = component.textColor
             self.textField.text = component.text
-            self.textField.font = Font.regular(17.0)
+            self.textField.font = Font.regular(fontSize)
             
             self.component = component
             self.state = state
@@ -184,7 +186,7 @@ private final class TitleFieldComponent: Component {
                 component: AnyComponent(
                     Text(
                         text: component.placeholderText,
-                        font: Font.regular(17.0),
+                        font: Font.regular(fontSize),
                         color: component.placeholderColor
                     )
                 ),
@@ -662,6 +664,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
         
         return { context in
             let environment = context.environment[EnvironmentType.self].value
+            let fontSize: CGFloat = 17.0
             let state = context.state
                         
             let background = background.update(
@@ -691,7 +694,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                 component: MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.CreateTopic_EnterTopicTitle,
-                        font: Font.regular(13.0),
+                        font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                         textColor: environment.theme.list.freeTextColor,
                         paragraphAlignment: .natural)
                     ),
@@ -771,7 +774,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                     component: MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.CreateTopic_ShowGeneral,
-                            font: Font.regular(17.0),
+                            font: Font.regular(fontSize),
                             textColor: environment.theme.list.itemPrimaryTextColor,
                             paragraphAlignment: .natural)
                         ),
@@ -811,7 +814,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                     component: MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.CreateTopic_ShowGeneralInfo,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             textColor: environment.theme.list.freeTextColor,
                             paragraphAlignment: .natural)
                         ),
@@ -832,7 +835,7 @@ private final class ForumCreateTopicScreenComponent: CombinedComponent {
                     component: MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.CreateTopic_SelectTopicIcon,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             textColor: environment.theme.list.freeTextColor,
                             paragraphAlignment: .natural)
                         ),

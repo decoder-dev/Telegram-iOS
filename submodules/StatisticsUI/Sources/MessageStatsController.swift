@@ -182,9 +182,9 @@ private enum StatsEntry: ItemListNodeEntry {
                  let .publicForwardsTitle(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .overview(_, stats, storyViews, publicShares):
-                return StatsOverviewItem(context: arguments.context, presentationData: presentationData, systemStyle: .glass, isGroup: false, stats: stats as? Stats, storyViews: storyViews, publicShares: publicShares, sectionId: self.section, style: .blocks)
+                return StatsOverviewItem(context: arguments.context, presentationData: presentationData, systemStyle: .legacy, isGroup: false, stats: stats as? Stats, storyViews: storyViews, publicShares: publicShares, sectionId: self.section, style: .blocks)
             case let .votesGraph(_, _, _, graph, type, noInitialZoom), let .interactionsGraph(_, _, _, graph, type, noInitialZoom), let .reactionsGraph(_, _, _, graph, type, noInitialZoom):
-                return StatsGraphItem(presentationData: presentationData, systemStyle: .glass, graph: graph, type: type, noInitialZoom: noInitialZoom, getDetailsData: { date, completion in
+                return StatsGraphItem(presentationData: presentationData, systemStyle: .legacy, graph: graph, type: type, noInitialZoom: noInitialZoom, getDetailsData: { date, completion in
                     let _ = arguments.loadDetailedGraph(graph, Int64(date.timeIntervalSince1970) * 1000).start(next: { graph in
                         if let graph = graph, case let .Loaded(_, data) = graph {
                             completion(data)
@@ -219,7 +219,7 @@ private enum StatsEntry: ItemListNodeEntry {
                     reactions = Int32(story.views?.reactedCount ?? 0)
                     isStory = true
                 }
-                return StatsMessageItem(context: arguments.context, presentationData: presentationData, systemStyle: .glass, peer: peer, item: item, views: views, reactions: reactions, forwards: forwards, isPeer: true, sectionId: self.section, style: .blocks, action: {
+                return StatsMessageItem(context: arguments.context, presentationData: presentationData, systemStyle: .legacy, peer: peer, item: item, views: views, reactions: reactions, forwards: forwards, isPeer: true, sectionId: self.section, style: .blocks, action: {
                     switch item {
                     case let .message(message):
                         arguments.openMessage(message.id)
@@ -509,63 +509,66 @@ public func messageStatsController(context: AccountContext, updatedPresentationD
         })
     }
     openStoryImpl = { [weak controller] peerId, story, sourceView in
-        let storyContent = SingleStoryContentContextImpl(context: context, storyId: EngineStoryId(peerId: peerId, id: story.id), storyItem: story, readGlobally: false)
-        let _ = (storyContent.state
-        |> take(1)
-        |> deliverOnMainQueue).startStandalone(next: { [weak controller, weak sourceView] _ in
-            guard let controller, let sourceView else {
-                return
-            }
-            let transitionIn = StoryContainerScreen.TransitionIn(
-                sourceView: sourceView,
-                sourceRect: sourceView.bounds,
-                sourceCornerRadius: sourceView.bounds.width * 0.5,
-                sourceIsAvatar: false
-            )
-        
-            let storyContainerScreen = StoryContainerScreen(
-                context: context,
-                content: storyContent,
-                transitionIn: transitionIn,
-                transitionOut: { [weak sourceView] peerId, storyIdValue in
-                    if let sourceView {
-                        let destinationView = sourceView
-                        return StoryContainerScreen.TransitionOut(
-                            destinationView: destinationView,
-                            transitionView: StoryContainerScreen.TransitionView(
-                                makeView: { [weak destinationView] in
-                                    let parentView = UIView()
-                                    if let copyView = destinationView?.snapshotContentTree(unhide: true) {
-                                        parentView.addSubview(copyView)
-                                    }
-                                    return parentView
-                                },
-                                updateView: { copyView, state, transition in
-                                    guard let view = copyView.subviews.first else {
+        // Fork extras: honour "Ask before opening any story" for stories opened from post stats.
+        StoryContainerScreen.confirmGhostStoryOpenIfNeeded(context: context, controller: controller, proceed: {
+            let storyContent = SingleStoryContentContextImpl(context: context, storyId: EngineStoryId(peerId: peerId, id: story.id), storyItem: story, readGlobally: false)
+            let _ = (storyContent.state
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { [weak controller, weak sourceView] _ in
+                guard let controller, let sourceView else {
+                    return
+                }
+                let transitionIn = StoryContainerScreen.TransitionIn(
+                    sourceView: sourceView,
+                    sourceRect: sourceView.bounds,
+                    sourceCornerRadius: sourceView.bounds.width * 0.5,
+                    sourceIsAvatar: false
+                )
+            
+                let storyContainerScreen = StoryContainerScreen(
+                    context: context,
+                    content: storyContent,
+                    transitionIn: transitionIn,
+                    transitionOut: { [weak sourceView] peerId, storyIdValue in
+                        if let sourceView {
+                            let destinationView = sourceView
+                            return StoryContainerScreen.TransitionOut(
+                                destinationView: destinationView,
+                                transitionView: StoryContainerScreen.TransitionView(
+                                    makeView: { [weak destinationView] in
+                                        let parentView = UIView()
+                                        if let copyView = destinationView?.snapshotContentTree(unhide: true) {
+                                            parentView.addSubview(copyView)
+                                        }
+                                        return parentView
+                                    },
+                                    updateView: { copyView, state, transition in
+                                        guard let view = copyView.subviews.first else {
+                                            return
+                                        }
+                                        let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
+                                        transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
+                                        transition.setScale(view: view, scale: size.width / state.destinationSize.width)
+                                    },
+                                    insertCloneTransitionView: nil
+                                ),
+                                destinationRect: destinationView.bounds,
+                                destinationCornerRadius: destinationView.bounds.width * 0.5,
+                                destinationIsAvatar: false,
+                                completed: { [weak sourceView] in
+                                    guard let sourceView else {
                                         return
                                     }
-                                    let size = state.sourceSize.interpolate(to: state.destinationSize, amount: state.progress)
-                                    transition.setPosition(view: view, position: CGPoint(x: size.width * 0.5, y: size.height * 0.5))
-                                    transition.setScale(view: view, scale: size.width / state.destinationSize.width)
-                                },
-                                insertCloneTransitionView: nil
-                            ),
-                            destinationRect: destinationView.bounds,
-                            destinationCornerRadius: destinationView.bounds.width * 0.5,
-                            destinationIsAvatar: false,
-                            completed: { [weak sourceView] in
-                                guard let sourceView else {
-                                    return
+                                    sourceView.isHidden = false
                                 }
-                                sourceView.isHidden = false
-                            }
-                        )
-                    } else {
-                        return nil
+                            )
+                        } else {
+                            return nil
+                        }
                     }
-                }
-            )
-            controller.push(storyContainerScreen)
+                )
+                controller.push(storyContainerScreen)
+            })
         })
     }
     storyContextActionImpl = { [weak controller] peerId, sourceNode, gesture, isMessage in

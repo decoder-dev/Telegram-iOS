@@ -99,10 +99,26 @@
 @property (nonatomic, readonly) bool isTestingEnvironment;
 @property (nonatomic, readonly) bool useTempAuthKeys;
 @property (nonatomic) int32_t tempKeyExpiration;
+/// When true, resolve SOCKS/MTProxy hostnames via system DNS instead of Google DoH-first.
+@property (nonatomic) bool forceLocalDNS;
 // Replaces bound temporary keys this process uses before they expire. Off by default; app extensions keep it off.
 @property (nonatomic) bool refreshesTemporaryKeys;
 
-@property (nonatomic, copy) id<MTTcpConnectionInterface> _Nonnull (^ _Nullable makeTcpConnectionInterface)(id<MTTcpConnectionInterfaceDelegate> _Nonnull delegate, dispatch_queue_t _Nonnull delegateQueue);
+/*
+ datacenterId/isMedia/isTestingEnvironment let an alternate transport (e.g. a WebSocket interface) pick
+ the right endpoint for the connection it is asked to open; MTTcpConnection itself resolves `inHost` in
+ -connectToHost:... to a literal DC IP, which is meaningless to a transport whose front-end has an
+ unrelated hostname.
+
+ The block itself may return nil (e.g. to signal "give up on this alternate transport, use the default
+ TCP socket instead") - MTTcpConnection already falls back to MTGcdAsyncSocketTcpConnectionInterface
+ whenever the returned interface is nil, same as when no factory is set at all.
+
+ atomic, because the factory is replaced at runtime: the WebSocket transport toggle re-applies it on a
+ live context from the settings queue, while MTTcpConnection reads it from the TCP queue on every
+ connection it opens. A nonatomic block property offers no protection against that overlap.
+ */
+@property (atomic, copy) id<MTTcpConnectionInterface> _Nullable (^ _Nullable makeTcpConnectionInterface)(id<MTTcpConnectionInterfaceDelegate> _Nonnull delegate, dispatch_queue_t _Nonnull delegateQueue, NSInteger datacenterId, bool isMedia, bool isTestingEnvironment);
 
 + (int32_t)fixedTimeDifference;
 + (void)setFixedTimeDifference:(int32_t)fixedTimeDifference;

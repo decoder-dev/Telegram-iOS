@@ -197,6 +197,9 @@ public protocol ChatRichTextInputNode: AnyObject {
     /// Whether predictive text / autocorrection is enabled.
     var autocorrectionType: UITextAutocorrectionType { get set }
 
+    /// The system keyboard's return-key appearance.
+    var returnKeyType: UIReturnKeyType { get set }
+
     /// The editor's tint (caret + selection) color. `input`-prefixed because the impl is an
     /// `ASDisplayNode` whose own `tintColor` targets the wrapper, not the composed editor.
     var inputTintColor: UIColor? { get set }
@@ -359,6 +362,10 @@ public protocol ChatRichTextInputNode: AnyObject {
     /// stored-but-unused (it reports activity via the `chatInputTextNode(shouldChangeTextIn:)` delegate, which
     /// the native editor never calls); the native backend fires it from its content-change path.
     var onTypingActivity: (() -> Void)? { get set }
+
+    /// Called when a software "\n" is about to be inserted. Return false to swallow it (the host sends the message instead).
+    /// The legacy backend never calls it: it handles Return in its own text delegate.
+    var onSoftwareReturn: (() -> Bool)? { get set }
 
     /// Apply a format command through the backend's native engine. No-op on the legacy backend.
     func performFormatAction(_ action: ChatRichTextFormatAction)
@@ -595,6 +602,7 @@ final class ChatRichTextInputNodeImpl: ASDisplayNode, ChatRichTextInputNode {
     // `chatInputTextNode(shouldChangeTextIn:)` delegate, so it never fires this. Only the native
     // (`RichTextEditorChatInputNode`) backend fires it (it doesn't call that delegate). See the protocol doc.
     var onTypingActivity: (() -> Void)?
+    var onSoftwareReturn: (() -> Bool)?
 
     // Bridges to ASDisplayNode for callers that hold this only as a ChatRichTextInputNode.
     var asNode: ASDisplayNode {
@@ -852,6 +860,11 @@ final class ChatRichTextInputNodeImpl: ASDisplayNode, ChatRichTextInputNode {
     var autocorrectionType: UITextAutocorrectionType {
         get { return self.textInputNodeImpl.textView.autocorrectionType }
         set { self.textInputNodeImpl.textView.autocorrectionType = newValue }
+    }
+
+    var returnKeyType: UIReturnKeyType {
+        get { return self.textInputNodeImpl.textView.returnKeyType }
+        set { self.textInputNodeImpl.textView.returnKeyType = newValue }
     }
 
     var inputTintColor: UIColor? {

@@ -26,6 +26,7 @@ final class StorageCategoryItemComponent: Component {
     let isExpandedLevel: Bool
     let isExpanded: Bool
     let hasNext: Bool
+    let fontSize: CGFloat
     let action: (StorageUsageScreenComponent.Category, ActionType) -> Void
     
     init(
@@ -35,6 +36,7 @@ final class StorageCategoryItemComponent: Component {
         isExpandedLevel: Bool,
         isExpanded: Bool,
         hasNext: Bool,
+        fontSize: CGFloat,
         action: @escaping (StorageUsageScreenComponent.Category, ActionType) -> Void
     ) {
         self.theme = theme
@@ -43,6 +45,7 @@ final class StorageCategoryItemComponent: Component {
         self.isExpandedLevel = isExpandedLevel
         self.isExpanded = isExpanded
         self.hasNext = hasNext
+        self.fontSize = fontSize
         self.action = action
     }
     
@@ -63,6 +66,9 @@ final class StorageCategoryItemComponent: Component {
             return false
         }
         if lhs.hasNext != rhs.hasNext {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -219,9 +225,10 @@ final class StorageCategoryItemComponent: Component {
                 fractionString = ""
             }
             
+            let rowFontSize = component.fontSize
             let labelSize = self.label.update(
                 transition: transition,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: dataSizeString(Int(component.category.size), formatting: DataSizeStringFormatting(strings: component.strings, decimalSeparator: ".")), font: Font.regular(17.0), textColor: component.theme.list.itemSecondaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: dataSizeString(Int(component.category.size), formatting: DataSizeStringFormatting(strings: component.strings, decimalSeparator: ".")), font: Font.regular(rowFontSize), textColor: component.theme.list.itemSecondaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
@@ -229,7 +236,7 @@ final class StorageCategoryItemComponent: Component {
             
             let titleValueSize = self.titleValue.update(
                 transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: fractionString, font: Font.regular(17.0), textColor: component.theme.list.itemSecondaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: fractionString, font: Font.regular(rowFontSize), textColor: component.theme.list.itemSecondaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
@@ -237,12 +244,12 @@ final class StorageCategoryItemComponent: Component {
             
             let titleSize = self.title.update(
                 transition: transition,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: component.category.title, font: Font.regular(17.0), textColor: component.theme.list.itemPrimaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: component.category.title, font: Font.regular(rowFontSize), textColor: component.theme.list.itemPrimaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
             
-            var height: CGFloat = 52.0
+            var height = max(52.0, PresentationLayoutMetrics.minimumInteractiveSize, titleSize.height + 20.0)
             
             let titleFrame = CGRect(origin: CGPoint(x: leftInset, y: floor((height - titleSize.height) / 2.0)), size: titleSize)
             let titleValueFrame = CGRect(origin: CGPoint(x: titleFrame.maxX + 4.0, y: floor((height - titleValueSize.height) / 2.0)), size: titleValueSize)
@@ -358,6 +365,7 @@ final class StorageCategoryItemComponent: Component {
                             isExpandedLevel: true,
                             isExpanded: false,
                             hasNext: i != component.category.subcategories.count - 1,
+                            fontSize: component.fontSize,
                             action: { [weak self] key, _ in
                                 guard let self else {
                                     return

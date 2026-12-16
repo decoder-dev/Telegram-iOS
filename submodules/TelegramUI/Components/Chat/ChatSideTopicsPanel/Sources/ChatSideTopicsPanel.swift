@@ -461,10 +461,11 @@ public final class ChatSideTopicsPanel: Component {
                     )
                 }
                 
+                let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 let titleSize = self.title.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: titleText, font: Font.regular(10.0), textColor: component.isSelected ? component.theme.rootController.navigationBar.accentTextColor : component.theme.chat.inputPanel.panelControlColor)),
+                        text: .plain(NSAttributedString(string: titleText, font: Font.regular(floor(fontSize * 10.0 / 17.0)), textColor: component.isSelected ? component.theme.rootController.navigationBar.accentTextColor : component.theme.chat.inputPanel.panelControlColor)),
                         horizontalAlignment: .center,
                         maximumNumberOfLines: 2
                     )),
@@ -531,7 +532,7 @@ public final class ChatSideTopicsPanel: Component {
                         transition: badgeTransition,
                         component: AnyComponent(TextBadgeComponent(
                             text: countString(Int64(readCounters.count)),
-                            font: Font.medium(12.0),
+                            font: Font.medium(floor(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 12.0 / 17.0)),
                             background: component.item.item.isMuted ? component.theme.chatList.unreadBadgeInactiveBackgroundColor : component.theme.chatList.unreadBadgeActiveBackgroundColor,
                             foreground: component.item.item.isMuted ? component.theme.chatList.unreadBadgeInactiveTextColor : component.theme.chatList.unreadBadgeActiveTextColor,
                             insets: UIEdgeInsets(top: 1.0, left: 5.0, bottom: 2.0, right: 5.0)
@@ -894,10 +895,11 @@ public final class ChatSideTopicsPanel: Component {
                     )
                 }
                 
+                let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 let titleSize = self.title.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: titleText, font: Font.medium(14.0), textColor: component.isSelected ? component.theme.rootController.navigationBar.accentTextColor : component.theme.chat.inputPanel.panelControlColor)),
+                        text: .plain(NSAttributedString(string: titleText, font: Font.medium(floor(fontSize * 14.0 / 17.0)), textColor: component.isSelected ? component.theme.rootController.navigationBar.accentTextColor : component.theme.chat.inputPanel.panelControlColor)),
                         horizontalAlignment: .center,
                         maximumNumberOfLines: 2
                     )),
@@ -921,7 +923,7 @@ public final class ChatSideTopicsPanel: Component {
                         transition: badgeTransition,
                         component: AnyComponent(TextBadgeComponent(
                             text: countString(Int64(readCounters.count)),
-                            font: Font.medium(12.0),
+                            font: Font.medium(floor(fontSize * 12.0 / 17.0)),
                             background: component.item.item.isMuted ? component.theme.chatList.unreadBadgeInactiveBackgroundColor : component.theme.chatList.unreadBadgeActiveBackgroundColor,
                             foreground: component.item.item.isMuted ? component.theme.chatList.unreadBadgeInactiveTextColor : component.theme.chatList.unreadBadgeActiveTextColor,
                             insets: UIEdgeInsets(top: 1.0, left: 5.0, bottom: 2.0, right: 5.0)
@@ -1165,13 +1167,15 @@ public final class ChatSideTopicsPanel: Component {
         let kind: ChatSideTopicsPanel.Kind
         let theme: PresentationTheme
         let strings: PresentationStrings
+        let fontSize: CGFloat
         let action: (() -> Void)?
         
-        init(isSelected: Bool, kind: ChatSideTopicsPanel.Kind, theme: PresentationTheme, strings: PresentationStrings, action: (() -> Void)?) {
+        init(isSelected: Bool, kind: ChatSideTopicsPanel.Kind, theme: PresentationTheme, strings: PresentationStrings, fontSize: CGFloat, action: (() -> Void)?) {
             self.isSelected = isSelected
             self.kind = kind
             self.theme = theme
             self.strings = strings
+            self.fontSize = fontSize
             self.action = action
         }
         
@@ -1189,6 +1193,9 @@ public final class ChatSideTopicsPanel: Component {
                 return false
             }
             if lhs.strings !== rhs.strings {
+                return false
+            }
+            if lhs.fontSize != rhs.fontSize {
                 return false
             }
             if (lhs.action == nil) != (rhs.action == nil) {
@@ -1270,7 +1277,7 @@ public final class ChatSideTopicsPanel: Component {
                 let titleSize = self.title.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: titleText, font: Font.regular(10.0), textColor: component.isSelected ? component.theme.rootController.navigationBar.accentTextColor : component.theme.chat.inputPanel.panelControlColor)),
+                        text: .plain(NSAttributedString(string: titleText, font: Font.regular(floor(component.fontSize * 10.0 / 17.0)), textColor: component.isSelected ? component.theme.rootController.navigationBar.accentTextColor : component.theme.chat.inputPanel.panelControlColor)),
                         maximumNumberOfLines: 2
                     )),
                     environment: {},
@@ -1319,13 +1326,15 @@ public final class ChatSideTopicsPanel: Component {
         let kind: ChatSideTopicsPanel.Kind
         let theme: PresentationTheme
         let strings: PresentationStrings
+        let fontSize: CGFloat
         let action: (() -> Void)?
         
-        init(isSelected: Bool, kind: ChatSideTopicsPanel.Kind, theme: PresentationTheme, strings: PresentationStrings, action: (() -> Void)?) {
+        init(isSelected: Bool, kind: ChatSideTopicsPanel.Kind, theme: PresentationTheme, strings: PresentationStrings, fontSize: CGFloat, action: (() -> Void)?) {
             self.isSelected = isSelected
             self.kind = kind
             self.theme = theme
             self.strings = strings
+            self.fontSize = fontSize
             self.action = action
         }
         
@@ -1343,6 +1352,9 @@ public final class ChatSideTopicsPanel: Component {
                 return false
             }
             if lhs.strings !== rhs.strings {
+                return false
+            }
+            if lhs.fontSize != rhs.fontSize {
                 return false
             }
             if (lhs.action == nil) != (rhs.action == nil) {
@@ -1411,7 +1423,7 @@ public final class ChatSideTopicsPanel: Component {
                 let titleSize = self.title.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: titleText, font: Font.medium(14.0), textColor: component.isSelected ? component.theme.rootController.navigationBar.accentTextColor : component.theme.chat.inputPanel.panelControlColor)),
+                        text: .plain(NSAttributedString(string: titleText, font: Font.medium(floor(component.fontSize * 14.0 / 17.0)), textColor: component.isSelected ? component.theme.rootController.navigationBar.accentTextColor : component.theme.chat.inputPanel.panelControlColor)),
                         maximumNumberOfLines: 2
                     )),
                     environment: {},
@@ -1943,6 +1955,7 @@ public final class ChatSideTopicsPanel: Component {
             }
             
             var listItems: [AnyComponentWithIdentity<Empty>] = []
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             switch component.location {
             case .side:
                 listItems.append(AnyComponentWithIdentity(
@@ -1952,6 +1965,7 @@ public final class ChatSideTopicsPanel: Component {
                         kind: component.kind,
                         theme: component.theme,
                         strings: component.strings,
+                        fontSize: fontSize,
                         action: { [weak self] in
                             guard let self, let component = self.component else {
                                 return
@@ -1968,6 +1982,7 @@ public final class ChatSideTopicsPanel: Component {
                         kind: component.kind,
                         theme: component.theme,
                         strings: component.strings,
+                        fontSize: fontSize,
                         action: { [weak self] in
                             guard let self, let component = self.component else {
                                 return

@@ -21,10 +21,13 @@ public final class EngineChatList: Equatable {
     public struct Draft: Equatable {
         public var text: String
         public var entities: [MessageTextEntity]
+        /// A reply chosen without any text (`SynchronizeableChatInputState.isEmptyReply`).
+        public var isEmptyReply: Bool
         
-        public init(text: String, entities: [MessageTextEntity]) {
+        public init(text: String, entities: [MessageTextEntity], isEmptyReply: Bool = false) {
             self.text = text
             self.entities = entities
+            self.isEmptyReply = isEmptyReply
         }
     }
     
@@ -153,7 +156,10 @@ public final class EngineChatList: Equatable {
         public let threadData: MessageHistoryThreadData?
         public let renderedPeer: EngineRenderedPeer
         public let presence: EnginePeer.Presence?
-        public let hasUnseenMentions: Bool
+        private let rawHasUnseenMentions: Bool
+        public var hasUnseenMentions: Bool {
+            return !ForkRemovePingsSettings.enabled && self.rawHasUnseenMentions
+        }
         public let hasUnseenReactions: Bool
         public let hasUnseenPollVotes: Bool
         public let forumTopicData: ForumTopicData?
@@ -198,7 +204,7 @@ public final class EngineChatList: Equatable {
             self.threadData = threadData
             self.renderedPeer = renderedPeer
             self.presence = presence
-            self.hasUnseenMentions = hasUnseenMentions
+            self.rawHasUnseenMentions = hasUnseenMentions
             self.hasUnseenReactions = hasUnseenReactions
             self.hasUnseenPollVotes = hasUnseenPollVotes
             self.forumTopicData = forumTopicData
@@ -240,7 +246,7 @@ public final class EngineChatList: Equatable {
             if lhs.presence != rhs.presence {
                 return false
             }
-            if lhs.hasUnseenMentions != rhs.hasUnseenMentions {
+            if lhs.rawHasUnseenMentions != rhs.rawHasUnseenMentions {
                 return false
             }
             if lhs.hasUnseenReactions != rhs.hasUnseenReactions {
@@ -428,6 +434,32 @@ public final class EngineChatList: Equatable {
 }
 
 public extension EngineChatList.Item {
+    func withUpdatedIndex(_ index: EngineChatList.Item.Index) -> EngineChatList.Item {
+        return EngineChatList.Item(
+            id: self.id,
+            index: index,
+            messages: self.messages,
+            readCounters: self.readCounters,
+            isMuted: self.isMuted,
+            draft: self.draft,
+            threadData: self.threadData,
+            renderedPeer: self.renderedPeer,
+            presence: self.presence,
+            hasUnseenMentions: self.rawHasUnseenMentions,
+            hasUnseenReactions: self.hasUnseenReactions,
+            hasUnseenPollVotes: self.hasUnseenPollVotes,
+            forumTopicData: self.forumTopicData,
+            topForumTopicItems: self.topForumTopicItems,
+            hasFailed: self.hasFailed,
+            isContact: self.isContact,
+            autoremoveTimeout: self.autoremoveTimeout,
+            storyStats: self.storyStats,
+            displayAsTopicList: self.displayAsTopicList,
+            isPremiumRequiredToMessage: self.isPremiumRequiredToMessage,
+            mediaDraftContentType: self.mediaDraftContentType
+        )
+    }
+
     func withUpdatedCommunitySummary(messages: [EngineMessage], readCounters: EnginePeerReadCounters?) -> EngineChatList.Item {
         let updatedReadCounters = readCounters.map { readCounters -> EnginePeerReadCounters in
             return EnginePeerReadCounters(state: readCounters._asReadCounters(), isMuted: self.isMuted)
@@ -443,7 +475,7 @@ public extension EngineChatList.Item {
             threadData: self.threadData,
             renderedPeer: self.renderedPeer,
             presence: self.presence,
-            hasUnseenMentions: self.hasUnseenMentions,
+            hasUnseenMentions: self.rawHasUnseenMentions,
             hasUnseenReactions: self.hasUnseenReactions,
             hasUnseenPollVotes: self.hasUnseenPollVotes,
             forumTopicData: self.forumTopicData,
@@ -550,7 +582,7 @@ extension EngineChatList.Item {
             if let embeddedState = embeddedState, let _ = embeddedState.overrideChatTimestamp {
                 if let opaqueState = _internal_decodeStoredChatInterfaceState(state: embeddedState) {
                     if let text = opaqueState.synchronizeableInputState?.text {
-                        draft = EngineChatList.Draft(text: text, entities: opaqueState.synchronizeableInputState?.entities ?? [])
+                        draft = EngineChatList.Draft(text: text, entities: opaqueState.synchronizeableInputState?.entities ?? [], isEmptyReply: opaqueState.synchronizeableInputState?.isEmptyReply ?? false)
                     }
                     mediaDraftContentType = opaqueState.mediaDraftState?.contentType
                 }

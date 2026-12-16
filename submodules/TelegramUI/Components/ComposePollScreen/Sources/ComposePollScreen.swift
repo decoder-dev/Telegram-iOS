@@ -4,6 +4,7 @@ import Display
 import AccountContext
 import TelegramCore
 import SwiftSignalKit
+import ItemListUI
 import TelegramPresentationData
 import PresentationDataUtils
 import TelegramStringFormatting
@@ -1556,12 +1557,13 @@ final class ComposePollScreenComponent: Component {
             self.component = component
             self.state = state
             
-            let topInset: CGFloat = 16.0
+            let listInset = PresentationLayoutMetrics.listHorizontalInset
+            let topInset: CGFloat = listInset
             let bottomInset: CGFloat = 8.0
             // iPhone Duo: one side's safe inset is the side strip; the right margin is its own and centered
             // content is centered in the band between the insets. With equal insets these are the old values.
-            let sideInset: CGFloat = 16.0 + environment.safeInsets.left
-            let rightSideInset: CGFloat = 16.0 + environment.safeInsets.right
+            let sideInset: CGFloat = listInset + environment.safeInsets.left
+            let rightSideInset: CGFloat = listInset + environment.safeInsets.right
             let bandCenterX: CGFloat = environment.safeInsets.left + (availableSize.width - environment.safeInsets.left - environment.safeInsets.right) / 2.0
             let sectionSpacing: CGFloat = 30.0
             
@@ -1647,7 +1649,7 @@ final class ComposePollScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.CreatePoll_TextHeader,
@@ -1880,7 +1882,7 @@ final class ComposePollScreenComponent: Component {
             let pollOptionsSectionUpdateResult = self.pollOptionsSectionContainer.update(
                 configuration: ListSectionContentView.Configuration(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     displaySeparators: true,
                     extendsItemHighlightToSection: false,
                     background: .all
@@ -1891,7 +1893,7 @@ final class ComposePollScreenComponent: Component {
                 transition: transition
             )
             
-            let sectionHeaderSideInset: CGFloat = 16.0
+            let sectionHeaderSideInset: CGFloat = listInset
             let pollOptionsSectionHeaderSize = self.pollOptionsSectionHeader.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
@@ -2021,7 +2023,7 @@ final class ComposePollScreenComponent: Component {
             if !isChannel {
                 pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "anonymous", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -2061,7 +2063,7 @@ final class ComposePollScreenComponent: Component {
             }
             pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "multiAnswer", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -2110,7 +2112,7 @@ final class ComposePollScreenComponent: Component {
             if !isChannel {
                 pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "adding", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -2151,7 +2153,7 @@ final class ComposePollScreenComponent: Component {
             
             pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "revoting", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -2188,7 +2190,7 @@ final class ComposePollScreenComponent: Component {
             
             pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "shuffle", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -2225,7 +2227,7 @@ final class ComposePollScreenComponent: Component {
             
             pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "quiz", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -2268,7 +2270,7 @@ final class ComposePollScreenComponent: Component {
             
             pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "limitDuration", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -2323,7 +2325,7 @@ final class ComposePollScreenComponent: Component {
                 
                 pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "duration", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -2357,7 +2359,7 @@ final class ComposePollScreenComponent: Component {
                 
                 pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "hideResults", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -2395,7 +2397,7 @@ final class ComposePollScreenComponent: Component {
             if isChannel {
                 pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "subscribers", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -2432,7 +2434,7 @@ final class ComposePollScreenComponent: Component {
                 
                 pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "limitCountry", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -2491,7 +2493,7 @@ final class ComposePollScreenComponent: Component {
                     
                     pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "countries", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -2530,7 +2532,7 @@ final class ComposePollScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.CreatePoll_SettingsTitle,
@@ -2564,7 +2566,7 @@ final class ComposePollScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.CreatePoll_ExplanationHeader,
@@ -2856,7 +2858,7 @@ final class ComposePollScreenComponent: Component {
                 self.scrollView.verticalScrollIndicatorInsets = scrollInsets
             }
             
-            let barButtonSize = CGSize(width: 44.0, height: 44.0)
+            let barButtonSize = CGSize(width: PresentationLayoutMetrics.minimumInteractiveSize, height: PresentationLayoutMetrics.minimumInteractiveSize)
             let cancelButtonSize = self.cancelButton.update(
                 transition: transition,
                 component: AnyComponent(GlassBarButtonComponent(
@@ -2888,7 +2890,7 @@ final class ComposePollScreenComponent: Component {
             if let sideColumnButtonFrame {
                 cancelButtonFrame = CGRect(origin: CGPoint(x: floorToScreenPixels(sideColumnButtonFrame.midX - cancelButtonSize.width * 0.5), y: floorToScreenPixels(sideColumnButtonFrame.midY - cancelButtonSize.height * 0.5)), size: cancelButtonSize)
             } else {
-                cancelButtonFrame = CGRect(origin: CGPoint(x: environment.safeInsets.left + 16.0, y: 16.0), size: cancelButtonSize)
+                cancelButtonFrame = CGRect(origin: CGPoint(x: environment.safeInsets.left + listInset, y: listInset), size: cancelButtonSize)
             }
             if let cancelButtonView = self.cancelButton.view {
                 var cancelButtonTransition = transition
@@ -2922,7 +2924,7 @@ final class ComposePollScreenComponent: Component {
                     state: .tintedGlass,
                     isEnabled: true,
                     component: AnyComponentWithIdentity(id: "done", component: AnyComponent(
-                        Text(text: environment.strings.MediaPicker_Send, font: Font.semibold(17.0), color: environment.theme.list.itemCheckColors.foregroundColor)
+                        Text(text: environment.strings.MediaPicker_Send, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), color: environment.theme.list.itemCheckColors.foregroundColor)
                     )),
                     action: { [weak self] _ in
                         guard let self, let controller = self.environment?.controller() as? ComposePollScreen else {
@@ -2934,7 +2936,7 @@ final class ComposePollScreenComponent: Component {
                 environment: {},
                 containerSize: CGSize(width: 120.0, height: barButtonSize.height)
             )
-            let doneButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - environment.safeInsets.right - 16.0 - doneButtonSize.width, y: 16.0), size: doneButtonSize)
+            let doneButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - environment.safeInsets.right - listInset - doneButtonSize.width, y: listInset), size: doneButtonSize)
             if let doneButtonView = self.doneButton.view {
                 if doneButtonView.superview == nil {
                     component.overNavigationContainer.addSubview(doneButtonView)
@@ -2950,7 +2952,7 @@ final class ComposePollScreenComponent: Component {
                         text: .plain(
                             NSAttributedString(
                                 string: title,
-                                font: Font.semibold(17.0),
+                                font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                                 textColor: environment.theme.rootController.navigationBar.primaryTextColor
                             )
                         )
@@ -2962,7 +2964,7 @@ final class ComposePollScreenComponent: Component {
             // With Close in the side strip (iPhone Duo) the row starts at the band's edge.
             let leftClusterMaxX = sideColumnButtonFrame != nil ? environment.safeInsets.left : cancelButtonFrame.maxX
             var titleFrame = CGRect(origin: CGPoint(x: floorToScreenPixels(bandCenterX - titleSize.width / 2.0), y: floorToScreenPixels((environment.navigationHeight - titleSize.height) / 2.0) + 3.0), size: titleSize)
-            if titleFrame.maxX > doneButtonFrame.minX - 16.0 {
+            if titleFrame.maxX > doneButtonFrame.minX - listInset {
                 titleFrame.origin.x = leftClusterMaxX + floorToScreenPixels((doneButtonFrame.minX - leftClusterMaxX) - titleSize.width) / 2.0
             }
                 
@@ -2977,7 +2979,7 @@ final class ComposePollScreenComponent: Component {
                 if let targetView = self.collectTextInputStates().first(where: { $0.view.currentTag === recenterOnTag })?.view {
                     let caretRect = targetView.convert(targetView.bounds, to: self.scrollView)
                     var scrollViewBounds = self.scrollView.bounds
-                    let minButtonDistance: CGFloat = 16.0
+                    let minButtonDistance: CGFloat = listInset
                     if -scrollViewBounds.minY + caretRect.maxY > availableSize.height - combinedBottomInset - minButtonDistance {
                         scrollViewBounds.origin.y = -(availableSize.height - combinedBottomInset - minButtonDistance - caretRect.maxY)
                         if scrollViewBounds.origin.y < 0.0 {

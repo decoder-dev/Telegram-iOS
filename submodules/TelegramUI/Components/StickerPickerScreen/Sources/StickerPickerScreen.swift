@@ -920,6 +920,7 @@ public class StickerPickerScreen: ViewController {
                         if let image = generateImage(CGSize(width: 256.0, height: 256.0), scale: 1.0, rotatedContext: { size, context in
                             context.clear(CGRect(origin: .zero, size: size))
 
+                            // Fixed 256×256 sticker raster — not Dynamic Type chrome.
                             let attributedString = NSAttributedString(string: emoji, attributes: [NSAttributedString.Key.font: Font.regular(200), NSAttributedString.Key.foregroundColor: UIColor.white])
                             
                             let line = CTLineCreateWithAttributedString(attributedString)
@@ -2289,11 +2290,12 @@ private final class InteractiveStickerButtonContent: Component {
                         containerSize: availableSize
                     )
                 }
+                let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 let titleSize = self.title.update(
                     transition: .immediate,
                     component: AnyComponent(Text(
                         text: title.uppercased(),
-                        font: Font.with(size: 23.0, design: .camera),
+                        font: Font.with(size: floor(fontSize * 23.0 / 17.0), design: .camera),
                         color: .white
                     )),
                     environment: {},
@@ -2373,15 +2375,21 @@ private final class InteractiveStickerButtonContent: Component {
 
 private final class InteractiveReactionButtonContent: Component {
     let theme: PresentationTheme
+    let listsFontSizeBase: CGFloat
 
     public init(
-        theme: PresentationTheme
+        theme: PresentationTheme,
+        listsFontSizeBase: CGFloat
     ) {
         self.theme = theme
+        self.listsFontSizeBase = listsFontSizeBase
     }
     
     public static func ==(lhs: InteractiveReactionButtonContent, rhs: InteractiveReactionButtonContent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.listsFontSizeBase != rhs.listsFontSizeBase {
             return false
         }
         return true
@@ -2434,7 +2442,7 @@ private final class InteractiveReactionButtonContent: Component {
                 transition: .immediate,
                 component: AnyComponent(Text(
                     text: "❤️",
-                    font: Font.regular(26.0),
+                    font: Font.regular(floor(component.listsFontSizeBase * 26.0 / 17.0)),
                     color: .white
                 )),
                 environment: {},
@@ -2855,7 +2863,7 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
                         content: AnyComponentWithIdentity(
                             id: "reaction",
                             component: AnyComponent(
-                                InteractiveReactionButtonContent(theme: theme)
+                                InteractiveReactionButtonContent(theme: theme, listsFontSizeBase: self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
                             )
                         ),
                         action: { [weak self] in

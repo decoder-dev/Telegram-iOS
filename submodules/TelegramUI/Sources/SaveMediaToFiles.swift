@@ -112,7 +112,17 @@ func saveMediaToFiles(context: AccountContext, fileReference: FileMediaReference
                     }
                 }
                 if !nameComponents.isEmpty {
-                    let fileName = "\(nameComponents.joined(separator: " – ")).\(fileExtension)"
+                    // Titles and performers come from the file's tags and often contain "/" or ":", which are not
+                    // valid in a file name; linking to such a path fails and the picker then crashes on a missing file.
+                    var safeName = nameComponents.joined(separator: " – ")
+                    for character in ["/", ":", "\\", "\u{0}"] {
+                        safeName = safeName.replacingOccurrences(of: character, with: "_")
+                    }
+                    safeName = safeName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if safeName.isEmpty || safeName.utf8.count > 200 {
+                        safeName = String(safeName.prefix(100)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    let fileName = "\(safeName.isEmpty ? "Audio" : safeName).\(fileExtension)"
                     let directoryUrl = audioUrl.deletingLastPathComponent().standardizedFileURL
                     let targetUrl = directoryUrl.appendingPathComponent(fileName, isDirectory: false).standardizedFileURL
                     let directoryPath = directoryUrl.path.hasSuffix("/") ? directoryUrl.path : directoryUrl.path + "/"
@@ -126,6 +136,14 @@ func saveMediaToFiles(context: AccountContext, fileReference: FileMediaReference
                     }
                 }
                 
+                // The .mp3 link can fail (e.g. a filesystem error); export the original file
+                // rather than a path that does not exist.
+                if !FileManager.default.fileExists(atPath: symlinkPath) {
+                    symlinkPath = data.path
+                }
+                guard FileManager.default.fileExists(atPath: symlinkPath) else {
+                    return
+                }
                 let url = URL(fileURLWithPath: symlinkPath)
                 let controller = legacyICloudFilePicker(theme: presentationData.theme, mode: .export, url: url, documentTypes: [], forceDarkTheme: false, dismissed: {}, completion: { _ in
                     

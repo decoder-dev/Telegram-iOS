@@ -132,6 +132,9 @@ public final class ChatMessageCommentFooterContentNode: ChatMessageBubbleContent
                     if let attribute = attribute as? ReplyThreadMessageAttribute {
                         dateReplies = Int(attribute.count)
                         replyPeers = attribute.latestUsers.compactMap { peerId -> EnginePeer? in
+                            if TelegramShadowBan.isPeerHidden(peerId, inChat: item.message.id.peerId) {
+                                return nil
+                            }
                             return item.message.peers[peerId].flatMap(EnginePeer.init)
                         }
                         if let maxMessageId = attribute.maxMessageId, let maxReadMessageId = attribute.maxReadMessageId {
@@ -142,7 +145,7 @@ public final class ChatMessageCommentFooterContentNode: ChatMessageBubbleContent
                 
                 let messageTheme = incoming ? item.presentationData.theme.theme.chat.message.incoming : item.presentationData.theme.theme.chat.message.outgoing
                 
-                let textFont = Font.regular(17.0)
+                let textFont = Font.regular(13.0)
                 
                 let rawSegments: [AnimatedCountLabelNode.Segment]
                 let rawAlternativeSegments: [AnimatedCountLabelNode.Segment]

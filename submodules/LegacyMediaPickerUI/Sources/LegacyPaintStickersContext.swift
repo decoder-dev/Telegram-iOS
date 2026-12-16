@@ -587,7 +587,8 @@ public typealias LegacyMediaPickerSendActionMenuPresenter = (
     @escaping () -> Void,
     @escaping () -> Void,
     @escaping () -> Void,
-    @escaping () -> Void
+    @escaping () -> Void,
+    (() -> Void)?
 ) -> Bool
 
 private final class LegacyMediaPickerSendActionMenuReferenceContentSource: ContextReferenceContentSource {
@@ -610,13 +611,22 @@ public func makeLegacyMediaPickerSendActionMenuPresenter(
     presentationData: PresentationData? = nil,
     presentInGlobalOverlay: ((ViewController) -> Void)? = nil
 ) -> LegacyMediaPickerSendActionMenuPresenter {
-    return { sourceView, canSendSilently, canSendWhenOnline, canSchedule, reminder, hasTimer, sendSilently, sendWhenOnline, schedule, sendWithTimer in
+    return { sourceView, canSendSilently, canSendWhenOnline, canSchedule, reminder, hasTimer, sendSilently, sendWhenOnline, schedule, sendWithTimer, sendAsRoundVideo in
         guard sourceView.window != nil else {
             return false
         }
 
         let presentationData = (presentationData ?? context.sharedContext.currentPresentationData.with { $0 }).withUpdated(theme: defaultDarkPresentationTheme)
         var items: [ContextMenuItem] = []
+
+        if let sendAsRoundVideo {
+            items.append(.action(ContextMenuActionItem(text: String(presentationData.strings.primaryComponent.languageCode.prefix(2)).lowercased() == "ru" ? "Отправить как кружок" : "Send as video message", icon: { theme in
+                return generateTintedImage(image: UIImage(systemName: "video.circle"), color: theme.contextMenu.primaryColor)
+            }, action: { _, f in
+                f(.default)
+                sendAsRoundVideo()
+            })))
+        }
 
         if canSendSilently {
             items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_SendMessage_SendSilently, icon: { theme in
@@ -689,6 +699,11 @@ public final class LegacyPaintStickersContext: NSObject, TGPhotoPaintStickersCon
         super.init()
 
         self.presentMediaPickerSendActionMenu = makeLegacyMediaPickerSendActionMenuPresenter(context: context)
+        // Always inject the Swift toolbar — ObjC TGPhotoToolbarView is gone.
+        registerMediaPickerPhotoToolbarViewFactoryIfNeeded()
+        self.photoToolbarView = { backButton, doneButton, solidBackground, hasSendStarsButton in
+            return makeMediaPickerPhotoToolbarView(backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
+        }
     }
     
     class LegacyDrawingAdapter: NSObject, TGPhotoDrawingAdapter {

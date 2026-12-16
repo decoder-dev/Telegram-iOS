@@ -1053,7 +1053,22 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 
                 let topInset: CGFloat = controller.isFullscreen ? 0.0 : navigationBarHeight
                 
-                let webViewFrame = CGRect(origin: CGPoint(x: 0.0, y: topInset), size: CGSize(width: layout.size.width, height: max(1.0, layout.size.height - topInset - frameBottomInset)))
+                // A keyboard transition can transiently report an inputHeight larger than
+                // the space actually available below the navigation bar. Clamping the
+                // resulting degenerate frame with max(1.0, ...) - as this used to -
+                // collapsed the web view to a 1px strip and published a viewport height
+                // of 1 to the Mini App, after which the page's innerHeight and
+                // visualViewport stayed 1 and it stopped accepting touches (upstream
+                // issue #2235). Bound the insets instead: the keyboard may overlay the
+                // web view during the transition, and the normal geometry resumes once
+                // it completes.
+                let minimumUsableHeight: CGFloat = 88.0
+                let availableHeight = layout.size.height - topInset
+                if frameBottomInset > availableHeight - minimumUsableHeight {
+                    frameBottomInset = max(0.0, availableHeight - minimumUsableHeight)
+                }
+                
+                let webViewFrame = CGRect(origin: CGPoint(x: 0.0, y: topInset), size: CGSize(width: layout.size.width, height: max(1.0, availableHeight - frameBottomInset)))
                 if !webView.frame.width.isZero && webView.frame != webViewFrame {
                     self.updateWebViewWhenStable = true
                 }
@@ -1062,7 +1077,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 if (self.validLayout?.0.inputHeight ?? 0.0) < 44.0 {
                     viewportBottomInset += layout.additionalInsets.bottom
                 }
-                let viewportFrame = CGRect(origin: CGPoint(x: layout.safeInsets.left, y: topInset), size: CGSize(width: layout.size.width - layout.safeInsets.left - layout.safeInsets.right, height: max(1.0, layout.size.height - topInset - viewportBottomInset)))
+                if viewportBottomInset > availableHeight - minimumUsableHeight {
+                    viewportBottomInset = max(0.0, availableHeight - minimumUsableHeight)
+                }
+                let viewportFrame = CGRect(origin: CGPoint(x: layout.safeInsets.left, y: topInset), size: CGSize(width: layout.size.width - layout.safeInsets.left - layout.safeInsets.right, height: max(1.0, availableHeight - viewportBottomInset)))
                 
                 if webView.scrollView.contentInset != scrollInset {
                     webView.scrollView.contentInset = scrollInset
@@ -1117,7 +1135,16 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 webView.customInsets = customInsets
                 
                 if let controller = self.controller {
-                    webView.updateMetrics(height: viewportFrame.height, isExpanded: controller.isContainerExpanded(), isStable: !controller.isContainerPanning(), transition: transition)
+                    var isViewportStable = !controller.isContainerPanning()
+                    if self.updateWebViewWhenStable {
+                        // The web view's geometry is changing in this layout pass (e.g. an
+                        // in-flight keyboard transition). Intermediate geometry must not
+                        // be reported to the Mini App as a stable viewport (upstream
+                        // issue #2235); the next pass with unchanged geometry reports the
+                        // settled state.
+                        isViewportStable = false
+                    }
+                    webView.updateMetrics(height: viewportFrame.height, isExpanded: controller.isContainerExpanded(), isStable: isViewportStable, transition: transition)
                     
                     let data: JSON = [
                         "top": Double(contentTopInset),
@@ -2312,6 +2339,14 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 ]
                 self.webView?.sendEvent(name: "phone_requested", data: data.string)
             }
+            // BananaGram → Security: a mini app asking for the number is how a login to the account starts.
+            if context.sharedContext.immediateForkExtrasSettings.securityBlockPhoneSharing {
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                let text = ForkPresentationLanguage.prefersRussianStrings ? "Отправка своего номера запрещена в BananaGram → Защита. Номер просят, чтобы начать вход в ваш аккаунт." : "Sharing your number is blocked in BananaGram → Protection. The number is asked for to start a login to your account."
+                self.controller?.present(textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                sendEvent(false)
+                return
+            }
             
             let _ = (self.context.engine.data.get(
                 TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId),
@@ -2761,6 +2796,13 @@ public final class WebAppController: ViewController, AttachmentContainable {
         private var fullscreenSwitchSnapshotView: UIView?
         fileprivate func setIsFullscreen(_ isFullscreen: Bool) {
             guard let controller = self.controller else {
+                // Never silently ignore a fullscreen request - the Mini App contract
+                // requires either fullscreen_changed or fullscreen_failed, otherwise
+                // bots hang waiting for a response (upstream issue #2241).
+                let data: JSON = [
+                    "error": "UNSUPPORTED"
+                ]
+                self.webView?.sendEvent(name: "fullscreen_failed", data: data.string)
                 return
             }
             guard controller.isFullscreen != isFullscreen else {
@@ -2980,7 +3022,11 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 return
             }
             
-            guard !fileName.contains("/") && fileName.lengthOfBytes(using: .utf8) < 256 && url.lengthOfBytes(using: .utf8) < 32768 else {
+            guard !fileName.isEmpty, fileName != ".", fileName != "..",
+                  !fileName.contains("/"), !fileName.contains("\\"),
+                  !fileName.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }),
+                  fileName.lengthOfBytes(using: .utf8) < 256, url.lengthOfBytes(using: .utf8) < 32768,
+                  isAllowedBotMediaUrl(url), URL(string: url) != nil else {
                 let data: JSON = [
                     "status": "cancelled"
                 ]
@@ -3068,7 +3114,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
         
         fileprivate weak var fileDownloadTooltip: UndoOverlayController?
         fileprivate func startDownload(url: String, fileName: String, fileSize: Int64?, isMedia: Bool) {
-            guard let controller = self.controller else {
+            guard let controller = self.controller, isAllowedBotMediaUrl(url), let downloadUrl = URL(string: url) else {
                 return
             }
             let data: JSON = [
@@ -3078,7 +3124,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             
             var removeImpl: (() -> Void)?
             let fileDownload = FileDownload(
-                from: URL(string: url)!,
+                from: downloadUrl,
                 fileName: fileName,
                 fileSize: fileSize,
                 isMedia: isMedia,
@@ -3088,10 +3134,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     }
                     let text: String
                     if let fileSize {
-                        let downloadedSize = Int64(Double(fileSize) * progress)
+                        let downloadedSize = botDownloadReceivedBytes(fileSize: fileSize, progress: progress)
                         text = "\(dataSizeString(downloadedSize, formatting: DataSizeStringFormatting(presentationData: self.presentationData))) / \(dataSizeString(fileSize, formatting: DataSizeStringFormatting(presentationData: self.presentationData)))"
                     } else {
-                        text = "\(Int32(progress))%"
+                        text = "\(Int32(progress * 100.0))%"
                     }
                     
                     self.fileDownloadTooltip?.content = .progress(
@@ -3102,54 +3148,61 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     )
                 },
                 completion: { [weak self, controller] resultUrl, _ in
+                    removeImpl?()
+                    if resultUrl == nil {
+                        self?.fileDownloadTooltip?.dismissWithCommitAction()
+                    }
                     if let resultUrl, let self {
-                        removeImpl?()
-                        
+                        // URLSession removes its temporary file after this callback returns.
+                        // Preserve it synchronously before Photos or the export picker reads it.
+                        let tempFile = EngineTempBox.shared.tempFile(fileName: fileName)
+                        let url = URL(fileURLWithPath: tempFile.path)
+                        do {
+                            try FileManager.default.moveItem(at: resultUrl, to: url)
+                        } catch {
+                            EngineTempBox.shared.dispose(tempFile)
+                            self.fileDownloadTooltip?.dismissWithCommitAction()
+                            return
+                        }
                         let tooltipContent: UndoOverlayContent = .actionSucceeded(title: fileName, text: isMedia ? self.presentationData.strings.WebApp_Download_SavedToPhotos : self.presentationData.strings.WebApp_Download_SavedToFiles, cancel: nil, destructive: false)
                         if isMedia {
-                            let saveToPhotos: (URL, Bool) -> Void = { url, isVideo in
-                                var fileExtension = (resultUrl.absoluteString as NSString).pathExtension
-                                if fileExtension.isEmpty {
-                                    fileExtension = "mp4"
-                                }
-                                PHPhotoLibrary.shared().performChanges({
-                                    if isVideo {
-                                        PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
-                                    } else {
-                                        if let fileData = try? Data(contentsOf: url) {
-                                            PHAssetCreationRequest.forAsset().addResource(with: .photo, data: fileData, options: nil)
-                                        }
-                                    }
-                                }, completionHandler: { _, error in
-                                })
-                            }
                             let isVideo = fileName.lowercased().hasSuffix(".mp4") || fileName.lowercased().hasSuffix(".mov")
-                            saveToPhotos(resultUrl, isVideo)
-                                               
-                            if let tooltip = self.fileDownloadTooltip {
-                                tooltip.content = tooltipContent
-                            } else {
-                                let tooltipController = UndoOverlayController(
-                                    presentationData: self.presentationData,
-                                    content: tooltipContent,
-                                    elevatedLayout: false,
-                                    position: .top,
-                                    action: { _ in
-                                        return true
+                            PHPhotoLibrary.shared().performChanges({
+                                let request = PHAssetCreationRequest.forAsset()
+                                request.addResource(with: isVideo ? .video : .photo, fileURL: url, options: nil)
+                            }, completionHandler: { [weak self, weak controller] success, _ in
+                                EngineTempBox.shared.dispose(tempFile)
+                                DispatchQueue.main.async {
+                                    guard let self, let controller else {
+                                        return
                                     }
-                                )
-                                controller.present(tooltipController, in: .current)
-                            }
+                                    guard success else {
+                                        self.fileDownloadTooltip?.dismissWithCommitAction()
+                                        return
+                                    }
+                                    if let tooltip = self.fileDownloadTooltip {
+                                        tooltip.content = tooltipContent
+                                    } else {
+                                        let tooltipController = UndoOverlayController(
+                                            presentationData: self.presentationData,
+                                            content: tooltipContent,
+                                            elevatedLayout: false,
+                                            position: .top,
+                                            action: { _ in
+                                                return true
+                                            }
+                                        )
+                                        controller.present(tooltipController, in: .current)
+                                    }
+                                }
+                            })
                         } else {
                             if let tooltip = self.fileDownloadTooltip {
                                 tooltip.dismissWithCommitAction()
                             }
-                            
-                            let tempFile = EngineTempBox.shared.file(path: resultUrl.absoluteString, fileName: fileName)
-                            let url = URL(fileURLWithPath: tempFile.path)
-                            try? FileManager.default.copyItem(at: resultUrl, to: url)
-                            
+
                             let pickerController = legacyICloudFilePicker(theme: self.presentationData.theme, mode: .export, url: url, documentTypes: [], forceDarkTheme: false, dismissed: {}, completion: { [weak self, weak controller] urls in
+                                EngineTempBox.shared.dispose(tempFile)
                                 guard let self, let controller, !urls.isEmpty else {
                                     return
                                 }
@@ -3692,9 +3745,13 @@ public final class WebAppController: ViewController, AttachmentContainable {
         presentationData = presentationData.withUpdated(theme: updatedTheme)
         self.presentationData = presentationData
         
-        let navigationBarPresentationData = NavigationBarPresentationData(theme: NavigationBarTheme(rootControllerTheme: self.presentationData.theme), strings: NavigationBarStrings(back: "", close: "", more: ""))
+        let navigationBarPresentationData = NavigationBarPresentationData(theme: NavigationBarTheme(rootControllerTheme: self.presentationData.theme), strings: NavigationBarStrings(presentationStrings: self.presentationData.strings))
         self.moreBarButton = MoreHeaderButton(color: navigationBarPresentationData.theme.buttonColor)
         self.moreBarButton.isUserInteractionEnabled = true
+        self.moreBarButton.isAccessibilityElement = true
+        self.moreBarButton.accessibilityTraits = .button
+        self.moreBarButton.accessibilityLabel = self.presentationData.strings.Common_More
+        self.moreBarButton.accessibilityIdentifier = "mini-app.more"
         
         super.init(navigationBarPresentationData: navigationBarPresentationData)
         
@@ -3713,8 +3770,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
             self.morePressed(view: self.navigationBar?.navigationButtonContextContainer(sourceView: sourceNode.view) ?? sourceNode.view, gesture: gesture)
         }
         self.moreBarButton.addTarget(self, action: #selector(self.moreButtonPressed), forControlEvents: .touchUpInside)
-        if !self.isVerifyAgeBot {
-            self.navigationItem.rightBarButtonItem = UIBarButtonItem(customDisplayNode: self.moreBarButton)
+        if !self.isVerifyAgeBot, let moreItem = UIBarButtonItem(customDisplayNode: self.moreBarButton) {
+            moreItem.accessibilityLabel = self.presentationData.strings.Common_More
+            self.navigationItem.rightBarButtonItem = moreItem
         }
         
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
@@ -3829,31 +3887,29 @@ public final class WebAppController: ViewController, AttachmentContainable {
     }
     
     fileprivate func updateNavigationBarTheme(transition: ContainedViewLayoutTransition) {
-        let navigationBarPresentationData: NavigationBarPresentationData
+        let theme: NavigationBarTheme
         if let backgroundColor = self.controllerNode.headerColor, let textColor = self.controllerNode.headerPrimaryTextColor {
-            navigationBarPresentationData = NavigationBarPresentationData(
-                theme: NavigationBarTheme(
-                    overallDarkAppearance: false,
-                    buttonColor: textColor,
-                    disabledButtonColor: textColor,
-                    primaryTextColor: textColor,
-                    badgeBackgroundColor: .clear,
-                    badgeTextColor: .clear,
-                    edgeEffectColor: backgroundColor,
-                    accentButtonColor: self.presentationData.theme.list.itemCheckColors.fillColor,
-                    accentDisabledButtonColor: self.presentationData.theme.chat.inputPanel.panelControlDisabledColor,
-                    accentForegroundColor: self.presentationData.theme.list.itemCheckColors.foregroundColor
-                ),
-                strings: NavigationBarStrings(back: "", close: "", more: "")
+            theme = NavigationBarTheme(
+                overallDarkAppearance: backgroundColor.lightness <= 0.5,
+                buttonColor: textColor,
+                disabledButtonColor: textColor,
+                primaryTextColor: textColor,
+                badgeBackgroundColor: .clear,
+                badgeTextColor: .clear,
+                edgeEffectColor: backgroundColor,
+                accentButtonColor: self.presentationData.theme.list.itemCheckColors.fillColor,
+                accentDisabledButtonColor: self.presentationData.theme.chat.inputPanel.panelControlDisabledColor,
+                accentForegroundColor: self.presentationData.theme.list.itemCheckColors.foregroundColor,
+                classicBackgroundColor: backgroundColor
             )
         } else {
-            navigationBarPresentationData = NavigationBarPresentationData(
-                theme: NavigationBarTheme(rootControllerTheme: self.presentationData.theme),
-                strings: NavigationBarStrings(back: "", close: "", more: "")
-            )
+            theme = NavigationBarTheme(rootControllerTheme: self.presentationData.theme)
         }
-        self.navigationBar?.updatePresentationData(navigationBarPresentationData, transition: .immediate)
-        self.moreBarButton.updateColor(color: navigationBarPresentationData.theme.buttonColor)
+        let strings = self.presentationData.strings
+        self.navigationBar?.updatePresentationData(NavigationBarPresentationData(theme: theme, strings: NavigationBarStrings(presentationStrings: strings)), transition: transition)
+        self.moreBarButton.updateColor(color: theme.buttonColor)
+        self.moreBarButton.accessibilityLabel = strings.Common_More
+        self.navigationItem.rightBarButtonItem?.accessibilityLabel = strings.Common_More
     }
     
     @objc fileprivate func cancelPressed() {
@@ -3915,10 +3971,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 let progressString: String
                 if isActive {
                     if let fileSize = activeDownload.fileSize {
-                        let downloadedSize = Int64(Double(fileSize) * progress)
+                        let downloadedSize = botDownloadReceivedBytes(fileSize: fileSize, progress: progress)
                         progressString = "\(dataSizeString(downloadedSize, formatting: DataSizeStringFormatting(presentationData: presentationData))) / \(dataSizeString(fileSize, formatting: DataSizeStringFormatting(presentationData: presentationData)))"
                     } else {
-                        progressString = "\(Int32(progress))%"
+                        progressString = "\(Int32(progress * 100.0))%"
                     }
                 } else {
                     progressString = activeDownload.isMedia ? presentationData.strings.WebApp_Download_SavedToPhotos : presentationData.strings.WebApp_Download_SavedToFiles
@@ -4097,6 +4153,34 @@ public final class WebAppController: ViewController, AttachmentContainable {
         
         self.navigationBar?.setBackdropAlpha(0.0, transition: .immediate)
         self.updateTabBarAlpha(1.0, .immediate)
+        self.presentMiniAppSecurityWarningIfNeeded()
+    }
+
+    /// BananaGram → Security: the first time a mini app opens (per account and bot), say never to enter a Telegram code,
+    /// the cloud password or the number in it. "The chat has moved, enter the code" mini apps steal accounts that way, and
+    /// they look like part of Telegram because they open inside it.
+    private func presentMiniAppSecurityWarningIfNeeded() {
+        guard self.context.sharedContext.immediateForkExtrasSettings.securityWarnMiniApps else {
+            return
+        }
+        let key = "BananaSecurity.miniAppWarned"
+        let id = "\(self.context.account.id.int64):\(self.botId.toInt64())"
+        var warned = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        if warned.contains(id) {
+            return
+        }
+        warned.insert(id)
+        UserDefaults.standard.set(Array(warned), forKey: key)
+
+        let context = self.context
+        let botName = self.botName
+        Queue.mainQueue().after(0.5, {
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            let russian = ForkPresentationLanguage.prefersRussianStrings
+            let title = russian ? "Мини-приложение" : "Mini App"
+            let text = russian ? "«\(botName)» — стороннее приложение. Никогда не вводите в нём код из Telegram, облачный пароль или номер: так угоняют аккаунты." : "\"\(botName)\" is a third-party app. Never enter a Telegram code, your cloud password or your number in it: that is how accounts are stolen."
+            context.sharedContext.mainWindow?.present(textAlertController(context: context, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), on: .root)
+        })
     }
     
     public func loadExternal(url: String) {

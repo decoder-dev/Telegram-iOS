@@ -9,6 +9,7 @@ import UndoUI
 import AttachmentUI
 import TelegramUIPreferences
 import MediaPickerUI
+import Camera
 import LegacyMediaPickerUI
 import LocationUI
 import ChatEntityKeyboardInputNode
@@ -21,7 +22,6 @@ import ChatTimerScreen
 import PremiumUI
 import ICloudResources
 import LegacyComponents
-import LegacyCamera
 import StoryFooterPanelComponent
 import TelegramPresentationData
 import LegacyInstantVideoController
@@ -1867,7 +1867,7 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                 let attachmentController = AttachmentController(
                     context: component.context,
                     updatedPresentationData: updatedPresentationData,
-                    style: .glass,
+                    style: .legacy,
                     chatLocation: .peer(id: peer.id),
                     buttons: buttons,
                     initialButton: initialButton
@@ -2001,7 +2001,7 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                             let hasLiveLocation = peer.id.namespace != Namespaces.Peer.SecretChat && peer.id != component.context.account.peerId
                             let theme = component.theme
                             let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>) = (component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: theme), component.context.sharedContext.presentationData |> map { $0.withUpdated(theme: theme) })
-                            let controller = LocationPickerController(context: component.context, style: .glass, updatedPresentationData: updatedPresentationData, mode: .share(peer: peer, selfPeer: selfPeer, hasLiveLocation: hasLiveLocation), completion: { [weak self, weak view] location, _, _, _, _ in
+                            let controller = LocationPickerController(context: component.context, style: .legacy, updatedPresentationData: updatedPresentationData, mode: .share(peer: peer, selfPeer: selfPeer, hasLiveLocation: hasLiveLocation), completion: { [weak self, weak view] location, _, _, _, _ in
                                 guard let self, let view else {
                                     return
                                 }
@@ -2226,15 +2226,15 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
             return
         }
         let theme = component.theme
-        let controller = MediaPickerScreenImpl(context: component.context, updatedPresentationData: (component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: theme), component.context.sharedContext.presentationData |> map { $0.withUpdated(theme: theme) }), style: .glass, peer: peer, threadTitle: nil, chatLocation: .peer(id: peer.id), bannedSendPhotos: bannedSendPhotos, bannedSendVideos: bannedSendVideos, subject: subject, saveEditedPhotos: saveEditedPhotos)
+        let controller = MediaPickerScreenImpl(context: component.context, updatedPresentationData: (component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: theme), component.context.sharedContext.presentationData |> map { $0.withUpdated(theme: theme) }), style: .legacy, peer: peer, threadTitle: nil, chatLocation: .peer(id: peer.id), bannedSendPhotos: bannedSendPhotos, bannedSendVideos: bannedSendVideos, subject: subject, saveEditedPhotos: saveEditedPhotos)
         let mediaPickerContext = controller.mediaPickerContext
-        controller.openCamera = { [weak self, weak view] cameraView in
+        controller.openCamera = { [weak self, weak view, weak controller] cameraView in
             guard let self, let view else {
                 return
             }
-            if let cameraView = cameraView as? TGAttachmentCameraView {
-                self.openCamera(view: view, peer: peer, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, cameraView: cameraView)
-            }
+            self.openCamera(view: view, peer: peer, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, cameraView: cameraView, presentCameraScreen: { [weak controller] cameraScreen in
+                controller?.push(cameraScreen)
+            })
         }
         controller.presentSchedulePicker = { [weak self, weak view] media, done in
             guard let self, let view else {
@@ -2397,7 +2397,7 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
 
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
 
-            component.controller()?.present(legacyICloudFilePicker(theme: presentationData.theme, hasMultiselection: true, completion: { [weak self, weak view] urls in
+            component.controller()?.present(legacyICloudFilePicker(theme: presentationData.theme, mode: .import, hasMultiselection: true, completion: { [weak self, weak view] urls in
                 if let strongSelf = self, let view, !urls.isEmpty {
                     var signals: [Signal<ICloudFileDescription?, NoError>] = []
                     for url in urls {
@@ -2436,7 +2436,7 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                                 for item in results {
                                     if let item = item {
                                         let pathExtension = (item.fileName as NSString).pathExtension.lowercased()
-                                        if ["mp3", "m4a"].contains(pathExtension) {
+                                        if ["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "aiff", "aif"].contains(pathExtension) {
                                             fileTypes.music = true
                                         } else {
                                             fileTypes.other = true
@@ -2479,6 +2479,8 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                                     }
                                     strongSelf.sendMessages(view: view, peer: peer, messages: messages)
                                 })
+                            } else if !urls.isEmpty, let controller = component.controller() {
+                                controller.present(textAlertController(context: component.context, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
                             }
                         }
                     }))
@@ -2635,7 +2637,7 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
         }) as? TGCaptionPanelView
     }
 
-    private func openCamera(view: StoryItemSetContainerComponent.View, peer: EnginePeer, replyToMessageId: EngineMessage.Id?, replyToStoryId: EngineStoryId?, cameraView: TGAttachmentCameraView? = nil) {
+    private func openCamera(view: StoryItemSetContainerComponent.View, peer: EnginePeer, replyToMessageId: EngineMessage.Id?, replyToStoryId: EngineStoryId?, cameraView: Any? = nil, presentCameraScreen: ((ViewController) -> Void)? = nil) {
         guard let component = view.component else {
             return
         }
@@ -2653,92 +2655,156 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
             let entry = transaction.getSharedData(ApplicationSpecificSharedDataKeys.generatedMediaStoreSettings)?.get(GeneratedMediaStoreSettings.self)
             return entry ?? GeneratedMediaStoreSettings.defaultSettings
         }
-        |> deliverOnMainQueue).start(next: { [weak self, weak view] settings in
+        |> deliverOnMainQueue).start(next: { [weak self, weak view] _ in
             guard let self, let view, let component = view.component, let parentController = component.controller() else {
                 return
             }
 
-            var enablePhoto = true
-            var enableVideo = true
-
-            if let callManager = component.context.sharedContext.callManager, callManager.hasActiveCall {
-                enableVideo = false
-            }
-
-            var bannedSendPhotos: (Int32, Bool)?
-            var bannedSendVideos: (Int32, Bool)?
-
-            if case let .channel(channel) = peer {
-                if let value = channel.hasBannedPermission(.banSendPhotos) {
-                    bannedSendPhotos = value
-                }
-                if let value = channel.hasBannedPermission(.banSendVideos) {
-                    bannedSendVideos = value
-                }
-            } else if case let .legacyGroup(group) = peer {
-                if group.hasBannedPermission(.banSendPhotos) {
-                    bannedSendPhotos = (Int32.max, false)
-                }
-                if group.hasBannedPermission(.banSendVideos) {
-                    bannedSendVideos = (Int32.max, false)
-                }
-            }
-
-            if bannedSendPhotos != nil {
-                enablePhoto = false
-            }
-            if bannedSendVideos != nil {
-                enableVideo = false
-            }
-
-            let storeCapturedMedia = peer.id.namespace != Namespaces.Peer.SecretChat
-
-            presentedLegacyCamera(context: component.context, peer: peer, chatLocation: .peer(id: peer.id), cameraView: cameraView, menuController: nil, parentController: parentController, attachmentController: self.attachmentController, editingMedia: false, saveCapturedPhotos: storeCapturedMedia, mediaGrouping: true, initialCaption: inputText, hasSchedule: peer.id.namespace != Namespaces.Peer.SecretChat, enablePhoto: enablePhoto, enableVideo: enableVideo, sendMessagesWithSignals: { [weak self, weak view] signals, silentPosting, scheduleTime, parameters in
-                guard let self, let view else {
-                    return
-                }
-                self.presentPaidMessageAlertIfNeeded(view: view, completion: { [weak self, weak view] in
-                    guard let self, let view else {
-                        return
+            // Swift CameraScreen path (CameraHolder preview tile or nil). Uses the AccountContext
+            // bridge so this module never imports CameraScreen (CameraScreen → StoryContainerScreen cycle).
+            if cameraView == nil || cameraView is CameraHolder {
+                var returnToCameraImpl: (() -> Void)?
+                let cameraHolder = cameraView as? CameraHolder
+                let transitionIn: CameraScreenTransitionIn?
+                let transitionOut: (Bool) -> CameraScreenTransitionOut?
+                if let cameraHolder {
+                    transitionIn = CameraScreenTransitionIn(
+                        sourceView: cameraHolder.parentView,
+                        sourceRect: cameraHolder.parentView.bounds,
+                        sourceCornerRadius: 0.0,
+                        useFillAnimation: false
+                    )
+                    transitionOut = { _ in
+                        CameraScreenTransitionOut(
+                            destinationView: cameraHolder.parentView,
+                            destinationRect: cameraHolder.parentView.bounds,
+                            destinationCornerRadius: 0.0
+                        )
                     }
-                    self.enqueueMediaMessages(view: view, peer: peer, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, signals: signals, silentPosting: silentPosting, scheduleTime: scheduleTime > 0 ? scheduleTime : nil, parameters: parameters)
-                    if !inputText.string.isEmpty {
-                        self.clearInputText(view: view)
+                } else {
+                    transitionIn = nil
+                    transitionOut = { _ in nil }
+                }
+
+                let cameraScreen = component.context.sharedContext.makeCameraScreen(
+                    context: component.context,
+                    mode: .sticker,
+                    cameraHolder: cameraHolder,
+                    transitionIn: transitionIn,
+                    transitionOut: transitionOut,
+                    completion: { [weak self, weak view] result, commit in
+                        guard let self, let view else {
+                            returnToCameraImpl?()
+                            return
+                        }
+                        var didSend = false
+                        let _ = (component.context.sharedContext.legacyCameraCapturedMediaSignals(
+                            fromCameraScreenResult: result,
+                            initialCaption: inputText,
+                            sendPaidMessageStars: 0,
+                            timer: nil
+                        )
+                        |> deliverOnMainQueue).start(next: { [weak self, weak view] signals in
+                            guard let self, let view else {
+                                return
+                            }
+                            didSend = true
+                            self.presentPaidMessageAlertIfNeeded(view: view, completion: { [weak self, weak view] in
+                                guard let self, let view else {
+                                    return
+                                }
+                                // Schedule/silent params not yet on CameraScreen completion — send immediately.
+                                self.enqueueMediaMessages(view: view, peer: peer, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, signals: signals, silentPosting: false, scheduleTime: nil, parameters: nil)
+                                if !inputText.string.isEmpty {
+                                    self.clearInputText(view: view)
+                                }
+                                commit()
+                                self.attachmentController?.dismiss(animated: false, completion: nil)
+                            })
+                        }, completed: {
+                            if !didSend {
+                                returnToCameraImpl?()
+                            }
+                        })
+                    },
+                    transitionedOut: { [weak cameraHolder] in
+                        cameraHolder?.restore()
                     }
-                })
-            }, recognizedQRCode: { _ in
-            }, presentSchedulePicker: { [weak self, weak view] _, done in
-                guard let self, let view else {
-                    return
+                )
+
+                if let presentCameraScreen {
+                    presentCameraScreen(cameraScreen)
+                } else {
+                    parentController.push(cameraScreen)
                 }
-                self.presentScheduleTimePicker(view: view, peer: peer, style: .media, completion: { time, repeatPeriod, silentPosting in
-                    done(time, silentPosting)
-                })
-            }, presentTimerPicker: { [weak self, weak view] done in
-                guard let self, let view else {
-                    return
-                }
-                self.presentTimerPicker(view: view, peer: peer, style: .media, completion: { time in
-                    done(time)
-                })
-            }, getCaptionPanelView: { [weak self, weak view] in
-                guard let self, let view else {
-                    return nil
-                }
-                return self.getCaptionPanelView(view: view, peer: peer)
-            }, photoToolbarView: { [context = component.context] backButton, doneButton, solidBackground, hasSendStarsButton in
-                return makeMediaPickerPhotoToolbarView(context: context, backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
-            }, dismissedWithResult: { [weak self] in
-                guard let self else {
-                    return
-                }
-                self.attachmentController?.dismiss(animated: false, completion: nil)
-            }, finishedTransitionIn: { [weak self] in
-                guard let self else {
-                    return
+
+                returnToCameraImpl = { [weak cameraScreen] in
+                    if let cameraScreen = cameraScreen as? CameraScreen {
+                        cameraScreen.returnFromEditor()
+                    }
                 }
                 self.attachmentController?.scrollToTop?()
-            })
+                return
+            }
+
+            // Any remaining preview type (including legacy TGAttachmentCameraView): present
+            // Swift CameraScreen without a live holder. Carousel detach/reattach transition is dropped.
+            var returnToCameraImpl: (() -> Void)?
+            let cameraScreen = component.context.sharedContext.makeCameraScreen(
+                context: component.context,
+                mode: .sticker,
+                cameraHolder: nil,
+                transitionIn: nil,
+                transitionOut: { _ in nil },
+                completion: { [weak self, weak view] result, commit in
+                    guard let self, let view else {
+                        returnToCameraImpl?()
+                        return
+                    }
+                    var didSend = false
+                    let _ = (component.context.sharedContext.legacyCameraCapturedMediaSignals(
+                        fromCameraScreenResult: result,
+                        initialCaption: inputText,
+                        sendPaidMessageStars: 0,
+                        timer: nil
+                    )
+                    |> deliverOnMainQueue).start(next: { [weak self, weak view] signals in
+                        guard let self, let view else {
+                            return
+                        }
+                        didSend = true
+                        self.presentPaidMessageAlertIfNeeded(view: view, completion: { [weak self, weak view] in
+                            guard let self, let view else {
+                                return
+                            }
+                            self.enqueueMediaMessages(view: view, peer: peer, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, signals: signals, silentPosting: false, scheduleTime: nil, parameters: nil)
+                            if !inputText.string.isEmpty {
+                                self.clearInputText(view: view)
+                            }
+                            commit()
+                            self.attachmentController?.dismiss(animated: false, completion: nil)
+                        })
+                    }, completed: {
+                        if !didSend {
+                            returnToCameraImpl?()
+                        }
+                    })
+                },
+                transitionedOut: nil
+            )
+
+            if let presentCameraScreen {
+                presentCameraScreen(cameraScreen)
+            } else {
+                parentController.push(cameraScreen)
+            }
+
+            returnToCameraImpl = { [weak cameraScreen] in
+                if let cameraScreen = cameraScreen as? CameraScreen {
+                    cameraScreen.returnFromEditor()
+                }
+            }
+            self.attachmentController?.scrollToTop?()
         })
     }
 

@@ -24,6 +24,7 @@ final class AddressBarContentComponent: Component {
     let isExpanded: Bool
     let readingProgress: CGFloat
     let loadingProgress: Double?
+    let contentFontSize: CGFloat
     let performAction: ActionSlot<BrowserScreen.Action>
     
     init(
@@ -35,6 +36,7 @@ final class AddressBarContentComponent: Component {
         isExpanded: Bool,
         readingProgress: CGFloat,
         loadingProgress: Double?,
+        contentFontSize: CGFloat = 17.0,
         performAction: ActionSlot<BrowserScreen.Action>
     ) {
         self.theme = theme
@@ -45,6 +47,7 @@ final class AddressBarContentComponent: Component {
         self.isExpanded = isExpanded
         self.readingProgress = readingProgress
         self.loadingProgress = loadingProgress
+        self.contentFontSize = contentFontSize
         self.performAction = performAction
     }
     
@@ -71,6 +74,9 @@ final class AddressBarContentComponent: Component {
             return false
         }
         if lhs.loadingProgress != rhs.loadingProgress {
+            return false
+        }
+        if lhs.contentFontSize != rhs.contentFontSize {
             return false
         }
         return true

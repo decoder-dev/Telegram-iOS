@@ -16,8 +16,8 @@ import ChatPresentationInterfaceState
 import LegacyComponents
 import LegacyUI
 import AttachmentUI
+import Camera
 import MediaPickerUI
-import LegacyCamera
 import LegacyMediaPickerUI
 import LocationUI
 import WebUI
@@ -35,12 +35,41 @@ import ComposeTodoScreen
 import ComposePollScreen
 import Photos
 import AttachmentFileController
+import OverlayStatusController
 import RichTextAttachmentScreen
 import RichTextEditorMessageConversion
 import ChatRichTextEditorComposer
 import Postbox
 import WalletContext
 import WalletSendScreen
+
+private enum ForkCameraMediaRestriction: Equatable {
+    case photos
+    case videos
+    case activeCall
+}
+
+private func forkCameraMediaRestriction(hasPhoto: Bool, hasVideo: Bool, photosBanned: Bool, videosBanned: Bool, hasActiveCall: Bool) -> ForkCameraMediaRestriction? {
+    if hasPhoto && photosBanned { return .photos }
+    if hasVideo && videosBanned { return .videos }
+    if hasVideo && hasActiveCall { return .activeCall }
+    return nil
+}
+
+private func legacyCameraCapturedMediaSignals(
+    from result: Any,
+    context: AccountContext,
+    initialCaption: NSAttributedString,
+    sendPaidMessageStars: Int64,
+    timer: Int32? = nil
+) -> Signal<[Any], NoError> {
+    return context.sharedContext.legacyCameraCapturedMediaSignals(
+        fromCameraScreenResult: result,
+        initialCaption: initialCaption,
+        sendPaidMessageStars: sendPaidMessageStars,
+        timer: timer
+    )
+}
 
 extension ChatControllerImpl {
     enum AttachMenuSubject {
@@ -422,7 +451,9 @@ extension ChatControllerImpl {
                         }
                         return false
                     }) ?? buttons.endIndex
-                    buttons.insert(.richText, at: firstBotIndex)
+                    if !ForkExtrasHotFlags.current.hideRichTextEditor {
+                        buttons.insert(.richText, at: firstBotIndex)
+                    }
                 }
                 
                 guard let initialButton = initialButton else {
@@ -474,7 +505,7 @@ extension ChatControllerImpl {
                 
                 strongSelf.canReadHistory.set(false)
                 
-                let attachmentController = AttachmentController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, style: .glass, chatLocation: strongSelf.chatLocation, isScheduledMessages: isScheduledMessages, isEditingMessage: isEditingMessage, buttons: buttons, initialButton: initialButton, customEmojiAvailable: strongSelf.presentationInterfaceState.customEmojiAvailable)
+                let attachmentController = AttachmentController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, style: .legacy, chatLocation: strongSelf.chatLocation, isScheduledMessages: isScheduledMessages, isEditingMessage: isEditingMessage, buttons: buttons, initialButton: initialButton, customEmojiAvailable: strongSelf.presentationInterfaceState.customEmojiAvailable)
                 attachmentController.attachmentButton = strongSelf.chatDisplayNode.getAttachmentButton()
                 attachmentController.shouldMinimizeOnSwipe = { [weak attachmentController] button in
                     if case .app = button {
@@ -557,8 +588,13 @@ extension ChatControllerImpl {
                             attachmentController?.dismiss(animated: true)
                             self?.presentFileGallery(editingMessage: isEditingMessage)
                         }, presentFiles: { [weak self, weak attachmentController] in
-                            attachmentController?.dismiss(animated: true)
-                            self?.presentICloudFileGallery(editingMessage: isEditingMessage)
+                            if let attachmentController {
+                                attachmentController.dismiss(animated: true, completion: { [weak self] in
+                                    self?.presentICloudFileGallery(editingMessage: isEditingMessage)
+                                })
+                            } else {
+                                self?.presentICloudFileGallery(editingMessage: isEditingMessage)
+                            }
                         }, presentDocumentScanner: presentDocumentScanner, send: { [weak self, weak attachmentController] mediaReferences, silentPosting, scheduleTime, caption in
                             guard let self else {
                                 return
@@ -660,7 +696,7 @@ extension ChatControllerImpl {
                         let controller = strongSelf.context.sharedContext.makeAttachmentFileController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, audio: true, bannedSendMedia: bannedSendFiles, presentGallery: {
                         }, presentFiles: { [weak self, weak attachmentController] in
                             attachmentController?.dismiss(animated: true)
-                            self?.presentICloudFileGallery(documentTypes: ["public.mp3", "public.mpeg-4-audio", "public.aac-audio", "org.xiph.flac"])
+                            self?.presentICloudFileGallery(documentTypes: ["public.audio", "public.mp3", "public.mpeg-4-audio", "public.aac-audio", "org.xiph.flac", "public.wav", "public.aiff-audio", "org.xiph.ogg"])
                         }, presentDocumentScanner: nil, send: { [weak self] mediaReferences, silentPosting, scheduleTime, caption in
                             guard let self else {
                                 return
@@ -696,6 +732,18 @@ extension ChatControllerImpl {
                         })
                         if let controller = controller as? AttachmentFileControllerImpl {
                             let _ = currentAudioController.swap(controller)
+                            controller.canSendAsVoice = { [weak self] in
+                                guard let self, self.presentationInterfaceState.voiceMessagesAvailable else {
+                                    return false
+                                }
+                                let canBypassVoiceRestrictions = canBypassRestrictions(chatPresentationInterfaceState: self.presentationInterfaceState)
+                                if let channel = self.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel {
+                                    return channel.hasBannedPermission(.banSendVoice, ignoreDefault: canBypassVoiceRestrictions) == nil
+                                } else if let group = self.presentationInterfaceState.renderedPeer?.peer as? TelegramGroup {
+                                    return !group.hasBannedPermission(.banSendVoice)
+                                }
+                                return true
+                            }
                             completion(controller, controller.mediaPickerContext)
                         }
                         return true
@@ -731,7 +779,7 @@ extension ChatControllerImpl {
                                 hasLiveLocation = false
                             }
                             let sharePeer = (strongSelf.presentationInterfaceState.renderedPeer?.peer).flatMap(EnginePeer.init)
-                            let controller = LocationPickerController(context: strongSelf.context, style: .glass, updatedPresentationData: strongSelf.updatedPresentationData, mode: .share(peer: sharePeer, selfPeer: selfPeer, hasLiveLocation: hasLiveLocation), completion: { location, _, _, _, _ in
+                            let controller = LocationPickerController(context: strongSelf.context, style: .legacy, updatedPresentationData: strongSelf.updatedPresentationData, mode: .share(peer: sharePeer, selfPeer: selfPeer, hasLiveLocation: hasLiveLocation), completion: { location, _, _, _, _ in
                                 guard let strongSelf = self else {
                                     return
                                 }
@@ -760,7 +808,7 @@ extension ChatControllerImpl {
                         })
                         return true
                     case .contact:
-                        let contactsController = ContactSelectionControllerImpl(ContactSelectionControllerParams(context: strongSelf.context, style: .glass, updatedPresentationData: strongSelf.updatedPresentationData, title: { $0.Contacts_Title }, displayDeviceContacts: true, multipleSelection: .always, requirePhoneNumbers: true))
+                        let contactsController = ContactSelectionControllerImpl(ContactSelectionControllerParams(context: strongSelf.context, style: .legacy, updatedPresentationData: strongSelf.updatedPresentationData, title: { $0.Contacts_Title }, displayDeviceContacts: true, multipleSelection: .always, requirePhoneNumbers: true))
                         contactsController.presentScheduleTimePicker = { [weak self] completion in
                             if let strongSelf = self {
                                 strongSelf.presentScheduleTimePicker(completion: { result in
@@ -1348,8 +1396,8 @@ extension ChatControllerImpl {
         let initialCaption = self.presentationInterfaceState.interfaceState.effectiveInputState.inputText
         legacyMediaEditor(context: self.context, peer: EnginePeer(peer), threadTitle: self.contentData?.state.threadInfo?.title, media: mediaReference, mode: mode, initialCaption: initialCaption, snapshots: [], transitionCompletion: nil, getCaptionPanelView: { [weak self] in
             return self?.getCaptionPanelView(isFile: false, hasTimer: false)
-        }, photoToolbarView: { [context = self.context] backButton, doneButton, solidBackground, hasSendStarsButton in
-            return makeMediaPickerPhotoToolbarView(context: context, backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
+        }, photoToolbarView: { backButton, doneButton, solidBackground, hasSendStarsButton in
+            return makeMediaPickerPhotoToolbarView(backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
         }, sendMessagesWithSignals: { [weak self] signals, _, _, _ in
             guard let self, let signals else {
                 return
@@ -1386,15 +1434,31 @@ extension ChatControllerImpl {
             let (accountPeer, limits, premiumLimits) = result
             let isPremium = accountPeer?.isPremium ?? false
 
-            strongSelf.present(legacyICloudFilePicker(theme: strongSelf.presentationData.theme, hasMultiselection: !editingMessage, documentTypes: documentTypes, completion: { [weak self] urls in
+            strongSelf.present(legacyICloudFilePicker(theme: strongSelf.presentationData.theme, mode: .import, hasMultiselection: !editingMessage, documentTypes: documentTypes, completion: { [weak self] urls in
                 if let strongSelf = self, !urls.isEmpty {
+                    Logger.shared.log("AttachmentFiles", "Preparing selected documents (count: \(urls.count))")
                     var signals: [Signal<ICloudFileDescription?, NoError>] = []
                     for url in urls {
                         signals.append(iCloudFileDescription(url))
                     }
+                    let progress = OverlayStatusController(theme: strongSelf.presentationData.theme, type: .loading(cancelled: { [weak self] in
+                        self?.enqueueMediaMessageDisposable.set(nil)
+                    }))
+                    strongSelf.present(progress, in: .window(.root))
                     strongSelf.enqueueMediaMessageDisposable.set((combineLatest(signals)
-                    |> deliverOnMainQueue).startStrict(next: { results in
+                    |> afterDisposed { [weak progress] in
+                        Queue.mainQueue().async { progress?.dismiss() }
+                    }
+                    |> deliverOnMainQueue).startStrict(next: { [weak progress] results in
+                        progress?.dismiss()
                         if let strongSelf = self {
+                            Logger.shared.log("AttachmentFiles", "Preparation completed (readable: \(results.compactMap { $0 }.count), selected: \(results.count))")
+                            // Reject partial imports instead of silently sending only readable selections.
+                            guard results.compactMap({ $0 }).count == results.count else {
+                                let russian = ForkPresentationLanguage.prefersRussianStrings
+                                strongSelf.present(textAlertController(context: strongSelf.context, title: nil, text: russian ? "Не удалось прочитать выбранный файл. Скачайте его на устройство и повторите отправку." : "Couldn't read a selected file. Download it to your device and try sending again.", actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                                return
+                            }
                             let replyMessageSubject = strongSelf.presentationInterfaceState.interfaceState.replyMessageSubject
 
                             for item in results {
@@ -1421,13 +1485,18 @@ extension ChatControllerImpl {
                                 }
                             }
 
+                            let sendResults: ([Int: TelegramMediaFile]) -> Void = { voiceFiles in
+                            guard voiceFiles.isEmpty || strongSelf.forkCanSendVoiceMessages() else {
+                                strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: nil, text: ForkPresentationLanguage.prefersRussianStrings ? "В этом чате нельзя отправлять голосовые сообщения." : "Voice messages aren't allowed in this chat.", actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                                return
+                            }
                             var groupingKey: Int64?
                             var fileTypes: (music: Bool, other: Bool) = (false, false)
                             if results.count > 1 {
                                 for item in results {
                                     if let item = item {
                                         let pathExtension = (item.fileName as NSString).pathExtension.lowercased()
-                                        if ["mp3", "m4a"].contains(pathExtension) {
+                                        if ["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "aiff", "aif"].contains(pathExtension) {
                                             fileTypes.music = true
                                         } else {
                                             fileTypes.other = true
@@ -1440,10 +1509,15 @@ extension ChatControllerImpl {
                             }
 
                             var messages: [EnqueueMessage] = []
-                            for item in results {
+                            for (itemIndex, item) in results.enumerated() {
+                                if let voiceFile = voiceFiles[itemIndex] {
+                                    // Voice messages are never grouped.
+                                    messages.append(.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: voiceFile), threadId: strongSelf.chatLocation.threadId, replyToMessageId: replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: []))
+                                    continue
+                                }
                                 if let item = item {
                                     let fileId = Int64.random(in: Int64.min ... Int64.max)
-                                    let mimeType = guessMimeTypeByFileExtension((item.fileName as NSString).pathExtension)
+                                    let mimeType = guessMimeTypeByFileExtension((item.fileName as NSString).pathExtension.lowercased())
                                     var previewRepresentations: [TelegramMediaImageRepresentation] = []
                                     if mimeType.hasPrefix("image/") || mimeType == "application/pdf" || item.audioMetadata?.hasAudioArtwork == true {
                                         previewRepresentations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: 320, height: 320), resource: ICloudFileResource(urlData: item.urlData, thumbnail: true), progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
@@ -1452,6 +1526,10 @@ extension ChatControllerImpl {
                                     attributes.append(.FileName(fileName: item.fileName))
                                     if let audioMetadata = item.audioMetadata {
                                         attributes.append(.Audio(isVoice: false, duration: audioMetadata.duration, title: audioMetadata.title, performer: audioMetadata.performer, waveform: nil))
+                                    }
+                                    if let videoMetadata = item.videoMetadata {
+                                        attributes.append(.Video(duration: videoMetadata.duration, size: videoMetadata.dimensions, flags: [.supportsStreaming], preloadSize: nil, coverTime: nil, videoCodec: nil))
+                                        previewRepresentations.append(TelegramMediaImageRepresentation(dimensions: videoMetadata.dimensions, resource: ICloudFileResource(urlData: item.urlData, thumbnail: true), progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
                                     }
 
                                     let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: fileId), partialReference: nil, resource: ICloudFileResource(urlData: item.urlData, thumbnail: false), previewRepresentations: previewRepresentations, videoThumbnails: [], immediateThumbnailData: nil, mimeType: mimeType, size: Int64(item.fileSize), attributes: attributes, alternativeRepresentations: [])
@@ -1480,15 +1558,97 @@ extension ChatControllerImpl {
                                         guard let strongSelf = self else {
                                             return
                                         }
+                                        guard voiceFiles.isEmpty || strongSelf.forkCanSendVoiceMessages() else {
+                                            return
+                                        }
+                                        Logger.shared.log("AttachmentFiles", "Enqueuing prepared documents (count: \(messages.count))")
                                         strongSelf.sendMessages(messages, postpone: postpone)
                                     })
                                 }
+                            } else if !urls.isEmpty {
+                                strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: nil, text: strongSelf.presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                            }
+                            }
+
+                            // Audio picked in Files can go as music (the document's own audio attributes) or be
+                            // re-encoded on the phone and sent as a voice message.
+                            let audioIndices: [Int] = results.enumerated().compactMap { entry -> Int? in
+                                return entry.element?.audioMetadata != nil ? entry.offset : nil
+                            }
+                            if !editingMessage && !audioIndices.isEmpty && strongSelf.forkCanSendVoiceMessages() {
+                                let prefersRussian = ForkPresentationLanguage.prefersRussianStrings
+                                let sheet = ActionSheetController(presentationData: strongSelf.presentationData)
+                                sheet.setItemGroups([ActionSheetItemGroup(items: [
+                                    ActionSheetTextItem(title: prefersRussian ? "Отправить как" : "Send as"),
+                                    ActionSheetButtonItem(title: prefersRussian ? "Аудио" : "Audio", action: { [weak sheet] in
+                                        sheet?.dismissAnimated()
+                                        sendResults([:])
+                                    }),
+                                    ActionSheetButtonItem(title: prefersRussian ? "Голосовое сообщение" : "Voice Message", action: { [weak self, weak sheet] in
+                                        sheet?.dismissAnimated()
+                                        guard let strongSelf = self else {
+                                            return
+                                        }
+                                        let progress = OverlayStatusController(theme: strongSelf.presentationData.theme, type: .loading(cancelled: { [weak self] in
+                                            self?.enqueueMediaMessageDisposable.set(nil)
+                                        }))
+                                        strongSelf.present(progress, in: .window(.root))
+                                        var conversions: [Signal<(Int, TelegramMediaFile?), NoError>] = []
+                                        for itemIndex in audioIndices {
+                                            if let item = results[itemIndex] {
+                                                conversions.append(forkAudioToVoice(context: strongSelf.context, bookmarkData: item.urlData)
+                                                |> map { file -> (Int, TelegramMediaFile?) in
+                                                    return (itemIndex, file)
+                                                })
+                                            }
+                                        }
+                                        strongSelf.enqueueMediaMessageDisposable.set((combineLatest(conversions)
+                                        |> deliverOnMainQueue).startStrict(next: { [weak self, weak progress] converted in
+                                            progress?.dismiss()
+                                            var voiceFiles: [Int: TelegramMediaFile] = [:]
+                                            var failed = false
+                                            for (itemIndex, file) in converted {
+                                                if let file {
+                                                    voiceFiles[itemIndex] = file
+                                                } else {
+                                                    failed = true
+                                                }
+                                            }
+                                            if failed {
+                                                if let strongSelf = self {
+                                                    strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: nil, text: prefersRussian ? "Не удалось преобразовать аудио в голосовое сообщение." : "Couldn't convert this audio to a voice message.", actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                                                }
+                                                return
+                                            }
+                                            sendResults(voiceFiles)
+                                        }))
+                                    })
+                                ]), ActionSheetItemGroup(items: [
+                                    ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak sheet] in
+                                        sheet?.dismissAnimated()
+                                    })
+                                ])])
+                                strongSelf.present(sheet, in: .window(.root))
+                            } else {
+                                sendResults([:])
                             }
                         }
                     }))
                 }
             }), in: .window(.root))
         })
+    }
+
+    /// Whether voice messages can be sent in this chat: the chat's voice ban and the recipient's privacy
+    /// setting both hide the conversion options (the same rule as Attach > Music > Send as Voice Message).
+    func forkCanSendVoiceMessages() -> Bool {
+        guard self.presentationInterfaceState.voiceMessagesAvailable else {
+            return false
+        }
+        guard let peer = self.presentationInterfaceState.renderedPeer?.peer else {
+            return false
+        }
+        return canSendAudioMessagesToPeer(EnginePeer(peer), isVoice: true, ignoreDefault: canBypassRestrictions(chatPresentationInterfaceState: self.presentationInterfaceState))
     }
 
     func presentFileMediaPickerOptions(editingMessage: Bool) {
@@ -1527,7 +1687,7 @@ extension ChatControllerImpl {
         let controller = MediaPickerScreenImpl(
             context: self.context,
             updatedPresentationData: self.updatedPresentationData,
-            style: .glass,
+            style: .legacy,
             warpContentsOnEdges: false,
             peer: (self.presentationInterfaceState.renderedPeer?.peer).flatMap(EnginePeer.init),
             threadTitle: self.contentData?.state.threadInfo?.title,
@@ -1553,8 +1713,10 @@ extension ChatControllerImpl {
             }
         }
         let mediaPickerContext = controller.mediaPickerContext
-        controller.openCamera = { [weak self] cameraView in
-            self?.openCamera(cameraView: cameraView as? TGAttachmentCameraView, isEditingMessage: isEditingMessage)
+        controller.openCamera = { [weak self, weak controller] cameraView in
+            self?.openCamera(cameraView: cameraView, isEditingMessage: isEditingMessage, presentCameraScreen: { [weak controller] cameraScreen in
+                controller?.push(cameraScreen)
+            })
         }
         controller.presentSchedulePicker = { [weak self] media, done in
             if let strongSelf = self {
@@ -1580,6 +1742,9 @@ extension ChatControllerImpl {
         }
         controller.legacyCompletion = { fromGallery, signals, silently, scheduleTime, parameters, getAnimatedTransitionSource, sendCompletion in
             completion(fromGallery, signals, silently, scheduleTime, parameters, getAnimatedTransitionSource, sendCompletion)
+        }
+        controller.openRoundVideoPreview = { [weak self] request in
+            self?.presentRoundVideoPreview(request)
         }
         controller.editCover = { [weak self] dimensions, completion in
             guard let self else {
@@ -1754,7 +1919,7 @@ extension ChatControllerImpl {
                 return
             }
             let hasLiveLocation = peer.id.namespace != Namespaces.Peer.SecretChat && peer.id != strongSelf.context.account.peerId && strongSelf.presentationInterfaceState.subject != .scheduledMessages
-            let controller = LocationPickerController(context: strongSelf.context, style: .glass, updatedPresentationData: strongSelf.updatedPresentationData, mode: .share(peer: EnginePeer(peer), selfPeer: selfPeer, hasLiveLocation: hasLiveLocation), completion: { [weak self] location, _, _, _, _ in
+            let controller = LocationPickerController(context: strongSelf.context, style: .legacy, updatedPresentationData: strongSelf.updatedPresentationData, mode: .share(peer: EnginePeer(peer), selfPeer: selfPeer, hasLiveLocation: hasLiveLocation), completion: { [weak self] location, _, _, _, _ in
                 guard let strongSelf = self else {
                     return
                 }
@@ -1951,109 +2116,221 @@ extension ChatControllerImpl {
         }) as? TGCaptionPanelView
     }
 
-    /// `isEditingMessage` comes from the attachment menu that hosts the camera: a capture then replaces
-    /// the edited message's media instead of sending a new message.
-    func openCamera(cameraView: TGAttachmentCameraView? = nil, isEditingMessage: Bool = false) {
+    private func cameraCaptureRestriction(hasPhoto: Bool, hasVideo: Bool) -> String? {
+        var photosBanned = false
+        var videosBanned = false
+        let bypass = canBypassRestrictions(chatPresentationInterfaceState: self.presentationInterfaceState)
+        if let channel = self.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel {
+            photosBanned = channel.hasBannedPermission(.banSendPhotos, ignoreDefault: bypass) != nil
+            videosBanned = channel.hasBannedPermission(.banSendVideos, ignoreDefault: bypass) != nil
+        } else if let group = self.presentationInterfaceState.renderedPeer?.peer as? TelegramGroup {
+            photosBanned = group.hasBannedPermission(.banSendPhotos)
+            videosBanned = group.hasBannedPermission(.banSendVideos)
+        }
+        let hasActiveCall = (self.context.sharedContext.callManager as? PresentationCallManagerImpl)?.hasActiveCall ?? false
+        let strings = self.presentationData.strings
+        switch forkCameraMediaRestriction(hasPhoto: hasPhoto, hasVideo: hasVideo, photosBanned: photosBanned, videosBanned: videosBanned, hasActiveCall: hasActiveCall) {
+        case .photos: return strings.Chat_SendNotAllowedPhoto
+        case .videos: return strings.Chat_SendNotAllowedVideo
+        case .activeCall: return strings.Call_ExternalCallInProgressMessage
+        case nil: return nil
+        }
+    }
+
+    func openCamera(cameraView: Any? = nil, isEditingMessage: Bool = false, presentCameraScreen: ((ViewController) -> Void)? = nil) {
         let _ = (self.context.sharedContext.accountManager.transaction { transaction -> GeneratedMediaStoreSettings in
             let entry = transaction.getSharedData(ApplicationSpecificSharedDataKeys.generatedMediaStoreSettings)?.get(GeneratedMediaStoreSettings.self)
             return entry ?? GeneratedMediaStoreSettings.defaultSettings
         }
-        |> deliverOnMainQueue).startStandalone(next: { [weak self] settings in
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
             guard let strongSelf = self else {
                 return
             }
 
-            var enablePhoto = true
-            var enableVideo = true
-
-            if let callManager = strongSelf.context.sharedContext.callManager as? PresentationCallManagerImpl, callManager.hasActiveCall {
-                enableVideo = false
-            }
-
-            var bannedSendPhotos: (Int32, Bool)?
-            var bannedSendVideos: (Int32, Bool)?
-
-            if let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer {
-                if let channel = peer as? TelegramChannel {
-                    if let value = channel.hasBannedPermission(.banSendPhotos) {
-                        bannedSendPhotos = value
-                    }
-                    if let value = channel.hasBannedPermission(.banSendVideos) {
-                        bannedSendVideos = value
-                    }
-                } else if let group = peer as? TelegramGroup {
-                    if group.hasBannedPermission(.banSendPhotos) {
-                        bannedSendPhotos = (Int32.max, false)
-                    }
-                    if group.hasBannedPermission(.banSendVideos) {
-                        bannedSendVideos = (Int32.max, false)
-                    }
-                }
-            }
-
-            if bannedSendPhotos != nil {
-                enablePhoto = false
-            }
-            if bannedSendVideos != nil {
-                enableVideo = false
-            }
-
-            var storeCapturedMedia = false
-            var hasSchedule = false
-            if let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer {
-                storeCapturedMedia = peer.id.namespace != Namespaces.Peer.SecretChat
-                hasSchedule = strongSelf.presentationInterfaceState.subject != .scheduledMessages && peer.id.namespace != Namespaces.Peer.SecretChat && strongSelf.presentationInterfaceState.sendPaidMessageStars == nil && !isEditingMessage
-            }
             let inputText = strongSelf.presentationInterfaceState.interfaceState.effectiveInputState.inputText
+            let sendPaidMessageStars = strongSelf.presentationInterfaceState.sendPaidMessageStars?.value ?? 0
 
-            let cameraPeer: EnginePeer? = strongSelf.presentationInterfaceState.renderedPeer?.peer.map { EnginePeer($0) }
-            presentedLegacyCamera(context: strongSelf.context, peer: cameraPeer, chatLocation: strongSelf.chatLocation, cameraView: cameraView, menuController: nil, parentController: strongSelf, attachmentController: self?.attachmentController, editingMedia: isEditingMessage, saveCapturedPhotos: storeCapturedMedia, mediaGrouping: !isEditingMessage, initialCaption: inputText, hasSchedule: hasSchedule, enablePhoto: enablePhoto, enableVideo: enableVideo, sendPaidMessageStars: strongSelf.presentationInterfaceState.sendPaidMessageStars?.value ?? 0, sendMessagesWithSignals: { [weak self] signals, silentPosting, scheduleTime, parameters in
-                if let strongSelf = self {
-                    if isEditingMessage {
-                        if let signals {
-                            strongSelf.editMessageMediaWithLegacySignals(signals)
-                        }
-                    } else {
-                        strongSelf.enqueueMediaMessages(signals: signals, silentPosting: silentPosting, scheduleTime: scheduleTime > 0 ? scheduleTime : nil, parameters: parameters)
-                    }
-                    if !inputText.string.isEmpty {
-                        strongSelf.clearInputText()
-                    }
+            var returnToCameraImpl: (() -> Void)?
+            let presentCapturedResult: (Any, @escaping () -> Void) -> Void = { [weak self] result, commit in
+                guard let self else { returnToCameraImpl?(); return }
+                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                let sheet = ActionSheetController(presentationData: presentationData)
+                sheet.dismissed = { cancelled in
+                    if cancelled { returnToCameraImpl?() }
                 }
-            }, recognizedQRCode: { [weak self] code in
-                if let strongSelf = self {
+                let send: (Bool, Int32?, Int32?) -> Void = { [weak self] silent, schedule, timer in
+                    guard let self else { returnToCameraImpl?(); return }
+                    guard let resultSignal = result as? Signal<CameraScreenImpl.Result, NoError> else { returnToCameraImpl?(); return }
+                    let permittedResult = resultSignal
+                    |> deliverOnMainQueue
+                    |> filter { [weak self] result in
+                        guard let self else { return false }
+                        let hasPhoto: Bool
+                        let hasVideo: Bool
+                        switch result {
+                        case .image:
+                            hasPhoto = true; hasVideo = false
+                        case .video:
+                            hasPhoto = false; hasVideo = true
+                        case let .asset(asset):
+                            hasVideo = asset.mediaType == .video; hasPhoto = !hasVideo
+                        case let .assets(assets):
+                            hasVideo = assets.contains { $0.mediaType == .video }
+                            hasPhoto = assets.contains { $0.mediaType != .video }
+                        default:
+                            return true
+                        }
+                        if let text = self.cameraCaptureRestriction(hasPhoto: hasPhoto, hasVideo: hasVideo) {
+                            self.present(textAlertController(context: self.context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                            return false
+                        }
+                        return true
+                    }
+                    var didSend = false
+                    let _ = (legacyCameraCapturedMediaSignals(from: permittedResult, context: self.context, initialCaption: inputText, sendPaidMessageStars: sendPaidMessageStars, timer: timer)
+                    |> deliverOnMainQueue).startStandalone(next: { [weak self] signals in
+                        guard let self else { return }
+                        didSend = true
+                        if isEditingMessage {
+                            self.editMessageMediaWithLegacySignals(signals)
+                            commit()
+                        } else {
+                            self.enqueueMediaMessages(signals: signals, silentPosting: silent, scheduleTime: schedule, completion: commit)
+                        }
+                        if !inputText.string.isEmpty { self.clearInputText() }
+                        self.attachmentController?.dismiss(animated: false, completion: nil)
+                    }, completed: {
+                        if !didSend { returnToCameraImpl?() }
+                    })
+                }
+                var items: [ActionSheetItem] = [ActionSheetButtonItem(title: ForkCameraStrings.send, action: { [weak sheet] in
+                    sheet?.dismissAnimated()
+                    send(false, nil, nil)
+                })]
+                if !isEditingMessage, let peer = self.presentationInterfaceState.renderedPeer?.peer, peer.id != self.context.account.peerId {
+                    items.append(ActionSheetButtonItem(title: presentationData.strings.Conversation_SendMessage_SendSilently, action: { [weak sheet] in
+                        sheet?.dismissAnimated()
+                        send(true, nil, nil)
+                    }))
+                }
+                if !isEditingMessage, self.presentationInterfaceState.subject != .scheduledMessages, self.presentationInterfaceState.sendPaidMessageStars == nil, self.presentationInterfaceState.renderedPeer?.peer?.id.namespace != Namespaces.Peer.SecretChat {
+                    items.append(ActionSheetButtonItem(title: presentationData.strings.Conversation_SendMessage_ScheduleMessage, action: { [weak self, weak sheet] in
+                        sheet?.dismissAnimated()
+                        self?.presentScheduleTimePicker(style: .media, presentInOverlay: true, cancelled: { returnToCameraImpl?() }, completion: { result in
+                            send(result.silentPosting, result.time, nil)
+                        })
+                    }))
+                }
+                if !isEditingMessage, let peer = self.presentationInterfaceState.renderedPeer?.peer, peer.id != self.context.account.peerId,
+                   peer.id.namespace == Namespaces.Peer.CloudUser || peer.id.namespace == Namespaces.Peer.SecretChat {
+                    items.append(ActionSheetButtonItem(title: ForkCameraStrings.timer, action: { [weak self, weak sheet] in
+                        sheet?.dismissAnimated()
+                        self?.presentTimerPicker(style: .media, cancelled: { returnToCameraImpl?() }, completion: { timer in
+                            send(false, nil, timer)
+                        })
+                    }))
+                }
+                sheet.setItemGroups([
+                    ActionSheetItemGroup(items: items),
+                    ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { [weak sheet] in
+                        sheet?.dismissAnimated()
+                        returnToCameraImpl?()
+                    })])
+                ])
+                self.presentInGlobalOverlay(sheet)
+            }
+
+            let configureCamera: (ViewController) -> Void = { [weak self] controller in
+                guard let camera = controller as? CameraScreen else { return }
+                camera.capturePermission = { [weak self, weak controller] isVideo in
+                    guard let self else { return false }
+                    if let text = self.cameraCaptureRestriction(hasPhoto: !isVideo, hasVideo: isVideo) {
+                        controller?.present(textAlertController(context: self.context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                        return false
+                    }
+                    return true
+                }
+                camera.recognizedCode = { [weak self, weak controller] code in
+                    guard let self else { return false }
                     if let webSettings = parseWebProxySettingsLink(code), case let .web(secret, path) = webSettings.connection {
-                        strongSelf.openResolved(result: ResolvedUrl.webProxy(host: webSettings.host, path: path, secret: secret), sourceMessageId: nil)
-                    } else if let (host, port, username, password, secret) = parseProxyUrl(sharedContext: strongSelf.context.sharedContext, url: code) {
-                        strongSelf.openResolved(result: ResolvedUrl.proxy(host: host, port: port, username: username, password: password, secret: secret), sourceMessageId: nil)
+                        controller?.dismiss()
+                        self.openResolved(result: .webProxy(host: webSettings.host, path: path, secret: secret), sourceMessageId: nil)
+                        return true
+                    }
+                    guard let (host, port, username, password, secret) = parseProxyUrl(sharedContext: self.context.sharedContext, url: code) else { return false }
+                    controller?.dismiss()
+                    self.openResolved(result: .proxy(host: host, port: port, username: username, password: password, secret: secret), sourceMessageId: nil)
+                    return true
+                }
+            }
+
+            if let cameraHolder = cameraView as? CameraHolder {
+                let cameraScreen = strongSelf.context.sharedContext.makeCameraScreen(
+                    context: strongSelf.context,
+                    mode: .sticker,
+                    cameraHolder: cameraHolder,
+                    transitionIn: CameraScreenTransitionIn(
+                        sourceView: cameraHolder.parentView,
+                        sourceRect: cameraHolder.parentView.bounds,
+                        sourceCornerRadius: 0.0,
+                        useFillAnimation: false
+                    ),
+                    transitionOut: { _ in
+                        return CameraScreenTransitionOut(
+                            destinationView: cameraHolder.parentView,
+                            destinationRect: cameraHolder.parentView.bounds,
+                            destinationCornerRadius: 0.0
+                        )
+                    },
+                    completion: { result, commit in
+                        presentCapturedResult(result, commit)
+                    },
+                    transitionedOut: { [weak cameraHolder] in
+                        cameraHolder?.restore()
+                    }
+                )
+
+                configureCamera(cameraScreen)
+                if let presentCameraScreen {
+                    presentCameraScreen(cameraScreen)
+                } else {
+                    strongSelf.push(cameraScreen)
+                }
+
+                returnToCameraImpl = { [weak cameraScreen] in
+                    if let cameraScreen = cameraScreen as? CameraScreen {
+                        cameraScreen.returnFromEditor()
                     }
                 }
-            }, presentSchedulePicker: { [weak self] _, done in
-                if let strongSelf = self {
-                    strongSelf.presentScheduleTimePicker(style: .media, presentInOverlay: true, completion: { [weak self] result in
-                        if let strongSelf = self {
-                            done(result.time, result.silentPosting)
-                            if strongSelf.presentationInterfaceState.subject != .scheduledMessages && result.time != scheduleWhenOnlineTimestamp {
-                                strongSelf.openScheduledMessages()
-                            }
-                        }
-                    })
+                return
+            }
+
+            // Camera capture without an attachment preview holder uses the same send options.
+            let cameraScreen = strongSelf.context.sharedContext.makeCameraScreen(
+                context: strongSelf.context,
+                mode: .sticker,
+                cameraHolder: nil,
+                transitionIn: nil,
+                transitionOut: { _ in nil },
+                completion: { result, commit in
+                    presentCapturedResult(result, commit)
+                },
+                transitionedOut: nil
+            )
+
+            configureCamera(cameraScreen)
+            if let presentCameraScreen {
+                presentCameraScreen(cameraScreen)
+            } else {
+                strongSelf.push(cameraScreen)
+            }
+
+            returnToCameraImpl = { [weak cameraScreen] in
+                if let cameraScreen = cameraScreen as? CameraScreen {
+                    cameraScreen.returnFromEditor()
                 }
-            }, presentTimerPicker: { [weak self] done in
-                if let strongSelf = self {
-                    strongSelf.presentTimerPicker(style: .media, completion: { time in
-                        done(time)
-                    })
-                }
-            }, getCaptionPanelView: { [weak self] in
-                return self?.getCaptionPanelView(isFile: false)
-            }, photoToolbarView: { [context = strongSelf.context] backButton, doneButton, solidBackground, hasSendStarsButton in
-                return makeMediaPickerPhotoToolbarView(context: context, backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
-            }, dismissedWithResult: { [weak self] in
-                self?.attachmentController?.dismiss(animated: false, completion: nil)
-            }, finishedTransitionIn: { [weak self] in
-                self?.attachmentController?.scrollToTop?()
-            })
+            }
+            strongSelf.attachmentController?.scrollToTop?()
         })
     }
 

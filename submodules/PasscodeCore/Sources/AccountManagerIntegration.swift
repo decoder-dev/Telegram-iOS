@@ -56,6 +56,10 @@ private func resolveAccessChallenge(_ current: PostboxAccessChallengeData?, allo
     case let .plaintextPassword(code):
         let reference = try credentials.migrateLegacy(code: code, kind: .alphanumeric)
         return .some(reference.map { accessChallengeData(reference: $0) } ?? .none)
+    case .numericalPasswordHash, .plaintextPasswordHash:
+        // A digest cannot be migrated without a successfully verified candidate.
+        // Keep the challenge until the entry controller authenticates it.
+        return nil
     case .none, .secured:
         return nil
     }

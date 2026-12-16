@@ -964,7 +964,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         controller.present(translationController, in: .window(.root))
                     }
                 })
-            case .quote:
+            case .quote, .addFilter:
                 break
             }
         }
@@ -1201,23 +1201,28 @@ private final class GiftViewSheetContent: CombinedComponent {
                     actions: [
                         TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
                         TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_Convert_Convert, action: { [weak self, weak controller, weak navigationController] in
-                            guard let self else {
+                            guard let self, let controller else {
                                 return
                             }
                             
-                            if let convertToStars = controller?.convertToStars {
+                            // The balance is refreshed once the conversion has actually completed
+                            // (here, or through `ProfileGiftsContext.convertStarGift(completion:)`
+                            // for the profile's own `convertToStars`), not on a fixed 2.5 s timer
+                            // that could read the balance before the server applied the sale.
+                            if let convertToStars = controller.convertToStars {
                                 convertToStars(reference)
                             } else {
                                 let _ = (self.context.engine.payments.convertStarGift(reference: reference)
-                                |> deliverOnMainQueue).startStandalone()
+                                |> deliverOnMainQueue).startStandalone(completed: {
+                                    starsContext.load(force: true)
+                                })
                             }
                             
-                            controller?.dismissAnimated()
-                            
-                            if let navigationController {
-                                Queue.mainQueue().after(2.5) {
-                                    starsContext.load(force: true)
-                                    
+                            // Open the Stars screen once the sheet has actually finished
+                            // dismissing, rather than after a fixed 2.5 s delay.
+                            let context = self.context
+                            controller.dismissAnimated(completion: { [weak navigationController] in
+                                if let navigationController {
                                     let text: String
                                     if isChannelGift {
                                         text = presentationData.strings.Gift_Convert_Success_ChannelText(
@@ -1227,10 +1232,10 @@ private final class GiftViewSheetContent: CombinedComponent {
                                         text = presentationData.strings.Gift_Convert_Success_Text(
                                             presentationData.strings.Gift_Convert_Success_Text_Stars(Int32(clamping: convertStars))
                                         ).string
-                                        if let starsContext = self.context.starsContext {
+                                        if !context.sharedContext.immediateForkExtrasSettings.disableGiftStarsRedirect, let starsContext = context.starsContext {
                                             navigationController.pushViewController(
-                                                self.context.sharedContext.makeStarsTransactionsScreen(
-                                                    context: self.context,
+                                                context.sharedContext.makeStarsTransactionsScreen(
+                                                    context: context,
                                                     starsContext: starsContext
                                                 ),
                                                 animated: true
@@ -1256,7 +1261,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                                         lastController.present(resultController, in: .current)
                                     }
                                 }
-                            }
+                            })
                         })
                     ],
                     parseMarkdown: true
@@ -2138,11 +2143,38 @@ private final class GiftViewSheetContent: CombinedComponent {
                 return
             }
             
-            guard let arguments = self.subject.arguments else {
+
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+
+            if let deleteDisappearedGift = controller.deleteDisappearedGift {
+                let items: [ContextMenuItem] = [
+                    .action(ContextMenuActionItem(
+                        text: presentationData.strings.Common_Delete,
+                        textColor: .destructive,
+                        icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)
+                        },
+                        action: { [weak controller] c, _ in
+                            c?.dismiss(completion: {
+                                deleteDisappearedGift()
+                                controller?.dismissAnimated()
+                            })
+                        }
+                    ))
+                ]
+                let contextController = makeContextController(
+                    presentationData: presentationData,
+                    source: .reference(GiftViewContextReferenceContentSource(controller: controller, sourceView: sourceView)),
+                    items: .single(ContextController.Items(content: .list(items))),
+                    gesture: nil
+                )
+                controller.presentInGlobalOverlay(contextController)
                 return
             }
             
-            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            guard let arguments = self.subject.arguments else {
+                return
+            }
             
             guard case let .unique(gift) = arguments.gift else {
                 if self.canDeleteGift {
@@ -3189,6 +3221,8 @@ private final class GiftViewSheetContent: CombinedComponent {
             let theme = environment.theme
             let strings = environment.strings
             let dateTimeFormat = environment.dateTimeFormat
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+
             let nameDisplayOrder = component.context.sharedContext.currentPresentationData.with { $0 }.nameDisplayOrder
             let controller = environment.controller
             
@@ -3236,6 +3270,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             var releasedByPeer: EnginePeer?
             var canGiftUpgrade = false
             var isDismantled = false
+            let isDisappearedGift = (controller() as? GiftViewScreen)?.deleteDisappearedGift != nil
             
             if case let .soldOutGift(gift) = subject {
                 animationFile = gift.file
@@ -3319,7 +3354,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 } else if isSelfGift {
                     titleString = strings.Gift_View_Self_Title
                 } else {
-                    titleString = incoming ? strings.Gift_View_ReceivedTitle : strings.Gift_View_Title
+                    titleString = incoming && !isDisappearedGift ? strings.Gift_View_ReceivedTitle : strings.Gift_View_Title
                 }
             } else {
                 animationFile = nil
@@ -3335,6 +3370,18 @@ private final class GiftViewSheetContent: CombinedComponent {
             
             if let uniqueGift, uniqueGift.owner == nil {
                 isDismantled = true
+            }
+
+            // A gift that has disappeared from a profile is only a record of
+            // it: nothing on it can be bought, upgraded or managed anymore.
+            if isDisappearedGift {
+                incoming = false
+                isChannelGift = false
+                isMyOwnedUniqueGift = false
+                isMyHostedUniqueGift = false
+                isMyWalletGift = false
+                canGiftUpgrade = false
+                canUpgrade = false
             }
 
             let giftMessageNameHidden: Bool
@@ -3403,20 +3450,20 @@ private final class GiftViewSheetContent: CombinedComponent {
                         entities: giftMessageEntities,
                         baseColor: .white,
                         linkColor: .white,
-                        baseFont: Font.regular(13.0),
-                        linkFont: Font.regular(13.0),
-                        boldFont: Font.semibold(13.0),
-                        italicFont: Font.italic(13.0),
-                        boldItalicFont: Font.semiboldItalic(13.0),
-                        fixedFont: Font.monospace(13.0),
-                        blockQuoteFont: Font.regular(13.0),
+                        baseFont: Font.regular(floor(fontSize * 13.0 / 17.0)),
+                        linkFont: Font.regular(floor(fontSize * 13.0 / 17.0)),
+                        boldFont: Font.semibold(floor(fontSize * 13.0 / 17.0)),
+                        italicFont: Font.italic(floor(fontSize * 13.0 / 17.0)),
+                        boldItalicFont: Font.semiboldItalic(floor(fontSize * 13.0 / 17.0)),
+                        fixedFont: Font.monospace(floor(fontSize * 13.0 / 17.0)),
+                        blockQuoteFont: Font.regular(floor(fontSize * 13.0 / 17.0)),
                         message: sourceMessage,
                         paragraphAlignment: .left
                     )
                 } else {
                     giftMessageAttributedText = NSAttributedString(
                         string: giftMessageText,
-                        font: Font.regular(13.0),
+                        font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                         textColor: .white,
                         paragraphAlignment: .left
                     )
@@ -3446,7 +3493,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 giftMessageHeaderHeight = 258.0 + bubbleHeight
             }
             
-            if !canUpgrade, let gift = state.starGiftsMap[giftId], let _ = gift.upgradeStars {
+            if !canUpgrade, !isDisappearedGift, let gift = state.starGiftsMap[giftId], let _ = gift.upgradeStars {
                 canUpgrade = true
             }
                                     
@@ -3506,7 +3553,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     component: MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: peerName,
-                            font: Font.bold(20.0),
+                            font: Font.bold(floor(fontSize * 20.0 / 17.0)),
                             textColor: .white,
                             paragraphAlignment: .center
                         )),
@@ -3538,7 +3585,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     component: MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.Gift_Wear_Wear(giftTitle).string,
-                            font: Font.bold(24.0),
+                            font: Font.bold(floor(fontSize * 24.0 / 17.0)),
                             textColor: theme.actionSheet.primaryTextColor,
                             paragraphAlignment: .center
                         )),
@@ -3552,7 +3599,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     component: MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.Gift_Wear_GetBenefits,
-                            font: Font.regular(15.0),
+                            font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                             textColor: theme.actionSheet.primaryTextColor,
                             paragraphAlignment: .center
                         )),
@@ -3589,19 +3636,19 @@ private final class GiftViewSheetContent: CombinedComponent {
             
             var headerComponents: [() -> Void] = []
             
-            let tableFont = Font.regular(15.0)
-            let tableBoldFont = Font.semibold(15.0)
-            let tableItalicFont = Font.italic(15.0)
-            let tableBoldItalicFont = Font.semiboldItalic(15.0)
-            let tableMonospaceFont = Font.monospace(15.0)
-            let tableLargeMonospaceFont = Font.monospace(16.0)
+            let tableFont = Font.regular(floor(fontSize * 15.0 / 17.0))
+            let tableBoldFont = Font.semibold(floor(fontSize * 15.0 / 17.0))
+            let tableItalicFont = Font.italic(floor(fontSize * 15.0 / 17.0))
+            let tableBoldItalicFont = Font.semiboldItalic(floor(fontSize * 15.0 / 17.0))
+            let tableMonospaceFont = Font.monospace(floor(fontSize * 15.0 / 17.0))
+            let tableLargeMonospaceFont = Font.monospace(floor(fontSize * 16.0 / 17.0))
             
             let tableTextColor = theme.list.itemPrimaryTextColor
             let tableLinkColor = theme.list.itemAccentColor
             
             var resellAmount: CurrencyAmount?
             var selling = false
-            if let uniqueGift {
+            if let uniqueGift, !isDisappearedGift {
                 if uniqueGift.resellForTonOnly {
                     resellAmount = uniqueGift.resellAmounts?.first(where: { $0.currency == .ton })
                 } else {
@@ -3693,7 +3740,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                             textColor: secondaryTextColor,
                             accentColor: linkColor,
                             iconName: "Premium/Collectible/Badge",
-                            iconColor: linkColor
+                            iconColor: linkColor,
+                            fontSize: fontSize
                         ))
                     )
                 )
@@ -3707,7 +3755,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                             textColor: secondaryTextColor,
                             accentColor: linkColor,
                             iconName: "Premium/BoostPerk/CoverColor",
-                            iconColor: linkColor
+                            iconColor: linkColor,
+                            fontSize: fontSize
                         ))
                     )
                 )
@@ -3721,7 +3770,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                             textColor: secondaryTextColor,
                             accentColor: linkColor,
                             iconName: "Premium/Collectible/Proof",
-                            iconColor: linkColor
+                            iconColor: linkColor,
+                            fontSize: fontSize
                         ))
                     )
                 )
@@ -3811,7 +3861,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     }
                     
                     let upgradeDescriptionMeasure = upgradeDescriptionMeasure.update(
-                        component: MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Upgrade_ViewAllVariants, font: Font.semibold(13.0), textColor: .clear))),
+                        component: MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Upgrade_ViewAllVariants, font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: .clear))),
                         availableSize: context.availableSize,
                         transition: .immediate
                     )
@@ -3825,7 +3875,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         component: MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: title,
-                                font: Font.bold(20.0),
+                                font: Font.bold(floor(fontSize * 20.0 / 17.0)),
                                 textColor: .white,
                                 paragraphAlignment: .center
                             )),
@@ -3877,7 +3927,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                                         )
                                     )),
                                     AnyComponentWithIdentity(id: "text", component: AnyComponent(
-                                        MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Upgrade_ViewAllVariants, font: Font.semibold(13.0), textColor: .white)))
+                                        MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Upgrade_ViewAllVariants, font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: .white)))
                                     )),
                                     AnyComponentWithIdentity(id: "arrow", component: AnyComponent(
                                         BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: .white)
@@ -3926,7 +3976,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                             textColor: secondaryTextColor,
                             accentColor: linkColor,
                             iconName: "Premium/Collectible/Unique",
-                            iconColor: linkColor
+                            iconColor: linkColor,
+                            fontSize: fontSize
                         ))
                     )
                 )
@@ -3940,7 +3991,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                             textColor: secondaryTextColor,
                             accentColor: linkColor,
                             iconName: "Premium/Collectible/Tradable",
-                            iconColor: linkColor
+                            iconColor: linkColor,
+                            fontSize: fontSize
                         ))
                     )
                 )
@@ -3954,7 +4006,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                             textColor: secondaryTextColor,
                             accentColor: linkColor,
                             iconName: "Premium/Collectible/Wearable",
-                            iconColor: linkColor
+                            iconColor: linkColor,
+                            fontSize: fontSize
                         ))
                     )
                 )
@@ -3999,7 +4052,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                                     selected: state.keepOriginalInfo
                                 ))),
                                 AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
-                                    text: .plain(NSAttributedString(string: keepInfoText, font: Font.regular(13.0), textColor: theme.list.itemSecondaryTextColor))
+                                    text: .plain(NSAttributedString(string: keepInfoText, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: theme.list.itemSecondaryTextColor))
                                 )))
                             ],
                             spacing: 10.0
@@ -4115,8 +4168,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                     descriptionText = modifiedString
                 }
                 
-                let titleFont = Font.bold(20.0)
-                let smallTitleFont = Font.bold(15.0)
+                let titleFont = Font.bold(floor(fontSize * 20.0 / 17.0))
+                let smallTitleFont = Font.bold(floor(fontSize * 15.0 / 17.0))
                 let numberFont: UIFont
                 if let number = context.component.subject.arguments?.giftNumber, number < 1000 {
                     numberFont = titleFont
@@ -4150,7 +4203,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 var descriptionOffset: CGFloat = 0.0
                 if let subtitleString {
                     let textColor = theme.actionSheet.secondaryTextColor
-                    let textFont = Font.regular(13.0)
+                    let textFont = Font.regular(floor(fontSize * 13.0 / 17.0))
                     let subtitleAttributedString = parseMarkdownIntoAttributedString(
                         subtitleString,
                         attributes: MarkdownAttributes(body: MarkdownAttributeSet(font: textFont, textColor: textColor), bold: MarkdownAttributeSet(font: textFont, textColor: textColor), link: MarkdownAttributeSet(font: textFont, textColor: theme.actionSheet.controlAccentColor), linkAttribute: { contents in
@@ -4200,7 +4253,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         case .ton:
                             valueString = "💎\(valueString)"
                         }
-                        let priceButtonAttributedString = NSMutableAttributedString(string: strings.Gift_View_OnSale(valueString).string, font: Font.regular(13.0), textColor: .white)
+                        let priceButtonAttributedString = NSMutableAttributedString(string: strings.Gift_View_OnSale(valueString).string, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: .white)
                         let starRange = (priceButtonAttributedString.string as NSString).range(of: "⭐️")
                         if starRange.location != NSNotFound {
                             priceButtonAttributedString.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .stars(tinted: true)), range: starRange)
@@ -4290,7 +4343,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     let textColor: UIColor
                     
                     if let _ = uniqueGift {
-                        textFont = Font.regular(13.0)
+                        textFont = Font.regular(floor(fontSize * 13.0 / 17.0))
                         if hasDescriptionButton {
                             textColor = vibrantColor.mixedWith(UIColor.white, alpha: 0.4)
                         } else {
@@ -4298,10 +4351,10 @@ private final class GiftViewSheetContent: CombinedComponent {
                             useDescriptionTint = true
                         }
                     } else {
-                        textFont = soldOut ? Font.medium(15.0) : Font.regular(15.0)
+                        textFont = soldOut ? Font.medium(floor(fontSize * 15.0 / 17.0)) : Font.regular(floor(fontSize * 15.0 / 17.0))
                         textColor = soldOut ? theme.list.itemDestructiveColor : theme.list.itemPrimaryTextColor
                     }
-                    let boldTextFont = hasGiftMessage ? Font.semibold(13.0) : textFont
+                    let boldTextFont = hasGiftMessage ? Font.semibold(floor(fontSize * 13.0 / 17.0)) : textFont
                     let markdownAttributes = MarkdownAttributes(body: MarkdownAttributeSet(font: textFont, textColor: useDescriptionTint ? .white : textColor), bold: MarkdownAttributeSet(font: boldTextFont, textColor: useDescriptionTint ? .white : textColor), link: MarkdownAttributeSet(font: textFont, textColor: linkColor), linkAttribute: { contents in
                         return (TelegramTextAttributes.URL, contents)
                     })
@@ -4309,7 +4362,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     descriptionText = descriptionText.replacingOccurrences(of: " >]", with: "\u{00A0}>]")
                     let attributedString = parseMarkdownIntoAttributedString(descriptionText, attributes: markdownAttributes, textAlignment: .center).mutableCopy() as! NSMutableAttributedString
                     if let range = attributedString.string.range(of: "*"), let starImage = state.cachedSmallStarImage?.0 {
-                        attributedString.addAttribute(.font, value: Font.regular(13.0), range: NSRange(range, in: attributedString.string))
+                        attributedString.addAttribute(.font, value: Font.regular(floor(fontSize * 13.0 / 17.0)), range: NSRange(range, in: attributedString.string))
                         attributedString.addAttribute(.attachment, value: starImage, range: NSRange(range, in: attributedString.string))
                         attributedString.addAttribute(.baselineOffset, value: 1.0, range: NSRange(range, in: attributedString.string))
                     }
@@ -4323,7 +4376,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                             AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: "\(strings.Gift_Unique_Collectible) #", font: textFont, color: .white, tintColor: textColor)))
                         ]
                         
-                        let numberFont = Font.with(size: 13.0, traits: .monospacedNumbers)
+                        let numberFont = Font.with(size: floor(fontSize * 13.0 / 17.0), traits: .monospacedNumbers)
                         let spinningItems: [AnyComponentWithIdentity<Empty>] = [
                             AnyComponentWithIdentity(id: "0", component: AnyComponent(Text(text: "0", font: numberFont, color: textColor))),
                             AnyComponentWithIdentity(id: "1", component: AnyComponent(Text(text: "1", font: numberFont, color: textColor))),
@@ -4563,7 +4616,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 }
                 
                 if nameHidden && uniqueGift == nil {
-                    let textFont = Font.regular(13.0)
+                    let textFont = Font.regular(floor(fontSize * 13.0 / 17.0))
                     let textColor = theme.list.itemSecondaryTextColor
                     
                     let hiddenDescription: String
@@ -4885,6 +4938,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                                     buttonColor: buttonColor,
                                     iconName: "Premium/Collectible/Transfer",
                                     isLocked: isMyHostedUniqueGift && !isMyWalletGift,
+                                    listFontSize: fontSize,
                                     action: { [weak state] in
                                         state?.transferGift()
                                     }
@@ -4909,6 +4963,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                                 title: isWearing ? strings.Gift_View_Header_TakeOff : strings.Gift_View_Header_Wear,
                                 buttonColor: buttonColor,
                                 iconName: isWearing ? "Premium/Collectible/Unwear" : "Premium/Collectible/Wear",
+                                listFontSize: fontSize,
                                 action: { [weak state] in
                                     if let state {
                                         if isWearing {
@@ -4969,6 +5024,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                                     buttonColor: buttonColor,
                                     iconName: (uniqueGift.resellAmounts ?? []).isEmpty ? "Premium/Collectible/Sell" : "Premium/Collectible/Unlist",
                                     isLocked: isMyHostedUniqueGift || isMyWalletGift,
+                                    listFontSize: fontSize,
                                     action: { [weak state] in
                                         state?.resellGift()
                                     }
@@ -4989,7 +5045,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     }
                     
                     if isMyHostedUniqueGift, let address = uniqueGift.giftAddress {
-                        let textFont = Font.regular(13.0)
+                        let textFont = Font.regular(floor(fontSize * 13.0 / 17.0))
                         let textColor = theme.list.itemSecondaryTextColor
                         let linkColor = theme.actionSheet.controlAccentColor
                         
@@ -5114,11 +5170,11 @@ private final class GiftViewSheetContent: CombinedComponent {
                                 title = nil
                                 hasBackground = false
                                 
-                                let tableFont = Font.regular(13.0)
-                                let tableBoldFont = Font.semibold(13.0)
-                                let tableItalicFont = Font.italic(13.0)
-                                let tableBoldItalicFont = Font.semiboldItalic(13.0)
-                                let tableMonospaceFont = Font.monospace(13.0)
+                                let tableFont = Font.regular(floor(fontSize * 13.0 / 17.0))
+                                let tableBoldFont = Font.semibold(floor(fontSize * 13.0 / 17.0))
+                                let tableItalicFont = Font.italic(floor(fontSize * 13.0 / 17.0))
+                                let tableBoldItalicFont = Font.semiboldItalic(floor(fontSize * 13.0 / 17.0))
+                                let tableMonospaceFont = Font.monospace(floor(fontSize * 13.0 / 17.0))
                                 
                                 let senderName = (senderPeerId.flatMap { state.peerMap[$0]?.displayTitle(strings: strings, displayOrder: nameDisplayOrder) })
                                 let recipientName = state.peerMap[recipientPeerId]?.displayTitle(strings: strings, displayOrder: nameDisplayOrder) ?? ""
@@ -5495,7 +5551,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                 let table = table.update(
                     component: TableComponent(
                         theme: theme,
-                        items: tableItems
+                        items: tableItems,
+                        fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                     ),
                     availableSize: CGSize(width: context.availableSize.width - sideInset * 2.0, height: .greatestFiniteMagnitude),
                     transition: context.transition
@@ -5528,7 +5585,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 isChatTheme = true
             }
             if ((incoming && !converted && !upgraded) || exported || selling || isChatTheme) && (!showUpgradePreview && !showWearPreview && !isDismantled) {
-                let textFont = Font.regular(13.0)
+                let textFont = Font.regular(floor(fontSize * 13.0 / 17.0))
                 let textColor = theme.list.itemSecondaryTextColor
                 let linkColor = theme.actionSheet.controlAccentColor
                 
@@ -5636,7 +5693,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
             
             let buttonBackground = ButtonComponent.Background(
-                style: .glass,
+                style: .legacy,
                 color: theme.list.itemCheckColors.fillColor,
                 foreground: theme.list.itemCheckColors.foregroundColor,
                 pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -5649,7 +5706,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         background: buttonBackground,
                         content: AnyComponentWithIdentity(
                             id: AnyHashable("custom"),
-                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: customAction.title, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: customAction.title, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                         ),
                         isEnabled: true,
                         displaysProgress: state.inProgress,
@@ -5664,7 +5721,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         background: buttonBackground,
                         content: AnyComponentWithIdentity(
                             id: AnyHashable("skip"),
-                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Upgrade_Skip, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Upgrade_Skip, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                         ),
                         isEnabled: true,
                         displaysProgress: state.inProgress,
@@ -5688,14 +5745,15 @@ private final class GiftViewSheetContent: CombinedComponent {
                             VStack([
                                 AnyComponentWithIdentity(
                                     id: AnyHashable("label"),
-                                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Wear_Start, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Wear_Start, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                                 ),
                                 AnyComponentWithIdentity(
                                     id: AnyHashable("level"),
                                     component: AnyComponent(PremiumLockButtonSubtitleComponent(
                                         count: requiredLevel,
                                         theme: theme,
-                                        strings: strings
+                                        strings: strings,
+                                        fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                                     ))
                                 )
                             ], spacing: 3.0)
@@ -5713,7 +5771,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                                 ),
                                 AnyComponentWithIdentity(
                                     id: AnyHashable("label"),
-                                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Wear_Start, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Wear_Start, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                                 )
                             ], spacing: 3.0)
                         )
@@ -5721,7 +5779,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 } else {
                     buttonContent = AnyComponentWithIdentity(
                         id: AnyHashable("wear"),
-                        component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Wear_Start, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                        component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Wear_Start, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                     )
                 }
                 
@@ -5817,7 +5875,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     upgradeString = strings.Gift_Upgrade_UpgradeFor(" # \(priceString)").string
                 }
                 let buttonTitle = subject.arguments?.upgradeStars != nil ? strings.Gift_Upgrade_Confirm : upgradeString
-                let buttonAttributedString = NSMutableAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+                let buttonAttributedString = NSMutableAttributedString(string: buttonTitle, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
                 if let range = buttonAttributedString.string.range(of: "#"), let starImage = state.cachedStarImage?.0 {
                     buttonAttributedString.addAttribute(.attachment, value: starImage, range: NSRange(range, in: buttonAttributedString.string))
                     buttonAttributedString.addAttribute(.foregroundColor, value: theme.list.itemCheckColors.foregroundColor, range: NSRange(range, in: buttonAttributedString.string))
@@ -5889,7 +5947,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         }
                         
                         buttonTitleItems.append(AnyComponentWithIdentity(id: "animated_label", component: AnyComponent(AnimatedTextComponent(
-                            font: Font.with(size: 17.0, weight: .semibold, traits: .monospacedNumbers),
+                            font: Font.with(size: floor(fontSize * 17.0 / 17.0), weight: .semibold, traits: .monospacedNumbers),
                             color: theme.list.itemCheckColors.foregroundColor,
                             items: buttonAnimatedTitleItems,
                             noDelay: true,
@@ -5931,7 +5989,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     }
                     
                     buttonTitleItems.append(AnyComponentWithIdentity(id: "timer", component: AnyComponent(AnimatedTextComponent(
-                        font: Font.with(size: 11.0, weight: .medium, traits: .monospacedNumbers),
+                        font: Font.with(size: floor(fontSize * 11.0 / 17.0), weight: .medium, traits: .monospacedNumbers),
                         color: environment.theme.list.itemCheckColors.foregroundColor.withAlphaComponent(0.7),
                         items: buttonAnimatedTitleItems,
                         noDelay: true
@@ -5970,7 +6028,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         background: buttonBackground,
                         content: AnyComponentWithIdentity(
                             id: AnyHashable("button"),
-                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: buttonTitle, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                         ),
                         isEnabled: true,
                         displaysProgress: false,
@@ -5993,7 +6051,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                             id: AnyHashable("previewUpgrade"),
                             component: AnyComponent(HStack([
                                 AnyComponentWithIdentity(id: 0, component: AnyComponent(
-                                    MultilineTextComponent(text: .plain(NSAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))
+                                    MultilineTextComponent(text: .plain(NSAttributedString(string: buttonTitle, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))
                                 ))),
                                 AnyComponentWithIdentity(id: 1, component: AnyComponent(
                                     LottieComponent(
@@ -6019,7 +6077,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         background: buttonBackground,
                         content: AnyComponentWithIdentity(
                             id: AnyHashable("button"),
-                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: buttonTitle, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                         ),
                         isEnabled: true,
                         displaysProgress: state.inProgress,
@@ -6050,13 +6108,13 @@ private final class GiftViewSheetContent: CombinedComponent {
                     currencyAmount = formatTonAmountText(resellAmount.amount.value, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: nil)
                     
                     if let starsAmount = uniqueGift?.resellAmounts?.first(where: { $0.currency == .stars }) {
-                        buttonAttributedSubtitleString = NSMutableAttributedString(string: strings.Gift_View_EqualsTo(" # \(formatStarsAmountText(starsAmount.amount, dateTimeFormat: environment.dateTimeFormat))").string, font: Font.medium(11.0), textColor: theme.list.itemCheckColors.foregroundColor.withAlphaComponent(0.7), paragraphAlignment: .center)
+                        buttonAttributedSubtitleString = NSMutableAttributedString(string: strings.Gift_View_EqualsTo(" # \(formatStarsAmountText(starsAmount.amount, dateTimeFormat: environment.dateTimeFormat))").string, font: Font.medium(floor(fontSize * 11.0 / 17.0)), textColor: theme.list.itemCheckColors.foregroundColor.withAlphaComponent(0.7), paragraphAlignment: .center)
                     }
                 }
                 buyString += "  \(currencySymbol) \(currencyAmount)"
                 
                 let buttonTitle = subject.arguments?.upgradeStars != nil ? strings.Gift_Upgrade_Confirm : buyString
-                let buttonAttributedString = NSMutableAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+                let buttonAttributedString = NSMutableAttributedString(string: buttonTitle, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
                 
                 
                 if let range = buttonAttributedString.string.range(of: "#"), let starImage = state.cachedStarImage?.0 {
@@ -6102,7 +6160,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         background: buttonBackground,
                         content: AnyComponentWithIdentity(
                             id: AnyHashable("ok"),
-                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Common_OK, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Common_OK, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                         ),
                         isEnabled: true,
                         displaysProgress: state.inProgress,
@@ -6118,7 +6176,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     content: AnyComponent(
                         HStack([
                             AnyComponentWithIdentity(id: "label", component: AnyComponent(
-                                MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Upgrade_UpgradeNext, font: Font.regular(17.0), textColor: theme.actionSheet.controlAccentColor)))
+                                MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Upgrade_UpgradeNext, font: Font.regular(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.actionSheet.controlAccentColor)))
                             )),
                             AnyComponentWithIdentity(id: "icon", component: AnyComponent(
                                 GiftItemComponent(
@@ -6144,7 +6202,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 if state.cachedSmallChevronImage == nil || state.cachedSmallChevronImage?.1 !== environment.theme {
                     state.cachedSmallChevronImage = (generateTintedImage(image: UIImage(bundleImageName: "Item List/InlineTextRightArrow"), color: theme.actionSheet.controlAccentColor)!, theme)
                 }
-                let attributedString = NSMutableAttributedString(string: strings.Gift_Upgrade_SeePriceDecrease, font: Font.regular(13.0), textColor: theme.actionSheet.controlAccentColor)
+                let attributedString = NSMutableAttributedString(string: strings.Gift_Upgrade_SeePriceDecrease, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: theme.actionSheet.controlAccentColor)
                 if let range = attributedString.string.range(of: ">"), let chevronImage = state.cachedSmallChevronImage?.0 {
                     attributedString.addAttribute(.attachment, value: chevronImage, range: NSRange(range, in: attributedString.string))
                 }
@@ -6192,8 +6250,10 @@ private final class GiftViewSheetContent: CombinedComponent {
             ))
             
             var rightControlItems: [GlassControlGroupComponent.Item] = []
-            if uniqueGift != nil && !showWearPreview && !isDismantled {
-                if let _ = component.subject.arguments?.canCraftDate {
+            // A disappeared gift keeps its menu, to be deleted from the
+            // history, even once it has been dismantled.
+            if ((uniqueGift != nil && !isDismantled) || isDisappearedGift) && !showWearPreview {
+                if uniqueGift != nil, !isDisappearedGift, let _ = component.subject.arguments?.canCraftDate {
                     rightControlItems.append(GlassControlGroupComponent.Item(
                         id: AnyHashable("craft"),
                         content: .icon("Premium/Craft"),
@@ -6621,13 +6681,16 @@ final class GiftViewSheetComponent: CombinedComponent {
     
     let context: AccountContext
     let subject: GiftViewScreen.Subject
+    let headerText: String?
     
     init(
         context: AccountContext,
-        subject: GiftViewScreen.Subject
+        subject: GiftViewScreen.Subject,
+        headerText: String? = nil
     ) {
         self.context = context
         self.subject = subject
+        self.headerText = headerText
     }
     
     static func ==(lhs: GiftViewSheetComponent, rhs: GiftViewSheetComponent) -> Bool {
@@ -6635,6 +6698,9 @@ final class GiftViewSheetComponent: CombinedComponent {
             return false
         }
         if lhs.subject != rhs.subject {
+            return false
+        }
+        if lhs.headerText != rhs.headerText {
             return false
         }
         return true
@@ -6649,9 +6715,21 @@ final class GiftViewSheetComponent: CombinedComponent {
         return { context in
             let environment = context.environment[EnvironmentType.self]
             let controller = environment.controller
+            let fontSize = context.component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+
             
             var headerContent: AnyComponent<Empty>?
-            if let arguments = context.component.subject.arguments, case .unique = arguments.gift, let fromPeerId = arguments.fromPeerId, var fromPeerName = arguments.fromPeerName, arguments.fromPeerId != context.component.context.account.peerId && !(arguments.fromPeerId?.isTelegramNotifications ?? false) {
+            if let headerText = context.component.headerText {
+                headerContent = AnyComponent(
+                    HeaderContentComponent(
+                        attributedText: NSAttributedString(
+                            string: headerText,
+                            font: Font.semibold(floor(fontSize * 13.0 / 17.0)),
+                            textColor: .white
+                        )
+                    )
+                )
+            } else if let arguments = context.component.subject.arguments, case .unique = arguments.gift, let fromPeerId = arguments.fromPeerId, var fromPeerName = arguments.fromPeerName, arguments.fromPeerId != context.component.context.account.peerId && !(arguments.fromPeerId?.isTelegramNotifications ?? false) {
                 var showSenderInfo = false
                 if arguments.incoming {
                     showSenderInfo = true
@@ -6665,7 +6743,7 @@ final class GiftViewSheetComponent: CombinedComponent {
                         fromPeerName = "\(fromPeerName.prefix(25))…"
                     }
                     let rawString = environment.strings.Gift_View_SenderInfo(fromPeerName, dateString).string
-                    let attributedString = parseMarkdownIntoAttributedString(rawString, attributes: MarkdownAttributes(body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: .white), bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: .white), link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: .white), linkAttribute: { _ in return nil }))
+                    let attributedString = parseMarkdownIntoAttributedString(rawString, attributes: MarkdownAttributes(body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: .white), bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: .white), link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: .white), linkAttribute: { _ in return nil }))
                     
                     let context = context.component.context
                     headerContent = AnyComponent(
@@ -6715,7 +6793,7 @@ final class GiftViewSheetComponent: CombinedComponent {
                         maximumHeight: maximumContentHeight
                     )),
                     headerContent: headerContent,
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,
@@ -6751,14 +6829,14 @@ final class GiftViewSheetComponent: CombinedComponent {
                                     controller.dismissAllTooltips()
                                     controller.dismissBalanceOverlay()
                                     animateOut.invoke(Action { _ in
-                                        controller.dismiss(completion: nil)
+                                        controller.completeDismissal()
                                     })
                                 }
                             } else {
                                 if let controller = controller() as? GiftViewScreen {
                                     controller.dismissAllTooltips()
                                     controller.dismissBalanceOverlay()
-                                    controller.dismiss(completion: nil)
+                                    controller.completeDismissal()
                                 }
                             }
                         }
@@ -6998,6 +7076,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     fileprivate let shareStory: ((StarGift.UniqueGift) -> Void)?
     fileprivate let openChatTheme: (() -> Void)?
     fileprivate let customAction: CustomAction?
+    fileprivate let deleteDisappearedGift: (() -> Void)?
     
     public var disposed: () -> Void = {}
     
@@ -7007,6 +7086,8 @@ public class GiftViewScreen: ViewControllerComponentContainer {
         allSubjects: [GiftViewScreen.Subject]? = nil,
         index: Int? = nil,
         forceDark: Bool = false,
+        headerText: String? = nil,
+        deleteDisappearedGift: (() -> Void)? = nil,
         profileGiftsContext: ProfileGiftsContext? = nil,
         updateSavedToProfile: ((StarGiftReference, Bool) -> Void)? = nil,
         convertToStars: ((StarGiftReference) -> Void)? = nil,
@@ -7022,6 +7103,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     ) {
         self.context = context
         self.subject = subject
+        self.deleteDisappearedGift = deleteDisappearedGift
         
         self.profileGiftsContext = profileGiftsContext
         self.updateSavedToProfile = updateSavedToProfile
@@ -7063,6 +7145,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
                 items: items,
                 index: index ?? 0,
                 itemSpacing: 10.0,
+                headerText: headerText,
                 updated: { _, _ in
                     dismissTooltipsImpl?()
                 }
@@ -7078,7 +7161,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
         self.navigationPresentation = .flatModal
         self.automaticallyControlPresentationContextLayout = false
         
-        if let gift = subject.arguments?.gift, case .generic = gift {
+        if deleteDisappearedGift == nil, let gift = subject.arguments?.gift, case .generic = gift {
             let upgradableGiftsContext = ProfileGiftsContext(account: context.account, peerId: context.account.peerId, collectionId: nil, sorting: .date, filter: [.displayed, .hidden, .limitedUpgradable], limit: 50)
             self.upgradableDisposable = (upgradableGiftsContext.state
             |> deliverOnMainQueue).start(next: { [weak self] state in
@@ -7182,7 +7265,20 @@ public class GiftViewScreen: ViewControllerComponentContainer {
         ), elevatedLayout: false, position: .bottom, action: { _ in return true }), in: .current)
     }
     
-    public func dismissAnimated() {
+    private var dismissCompletion: (() -> Void)?
+    
+    /// Ends the sheet's dismissal, running the completion handed to `dismissAnimated(completion:)`
+    /// once the controller is actually gone.
+    fileprivate func completeDismissal() {
+        let completion = self.dismissCompletion
+        self.dismissCompletion = nil
+        self.dismiss(completion: completion)
+    }
+    
+    public func dismissAnimated(completion: (() -> Void)? = nil) {
+        if let completion {
+            self.dismissCompletion = completion
+        }
         self.dismissAllTooltips()
 
         let sheetTag = SheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()
@@ -7190,6 +7286,9 @@ public class GiftViewScreen: ViewControllerComponentContainer {
             view.dismissAnimated()
         } else if let view = self.node.hostView.findTaggedView(tag: sheetTag) as? SheetComponent<ViewControllerComponentContainer.Environment>.View {
             view.dismissAnimated()
+        } else if let completion = self.dismissCompletion {
+            self.dismissCompletion = nil
+            completion()
         }
         
         self.dismissBalanceOverlay()
@@ -7422,8 +7521,9 @@ final class ButtonContentComponent: Component {
         func update(component: ButtonContentComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
             self.component = component
             self.componentState = state
-                        
-            let attributedText = NSAttributedString(string: component.text, font: Font.regular(11.0), textColor: component.color)
+            
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            let attributedText = NSAttributedString(string: component.text, font: Font.regular(floor(fontSize * 11.0 / 17.0)), textColor: component.color)
             let titleSize = self.title.update(
                 transition: transition,
                 component: AnyComponent(
@@ -7487,6 +7587,7 @@ private final class HeaderButtonComponent: Component {
     let buttonColor: UIColor
     let iconName: String
     let isLocked: Bool
+    let listFontSize: CGFloat
     let action: () -> Void
     
     public init(
@@ -7494,12 +7595,14 @@ private final class HeaderButtonComponent: Component {
         buttonColor: UIColor,
         iconName: String,
         isLocked: Bool = false,
+        listFontSize: CGFloat = 17.0,
         action: @escaping () -> Void
     ) {
         self.title = title
         self.buttonColor = buttonColor
         self.iconName = iconName
         self.isLocked = isLocked
+        self.listFontSize = listFontSize
         self.action = action
     }
     
@@ -7514,6 +7617,9 @@ private final class HeaderButtonComponent: Component {
             return false
         }
         if lhs.isLocked != rhs.isLocked {
+            return false
+        }
+        if lhs.listFontSize != rhs.listFontSize {
             return false
         }
         return true
@@ -7552,6 +7658,7 @@ private final class HeaderButtonComponent: Component {
             self.component = component
             self.componentState = state
             
+            let fontSize = component.listFontSize
             let bounds = CGRect(origin: .zero, size: availableSize)
             
             self.backgroundView.update(size: bounds.size, cornerRadius: 16.0, isDark: true, tintColor: .init(kind: .custom(style: .default, color: component.buttonColor)), isInteractive: true, transition: transition)
@@ -7582,7 +7689,7 @@ private final class HeaderButtonComponent: Component {
                     MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: component.title,
-                            font: Font.regular(11.0),
+                            font: Font.regular(floor(fontSize * 11.0 / 17.0)),
                             textColor: UIColor.white,
                             paragraphAlignment: .natural
                         )),

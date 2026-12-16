@@ -149,6 +149,7 @@ public final class ReactionNode: ASDisplayNode, ReactionItemNode {
     
     private var animateInAnimationNode: AnimatedStickerNode?
     private var staticAnimationPlaceholderView: UIImageView?
+    private var builtinEmojiPlaceholder: UILabel?
     private let staticAnimationNode: AnimatedStickerNode
     private var stillAnimationNode: AnimatedStickerNode?
     private var customContentsNode: ASDisplayNode?
@@ -159,7 +160,7 @@ public final class ReactionNode: ASDisplayNode, ReactionItemNode {
     
     private var dismissedStillAnimationNodes: [AnimatedStickerNode] = []
     
-    private var fetchStickerDisposable: Disposable?
+    private let fetchStickerDisposables = DisposableSet()
     private var fetchFullAnimationDisposable: Disposable?
     
     private var validSize: CGSize?
@@ -178,8 +179,10 @@ public final class ReactionNode: ASDisplayNode, ReactionItemNode {
         return self.staticAnimationNode.currentFrameImage
     }
     
-    var isAnimationLoaded: Bool {
+    var canSelectReaction: Bool {
         return self.staticAnimationNode.currentFrameImage != nil
+            || self.builtinEmojiPlaceholder != nil
+            || self.animateInAnimationNode?.currentFrameImage != nil
     }
     
     public init(context: AccountContext, theme: PresentationTheme, item: ReactionItem, icon: EmojiPagerContentComponent.Item.Icon, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, loopIdle: Bool, isLocked: Bool, hasAppearAnimation: Bool = true, useDirectRendering: Bool = false) {
@@ -235,13 +238,14 @@ public final class ReactionNode: ASDisplayNode, ReactionItemNode {
                 }
             }
             
+            strongSelf.builtinEmojiPlaceholder?.isHidden = false
             strongSelf.animateInAnimationNode?.removeFromSupernode()
             strongSelf.animateInAnimationNode = nil
         }
         
-        self.fetchStickerDisposable = context.engine.resources.fetch(reference: .standalone(resource: item.appearAnimation._parse().resource), userLocation: .other, userContentType: .sticker).start()
-        self.fetchStickerDisposable = context.engine.resources.fetch(reference: .standalone(resource: item.stillAnimation._parse().resource), userLocation: .other, userContentType: .sticker).start()
-        self.fetchStickerDisposable = context.engine.resources.fetch(reference: .standalone(resource: item.listAnimation._parse().resource), userLocation: .other, userContentType: .sticker).start()
+        for file in [item.appearAnimation, item.stillAnimation, item.listAnimation] {
+            self.fetchStickerDisposables.add(context.engine.resources.fetch(reference: .standalone(resource: file._parse().resource), userLocation: .other, userContentType: .sticker).start())
+        }
         if let applicationAnimation = item.applicationAnimation {
             self.fetchFullAnimationDisposable = context.engine.resources.fetch(reference: .standalone(resource: applicationAnimation._parse().resource), userLocation: .other, userContentType: .sticker).start()
         }
@@ -267,7 +271,7 @@ public final class ReactionNode: ASDisplayNode, ReactionItemNode {
     }
     
     deinit {
-        self.fetchStickerDisposable?.dispose()
+        self.fetchStickerDisposables.dispose()
         self.fetchFullAnimationDisposable?.dispose()
     }
     
@@ -510,7 +514,17 @@ public final class ReactionNode: ASDisplayNode, ReactionItemNode {
                     staticFile = self.item.stillAnimation._parse()
                 }
                 
-                if self.staticAnimationPlaceholderView == nil, let immediateThumbnailData = staticFile.immediateThumbnailData {
+                if case let .builtin(emoji) = self.item.reaction.rawValue {
+                    // Built-in reactions are usable immediately, even when their animation is still downloading.
+                    let placeholder = UILabel()
+                    placeholder.text = emoji
+                    placeholder.textAlignment = .center
+                    placeholder.adjustsFontSizeToFitWidth = true
+                    placeholder.minimumScaleFactor = 0.3
+                    placeholder.isAccessibilityElement = false
+                    self.builtinEmojiPlaceholder = placeholder
+                    self.view.insertSubview(placeholder, aboveSubview: self.staticAnimationNode.view)
+                } else if self.staticAnimationPlaceholderView == nil, let immediateThumbnailData = staticFile.immediateThumbnailData {
                     let staticAnimationPlaceholderView = UIImageView()
                     self.view.addSubview(staticAnimationPlaceholderView)
                     self.staticAnimationPlaceholderView = staticAnimationPlaceholderView
@@ -523,6 +537,14 @@ public final class ReactionNode: ASDisplayNode, ReactionItemNode {
                 self.staticAnimationNode.started = { [weak self] in
                     guard let strongSelf = self else {
                         return
+                    }
+                    if strongSelf.builtinEmojiPlaceholder != nil {
+                        // A missing entrance animation can otherwise leave the still frame hidden.
+                        if strongSelf.animationNode == nil, strongSelf.animateInAnimationNode?.currentFrameImage == nil {
+                            strongSelf.staticAnimationNode.isHidden = false
+                        }
+                        strongSelf.builtinEmojiPlaceholder?.removeFromSuperview()
+                        strongSelf.builtinEmojiPlaceholder = nil
                     }
                     if let staticAnimationPlaceholderView = strongSelf.staticAnimationPlaceholderView {
                         strongSelf.staticAnimationPlaceholderView = nil
@@ -547,6 +569,13 @@ public final class ReactionNode: ASDisplayNode, ReactionItemNode {
                 }
                 
                 if let animateInAnimationNode = self.animateInAnimationNode {
+                    animateInAnimationNode.started = { [weak self] in
+                        guard let self, case .builtin = self.item.reaction.rawValue else {
+                            return
+                        }
+                        self.builtinEmojiPlaceholder?.isHidden = true
+                        self.staticAnimationNode.isHidden = true
+                    }
                     animateInAnimationNode.setup(source: AnimatedStickerResourceSource(account: self.context.account, resource: self.item.appearAnimation._parse().resource, isVideo: self.item.appearAnimation.isVideoEmoji || self.item.appearAnimation.isVideoSticker || self.item.appearAnimation.isStaticSticker || self.item.appearAnimation.isStaticEmoji), width: Int(animationDisplaySize.width * 2.0), height: Int(animationDisplaySize.height * 2.0), playbackMode: .once, mode: .direct(cachePathPrefix: self.context.engine.resources.shortLivedResourceCachePathPrefix(id: EngineMediaResource.Id(self.item.appearAnimation._parse().resource.id))))
                     animateInAnimationNode.position = animationFrame.center
                     animateInAnimationNode.bounds = CGRect(origin: CGPoint(), size: animationFrame.size)
@@ -568,6 +597,10 @@ public final class ReactionNode: ASDisplayNode, ReactionItemNode {
             }
         }
         
+        if let builtinEmojiPlaceholder = self.builtinEmojiPlaceholder {
+            builtinEmojiPlaceholder.font = UIFont.systemFont(ofSize: max(1.0, animationFrame.height * 0.86))
+            transition.updateFrame(view: builtinEmojiPlaceholder, frame: animationFrame)
+        }
         if let customContentsNode = self.customContentsNode {
             transition.updateFrame(node: customContentsNode, frame: animationFrame)
         }

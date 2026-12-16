@@ -5,6 +5,8 @@ import TelegramCore
 import Display
 import CoreSpotlight
 import UniformTypeIdentifiers
+import TelegramUIPreferences
+import Postbox
 
 private let roundCorners = { () -> UIImage in
     let diameter: CGFloat = 60.0
@@ -210,27 +212,43 @@ private func manageableSpotlightContacts(appBasePath: String, accounts: Signal<[
                 engine.data.subscribe(
                     TelegramEngine.EngineData.Item.Contacts.List(includePresences: false)
                 ),
-                recentApps
+                recentApps,
+                engine.data.subscribe(
+                    TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)
+                ),
+                engine.messages.chatList(group: .archive, count: 100)
             )
-            |> map { view, recentApps -> [EnginePeer.Id: SpotlightIndexStorageItem] in
-                var result: [EnginePeer.Id: SpotlightIndexStorageItem] = [:]
-                var peers: [EnginePeer] = []
-                peers.append(contentsOf: view.peers)
-                peers.append(contentsOf: recentApps)
-                for peer in peers {
-                    if case let .user(user) = peer {
-                        let avatarSourcePath = smallestImageRepresentation(user.photo).flatMap { representation -> String? in
-                            let resourcePath = TelegramEngine(account: account).resources.resourcePath(resource: EngineMediaResource(representation.resource))
-                            if resourcePath.hasPrefix(appBasePath + "/") {
-                                return String(resourcePath[resourcePath.index(resourcePath.startIndex, offsetBy: appBasePath.count + 1)...])
-                            } else {
-                                return resourcePath
-                            }
-                        }
-                        result[user.id] = SpotlightIndexStorageItem(firstName: user.firstName ?? "", lastName: user.lastName ?? "", avatarSourcePath: avatarSourcePath)
-                    }
+            |> mapToSignal { view, recentApps, _, _ -> Signal<[EnginePeer.Id: SpotlightIndexStorageItem], NoError> in
+                // Only the privacy snapshot needs the database. Resolving every avatar's
+                // resource path can wait on MediaBox/disk; doing that inside this transaction
+                // held up message updates and history loads for seconds in device logs.
+                return account.postbox.transaction { transaction -> Set<EnginePeer.Id> in
+                    return archiveLockedPeerIds(transaction: transaction)
                 }
-                return result
+                |> deliverOn(queue)
+                |> map { locked -> [EnginePeer.Id: SpotlightIndexStorageItem] in
+                    var result: [EnginePeer.Id: SpotlightIndexStorageItem] = [:]
+                    var peers: [EnginePeer] = []
+                    peers.append(contentsOf: view.peers)
+                    peers.append(contentsOf: recentApps)
+                    for peer in peers {
+                        if locked.contains(peer.id) {
+                            continue
+                        }
+                        if case let .user(user) = peer {
+                            let avatarSourcePath = smallestImageRepresentation(user.photo).flatMap { representation -> String? in
+                                let resourcePath = engine.resources.resourcePath(resource: EngineMediaResource(representation.resource))
+                                if resourcePath.hasPrefix(appBasePath + "/") {
+                                    return String(resourcePath[resourcePath.index(resourcePath.startIndex, offsetBy: appBasePath.count + 1)...])
+                                } else {
+                                    return resourcePath
+                                }
+                            }
+                            result[user.id] = SpotlightIndexStorageItem(firstName: user.firstName ?? "", lastName: user.lastName ?? "", avatarSourcePath: avatarSourcePath)
+                        }
+                    }
+                    return result
+                }
             }
             |> distinctUntilChanged
         })

@@ -43,6 +43,11 @@ final class StoryItemContentComponent: Component {
     let activateReaction: (UIView, MessageReaction.Reaction) -> Void
     let controller: () -> ViewController?
     
+    /// Protected stories hide their content from screen capture, unless the protected-media bypass is on.
+    var isCaptureProtected: Bool {
+        return self.item.isForwardingDisabled && !ForkBypassDownloadRestrictionsSettings.enabled
+    }
+    
     init(context: AccountContext, strings: PresentationStrings, peer: EnginePeer, item: EngineStoryItem, availableReactions: StoryAvailableReactions?, entityFiles: [EngineMedia.Id: TelegramMediaFile], audioMode: StoryContentItem.AudioMode, baseRate: Double, isVideoBuffering: Bool, isCurrent: Bool, isUIHidden: Bool, preferHighQuality: Bool, isEmbeddedInCamera: Bool, canManageLiveChatMessagesFromPeers: Set<EnginePeer.Id>, activateReaction: @escaping (UIView, MessageReaction.Reaction) -> Void, controller: @escaping () -> ViewController?) {
 		self.context = context
         self.strings = strings
@@ -172,6 +177,9 @@ final class StoryItemContentComponent: Component {
         private let overlaysView: StoryItemOverlaysView
         private var videoNode: UniversalVideoNode?
         private(set) var mediaStreamCall: PresentationGroupCallImpl?
+        // Donutgram: in ghost mode a live story is joined only once the viewer agrees.
+        private var bananaLiveStreamJoinConfirmed: Bool = false
+        private var isAskingBananaLiveStreamJoin: Bool = false
         private var mediaStreamCallState: MediaStreamCallState?
         private var mediaStreamCallVideoState: MediaStreamCallVideoState?
         private var liveCallStateDisposable: Disposable?
@@ -356,7 +364,7 @@ final class StoryItemContentComponent: Component {
                             useLargeThumbnail: false,
                             autoFetchFullSizeThumbnail: false,
                             tempFilePath: nil,
-                            captureProtected: component.item.isForwardingDisabled,
+                            captureProtected: component.isCaptureProtected,
                             hintDimensions: file.dimensions?.cgSize,
                             storeAfterDownload: nil,
                             displayImage: false,
@@ -436,6 +444,28 @@ final class StoryItemContentComponent: Component {
             }
             
             if case let .liveStream(liveStream) = currentMessageMedia {
+                // Donutgram: watching a live story joins its call as the account, which ghost mode
+                // cannot hide, so the viewer asks first. «Отмена» moves on to the next story.
+                if self.mediaStreamCall == nil && !self.bananaLiveStreamJoinConfirmed && !component.isEmbeddedInCamera && component.peer.id != component.context.account.peerId && StoryContainerScreen.bananaLiveStreamNeedsGhostConfirmation() {
+                    if !self.isAskingBananaLiveStreamJoin, let environment = self.environment {
+                        self.isAskingBananaLiveStreamJoin = true
+                        let requestedPeerId = component.peer.id
+                        let requestedStoryId = component.item.id
+                        environment.confirmLiveStreamJoin({ [weak self] confirmed in
+                            guard let self, self.component?.peer.id == requestedPeerId, self.component?.item.id == requestedStoryId else {
+                                return
+                            }
+                            self.isAskingBananaLiveStreamJoin = false
+                            if confirmed {
+                                self.bananaLiveStreamJoinConfirmed = true
+                                self.initializeVideoIfReady(update: true)
+                            } else {
+                                self.environment?.presentationProgressUpdated(1.0, false, true)
+                            }
+                        })
+                    }
+                    return
+                }
                 let mediaStreamCall: PresentationGroupCallImpl
                 if let current = self.mediaStreamCall {
                     mediaStreamCall = current
@@ -776,7 +806,7 @@ final class StoryItemContentComponent: Component {
                 availableReactions: component.availableReactions,
                 entityFiles: component.entityFiles,
                 size: size,
-                isCaptureProtected: component.item.isForwardingDisabled,
+                isCaptureProtected: component.isCaptureProtected,
                 attemptSynchronous: synchronousLoad,
                 isActive: self.progressMode.mode == .play,
                 transition: transition
@@ -829,6 +859,10 @@ final class StoryItemContentComponent: Component {
             }
             
             let previousItem = self.component?.item
+            if self.component?.peer.id != component.peer.id || previousItem?.id != component.item.id {
+                self.bananaLiveStreamJoinConfirmed = false
+                self.isAskingBananaLiveStreamJoin = false
+            }
             
             self.component = component
             self.state = state
@@ -971,7 +1005,7 @@ final class StoryItemContentComponent: Component {
                         storyId: component.item.id,
                         media: messageMedia,
                         size: availableSize,
-                        isCaptureProtected: component.item.isForwardingDisabled,
+                        isCaptureProtected: component.isCaptureProtected,
                         attemptSynchronous: synchronousLoad,
                         transition: transition
                     )
@@ -1150,7 +1184,7 @@ final class StoryItemContentComponent: Component {
                         storyId: component.item.id,
                         media: messageMedia,
                         size: availableSize,
-                        isCaptureProtected: component.item.isForwardingDisabled,
+                        isCaptureProtected: component.isCaptureProtected,
                         attemptSynchronous: synchronousLoad,
                         transition: transition
                     )
@@ -1325,7 +1359,7 @@ final class StoryItemContentComponent: Component {
                 let unsupportedTextSize = unsupportedText.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: component.strings.Story_UnsupportedText, font: Font.regular(17.0), textColor: .white)),
+                        text: .plain(NSAttributedString(string: component.strings.Story_UnsupportedText, font: Font.regular(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: .white)),
                         horizontalAlignment: .center,
                         maximumNumberOfLines: 0
                     )),
@@ -1340,7 +1374,7 @@ final class StoryItemContentComponent: Component {
                             foreground: environment.theme.list.itemCheckColors.foregroundColor,
                             pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.7)
                         ),
-                        content: AnyComponentWithIdentity(id: AnyHashable(""), component: AnyComponent(Text(text: component.strings.Story_UnsupportedAction, font: Font.semibold(17.0), color: environment.theme.list.itemCheckColors.foregroundColor
+                        content: AnyComponentWithIdentity(id: AnyHashable(""), component: AnyComponent(Text(text: component.strings.Story_UnsupportedAction, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), color: environment.theme.list.itemCheckColors.foregroundColor
                         ))),
                         isEnabled: true,
                         displaysProgress: false,

@@ -72,6 +72,25 @@ public let chatTextInputMinFontSize: CGFloat = 5.0
 
 private let minInputFontSize = chatTextInputMinFontSize
 
+/// The view VoiceOver should treat as the text field.
+///
+/// The composer's input is several nested views deep and the outer one is not a `UITextInput`, so
+/// VoiceOver landed on a container that could not be typed into.
+private func accessibilityTextInputView(in view: UIView) -> UIView {
+    if view is UITextInput {
+        return view
+    }
+    for subview in view.subviews {
+        if !subview.isHidden && subview.alpha > 0.0 {
+            let result = accessibilityTextInputView(in: subview)
+            if result is UITextInput {
+                return result
+            }
+        }
+    }
+    return view
+}
+
 private func calclulateTextFieldMinHeight(_ presentationInterfaceState: ChatPresentationInterfaceState, metrics: LayoutMetrics) -> CGFloat {
     return chatTextInputFieldMinHeight(for: presentationInterfaceState.fontSize)
 }
@@ -192,6 +211,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public let textPlaceholderNode: ImmediateTextNodeWithEntities
     
     private let glassBackgroundContainer: GlassBackgroundContainerView
+
+    /// The mic's rect while it actually occupies the shared right-hand action slot, or nil when
+    /// send owns that slot (or the slot is parked off-screen for search/slowmode).
+    ///
+    /// `frameForInputActionButton()` cannot read `mediaActionButtons.frame` for this any more.
+    /// The mic used to be moved to `width + 8` when send took over, so a bounds check was enough;
+    /// it now stays in place and is collapsed with a scale transform, which makes its `frame`
+    /// degenerate to a sub-point rect at the slot centre — still inside the bounds, so the old
+    /// check passed and tooltips anchored to an invisible control.
+    private var mediaActionButtonsSlotFrame: CGRect?
     
     public var textLockIconNode: ASImageNode?
     public var contextPlaceholderNode: TextNode?
@@ -260,6 +289,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public let recordMoreButton: ChatRecordingViewOnceButtonNode
     
     private var accessoryPanel: (component: AnyComponentWithIdentity<ChatInputAccessoryPanelEnvironment>, view: ComponentView<ChatInputAccessoryPanelEnvironment>)?
+    private var accessoryPanelStack = ChatTextInputAccessoryPanelStack()
     public var accessoryPanelView: ChatInputAccessoryPanelView? {
         return self.accessoryPanel?.view.view as? ChatInputAccessoryPanelView
     }
@@ -272,7 +302,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private var validLayout: (CGFloat, CGFloat, CGFloat, CGFloat, UIEdgeInsets, CGFloat, CGFloat, LayoutMetrics, Bool, Bool, DeviceMetrics)?
     private var leftMenuInset: CGFloat = 0.0
     private var rightSlowModeInset: CGFloat = 0.0
-    private var currentTextInputBackgroundWidthOffset: CGFloat = 0.0
+    /// The insets `updateLayout` last resolved for the capsule, including the right-hand action
+    /// slot. `updateTextHeight` re-measures the field height outside a layout pass and has to use
+    /// the same width layout will, exactly as it already does for `leftMenuInset` and
+    /// `rightSlowModeInset`.
+    private var currentTextFieldInsets = UIEdgeInsets(top: 0.0, left: 8.0, bottom: 0.0, right: 8.0)
     
     private var enableBounceAnimations: Bool = false
     // Rich-input configuration from the server flag `ios_rich_input_mode` (Double): 0 / absent (default) is the
@@ -283,6 +317,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     // `alwaysUseNativeInput` = native from the start (mode 1 or `useInputDecEngine`). See `desiredUseNative(for:)`.
     private var enableRichTextInput: Bool = false
     private var alwaysUseNativeInput: Bool = false
+    /// Logged once per switch rather than per layout: which backend the composer is actually on is
+    /// the first question about any composer report, and the dual-field scheme means the answer
+    /// changes mid-session.
+    private var loggedInputBackend: String?
     // Which input backend a NATIVE composer is built for — orthogonal to the two flags above, which
     // decide WHETHER the native composer is used at all. Production stays `.legacy`; Debug Settings ▸
     // "Text Field v2: InputDec backend" (`inputDecTextBackend`) selects `.inputDecIfSupported`, which
@@ -302,7 +340,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     /// as-is. Injected by the panel's owner (only the monolith can reach the BrowserUI-backed parser).
     /// Takes the context explicitly so the panel does not have to capture it.
     public var pastedMarkdownParser: ((AccountContext, String) -> ChatInputContent?)?
-    public var textInputAccessoryPanel: ((_ context: AccountContext, _ chatPresentationInterfaceState: ChatPresentationInterfaceState, _ chatControllerInteraction: ChatControllerInteraction?, _ interfaceInteraction: ChatPanelInterfaceInteraction?) -> AnyComponentWithIdentity<ChatInputAccessoryPanelEnvironment>?)?
+    public var textInputAccessoryPanel: ((_ context: AccountContext, _ chatPresentationInterfaceState: ChatPresentationInterfaceState, _ chatControllerInteraction: ChatControllerInteraction?, _ interfaceInteraction: ChatPanelInterfaceInteraction?) -> [ChatTextInputAccessoryPanelCandidate])?
     public var textInputContextPanel: ((_ context: AccountContext, _ chatPresentationInterfaceState: ChatPresentationInterfaceState, _ chatControllerInteraction: ChatControllerInteraction?, _ interfaceInteraction: ChatPanelInterfaceInteraction?, _ current: ChatInputContextPanelNode?) -> ChatInputContextPanelNode?)?
     
     public var updateActivity: () -> Void = { }
@@ -376,6 +414,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         return self.mediaActionButtons.micButton
     }
     
+    private let stopDraftDisposable = MetaDisposable()
+    private var stoppingDraft = false
     private let statusDisposable = MetaDisposable()
     override public var interfaceInteraction: ChatPanelInterfaceInteraction? {
         didSet {
@@ -500,7 +540,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                         }
                     }
                     if itemAndButton == nil {
-                        let button = AccessoryItemIconButton(item: item, theme: currentState.theme, strings: currentState.strings)
+                        let button = AccessoryItemIconButton(item: item, theme: currentState.theme, strings: currentState.strings, fontSize: currentState.fontSize.baseDisplaySize)
                         button.addTarget(self, action: #selector(self.accessoryItemButtonPressed(_:)), for: .touchUpInside)
                         itemAndButton = (item, button)
                     }
@@ -667,7 +707,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.presentationInterfaceState = presentationInterfaceState
         self.presentationContext = presentationContext
         
-        self.textInputViewInternalInsets = UIEdgeInsets(top: 5.0, left: 12.0, bottom: 4.0, right: 11.0)
+        // Capsule height = textFieldMinHeight (36) + vertical insets. Side circles are 40×40, so the
+        // capsule must also be 40 — anything taller bottom-flushes the buttons and makes the field
+        // sit above the attachment/mic baseline. 2/2 is the Messages proportion.
+        self.textInputViewInternalInsets = UIEdgeInsets(top: 2.0, left: 12.0, bottom: 2.0, right: 11.0)
 
         var hasSpoilers = true
         var hasQuotes = true
@@ -710,7 +753,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
         self.menuButton = HighlightTrackingButtonNode()
         self.menuButton.clipsToBounds = true
-        self.menuButton.cornerRadius = 16.0
+        // Circle when collapsed (40pt glass); animateBotButtonInFromMenu morphs from r=16.
+        self.menuButton.cornerRadius = 20.0
         self.menuButton.accessibilityLabel = presentationInterfaceState.strings.Conversation_InputMenu
         self.menuButtonBackgroundView = GlassBackgroundView()
         self.menuButtonBackgroundView.isUserInteractionEnabled = false
@@ -912,6 +956,20 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
+        self.mediaActionButtons.stopPressed = { [weak self] in
+            guard let self, !self.stoppingDraft, let context = self.context,
+                let state = self.presentationInterfaceState, state.canStopIncomingStreamingMessage,
+                let peerId = state.chatLocation.peerId else { return }
+            self.stoppingDraft = true
+            self.mediaActionButtons.stopButton.isEnabled = false
+            self.stopDraftDisposable.set((context.engine.messages.stopIncomingTypingDraft(peerId: peerId, threadId: state.chatLocation.threadId)
+            |> deliverOnMainQueue).start(next: { [weak self] _ in
+                guard let self else { return }
+                self.stoppingDraft = false
+                self.mediaActionButtons.stopButton.isEnabled = true
+            }))
+        }
+
         self.mediaActionButtons.micButton.beginRecording = { [weak self] in
             if let strongSelf = self, let presentationInterfaceState = strongSelf.presentationInterfaceState, let interfaceInteraction = strongSelf.interfaceInteraction {
                 let isVideo: Bool
@@ -978,7 +1036,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.mediaActionButtons.updateAccessibility()
         
         self.mediaActionButtons.expandMediaInputButton.addTarget(self, action: #selector(self.expandButtonPressed), for: .touchUpInside)
-        self.mediaActionButtons.stopButton.addTarget(self, action: #selector(self.stopButtonPressed), for: .touchUpInside)
         self.mediaActionButtons.expandMediaInputButtonBackgroundView.alpha = 0.0
         
         self.searchLayoutClearButton.highligthedChanged = { [weak self] highlighted in
@@ -1001,7 +1058,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         self.glassBackgroundContainer.contentView.addSubview(self.textInputContainerBackgroundView)
         
-        self.textInputContainerBackgroundView.contentView.addSubview(self.accessoryPanelContainer)
+        self.glassBackgroundContainer.contentView.addSubview(self.accessoryPanelContainer)
         self.textInputContainerBackgroundView.contentView.addSubview(self.textPlaceholderNode.view)
         self.textInputContainerBackgroundView.contentView.addSubview(self.textInputNodeClippingContainer)
         
@@ -1093,6 +1150,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     deinit {
+        self.stopDraftDisposable.dispose()
         self.statusDisposable.dispose()
         self.tooltipController?.dismiss()
         self.currentEmojiSuggestion?.disposable.dispose()
@@ -1155,9 +1213,19 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         old.resignInputFirstResponder()
         old.asNode.removeFromSupernode()
+        // Swapping the legacy input for the native editor replaces the focused view underneath
+        // VoiceOver, which otherwise keeps reading the one that just went away.
+        if wasFirstResponder && UIAccessibility.isVoiceOverRunning {
+            UIAccessibility.post(notification: .layoutChanged, argument: new.inputView)
+        }
     }
 
     private func loadTextInputNode(useNative: Bool = false) {
+        let backend = useNative ? "native" : "legacy"
+        if self.loggedInputBackend != backend {
+            self.loggedInputBackend = backend
+            Logger.shared.log("Composer", "input backend -> \(backend) (richTextPermitted=\(self.enableRichTextInput) alwaysNative=\(self.alwaysUseNativeInput))")
+        }
         let richTextInputNode: ChatRichTextInputNode
         if useNative {
             richTextInputNode = RichTextEditorChatInputNode(strings: self.presentationInterfaceState?.strings ?? defaultPresentationStrings, inputBackend: self.richTextInputBackendPreference, useInputDecEngine: self.useInputDecEngineEditor)
@@ -1253,6 +1321,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         // `chatInputTextNode(shouldChangeTextIn:)`; the native editor never calls that delegate, so it fires
         // this hook instead (and gates out caret moves / programmatic content sets — see the node).
         richTextInputNode.onTypingActivity = { [weak self] in self?.updateActivity() }
+        richTextInputNode.onSoftwareReturn = { [weak self] in
+            // "Send with Return" in the native editor, as the legacy field does for a "\n" it is about to insert.
+            guard let self, let context = self.context, context.sharedContext.immediateForkExtrasSettings.sendWithReturnKey else {
+                return true
+            }
+            self.sendButtonPressed()
+            return false
+        }
         richTextInputNode.inputHitTestSlop = UIEdgeInsets(top: -5.0, left: -12.0, bottom: -5.0, right: -5.0)
         richTextInputNode.keyboardAppearance = keyboardAppearance
         richTextInputNode.inputTintColor = tintColor
@@ -1260,6 +1336,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.textInputNodeClippingContainer.addSubnode(richTextInputNode.asNode)
         richTextInputNode.inputView.disablesInteractiveTransitionGestureRecognizer = true
         richTextInputNode.inputIsUserInteractionEnabled = !self.sendingTextDisabled
+        if let context = self.context {
+            richTextInputNode.returnKeyType = context.sharedContext.immediateForkExtrasSettings.sendWithReturnKey ? .send : .default
+        }
         self.richTextInputNode = richTextInputNode
         richTextInputNode.emojiViewProvider = { [weak self] emoji in
             return self?.emojiViewProvider?(emoji)
@@ -1286,7 +1365,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         if let presentationInterfaceState = self.presentationInterfaceState {
             richTextInputNode.refreshTextInputTypingAttributes(textColor: presentationInterfaceState.theme.chat.inputPanel.primaryTextColor, baseFontSize: baseFontSize)
-            richTextInputNode.textContainerInset = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: accessoryButtonsWidth, actionControlsWidth: self.sendActionButtons.frame.width)
+            richTextInputNode.textContainerInset = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: accessoryButtonsWidth, actionControlsWidth: 0.0)
         }
         
         if let textInputNodeLayout = self.textInputNodeLayout, let richTextInputNode = self.richTextInputNode {
@@ -1402,13 +1481,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     private func textFieldMaxHeight(_ maxHeight: CGFloat, metrics: LayoutMetrics, bottomInset: CGFloat) -> CGFloat {
         let textFieldInsets = self.textFieldInsets(metrics: metrics, bottomInset: bottomInset)
-        return max(33.0, maxHeight - (textFieldInsets.top + textFieldInsets.bottom + self.textInputViewInternalInsets.top + self.textInputViewInternalInsets.bottom))
+        return max(36.0, maxHeight - (textFieldInsets.top + textFieldInsets.bottom + self.textInputViewInternalInsets.top + self.textInputViewInternalInsets.bottom))
     }
     
-    private func calculateTextFieldMetrics(width: CGFloat, sendActionControlsWidth: CGFloat, maxHeight: CGFloat, metrics: LayoutMetrics, bottomInset: CGFloat, interfaceState: ChatPresentationInterfaceState) -> (accessoryButtonsWidth: CGFloat, textFieldHeight: CGFloat, isOverflow: Bool) {
+    private func calculateTextFieldMetrics(width: CGFloat, textFieldInsets: UIEdgeInsets, maxHeight: CGFloat, metrics: LayoutMetrics, bottomInset: CGFloat, interfaceState: ChatPresentationInterfaceState) -> (accessoryButtonsWidth: CGFloat, textFieldHeight: CGFloat, isOverflow: Bool) {
         let maxHeight = max(maxHeight, 40.0)
-        
-        let textFieldInsets = self.textFieldInsets(metrics: metrics, bottomInset: bottomInset)
         let fieldMaxHeight = self.textFieldMaxHeight(maxHeight, metrics: metrics, bottomInset: bottomInset)
         
         var accessoryButtonsWidth: CGFloat = 0.0
@@ -1428,14 +1505,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 break
             }
         }
-        var textFieldMinHeight: CGFloat = 35.0
+        var textFieldMinHeight: CGFloat = 36.0
         var textInputViewRealInsets = UIEdgeInsets()
         if let presentationInterfaceState = self.presentationInterfaceState {
             textFieldMinHeight = calclulateTextFieldMinHeight(presentationInterfaceState, metrics: metrics)
         }
         
         if let presentationInterfaceState = self.presentationInterfaceState {
-            textInputViewRealInsets = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: accessoryButtonsWidth, actionControlsWidth: sendActionControlsWidth)
+            textInputViewRealInsets = self.resolvedTextInputRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: accessoryButtonsWidth)
         }
         
         var hasSendAsButton = false
@@ -1458,7 +1535,15 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             
             let maxNumberOfLines = max(1, min(12, (Int(fieldMaxHeight - 11.0) - 33) / 22))
             
-            let updatedMaxHeight = (CGFloat(maxNumberOfLines) * (22.0 + 2.0) + 10.0)
+            // The clamp can never be allowed below the field's own minimum. `lines * 24 + 10` is
+            // stock's formula and its `+ 10` is stock's vertical inset sum; the fork's capsule is
+            // 36pt with insets summing to ~15.7, so the single-line case resolves to 34 — two
+            // points under `textFieldMinHeight`. `min` below then applied it, shrinking the capsule
+            // under the 40pt controls beside it, and since this same comparison decides `isOverflow`
+            // it also drew the overflow separator across an empty composer. Reachable wherever the
+            // panel's budget lands under ~70pt: the `maxHeight - 120.0` caller in ChatControllerNode
+            // does exactly that in landscape with the keyboard up.
+            let updatedMaxHeight = max(textFieldMinHeight, CGFloat(maxNumberOfLines) * (22.0 + 2.0) + 10.0)
             
             textFieldHeight = max(textFieldMinHeight, unboundTextFieldHeight)
             isOverflow = textFieldHeight > updatedMaxHeight
@@ -1468,6 +1553,18 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         return (accessoryButtonsWidth, textFieldHeight, isOverflow)
+    }
+    
+    /// Right clearance for the text itself, inside the capsule.
+    ///
+    /// Shared by the measure pass and the layout pass so the two cannot drift: the measure pass
+    /// used to skip the 10 pt trim that layout applied, which alone made every measured line
+    /// 10 pt narrower than the real one. `actionControlsWidth` is 0 because send and mic sit
+    /// outside the capsule now — only the in-field accessory buttons need clearing.
+    private func resolvedTextInputRealInsets(presentationInterfaceState: ChatPresentationInterfaceState, accessoryButtonsWidth: CGFloat) -> UIEdgeInsets {
+        var insets = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: accessoryButtonsWidth, actionControlsWidth: 0.0)
+        insets.right = max(0.0, insets.right - 10.0)
+        return insets
     }
     
     private func textFieldInsets(metrics: LayoutMetrics, bottomInset: CGFloat) -> UIEdgeInsets {
@@ -1494,7 +1591,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     override public func minimalHeight(interfaceState: ChatPresentationInterfaceState, metrics: LayoutMetrics) -> CGFloat {
         let textFieldMinHeight = calclulateTextFieldMinHeight(interfaceState, metrics: metrics)
-        let minimalHeight: CGFloat = 14.0 + textFieldMinHeight
+        // Must match panelHeight(textFieldHeight:) for the empty field — same vertical insets.
+        let minimalHeight: CGFloat = textFieldMinHeight + self.textInputViewInternalInsets.top + self.textInputViewInternalInsets.bottom
         return minimalHeight
     }
 
@@ -1652,15 +1750,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let previousAdditionalSideInsets = self.validLayout?.4
         self.validLayout = (width, leftInset, rightInset, bottomInset, additionalSideInsets, maxHeight, maxOverlayHeight, metrics, isSecondary, isMediaInputExpanded, deviceMetrics)
         
-        let defaultGlassTintColor: GlassBackgroundView.TintColor
-        let defaultGlassTintWithInnerColor: GlassBackgroundView.TintColor
-        if case .clear = interfaceState.preferredGlassType {
-            defaultGlassTintColor = .init(kind: .clear)
-            defaultGlassTintWithInnerColor = .init(kind: .clear, innerColor: interfaceState.theme.list.itemCheckColors.fillColor)
-        } else {
-            defaultGlassTintColor = .init(kind: .panel)
-            defaultGlassTintWithInnerColor = .init(kind: .panel, innerColor: interfaceState.theme.list.itemCheckColors.fillColor)
-        }
+        let composerFillColor = interfaceState.theme.chat.inputPanel.inputBackgroundColor
+        let defaultGlassTintColor: GlassBackgroundView.TintColor = .init(kind: .custom(style: .default, color: composerFillColor))
+        let defaultGlassTintWithInnerColor: GlassBackgroundView.TintColor = .init(kind: .custom(style: .default, color: composerFillColor), innerColor: interfaceState.theme.list.itemCheckColors.fillColor)
         
         var leftInset = leftInset
         var rightInset = rightInset
@@ -1689,12 +1781,15 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var accessoryPanel: AnyComponentWithIdentity<ChatInputAccessoryPanelEnvironment>?
         var contextPanelNode: ChatInputContextPanelNode?
         if let context = self.context {
-            accessoryPanel = self.textInputAccessoryPanel?(
+            let accessoryPanelCandidates = self.textInputAccessoryPanel?(
                 context,
                 interfaceState,
                 self.chatControllerInteraction,
                 self.interfaceInteraction
-            )
+            ) ?? []
+            if let key = self.accessoryPanelStack.update(availableKeys: accessoryPanelCandidates.map(\.key)) {
+                accessoryPanel = accessoryPanelCandidates.first(where: { $0.key == key })?.panel
+            }
             contextPanelNode = self.textInputContextPanel?(
                 context,
                 interfaceState,
@@ -1748,7 +1843,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         var isSlowmodeActive = false
-        if interfaceState.slowmodeState != nil && !isScheduledMessages {
+        // Slow mode restricts new sends, not saving an edit of an existing message.
+        if interfaceState.slowmodeState != nil && !isScheduledMessages && interfaceState.interfaceState.editMessage == nil {
             isSlowmodeActive = true
             if !isEditingMedia {
                 isMediaEnabled = false
@@ -2079,6 +2175,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 self.searchLayoutClearButtonIcon.tintColor = interfaceState.theme.chat.inputPanel.inputControlColor
                 
                 self.audioRecordingTimeNode?.updateTheme(theme: interfaceState.theme)
+                self.audioRecordingTimeNode?.updateFontSize(interfaceState.fontSize.baseDisplaySize)
                 self.audioRecordingCancelIndicator?.updateTheme(theme: interfaceState.theme)
                 
                 for (_, button) in self.accessoryItemButtons {
@@ -2241,7 +2338,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                         self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme), for: [])
                     } else {
                         if isScheduledMessages {
-                            self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelScheduleButtonImage(interfaceState.theme), for: [])
+                            self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelScheduleIconImage(interfaceState.theme), for: [])
                         } else {
                             self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme), for: [])
                         }
@@ -2375,7 +2472,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
-        var textFieldMinHeight: CGFloat = 33.0
+        var textFieldMinHeight: CGFloat = 36.0
         if let presentationInterfaceState = self.presentationInterfaceState {
             textFieldMinHeight = calclulateTextFieldMinHeight(presentationInterfaceState, metrics: metrics)
         }
@@ -2413,7 +2510,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     }
                 }
                 if itemAndButton == nil {
-                    let button = AccessoryItemIconButton(item: item, theme: interfaceState.theme, strings: interfaceState.strings)
+                    let button = AccessoryItemIconButton(item: item, theme: interfaceState.theme, strings: interfaceState.strings, fontSize: interfaceState.fontSize.baseDisplaySize)
                     button.addTarget(self, action: #selector(self.accessoryItemButtonPressed(_:)), for: .touchUpInside)
                     itemAndButton = (item, button)
                 }
@@ -2453,7 +2550,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var rightSlowModeInset: CGFloat = 0.0
         var slowModeButtonSize: CGSize = .zero
         var hasSlowmodeButton = false
-        if let presentationInterfaceState = self.presentationInterfaceState, (presentationInterfaceState.boostsToUnrestrict ?? 0) > 0, presentationInterfaceState.slowmodeState != nil {
+        // While editing, the boost-to-unrestrict button must not take the place of Apply.
+        if let presentationInterfaceState = self.presentationInterfaceState, (presentationInterfaceState.boostsToUnrestrict ?? 0) > 0, presentationInterfaceState.slowmodeState != nil, presentationInterfaceState.interfaceState.editMessage == nil {
             slowModeButtonSize = self.slowModeButton.update(size: CGSize(width: width, height: 40.0), interfaceState: presentationInterfaceState)
             rightSlowModeInset = max(0.0, slowModeButtonSize.width + 4.0)
             hasSlowmodeButton = true
@@ -2464,7 +2562,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             transition = .animated(duration: 0.3, curve: .easeInOut)
         }
         
-        let textInputBackgroundWidthOffset: CGFloat = 0.0
         var attachmentButtonX: CGFloat = hideOffset.x + leftInset + leftMenuInset + 8.0
         
         var leftButtonsWidth: CGFloat = 40.0 + 6.0
@@ -2521,27 +2618,21 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var mediaActionButtonsSize = CGSize(width: 40.0, height: 40.0)
         var sendActionButtonsSize = CGSize(width: 40.0, height: 40.0)
         if let presentationInterfaceState = self.presentationInterfaceState {
+            // Reserve the paid-stars pill width even while send is still scaled away. Gating on
+            // `sendContainerNode.alpha` meant the first keystroke both revealed send and widened
+            // the right slot, so the capsule jumped left under the caret.
             var showTitle = false
-            if !self.sendActionButtons.sendContainerNode.alpha.isZero {
-                if let _ = presentationInterfaceState.sendPaidMessageStars {
-                    showTitle = true
-                } else if case let .customChatContents(customChatContents) = interfaceState.subject {
-                    switch customChatContents.kind {
-                    default:
-                        break
-                    }
-                }
+            if presentationInterfaceState.sendPaidMessageStars != nil {
+                showTitle = true
             }
             
-            // Two instances of the same node class with different jobs, so two sizes:
-            // - `sendActionButtons` sits INSIDE the field capsule and shows only the send button (its mic is
-            //   alpha 0 in init). It follows the field's minimal height so the send capsule, inset 3pt, fits
-            //   the field at every Text Size (34 tall at 17pt, 41 at 23pt); its corner is min(w, h) / 2.
-            // - `mediaActionButtons` sits OUTSIDE the field beside the attachment button and shows the mic
-            //   (its send container is alpha 0). It is a fixed 40pt circle like the attachment button; the
-            //   two were only ever equal to `minimalHeight` while the field was pinned to 17pt, and sizing
-            //   the mic from the field stretched it into a pill at every other step.
-            sendActionButtonsSize = self.sendActionButtons.updateLayout(size: CGSize(width: 40.0, height: minimalHeight), isMediaInputExpanded: isMediaInputExpanded, showTitle: showTitle, currentMessageEffectId: presentationInterfaceState.interfaceState.sendMessageEffect, transition: transition, interfaceState: presentationInterfaceState)
+            // Both are 40pt circles, at every Text Size. The node draws its background as a rounded rect of
+            // exactly the size it is handed with `cornerRadius = min(w, h) / 2`, so handing the send button
+            // the field's height (40pt at 17pt, up to 51pt at larger Text Size steps) drew it as a pill
+            // beside the round attachment and mic buttons. Both frames are bottom-anchored
+            // (`composerControlsBaselineY - size.height`), so a square sits on the field's baseline exactly like
+            // the attachment button does while the field grows above it.
+            sendActionButtonsSize = self.sendActionButtons.updateLayout(size: CGSize(width: 40.0, height: 40.0), isMediaInputExpanded: isMediaInputExpanded, showTitle: showTitle, currentMessageEffectId: presentationInterfaceState.interfaceState.sendMessageEffect, transition: transition, interfaceState: presentationInterfaceState)
             mediaActionButtonsSize = self.mediaActionButtons.updateLayout(size: CGSize(width: 40.0, height: 40.0), isMediaInputExpanded: isMediaInputExpanded, showTitle: false, currentMessageEffectId: presentationInterfaceState.interfaceState.sendMessageEffect, transition: transition, interfaceState: presentationInterfaceState)
         }
         
@@ -2562,6 +2653,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     theme: interfaceState.theme,
                     count: count,
                     isFilled: isFilled,
+                    fontSize: interfaceState.fontSize.baseDisplaySize,
                     action: action,
                     longPressAction: longPressAction
                 )),
@@ -2594,6 +2686,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 component: AnyComponent(LiveMicrophoneButtonComponent(
                     theme: interfaceState.theme,
                     strings: interfaceState.strings,
+                    fontSize: interfaceState.fontSize.baseDisplaySize,
                     call: call
                 )),
                 environment: {},
@@ -2609,13 +2702,71 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
-        var effectiveActionButtonsSize = starReactionButtonSize ?? mediaActionButtonsSize
-        if let liveMicrophoneButtonSize {
-            effectiveActionButtonsSize.width += 6.0 + liveMicrophoneButtonSize.width
+        // Resolved before the height measurement below, not after it. `calculateTextFieldMetrics`
+        // works out how tall the field has to be by measuring the text at the width it will get,
+        // so it needs the *final* insets — it used to call `textFieldInsets(metrics:)` itself and
+        // get the base 8 pt right inset, while layout went on to widen that to 54 pt for the
+        // action slot. It measured a line 46 pt wider than the field actually is, so text that
+        // wrapped onto a second line for real still measured as one, and the panel did not grow
+        // to meet it.
+        var textFieldInsets = self.textFieldInsets(metrics: metrics, bottomInset: bottomInset)
+        if additionalSideInsets.right > 0.0 {
+            textFieldInsets.right += additionalSideInsets.right / 3.0
         }
+        // One slot outside the capsule, 6 pt from it, 8 pt from the panel edge. Mic, send, the
+        // stars button and the live-mic button all live in it and never at the same time: stars
+        // and live-mic park off-screen as soon as there is text, which is exactly when send takes
+        // over from mic. Reserve the widest possible occupant so the capsule keeps one width
+        // through every handoff instead of resizing under the text as the user types.
+        //
+        // Deriving the reservation from whichever control happens to be showing is what broke
+        // `.empty`: it means "no custom right control", not "no send button" — the story and
+        // camera composers set it and still show send — so its flat 8 pt (correct only while send
+        // overlaid the pill's right end) left the button hanging ~38 pt past the panel edge once
+        // send moved outside the capsule.
+        var rightActionSlotWidth = max(mediaActionButtonsSize.width, sendActionButtonsSize.width)
+        if let starReactionButtonSize, let liveMicrophoneButtonSize {
+            rightActionSlotWidth = max(rightActionSlotWidth, starReactionButtonSize.width + 6.0 + liveMicrophoneButtonSize.width)
+        } else if let starReactionButtonSize {
+            rightActionSlotWidth = max(rightActionSlotWidth, starReactionButtonSize.width)
+        } else if let liveMicrophoneButtonSize {
+            rightActionSlotWidth = max(rightActionSlotWidth, liveMicrophoneButtonSize.width)
+        }
+        if self.extendedSearchLayout {
+            // Clear button is drawn inside the capsule; nothing sits outside it.
+            textFieldInsets.right = 8.0
+        } else if hasSlowmodeButton {
+            // Slowmode control is laid out separately on the right edge.
+        } else {
+            textFieldInsets.right = 8.0 + rightActionSlotWidth + 6.0
+        }
+        if mediaRecordingState != nil {
+            textFieldInsets.left = 8.0
+        }
+        if !displayMediaButton {
+            // Same parking condition as `attachmentButtonX` above, which sends the button to
+            // `-8 - leftButtonsWidth` for `!displayMediaButton` as well as while recording. Only
+            // the recording half had a matching branch here, so in the one state that sets
+            // `displayMediaButton = false` — the business-link composer — the capsule went on
+            // reserving 46 pt for a button parked off-screen and opened a gap on its left.
+            textFieldInsets.left = max(8.0, textFieldInsets.left - (40.0 + 6.0))
+        }
+        if let customLeftAction = self.customLeftAction {
+            switch customLeftAction {
+            case .empty, .toggleExpanded(false, _, _):
+                textFieldInsets.left = 8.0
+                
+                if let customSecondaryLeftAction = self.customSecondaryLeftAction, case let .settings(isVisible, _) = customSecondaryLeftAction, isVisible {
+                    textFieldInsets.left += 46.0
+                }
+            default:
+                break
+            }
+        }
+        self.currentTextFieldInsets = textFieldInsets
         
         let baseWidth = width - leftInset - leftMenuInset - rightInset - rightSlowModeInset
-        let (accessoryButtonsWidth, textFieldHeight, isTextFieldOverflow) = self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: sendActionButtonsSize.width, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
+        let (accessoryButtonsWidth, textFieldHeight, isTextFieldOverflow) = self.calculateTextFieldMetrics(width: baseWidth, textFieldInsets: textFieldInsets, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
         var panelHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics, bottomInset: bottomInset)
         if displayBotStartButton {
             panelHeight += 27.0
@@ -2634,7 +2785,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let menuButtonFrame = CGRect(x: leftInset + 8.0, y: menuButtonOriginY, width: menuButtonExpanded ? menuButtonWidth : menuCollapsedButtonWidth, height: menuButtonHeight)
         transition.updateFrameAsPositionAndBounds(node: self.menuButton, frame: menuButtonFrame)
         transition.updateFrame(view: self.menuButtonBackgroundView, frame: CGRect(origin: CGPoint(), size: menuButtonFrame.size))
-        self.menuButtonBackgroundView.update(size: menuButtonFrame.size, cornerRadius: menuButtonFrame.height * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintWithInnerColor, transition: ComponentTransition(transition))
+        self.menuButtonBackgroundView.update(size: menuButtonFrame.size, cornerRadius: menuButtonFrame.height * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintWithInnerColor, isVisible: false, transition: ComponentTransition(transition))
         transition.updateFrame(node: self.menuButtonClippingNode, frame: CGRect(origin: CGPoint(x: 19.0, y: 0.0), size: CGSize(width: menuButtonWidth - 19.0, height: menuButtonFrame.height)))
         var menuButtonTitleTransition = transition
         if buttonTitleUpdated {
@@ -2650,39 +2801,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         self.menuButton.isUserInteractionEnabled = hasMenuButton
         
-        var textFieldInsets = self.textFieldInsets(metrics: metrics, bottomInset: bottomInset)
-        if additionalSideInsets.right > 0.0 {
-            textFieldInsets.right += additionalSideInsets.right / 3.0
-        }
-        if inputHasText || self.extendedSearchLayout || hasMediaDraft || hasForward || hasSlowmodeButton || isEditingMedia {
-        } else {
-            if let customRightAction = self.customRightAction, case .empty = customRightAction {
-                textFieldInsets.right = 8.0
-            } else if let starReactionButtonSize, let liveMicrophoneButtonSize {
-                textFieldInsets.right = 14.0 + starReactionButtonSize.width + 6.0 + liveMicrophoneButtonSize.width
-            } else if let starReactionButtonSize {
-                textFieldInsets.right = 14.0 + starReactionButtonSize.width
-            } else if let liveMicrophoneButtonSize {
-                textFieldInsets.right = 14.0 + liveMicrophoneButtonSize.width + 6.0 + liveMicrophoneButtonSize.width
-            } else {
-                textFieldInsets.right = 54.0
-            }
-        }
-        if mediaRecordingState != nil {
-            textFieldInsets.left = 8.0
-        }
-        if let customLeftAction = self.customLeftAction {
-            switch customLeftAction {
-            case .empty, .toggleExpanded(false, _, _):
-                textFieldInsets.left = 8.0
-                
-                if let customSecondaryLeftAction = self.customSecondaryLeftAction, case let .settings(isVisible, _) = customSecondaryLeftAction, isVisible {
-                    textFieldInsets.left += 46.0
-                }
-            default:
-                break
-            }
-        }
         
         var audioRecordingItemsAlpha: CGFloat = 1.0
         if interfaceState.interfaceState.mediaDraftState != nil {
@@ -2747,7 +2865,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             if let currentAudioRecordingTimeNode = self.audioRecordingTimeNode {
                 audioRecordingTimeNode = currentAudioRecordingTimeNode
             } else {
-                audioRecordingTimeNode = ChatTextInputAudioRecordingTimeNode(theme: interfaceState.theme)
+                audioRecordingTimeNode = ChatTextInputAudioRecordingTimeNode(theme: interfaceState.theme, fontSize: interfaceState.fontSize.baseDisplaySize)
                 self.audioRecordingTimeNode = audioRecordingTimeNode
                 audioRecordingInfoContainerNode.addSubnode(audioRecordingTimeNode)
                 
@@ -2763,7 +2881,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             } else {
                 animateCancelSlideIn = transition.isAnimated
                 
-                audioRecordingCancelIndicator = ChatTextInputAudioRecordingCancelIndicator(theme: interfaceState.theme, strings: interfaceState.strings, cancel: { [weak self] in
+                audioRecordingCancelIndicator = ChatTextInputAudioRecordingCancelIndicator(theme: interfaceState.theme, strings: interfaceState.strings, fontSize: interfaceState.fontSize.baseDisplaySize, cancel: { [weak self] in
                     guard let self else {
                         return
                     }
@@ -3032,16 +3150,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
         var textInputViewRealInsets = UIEdgeInsets()
         if let presentationInterfaceState = self.presentationInterfaceState {
-            // Only reserve the action-control slot on the right when the send button is actually shown
-            // (same condition that scales it in / shifts the accessory buttons below). When the input is
-            // empty the send button is hidden (scaled to ~0), so reserving its width over-insets the field;
-            // the right inset then only needs to clear the in-field accessory buttons.
-            let sendButtonShown = inputHasText || hasMediaDraft || hasForward || isEditingMedia
-            textInputViewRealInsets = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: accessoryButtonsWidth, actionControlsWidth: sendButtonShown ? effectiveActionButtonsSize.width : 0.0)
-            if !sendButtonShown {
-                // Empty state: the accessory-button clearance alone still over-insets slightly; trim 10pt more.
-                textInputViewRealInsets.right = max(0.0, textInputViewRealInsets.right - 10.0)
-            }
+            textInputViewRealInsets = self.resolvedTextInputRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: accessoryButtonsWidth)
         }
         
         var contentHeight: CGFloat = 0.0
@@ -3063,6 +3172,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let textInputWidth = baseWidth - textFieldInsets.left - textFieldInsets.right
         let textInputHeight = panelHeight - textFieldInsets.top - textFieldInsets.bottom
+        let accessoryPanelWidth = max(0.0, baseWidth - 16.0)
         
         if let accessoryPanel {
             var accessoryPanelTransition = ComponentTransition(transition)
@@ -3086,7 +3196,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                         dateTimeFormat: interfaceState.dateTimeFormat
                     )
                 },
-                containerSize: CGSize(width: textInputWidth, height: 10000.0)
+                containerSize: CGSize(width: accessoryPanelWidth, height: 10000.0)
             )
             
             let accessoryPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: contentHeight), size: accessoryPanelSize)
@@ -3095,27 +3205,21 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     self.accessoryPanelContainer.addSubview(accessoryPanelComponentView)
                     accessoryPanelComponentView.frame = accessoryPanelFrame.offsetBy(dx: 0.0, dy: self.textInputNodeClippingContainer.frame.minY - accessoryPanelFrame.height)
                     accessoryPanelComponentView.alpha = 0.0
-                    
-                    if let accessoryPanelComponentView = accessoryPanelComponentView as? ChatInputAccessoryPanelView {
-                        self.textInputContainerBackgroundView.maskContentView.addSubview(accessoryPanelComponentView.contentTintView)
-                        accessoryPanelComponentView.contentTintView.frame = accessoryPanelFrame.offsetBy(dx: 0.0, dy: self.textInputNodeClippingContainer.frame.minY - accessoryPanelFrame.height)
-                        accessoryPanelComponentView.contentTintView.alpha = 0.0
-                    }
                 }
                 transition.updateFrame(view: accessoryPanelComponentView, frame: accessoryPanelFrame)
                 alphaTransitionIn.updateAlpha(layer: accessoryPanelComponentView.layer, alpha: 1.0)
-                
-                if let accessoryPanelComponentView = accessoryPanelComponentView as? ChatInputAccessoryPanelView {
-                    transition.updateFrame(view: accessoryPanelComponentView.contentTintView, frame: accessoryPanelFrame)
-                    alphaTransitionIn.updateAlpha(layer: accessoryPanelComponentView.contentTintView.layer, alpha: 1.0)
-                }
             }
             
             contentHeight += accessoryPanelSize.height
         }
+        let accessoryPanelHeight = contentHeight
         
         if let _ = interfaceState.interfaceState.mediaDraftState {
-            let mediaPreviewPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: contentHeight), size: CGSize(width: textInputWidth - effectiveActionButtonsSize.width - 8.0, height: 40.0))
+            // Full capsule width less a trailing pad. This used to also subtract the action
+            // buttons' width because send was drawn inside the pill's right end and the waveform
+            // had to clear it; send now sits outside the capsule, so that reservation only left
+            // ~46 pt of dead space at the end of every recorded-voice preview.
+            let mediaPreviewPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: contentHeight), size: CGSize(width: max(0.0, textInputWidth - 8.0), height: 40.0))
             var mediaPreviewPanelTransition = transition
             
             let mediaPreviewPanelNode: ChatRecordingPreviewInputPanelNodeImpl
@@ -3163,26 +3267,31 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let textInputContainerBackgroundFrame = CGRect(x: hideOffset.x + leftInset + textFieldInsets.left, y: hideOffset.y + textFieldInsets.top, width: textInputWidth, height: contentHeight)
         let textInputFrame = textInputContainerBackgroundFrame
         
-        transition.updateFrame(view: self.accessoryPanelContainer, frame: CGRect(origin: CGPoint(), size: textInputContainerBackgroundFrame.size))
+        let accessoryPanelFrame = CGRect(x: hideOffset.x + leftInset + 8.0, y: textInputContainerBackgroundFrame.minY, width: accessoryPanelWidth, height: accessoryPanelHeight)
+        transition.updateFrame(view: self.accessoryPanelContainer, frame: accessoryPanelFrame)
         transition.updateFrame(view: self.textInputContainerBackgroundView, frame: textInputContainerBackgroundFrame)
         
         self.updateCounterTextNode(backgroundSize: textInputContainerBackgroundFrame.size, transition: transition)
         
         let textInputContainerBackgroundTransition = ComponentTransition(transition)
-        self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: floor(minimalInputHeight * 0.5), isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: true, transition: textInputContainerBackgroundTransition)
-        
-        transition.updateFrame(layer: self.textInputBackgroundNode.layer, frame: textInputContainerBackgroundFrame)
+        let fieldBackgroundFrame = CGRect(
+            x: textInputContainerBackgroundFrame.minX,
+            y: textInputContainerBackgroundFrame.minY + accessoryPanelHeight + 2.0,
+            width: textInputContainerBackgroundFrame.width,
+            height: max(0.0, textInputContainerBackgroundFrame.height - accessoryPanelHeight - 4.0)
+        )
+        let fieldCornerRadius = min(18.0, floor(fieldBackgroundFrame.height * 0.5))
+        self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: fieldCornerRadius, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: textInputContainerBackgroundTransition)
+
+        self.textInputBackgroundNode.backgroundColor = composerFillColor
+        self.textInputBackgroundNode.layer.borderWidth = UIScreenPixel
+        self.textInputBackgroundNode.layer.borderColor = interfaceState.theme.chat.inputPanel.inputStrokeColor.cgColor
+        transition.updateCornerRadius(layer: self.textInputBackgroundNode.layer, cornerRadius: fieldCornerRadius)
+        transition.updateFrame(layer: self.textInputBackgroundNode.layer, frame: fieldBackgroundFrame)
         transition.updateAlpha(node: self.textInputBackgroundNode, alpha: audioRecordingItemsAlpha)
         
         if let removedAccessoryPanelView {
-            if let removedAccessoryPanelView = removedAccessoryPanelView as? ChatInputAccessoryPanelView {
-                let contentTintView = removedAccessoryPanelView.contentTintView
-                transition.updateFrame(view: contentTintView, frame: CGRect(origin: CGPoint(x: contentTintView.frame.minX, y: textFieldTopContentOffset - contentTintView.bounds.height), size: contentTintView.bounds.size))
-                alphaTransitionOut.updateAlpha(layer: contentTintView.layer, alpha: 0.0, completion: { [weak contentTintView] _ in
-                    contentTintView?.removeFromSuperview()
-                })
-            }
-            transition.updateFrame(view: removedAccessoryPanelView, frame: CGRect(origin: CGPoint(x: removedAccessoryPanelView.frame.minX, y: textFieldTopContentOffset - removedAccessoryPanelView.bounds.height), size: removedAccessoryPanelView.bounds.size))
+            transition.updateFrame(view: removedAccessoryPanelView, frame: CGRect(origin: CGPoint(x: removedAccessoryPanelView.frame.minX, y: -removedAccessoryPanelView.bounds.height), size: removedAccessoryPanelView.bounds.size))
             alphaTransitionOut.updateAlpha(layer: removedAccessoryPanelView.layer, alpha: 0.0, completion: { [weak removedAccessoryPanelView] _ in
                 removedAccessoryPanelView?.removeFromSuperview()
             })
@@ -3224,6 +3333,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // `.immediate` because the panel is already animating that height — animating the offset
             // inside it would animate the text twice.
             richTextInputNode.updateLayout(size: textFieldFrame.size, caretReveal: .ifNeeded(.immediate))
+            let accessibilityInputView = accessibilityTextInputView(in: richTextInputNode.inputView)
+            let accessibilityBounds = richTextInputNode.inputView.bounds.inset(by: richTextInputNode.inputHitTestSlop)
+            accessibilityInputView.accessibilityIdentifier = "chat.input"
+            accessibilityInputView.accessibilityFrame = UIAccessibility.convertToScreenCoordinates(accessibilityBounds, in: richTextInputNode.inputView)
+            accessibilityInputView.accessibilityRespondsToUserInteraction = true
             self.updateInputField(textInputFrame: textFieldFrame, transition: ComponentTransition(transition))
             if shouldUpdateLayout {
                 richTextInputNode.layoutInputField()
@@ -3269,12 +3383,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
-        if let slowmodeState = interfaceState.slowmodeState, !isScheduledMessages && rightSlowModeInset.isZero {
+        if let slowmodeState = interfaceState.slowmodeState, !isScheduledMessages && rightSlowModeInset.isZero && interfaceState.interfaceState.editMessage == nil {
             let slowmodePlaceholderNode: ChatTextInputSlowmodePlaceholderNode
             if let current = self.slowmodePlaceholderNode {
                 slowmodePlaceholderNode = current
             } else {
-                slowmodePlaceholderNode = ChatTextInputSlowmodePlaceholderNode(theme: interfaceState.theme)
+                slowmodePlaceholderNode = ChatTextInputSlowmodePlaceholderNode(theme: interfaceState.theme, fontSize: interfaceState.fontSize.baseDisplaySize)
                 self.slowmodePlaceholderNode = slowmodePlaceholderNode
                 self.textInputContainerBackgroundView.contentView.insertSubview(slowmodePlaceholderNode.view, aboveSubview: self.textPlaceholderNode.view)
             }
@@ -3292,7 +3406,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             slowmodePlaceholderNode.removeFromSupernode()
         }
 
-        if (interfaceState.slowmodeState != nil && rightSlowModeInset.isZero && !isScheduledMessages && interfaceState.editMessageState == nil) || interfaceState.inputTextPanelState.contextPlaceholder != nil {
+        if (interfaceState.slowmodeState != nil && rightSlowModeInset.isZero && !isScheduledMessages && interfaceState.interfaceState.editMessage == nil) || interfaceState.inputTextPanelState.contextPlaceholder != nil {
             self.textPlaceholderNode.isHidden = true
             self.slowmodePlaceholderNode?.isHidden = inputHasText
         } else {
@@ -3300,17 +3414,17 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.slowmodePlaceholderNode?.isHidden = true
         }
         
-        var nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - accessoryButtonInset, y: textInputContainerBackgroundFrame.height - minimalInputHeight)
+        let accessoryControlSize: CGFloat = 40.0
+        var nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - accessoryButtonInset, y: textInputContainerBackgroundFrame.height - accessoryControlSize)
         if self.extendedSearchLayout {
             nextButtonTopRight.x -= 46.0
-        } else if hasSlowmodeButton {
-        } else if inputHasText || hasMediaDraft || hasForward || isEditingMedia {
-            nextButtonTopRight.x -= sendActionButtonsSize.width
         }
+        // Send is outside the capsule (maxX + 6); emoji/input accessories stay flush inside —
+        // do not subtract send width (that was only needed when send overlaid the pill).
         for (item, button) in self.accessoryItemButtons.reversed() {
-            let buttonSize = CGSize(width: button.buttonWidth, height: minimalInputHeight)
+            let buttonSize = CGSize(width: button.buttonWidth, height: accessoryControlSize)
             button.updateLayout(item: item, size: buttonSize)
-            let buttonFrame = CGRect(origin: CGPoint(x: nextButtonTopRight.x - buttonSize.width, y: nextButtonTopRight.y + floor((minimalInputHeight - buttonSize.height) / 2.0)), size: buttonSize)
+            let buttonFrame = CGRect(origin: CGPoint(x: nextButtonTopRight.x - buttonSize.width, y: nextButtonTopRight.y), size: buttonSize)
             if button.superview == nil {
                 self.textInputContainerBackgroundView.contentView.addSubview(button)
                 button.frame = buttonFrame.offsetBy(dx: -additionalOffset, dy: 0.0)
@@ -3332,8 +3446,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 break
             }
         }
-        
-        self.currentTextInputBackgroundWidthOffset = textInputBackgroundWidthOffset
         
         let textPlaceholderSize: CGSize
         let textPlaceholderMaxWidth: CGFloat = max(1.0, nextButtonTopRight.x - 12.0)
@@ -3450,8 +3562,40 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
-        var mediaActionButtonsFrame = CGRect(origin: CGPoint(x: textInputContainerBackgroundFrame.maxX + 6.0, y: textInputContainerBackgroundFrame.maxY - mediaActionButtonsSize.height), size: mediaActionButtonsSize)
-        if inputHasText || self.extendedSearchLayout || hasMediaDraft || interfaceState.interfaceState.forwardMessageIds != nil || hasSlowmodeButton || isEditingMedia {
+        let composerControlsBaselineY = textInputFrame.maxY
+        
+        // Mic and send share one right-hand slot (Messages). Keep mic parked here even when send
+        // is showing — fade/scale handles the handoff; sliding off-screen made the morph feel like
+        // two separate controls. Still park off-screen for search/slowmode where send is not the
+        // partner control, and while recording so the lock/stop chrome stays hittable alone.
+        let isMediaRecording = interfaceState.inputTextPanelState.mediaRecordingState != nil
+        // Must match `updateActionButtons`: business-link Apply / keepSend / media-draft force send
+        // into the slot even with empty text; slowmode and extended search never share with send.
+        var keepSendForActionSlot = self.keepSendButtonEnabled
+        var mediaInputIsActiveForActionSlot = false
+        if let presentationInterfaceState = self.presentationInterfaceState {
+            if case .media = presentationInterfaceState.inputMode {
+                mediaInputIsActiveForActionSlot = true
+            }
+            if case let .customChatContents(customChatContents) = presentationInterfaceState.subject {
+                if case .businessLinkSetup = customChatContents.kind {
+                    keepSendForActionSlot = true
+                }
+            }
+            if presentationInterfaceState.interfaceState.mediaDraftState != nil {
+                keepSendForActionSlot = true
+            }
+            if let editMessageState = presentationInterfaceState.editMessageState, case let .media(value) = editMessageState.content, !value.isEmpty {
+                keepSendForActionSlot = true
+            }
+            if presentationInterfaceState.interfaceState.forwardMessageIds != nil {
+                keepSendForActionSlot = true
+            }
+        }
+        let sendWantsActionSlot = (inputHasText || hasMediaDraft || hasForward || isEditingMedia || (keepSendForActionSlot && !mediaInputIsActiveForActionSlot)) && !self.extendedSearchLayout && !hasSlowmodeButton
+        let sendOccupiesActionSlot = sendWantsActionSlot && !isMediaRecording
+        var mediaActionButtonsFrame = CGRect(origin: CGPoint(x: textInputContainerBackgroundFrame.maxX + 6.0, y: composerControlsBaselineY - mediaActionButtonsSize.height), size: mediaActionButtonsSize)
+        if self.extendedSearchLayout || hasSlowmodeButton {
             mediaActionButtonsFrame.origin.x = width + 8.0
         }
         transition.updateFrame(node: self.mediaActionButtons, frame: mediaActionButtonsFrame)
@@ -3461,7 +3605,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         var nextRightActionButtonX: CGFloat = textInputContainerBackgroundFrame.maxX + 6.0
         if let liveMicrophoneButtonView = self.liveMicrophoneButton?.view, let liveMicrophoneButtonSize {
-            var liveMicrophoneButtonFrame = CGRect(origin: CGPoint(x: nextRightActionButtonX, y: textInputContainerBackgroundFrame.maxY - liveMicrophoneButtonSize.height), size: liveMicrophoneButtonSize)
+            var liveMicrophoneButtonFrame = CGRect(origin: CGPoint(x: nextRightActionButtonX, y: composerControlsBaselineY - liveMicrophoneButtonSize.height), size: liveMicrophoneButtonSize)
             nextRightActionButtonX += 6.0 + liveMicrophoneButtonSize.width
             if inputHasText || self.extendedSearchLayout || hasMediaDraft {
                 liveMicrophoneButtonFrame.origin.x = width + 8.0
@@ -3479,7 +3623,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         if let starReactionButtonView = self.starReactionButton?.view, let starReactionButtonSize {
-            var starReactionButtonFrame = CGRect(origin: CGPoint(x: nextRightActionButtonX, y: textInputContainerBackgroundFrame.maxY - starReactionButtonSize.height), size: starReactionButtonSize)
+            var starReactionButtonFrame = CGRect(origin: CGPoint(x: nextRightActionButtonX, y: composerControlsBaselineY - starReactionButtonSize.height), size: starReactionButtonSize)
             nextRightActionButtonX += 6.0 + starReactionButtonSize.width
             if inputHasText || self.extendedSearchLayout || hasMediaDraft {
                 starReactionButtonFrame.origin.x = width + 8.0
@@ -3496,20 +3640,40 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             transition.updateFrame(view: starReactionButtonView, frame: starReactionButtonFrame)
         }
         
-        var sendActionButtonsFrame = CGRect(origin: CGPoint(x: textInputContainerBackgroundFrame.maxX - sendActionButtonsSize.width, y: textInputContainerBackgroundFrame.maxY - sendActionButtonsSize.height), size: sendActionButtonsSize)
+        // Same slot as mic: outside the capsule with a 6 pt gap (Messages). Scale morphs in place.
+        let sendActionButtonsFrame = CGRect(origin: CGPoint(x: textInputContainerBackgroundFrame.maxX + 6.0, y: composerControlsBaselineY - sendActionButtonsSize.height), size: sendActionButtonsSize)
         
-        let sendActionsScale: CGFloat
-        if inputHasText || hasMediaDraft || hasForward || isEditingMedia {
-            sendActionsScale = 1.0
-        } else {
-            sendActionsScale = 0.001
-            sendActionButtonsFrame.origin.x += (sendActionButtonsSize.width - 3.0 * 2.0) * 0.5 - 3.0
+        let micOccupiesActionSlot = !(sendOccupiesActionSlot || self.extendedSearchLayout || hasSlowmodeButton)
+        let sendActionsScale: CGFloat = sendOccupiesActionSlot ? 1.0 : 0.001
+        let mediaActionsScale: CGFloat = micOccupiesActionSlot ? 1.0 : 0.001
+        
+        // Same clock as `updateActionButtons` alpha — parent layout often arrives as a 0.4s
+        // spring (capsule growth), which made the morph read as "fade, then grow".
+        let actionSlotMorphTransition: ContainedViewLayoutTransition = transition.isAnimated ? .animated(duration: 0.18, curve: .easeInOut) : .immediate
+        actionSlotMorphTransition.updateTransformScale(node: self.sendActionButtons, scale: CGPoint(x: sendActionsScale, y: sendActionsScale))
+        transition.updatePosition(node: self.sendActionButtons, position: sendActionButtonsFrame.center)
+        transition.updateBounds(node: self.sendActionButtons, bounds: CGRect(origin: CGPoint(), size: sendActionButtonsFrame.size))
+        
+        actionSlotMorphTransition.updateTransformScale(node: self.mediaActionButtons, scale: CGPoint(x: mediaActionsScale, y: mediaActionsScale))
+        
+        // Scaled-away partner still sits in the shared slot; without this mid-morph hits leak.
+        self.sendActionButtons.isUserInteractionEnabled = sendOccupiesActionSlot
+        self.mediaActionButtons.isUserInteractionEnabled = micOccupiesActionSlot
+        
+        self.mediaActionButtonsSlotFrame = micOccupiesActionSlot ? mediaActionButtonsFrame : nil
+        
+        // Send must sit above mic in the shared slot so hits reach the blue disc; mic above when
+        // empty or while recording (lock/stop live on the media node). Only reorder when the two
+        // are actually inverted: this runs on every layout pass, and an unconditional
+        // `insertSubview` re-indexes the view on every keystroke for nothing.
+        let actionSlotContentView = self.glassBackgroundContainer.contentView
+        let micBelongsOnTop = isMediaRecording || !sendOccupiesActionSlot
+        let actionSlotTopView = micBelongsOnTop ? self.mediaActionButtons.view : self.sendActionButtons.view
+        let actionSlotBottomView = micBelongsOnTop ? self.sendActionButtons.view : self.mediaActionButtons.view
+        if let topIndex = actionSlotContentView.subviews.firstIndex(of: actionSlotTopView), let bottomIndex = actionSlotContentView.subviews.firstIndex(of: actionSlotBottomView), topIndex < bottomIndex {
+            actionSlotContentView.insertSubview(actionSlotTopView, aboveSubview: actionSlotBottomView)
         }
         
-        transition.updateTransformScale(node: self.sendActionButtons, scale: CGPoint(x: sendActionsScale, y: sendActionsScale))
-        transition.updatePosition(node: self.sendActionButtons, position: sendActionButtonsFrame.center)
-        
-        transition.updateBounds(node: self.sendActionButtons, bounds: CGRect(origin: CGPoint(), size: sendActionButtonsFrame.size))
         if let (rect, containerSize) = self.absoluteRect {
             self.sendActionButtons.updateAbsoluteRect(CGRect(x: rect.origin.x + sendActionButtonsFrame.origin.x, y: rect.origin.y + sendActionButtonsFrame.origin.y, width: sendActionButtonsFrame.width, height: sendActionButtonsFrame.height), within: containerSize, transition: transition)
         }
@@ -3571,7 +3735,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var isAIButtonVisible = false
         var attachmentPillHeight: CGFloat = 40.0
         let inputHasNonWhitespaceText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
-        if self.isAIEnabled, inputHasNonWhitespaceText, let node = self.richTextInputNode {
+        if self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton, inputHasNonWhitespaceText, let node = self.richTextInputNode {
             let threeLineHeight = self.threeLineFieldHeight(forWidth: baseWidth, node: node, metrics: metrics, bottomInset: bottomInset, textFieldInsets: textFieldInsets)
             if textInputHeight >= threeLineHeight - 0.5 {
                 isAIButtonVisible = true
@@ -3581,7 +3745,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
         let attachmentButtonFrame = CGRect(origin: CGPoint(x: attachmentButtonX, y: textInputFrame.maxY - attachmentPillHeight), size: CGSize(width: 40.0, height: attachmentPillHeight))
         attachmentButtonX += 40.0 + 6.0
-        self.attachmentButtonBackground.update(size: attachmentButtonFrame.size, cornerRadius: 40.0 * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: true, transition: ComponentTransition(transition))
+        self.attachmentButtonBackground.update(size: attachmentButtonFrame.size, cornerRadius: 40.0 * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: ComponentTransition(transition))
 
         transition.updateFrame(layer: self.attachmentButtonBackground.layer, frame: attachmentButtonFrame)
         // + tap target + disabled overlay + icon are pinned to the BOTTOM 40x40 slot of the capsule.
@@ -3593,7 +3757,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
 
         // AI button in the TOP 40x40 slot of the capsule (fades in with the 3-line rule).
-        if self.isAIEnabled {
+        if self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton {
             let aiButton: (button: HighlightTrackingButton, icon: UIImageView)
             if let current = self.attachmentAIButton {
                 aiButton = current
@@ -3856,7 +4020,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             )
         }
         
-        let isExpandInputEnabled = self.enableRichTextInput && self.isAIEnabled
+        let isExpandInputEnabled = self.enableRichTextInput && self.isAIEnabled && !ForkExtrasHotFlags.current.hideRichTextEditor
 
         if isExpandInputEnabled {
             let expandButton: (button: HighlightTrackingButton, icon: UIImageView)
@@ -4593,7 +4757,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         if let interfaceState = self.presentationInterfaceState {
-            if (interfaceState.slowmodeState != nil && !isScheduledMessages && interfaceState.editMessageState == nil) || interfaceState.inputTextPanelState.contextPlaceholder != nil {
+            if (interfaceState.slowmodeState != nil && !isScheduledMessages && interfaceState.interfaceState.editMessage == nil) || interfaceState.inputTextPanelState.contextPlaceholder != nil {
                 self.textPlaceholderNode.isHidden = true
                 self.slowmodePlaceholderNode?.isHidden = inputHasText
             } else {
@@ -4616,16 +4780,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     private func updateActionButtons(hasText: Bool, sendButtonIsLaidOut: Bool, transition: ContainedViewLayoutTransition) {
         let alphaTransition: ContainedViewLayoutTransition = transition.isAnimated ? .animated(duration: 0.2, curve: .easeInOut) : .immediate
-        let blurTransitionIn: ComponentTransition = transition.isAnimated ? .easeInOut(duration: 0.18) : .immediate
-        let blurTransitionOut: ComponentTransition = transition.isAnimated ? .easeInOut(duration: 0.18) : .immediate
-        let sendButtonBlurOut: CGFloat = 4.0
         
         var hideMicButton = false
         var hideMicButtonBackground = false
         
-        if self.customRightAction != nil {
-            self.mediaActionButtons.isHidden = true
-        }
+        // Assigned both ways. A custom right action (stars / .empty) owns the right slot, so the
+        // mic node is taken out entirely rather than just faded — but `customRightAction` can go
+        // back to nil on a node that already has it set, and a one-way `= true` left the
+        // microphone gone for good once that happened. Everything below drives the mic by alpha
+        // and scale, which is bidirectional already; this gate has to match.
+        self.mediaActionButtons.isHidden = self.customRightAction != nil
         
         var mediaInputIsActive = false
         var keepSendButtonEnabled = self.keepSendButtonEnabled
@@ -4676,8 +4840,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     }
                 })
                 
-                blurTransitionOut.setBlur(layer: self.sendActionButtons.sendContainerNode.layer, radius: sendButtonBlurOut)
-                
                 if let sendButtonRadialStatusNode = self.sendActionButtons.sendButtonRadialStatusNode {
                     alphaTransition.updateAlpha(node: sendButtonRadialStatusNode, alpha: 0.0)
                 }
@@ -4708,11 +4870,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // screen (a pending forward, a media draft, a media edit): the mic/expand button is moved off screen
             // then, so it is the only way to send. Otherwise the button is laid out at scale 0.001, and making it
             // opaque would only let a hardware Return send through a button the user cannot see.
-            if hasText || (keepSendButtonEnabled && (sendButtonIsLaidOut || !mediaInputIsActive) && !hasSlowModeButton) {
+            if (hasText || (keepSendButtonEnabled && (sendButtonIsLaidOut || !mediaInputIsActive))) && !hasSlowModeButton {
                 if self.sendActionButtons.sendContainerNode.alpha.isZero && self.rightSlowModeInset.isZero {
                     alphaTransition.updateAlpha(node: self.sendActionButtons.sendContainerNode, alpha: 1.0)
-                    blurTransitionIn.setBlur(layer: self.sendActionButtons.sendContainerNode.layer, radius: 0.0)
-                    transition.animatePositionAdditive(layer: self.sendActionButtons.sendButton.imageNode.layer, offset: CGPoint(x: -22.0, y: 18.0))
                     if let sendButtonRadialStatusNode = self.sendActionButtons.sendButtonRadialStatusNode {
                         alphaTransition.updateAlpha(node: sendButtonRadialStatusNode, alpha: 1.0)
                     }
@@ -4726,7 +4886,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                             strongSelf.applyUpdateSendButtonIcon()
                         }
                     })
-                    blurTransitionOut.setBlur(layer: self.sendActionButtons.sendContainerNode.layer, radius: sendButtonBlurOut)
                     if let sendButtonRadialStatusNode = self.sendActionButtons.sendButtonRadialStatusNode {
                         alphaTransition.updateAlpha(node: sendButtonRadialStatusNode, alpha: 0.0)
                     }
@@ -4820,15 +4979,21 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     private func updateTextHeight(animated: Bool) {
-        if let (width, leftInset, rightInset, bottomInset, additionalSideInsets, maxHeight, _, metrics, _, _, deviceMetrics) = self.validLayout, let interfaceState = self.presentationInterfaceState {
+        if let (width, leftInset, rightInset, bottomInset, _, maxHeight, _, metrics, _, _, deviceMetrics) = self.validLayout, let interfaceState = self.presentationInterfaceState {
             var leftInset = leftInset
             var rightInset = rightInset
             let compactBottomSideInset = self.compactBottomSideInset(bottomInset: bottomInset, deviceMetrics: deviceMetrics)
             leftInset += compactBottomSideInset
             rightInset += compactBottomSideInset
             
-            let baseWidth = width - leftInset - self.leftMenuInset - rightInset - self.rightSlowModeInset + self.currentTextInputBackgroundWidthOffset - additionalSideInsets.right
-            let (_, textFieldHeight, _) = self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: self.sendActionButtons.bounds.width, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
+            // Character for character the same expression `updateLayout` uses, because this
+            // measures the same field. It used to carry two extra terms:
+            // `currentTextInputBackgroundWidthOffset`, which is fed from a hardcoded 0.0 and has
+            // been dead for as long as it has existed, and `- additionalSideInsets.right`, which
+            // double-counts — `currentTextFieldInsets` already carries that inset, and carries it
+            // as the third that `updateLayout` actually applies rather than the whole of it.
+            let baseWidth = width - leftInset - self.leftMenuInset - rightInset - self.rightSlowModeInset
+            let (_, textFieldHeight, _) = self.calculateTextFieldMetrics(width: baseWidth, textFieldInsets: self.currentTextFieldInsets, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
             let panelHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics, bottomInset: bottomInset)
             if !self.bounds.size.height.isEqual(to: panelHeight) {
                 self.updateHeight(animated)
@@ -4944,6 +5109,17 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public func chatInputTextNodeDidBeginEditing() {
         guard let interfaceInteraction = self.interfaceInteraction, let presentationInterfaceState = self.presentationInterfaceState else {
             return
+        }
+        
+        // Fork: the return key type is only seeded when the input node is created, so a
+        // mid-session "send with return key" toggle otherwise leaves a stale key label
+        // (a "return" key that sends, or a "send" key that inserts a newline) until the
+        // panel is recreated. Re-assert it whenever editing begins.
+        if let context = self.context, let richTextInputNode = self.richTextInputNode {
+            let desiredReturnKeyType: UIReturnKeyType = context.sharedContext.immediateForkExtrasSettings.sendWithReturnKey ? .send : .default
+            if richTextInputNode.returnKeyType != desiredReturnKeyType {
+                richTextInputNode.returnKeyType = desiredReturnKeyType
+            }
         }
         
         switch presentationInterfaceState.inputMode {
@@ -5307,25 +5483,26 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     @objc public func _translate(_ sender: Any) {
-        var text = NSAttributedString()
-        self.interfaceInteraction?.updateTextInputStateAndMode { current, inputMode in
-            text = current.inputText.attributedSubstring(from: NSMakeRange(current.selectionRange.lowerBound, current.selectionRange.count))
-            return (current, inputMode)
+        guard let interaction = self.interfaceInteraction else {
+            return
         }
-        self.interfaceInteraction?.presentInputTextTranslation(text, { [weak self] attributedString in
-            guard let self else {
+        let original = self.inputTextState
+        let range = NSRange(location: original.selectionRange.lowerBound, length: original.selectionRange.count)
+        let input = original.inputText
+        guard range.length > 0, NSMaxRange(range) <= input.length else {
+            return
+        }
+        interaction.presentInputTextTranslation(input.attributedSubstring(from: range), { [weak interaction] translation in
+            guard translation.length > 0 else {
                 return
             }
-            self.interfaceInteraction?.updateTextInputStateAndMode { current, inputMode in
-                if !current.selectionRange.isEmpty {
-                    let range = NSRange(location: current.selectionRange.lowerBound, length: current.selectionRange.count)
-                    return (current.replacingFlatRange(range, with: attributedString), .text)
-                } else {
-                    // No selection: the whole composer is replaced by newly translated text. Building a
-                    // fresh state is correct here — there is no existing structure to preserve, and
-                    // mapping one blob of translation back onto blocks is not well defined.
-                    return (ChatTextInputState(inputText: attributedString), inputMode)
+            interaction?.updateTextInputStateAndMode { current, inputMode in
+                // Dismissing the sheet can reset the selection or replace the input panel.
+                // Only apply to the draft the user selected, using its original selection.
+                guard current.content == original.content else {
+                    return (current, inputMode)
                 }
+                return (current.replacingFlatRange(range, with: translation), .text)
             }
         })
     }
@@ -5464,7 +5641,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
 
         self.updateActivity()
-        
+
+        if context.sharedContext.immediateForkExtrasSettings.sendWithReturnKey && text == "\n" {
+            self.sendButtonPressed()
+            return false
+        }
+
         var cleanText = text
         let removeSequences: [String] = ["\u{202d}", "\u{202c}"]
         for sequence in removeSequences {
@@ -5593,21 +5775,21 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     /// Paste of a rich structural fragment (e.g. a table/list copied from the WYSIWYG editor): the legacy
     /// backend can't hold it, so preserve any current content, latch to the native backend, and let the editor
     /// splice the pasteboard fragment at the caret (its own tested paste path).
-    private func pasteRichFragmentFromPasteboard() {
+    private func pasteRichFragmentFromPasteboard() -> Bool {
+        guard self.enableRichTextInput else { return false }
         let currentState = self.inputTextState
         if self.richTextInputNode?.usesNativeRichTextEngine != true {
             self.replaceLegacyWithNative()
         }
-        // `replaceLegacyWithNative` above always yields a native node unless `richTextInputNode` is nil — which
-        // cannot happen inside a paste callback (the legacy node is first responder to receive it). This guard is
-        // a defensive invariant, not a live legacy fallback.
+        // Do not suppress the legacy paste if the native backend could not be installed.
         guard let node = self.richTextInputNode, node.usesNativeRichTextEngine else {
-            return
+            return false
         }
         let selection = ChatInputSelection(nsRange: NSMakeRange(currentState.selectionRange.lowerBound, currentState.selectionRange.count), in: currentState.content)
         node.setInputContent(currentState.content, selection: selection)
         node.performRichPaste()
         self.chatInputTextNodeDidUpdateText()
+        return true
     }
 
     public func chatInputTextNodeShouldPaste() -> Bool {
@@ -5619,63 +5801,20 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         // splices it at the caret — latching the field to native so the structure survives. Gated on
         // `enableRichTextInput` so the legacy-only mode keeps the (lossy) default paste.
         if self.enableRichTextInput, pasteboard.data(forPasteboardType: RichTextEditorClipboard.fragmentUTI) != nil {
-            self.pasteRichFragmentFromPasteboard()
-            return false
-        }
-
-        // External RTF carrying a TABLE or MEDIA (structure with no linear text form) latches the field to the
-        // native editor, which re-reads the pasteboard through its own structure-preserving importer. A LIST is
-        // deliberately NOT a latch trigger: it stays in the legacy field and renders bullet/number markers as
-        // literal text via `legacyChatInputAttributedString` in the RTF branch below. Headings/code/quotes
-        // likewise stay legacy (they flatten to text). Gated on `enableRichTextInput` (else no native backend).
-        if self.enableRichTextInput,
-           let rtfData = pasteboard.data(forPasteboardType: "public.rtf") ?? pasteboard.data(forPasteboardType: "com.apple.flat-rtfd"),
-           rtfRequiresNativeRichInput(rtfData) {
-            self.pasteRichFragmentFromPasteboard()
-            return false
+            if self.pasteRichFragmentFromPasteboard() { return false }
         }
 
         var attributedString: NSAttributedString?
         if let data = pasteboard.data(forPasteboardType: "private.telegramtext"), let value = chatInputStateStringFromAppSpecificString(data: data) {
             attributedString = value
         } else if let data = pasteboard.data(forPasteboardType: "public.rtf") {
-            // A list-bearing RTF: iOS's NSAttributedString RTF import flattens lists (no NSTextList), so render
-            // the markers as literal text via the structure-preserving RTFImport path; otherwise keep the
-            // inline-preserving legacy conversion. (When rich input is enabled, the native-routing branch above
-            // has already claimed a list paste — this serves the legacy-only configuration.)
-            attributedString = legacyChatInputAttributedString(fromRTF: data) ?? chatInputStateStringFromRTF(data, type: NSAttributedString.DocumentType.rtf)
+            attributedString = chatInputStateStringFromRTF(data, type: NSAttributedString.DocumentType.rtf)
         } else if let data = pasteboard.data(forPasteboardType: "com.apple.flat-rtfd") {
             if let _ = pasteboard.data(forPasteboardType: "com.apple.notes.richtext"), DeviceModel.current.isIpad, let htmlData = pasteboard.data(forPasteboardType: "public.html") {
                 attributedString = chatInputStateStringFromRTF(htmlData, type: NSAttributedString.DocumentType.html)
             } else {
-                attributedString = legacyChatInputAttributedString(fromRTF: data) ?? chatInputStateStringFromRTF(data, type: NSAttributedString.DocumentType.rtfd)
+                attributedString = chatInputStateStringFromRTF(data, type: NSAttributedString.DocumentType.rtfd)
             }
-        }
-
-        // Markdown-on-paste: plain clipboard text that parses as markdown with formatting/structure is
-        // inserted as rich content. ANY markdown (inline or structural) latches the field to the native
-        // editor, which re-reads the same pasteboard text through its own plainTextFragmentTransformer and
-        // performs a two-step paste (insert plain → replace with rich) so undo reverts rich→plain. Only
-        // taken when the parser actually classifies the text as rich; plain text falls through.
-        var pastedMarkdownContent: ChatInputContent?
-        if attributedString == nil, let plainText = pasteboard.string, let context = self.context {
-            pastedMarkdownContent = self.pastedMarkdownParser?(context, plainText)
-        }
-
-        // STRUCTURAL markdown must be claimed BEFORE the emoji-marker reattach below. A text selection
-        // copied out of a rich-message bubble is markdown that can carry BOTH structure (`# `, `> `, `- `)
-        // AND `[<alt>](tg://emoji?id=…)` emoji markers; with the reattach first it claimed every such
-        // paste, producing live emoji beside LITERAL `#`/`>` characters — the headings and quotes silently
-        // lost. The markdown parser decodes the emoji markers itself (`BrowserMarkdown` maps them to
-        // `RichText.textCustomEmoji`), so it is strictly the more faithful reader for that text.
-        //
-        // Gated on `!isEntityExpressible()` — i.e. only content the LEGACY field genuinely cannot hold — so
-        // an inline-only paste (bold, a link, a lone custom emoji) keeps its existing route and does not
-        // trip the one-way native latch just for arriving via the clipboard. Anything that IS
-        // entity-expressible still reaches the markdown branch further down, unchanged.
-        if let pastedMarkdownContent, !pastedMarkdownContent.isEntityExpressible() {
-            self.pasteRichFragmentFromPasteboard()
-            return false
         }
 
         // Rich-message markdown copied to the clipboard is plain text containing
@@ -5689,11 +5828,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             if reattached.string != plainText {
                 attributedString = reattached
             }
-        }
-
-        if attributedString == nil, pastedMarkdownContent != nil {
-            self.pasteRichFragmentFromPasteboard()
-            return false
         }
 
         if let attributedString = attributedString {
@@ -5798,6 +5932,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             if perform { self.paste(.gif(data)) }
             return true
         } else if let data = pasteboard.data(forPasteboardType: "public.mpeg-4") {
+            if perform { self.paste(.video(data)) }
+            return true
+        } else if let data = pasteboard.data(forPasteboardType: "com.apple.quicktime-movie") {
+            // Videos copied from Photos arrive as QuickTime movies, not MPEG-4.
             if perform { self.paste(.video(data)) }
             return true
         } else if let data = pasteboard.data(forPasteboardType: "public.heics") {
@@ -5980,10 +6118,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.toggleExpandMediaInput?()
     }
 
-    @objc private func stopButtonPressed() {
-        self.interfaceInteraction?.stopIncomingStreamingMessage()
-    }
-    
     @objc func accessoryItemButtonPressed(_ button: UIView) {
         for (item, currentButton) in self.accessoryItemButtons {
             if currentButton === button {
@@ -6100,10 +6234,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     public func frameForInputActionButton() -> CGRect? {
-        if !self.mediaActionButtons.alpha.isZero && self.mediaActionButtons.frame.minX < self.bounds.width {
-            return self.mediaActionButtons.frame.insetBy(dx: 0.0, dy: -4.0).offsetBy(dx: -3.0, dy: 0.0)
+        // `isHidden` is set when a custom right action (stars / .empty) owns the slot — alpha alone
+        // stayed 1.0 and tooltips still pointed at the invisible mic.
+        guard let slotFrame = self.mediaActionButtonsSlotFrame, !self.mediaActionButtons.alpha.isZero, !self.mediaActionButtons.isHidden else {
+            return nil
         }
-        return nil
+        return slotFrame.insetBy(dx: 0.0, dy: -4.0)
     }
     
     public func frameForStickersButton() -> CGRect? {

@@ -4,6 +4,19 @@ import SwiftSignalKit
 internal import TelegramApi
 import MtProtoKit
 
+private enum UnsupportedMediaRefreshPolicy {
+    static let successInterval: Int64 = 10 * 60 * 60
+    static let retryInterval: Int64 = 30
+
+    static func needsUpdate(previous: Int32?, now: Int32) -> Bool {
+        guard let previous else { return true }
+        return now < previous || Int64(now) - Int64(previous) >= successInterval
+    }
+
+    static func failedTimestamp(now: Int32) -> Int32 {
+        return Int32(clamping: Int64(now) - successInterval + retryInterval)
+    }
+}
 
 public enum CallListViewType {
     case all
@@ -292,7 +305,7 @@ private struct ViewCountContextState {
 
 public final class AccountViewTracker {
     weak var account: Account?
-    private let accountPeerId: PeerId
+    let accountPeerId: PeerId
     private let queue = Queue()
     private var nextViewId: Int32 = 0
     
@@ -403,6 +416,14 @@ public final class AccountViewTracker {
     func reset() {
         self.queue.async {
             self.cachedDataContexts.removeAll()
+        }
+    }
+
+    func trimCachedData() {
+        self.queue.async {
+            // Active views own subscriptions and reference counts in these contexts.
+            // Removing them on memory pressure cancels live refreshes and loses their owners.
+            self.cachedDataContexts = self.cachedDataContexts.filter { !$0.value.viewIds.isEmpty }
         }
     }
     
@@ -706,7 +727,7 @@ public final class AccountViewTracker {
         }
     }
     
-    public func updateViewCountForMessageIds(messageIds: Set<MessageId>, clientId: Int32) {
+    public func updateViewCountForMessageIds(messageIds: Set<MessageId>, clientId: Int32, increment: Bool = true) {
         self.queue.async { [self] in
             var addedMessageIds: [MessageId] = []
             let updatedState = ViewCountContextState(timestamp: Int32(CFAbsoluteTimeGetCurrent()), clientId: clientId, result: nil)
@@ -728,7 +749,8 @@ public final class AccountViewTracker {
                             guard let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) else {
                                 return .complete()
                             }
-                            return account.network.request(Api.functions.messages.getMessagesViews(peer: inputPeer, id: messageIds.map { $0.id }, increment: .boolTrue))
+                            let incrementViews = increment && !ForkGhostModeSettings.shouldSuppressMessageReads(accountPeerId: accountPeerId, peerId: peerId)
+                            return account.network.request(Api.functions.messages.getMessagesViews(peer: inputPeer, id: messageIds.map { $0.id }, increment: incrementViews ? .boolTrue : .boolFalse))
                             |> map(Optional.init)
                             |> `catch` { _ -> Signal<Api.messages.MessageViews?, NoError> in
                                 return .single(nil)
@@ -754,6 +776,7 @@ public final class AccountViewTracker {
                                                     let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
                                                     var attributes = currentMessage.attributes
                                                     var foundReplies = false
+                                                    var foundForwards = false
                                                     var commentsChannelId: PeerId?
                                                     var recentRepliersPeerIds: [PeerId]?
                                                     var repliesCount: Int32?
@@ -788,6 +811,7 @@ public final class AccountViewTracker {
                                                                 attributes[j] = ViewCountMessageAttribute(count: max(attribute.count, Int(views)))
                                                             }
                                                         } else if let _ = attributes[j] as? ForwardCountMessageAttribute {
+                                                            foundForwards = true
                                                             if let forwards = forwards {
                                                                 attributes[j] = ForwardCountMessageAttribute(count: Int(forwards))
                                                             }
@@ -817,6 +841,9 @@ public final class AccountViewTracker {
                                                     resultStates[messageIds[i]] = ViewCountContextState(timestamp: Int32(CFAbsoluteTimeGetCurrent()), clientId: clientId, result: ViewCountContextState.ReplyInfo(commentsPeerId: commentsChannelId, maxReadIncomingMessageId: maxReadIncomingMessageId, maxMessageId: maxMessageId))
                                                     if !foundReplies, let repliesCount = repliesCount {
                                                         attributes.append(ReplyThreadMessageAttribute(count: repliesCount, latestUsers: recentRepliersPeerIds ?? [], commentsPeerId: commentsChannelId, maxMessageId: repliesMaxId, maxReadMessageId: repliesReadMaxId))
+                                                    }
+                                                    if !foundForwards, let forwards = forwards {
+                                                        attributes.append(ForwardCountMessageAttribute(count: Int(forwards)))
                                                     }
                                                     return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
                                                 })
@@ -952,9 +979,13 @@ public final class AccountViewTracker {
     
     public func updateSeenLiveLocationForMessageIds(messageIds: Set<MessageId>) {
         self.queue.async { [self] in
+            guard let account = self.account else {
+                return
+            }
             var addedMessageIds: [MessageId] = []
             let timestamp = Int32(CFAbsoluteTimeGetCurrent())
             for messageId in messageIds {
+                guard !ForkGhostModeSettings.shouldSuppressMessageReads(accountPeerId: account.peerId, peerId: messageId.peerId) else { continue }
                 let messageTimestamp = self.updatedSeenLiveLocationMessageIdsAndTimestamps[messageId]
                 if messageTimestamp == nil || messageTimestamp! < timestamp - 1 * 60 {
                     self.updatedSeenLiveLocationMessageIdsAndTimestamps[messageId] = timestamp
@@ -968,6 +999,9 @@ public final class AccountViewTracker {
                     
                     if let account = self.account {
                         let signal = (account.postbox.transaction { transaction -> Signal<Void, NoError> in
+                            guard !ForkGhostModeSettings.shouldSuppressMessageReads(accountPeerId: account.peerId, peerId: peerId) else {
+                                return .complete()
+                            }
                             if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
                                 let request: Signal<Bool, MTRpcError>
                                 switch inputPeer {
@@ -1065,7 +1099,7 @@ public final class AccountViewTracker {
             let timestamp = Int32(CFAbsoluteTimeGetCurrent())
             for messageId in messageIds {
                 let messageTimestamp = self.updatedUnsupportedMediaMessageIdsAndTimestamps[messageId]
-                if messageTimestamp == nil || messageTimestamp! < timestamp - 10 * 60 * 60 {
+                if UnsupportedMediaRefreshPolicy.needsUpdate(previous: messageTimestamp, now: timestamp) {
                     self.updatedUnsupportedMediaMessageIdsAndTimestamps[messageId] = timestamp
                     addedMessageIds.append(messageId)
                 }
@@ -1074,6 +1108,18 @@ public final class AccountViewTracker {
                 for (peerIdAndThreadId, messageIds) in messagesIdsGroupedByPeerId(Set(addedMessageIds)) {
                     let disposableId = self.nextUpdatedUnsupportedMediaDisposableId
                     self.nextUpdatedUnsupportedMediaDisposableId += 1
+                    let retryAfterFailure: () -> Void = { [weak self] in
+                        self?.queue.async {
+                            guard let self else { return }
+                            let failedAt = Int32(CFAbsoluteTimeGetCurrent())
+                            for messageId in messageIds {
+                                let key = MessageAndThreadId(messageId: messageId, threadId: peerIdAndThreadId.threadId)
+                                if self.updatedUnsupportedMediaMessageIdsAndTimestamps[key] == timestamp {
+                                    self.updatedUnsupportedMediaMessageIdsAndTimestamps[key] = UnsupportedMediaRefreshPolicy.failedTimestamp(now: failedAt)
+                                }
+                            }
+                        }
+                    }
                     
                     if let account = self.account {
                         let accountPeerId = account.peerId
@@ -1086,6 +1132,7 @@ public final class AccountViewTracker {
                         }
                         |> mapToSignal { peer -> Signal<Void, NoError> in
                             guard let peer = peer else {
+                                retryAfterFailure()
                                 return .complete()
                             }
                             var fetchSignal: Signal<Api.messages.Messages, MTRpcError>?
@@ -1097,7 +1144,8 @@ public final class AccountViewTracker {
                                 if let threadId = peerIdAndThreadId.threadId {
                                     fetchSignal = account.network.request(Api.functions.messages.getQuickReplyMessages(flags: 1 << 0, shortcutId: Int32(clamping: threadId), id: messageIds.map { $0.id }, hash: 0))
                                 } else {
-                                    fetchSignal = .never()
+                                    retryAfterFailure()
+                                    return .complete()
                                 }
                             } else if peerIdAndThreadId.peerId.namespace == Namespaces.Peer.CloudUser || peerIdAndThreadId.peerId.namespace == Namespaces.Peer.CloudGroup {
                                 fetchSignal = account.network.request(Api.functions.messages.getMessages(id: messageIds.map { Api.InputMessage.inputMessageID(.init(id: $0.id)) }))
@@ -1107,6 +1155,7 @@ public final class AccountViewTracker {
                                 }
                             }
                             guard let signal = fetchSignal else {
+                                retryAfterFailure()
                                 return .complete()
                             }
                             
@@ -1127,6 +1176,7 @@ public final class AccountViewTracker {
                                 }
                             }
                             |> `catch` { _ in
+                                retryAfterFailure()
                                 return Signal<(Peer, [Api.Message], [Api.Chat], [Api.User]), NoError>.single((peer, [], [], []))
                             }
                             |> mapToSignal { topPeer, messages, chats, users -> Signal<Void, NoError> in
@@ -1149,7 +1199,7 @@ public final class AccountViewTracker {
                             }
                         }
                         |> afterDisposed { [weak self] in
-                            self?.queue.async {
+                            self?.queue.justDispatch {
                                 self?.updatedUnsupportedMediaDisposables.set(nil, forKey: disposableId)
                             }
                         }
@@ -2568,8 +2618,11 @@ public final class AccountViewTracker {
             let pendingPollVotesKey: PostboxViewKey = .pendingMessageActionsSummary(type: .readReactionOrPollVote, peerId: peerId, namespace: Namespaces.Message.Cloud)
             let summaryPollVotesKey: PostboxViewKey = .historyTagSummaryView(tag: .unseenPollVote, peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, customTag: nil)
             
-            return account.postbox.combinedView(keys: [pendingMentionsKey, summaryMentionsKey, pendingReactionsKey, summaryReactionsKey, pendingPollVotesKey, summaryPollVotesKey])
-            |> map { views -> (mentionCount: Int32, reactionCount: Int32, pollVoteCount: Int32) in
+            return combineLatest(
+                account.postbox.combinedView(keys: [pendingMentionsKey, summaryMentionsKey, pendingReactionsKey, summaryReactionsKey, pendingPollVotesKey, summaryPollVotesKey]),
+                bananaRemovePingsEnabled()
+            )
+            |> map { views, removePings -> (mentionCount: Int32, reactionCount: Int32, pollVoteCount: Int32) in
                 var mentionCount: Int32 = 0
                 if let view = views.views[pendingMentionsKey] as? PendingMessageActionsSummaryView {
                     mentionCount -= view.count
@@ -2594,7 +2647,7 @@ public final class AccountViewTracker {
                         pollVoteCount += unseenCount
                     }
                 }
-                return (max(0, mentionCount), max(0, reactionCount), max(0, pollVoteCount))
+                return (removePings ? 0 : max(0, mentionCount), max(0, reactionCount), max(0, pollVoteCount))
             }
             |> distinctUntilChanged(isEqual: { lhs, rhs in
                 if lhs.mentionCount != rhs.mentionCount {

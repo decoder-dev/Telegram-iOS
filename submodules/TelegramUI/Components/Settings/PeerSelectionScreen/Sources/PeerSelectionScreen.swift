@@ -113,7 +113,7 @@ final class PeerSelectionScreenComponent: Component {
             case .hide:
                 return ItemListPeerActionItem(
                     presentationData: ItemListPresentationData(listNode.presentationData),
-                    systemStyle: .glass,
+                    systemStyle: .legacy,
                     icon: PresentationResourcesItemList.hideIconImage(listNode.presentationData.theme),
                     iconSignal: nil,
                     title: listNode.presentationData.strings.Settings_PersonalChannelRemove,
@@ -134,7 +134,7 @@ final class PeerSelectionScreenComponent: Component {
             case .createGroup:
                 return ItemListPeerActionItem(
                     presentationData: ItemListPresentationData(listNode.presentationData),
-                    systemStyle: .glass,
+                    systemStyle: .legacy,
                     icon: generateTintedImage(image: UIImage(bundleImageName: "Contact List/CreateGroupActionIcon"), color: listNode.presentationData.theme.list.itemAccentColor),
                     iconSignal: nil,
                     title: listNode.presentationData.strings.Compose_NewGroup,
@@ -155,7 +155,7 @@ final class PeerSelectionScreenComponent: Component {
             case .createChannel:
                 return ItemListPeerActionItem(
                     presentationData: ItemListPresentationData(listNode.presentationData),
-                    systemStyle: .glass,
+                    systemStyle: .legacy,
                     icon: generateTintedImage(image: UIImage(bundleImageName: "Contact List/CreateChannelActionIcon"), color: listNode.presentationData.theme.list.itemAccentColor),
                     iconSignal: nil,
                     title: listNode.presentationData.strings.Compose_NewChannel,
@@ -442,6 +442,7 @@ final class PeerSelectionScreenComponent: Component {
             
             let title: String
             let subtitle: String
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             switch component.initialData.mode {
             case .personalChannel:
                 title = strings.Settings_PersonalChannelSelectTitle
@@ -455,10 +456,10 @@ final class PeerSelectionScreenComponent: Component {
                 title: "",
                 titleComponent: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: 0, component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: title, font: Font.semibold(17.0), textColor: theme.rootController.navigationBar.primaryTextColor))
+                        text: .plain(NSAttributedString(string: title, font: Font.semibold(fontSize), textColor: theme.rootController.navigationBar.primaryTextColor))
                     ))),
                     AnyComponentWithIdentity(id: 1, component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: subtitle, font: Font.regular(12.0), textColor: theme.rootController.navigationBar.secondaryTextColor))
+                        text: .plain(NSAttributedString(string: subtitle, font: Font.regular(floor(fontSize * 12.0 / 17.0)), textColor: theme.rootController.navigationBar.secondaryTextColor))
                     )))
                 ], spacing: 2.0)),
                 chatListTitle: nil,
@@ -615,6 +616,8 @@ final class PeerSelectionScreenComponent: Component {
             self.component = component
             self.state = state
             
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            
             let alphaTransition: ComponentTransition = transition.animation.isImmediate ? transition : transition.withAnimation(.curve(duration: 0.25, curve: .easeInOut))
             let _ = alphaTransition
             
@@ -664,7 +667,7 @@ final class PeerSelectionScreenComponent: Component {
                         fieldStyle: .glass,
                         displayBackground: false
                     )
-                    searchBarNode.placeholderString = NSAttributedString(string: environment.strings.Common_Search, font: Font.regular(17.0), textColor: searchBarTheme.placeholder)
+                    searchBarNode.placeholderString = NSAttributedString(string: environment.strings.Common_Search, font: Font.regular(fontSize), textColor: searchBarTheme.placeholder)
                     self.searchBarNode = searchBarNode
                     searchBarNode.cancel = { [weak self] in
                         guard let self else {
@@ -795,7 +798,7 @@ final class PeerSelectionScreenComponent: Component {
                 let emptySearchStateSize = emptySearchState.update(
                     transition: .immediate,
                     component: AnyComponent(BalancedTextComponent(
-                        text: .plain(NSAttributedString(string: environment.strings.Conversation_SearchNoResults, font: Font.regular(17.0), textColor: environment.theme.list.freeTextColor, paragraphAlignment: .center)),
+                        text: .plain(NSAttributedString(string: environment.strings.Conversation_SearchNoResults, font: Font.regular(fontSize), textColor: environment.theme.list.freeTextColor, paragraphAlignment: .center)),
                         horizontalAlignment: .center,
                         maximumNumberOfLines: 0
                     )),

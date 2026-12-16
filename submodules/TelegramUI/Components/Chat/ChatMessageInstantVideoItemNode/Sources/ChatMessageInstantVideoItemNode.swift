@@ -28,11 +28,6 @@ import ChatMessageActionButtonsNode
 import ChatSwipeToReplyRecognizer
 import ChatMessageReactionsFooterContentNode
 
-private let nameFont = Font.medium(14.0)
-
-private let inlineBotPrefixFont = Font.regular(14.0)
-private let inlineBotNameFont = nameFont
-
 public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureRecognizerDelegate {
     public let contextSourceNode: ContextExtractedContentContainingNode
     public let containerNode: ContextControllerSourceNode
@@ -246,34 +241,11 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
     }
     
     override public func updateAccessibilityData(_ accessibilityData: ChatMessageAccessibilityData) {
-        super.updateAccessibilityData(accessibilityData)
-        
-        self.messageAccessibilityArea.accessibilityLabel = accessibilityData.label
-        self.messageAccessibilityArea.accessibilityValue = accessibilityData.value
-        self.messageAccessibilityArea.accessibilityHint = accessibilityData.hint
-        self.messageAccessibilityArea.accessibilityTraits = accessibilityData.traits
-        if let customActions = accessibilityData.customActions {
-            self.messageAccessibilityArea.accessibilityCustomActions = customActions.map({ action -> UIAccessibilityCustomAction in
-                return ChatMessageAccessibilityCustomAction(name: action.name, target: self, selector: #selector(self.performLocalAccessibilityCustomAction(_:)), action: action.action)
-            })
-        } else {
-            self.messageAccessibilityArea.accessibilityCustomActions = nil
-        }
+        super.updateAccessibilityData(accessibilityData, accessibilityNode: self.messageAccessibilityArea, customActionTarget: self, customActionSelector: #selector(self.performLocalAccessibilityCustomAction(_:)))
     }
     
-    @objc private func performLocalAccessibilityCustomAction(_ action: UIAccessibilityCustomAction) {
-        if let action = action as? ChatMessageAccessibilityCustomAction {
-            switch action.action {
-                case .reply:
-                    if let item = self.item {
-                        item.controllerInteraction.setupReply(item.message.id)
-                    }
-                case .options:
-                    if let item = self.item {
-                        item.controllerInteraction.openMessageContextMenu(item.message, false, self, self.interactiveVideoNode.frame, nil, nil)
-                    }
-            }
-        }
+    @objc private func performLocalAccessibilityCustomAction(_ action: UIAccessibilityCustomAction) -> Bool {
+        return self.performAccessibilityCustomAction(action, sourceNode: self, sourceRect: self.interactiveVideoNode.frame)
     }
     
     override public func asyncLayout() -> (_ item: ChatMessageItem, _ params: ListViewItemLayoutParams, _ mergedTop: ChatMessageMerge, _ mergedBottom: ChatMessageMerge, _ dateHeaderAtBottom: ChatMessageHeaderSpec) -> (ListViewItemNodeLayout, (ListViewItemUpdateAnimation, ListViewItemApply, Bool) -> Void) {
@@ -380,12 +352,16 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                     }
                 }
                 
-                if item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected() {
+                if (item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected()) && !ForkAyuForwardSettings.enabled {
                     needsShareButton = false
                 }
             }
             
             if let subject = item.associatedData.subject, case .messageOptions = subject {
+                needsShareButton = false
+            }
+            // Extras "hide share button" (Donutgram).
+            if ArenaSettings.shared.hidesShareButton {
                 needsShareButton = false
             }
             
@@ -467,7 +443,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
             var replyStory: EngineStoryId?
             var inlineBotNameString: String?
             for attribute in item.message.attributes {
-                if let attribute = attribute as? InlineBotMessageAttribute {
+                if let attribute = attribute as? InlineBotMessageAttribute, !ForkMessageVisibility.hideViaBot {
                     if let peerId = attribute.peerId, let bot = item.message.peers[peerId] as? TelegramUser {
                         inlineBotNameString = bot.addressName
                     } else {
@@ -477,8 +453,8 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                     if let inlineBotNameString = inlineBotNameString {
                         let inlineBotNameColor = serviceMessageColorComponents(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper).primaryText
                         
-                        let bodyAttributes = MarkdownAttributeSet(font: nameFont, textColor: inlineBotNameColor)
-                        let boldAttributes = MarkdownAttributeSet(font: inlineBotPrefixFont, textColor: inlineBotNameColor)
+                        let bodyAttributes = MarkdownAttributeSet(font: Font.medium(floor(item.presentationData.fontSize.baseDisplaySize * 14.0 / 17.0)), textColor: inlineBotNameColor)
+                        let boldAttributes = MarkdownAttributeSet(font: Font.regular(floor(item.presentationData.fontSize.baseDisplaySize * 14.0 / 17.0)), textColor: inlineBotNameColor)
                         let botString = addAttributesToStringWithRanges(item.presentationData.strings.Conversation_MessageViaUser("@\(inlineBotNameString)")._tuple, body: bodyAttributes, argumentAttributes: [0: boldAttributes])
                         
                         viaBotApply = viaBotLayout(TextNodeLayoutArguments(attributedString: botString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0, availableWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
@@ -495,7 +471,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                             if let sourcePeer = item.message.peers[attribute.messageId.peerId] {
                                 let inlineBotNameColor = serviceMessageColorComponents(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper).primaryText
                                 
-                                let nameString = NSAttributedString(string: EnginePeer(sourcePeer).displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder), font: inlineBotPrefixFont, textColor: inlineBotNameColor)
+                                let nameString = NSAttributedString(string: EnginePeer(sourcePeer).displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder), font: Font.regular(floor(item.presentationData.fontSize.baseDisplaySize * 14.0 / 17.0)), textColor: inlineBotNameColor)
                                 
                                 viaBotApply = viaBotLayout(TextNodeLayoutArguments(attributedString: nameString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0, availableWidth), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                             }
@@ -514,7 +490,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                     replyForward = attribute
                 } else if let attribute = attribute as? ReplyStoryAttribute {
                     replyStory = attribute.storyId
-                } else if let _ = attribute as? InlineBotMessageAttribute {
+                } else if let _ = attribute as? InlineBotMessageAttribute, !ForkMessageVisibility.hideViaBot {
                 } else if let attribute = attribute as? ReplyMarkupMessageAttribute, attribute.flags.contains(.inline), !attribute.rows.isEmpty {
                     replyMarkup = attribute
                 }
@@ -541,7 +517,8 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                     constrainedSize: CGSize(width: max(0, availableWidth), height: CGFloat.greatestFiniteMagnitude),
                     animationCache: item.controllerInteraction.presentationContext.animationCache,
                     animationRenderer: item.controllerInteraction.presentationContext.animationRenderer,
-                    associatedData: item.associatedData
+                    associatedData: item.associatedData,
+                    ArenaHidden: TelegramShadowBan.hidesReplyHeader(in: item.message)
                 ))
             }
                         
@@ -571,7 +548,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                 forwardSource = resolvedForwardInfo.source
                 forwardAuthorSignature = resolvedForwardInfo.authorSignature
                 let availableWidth = max(60.0, availableContentWidth - normalDisplaySize.width + 6.0)
-                forwardInfoSizeApply = makeForwardInfoLayout(item.context, item.presentationData, item.presentationData.strings, .standalone, forwardSource, forwardAuthorSignature, forwardPsaType == nil ? inlineBotNameString : nil, forwardPsaType, nil, CGSize(width: availableWidth, height: CGFloat.greatestFiniteMagnitude))
+                forwardInfoSizeApply = makeForwardInfoLayout(item.context, item.presentationData, item.presentationData.strings, .standalone, forwardSource, forwardAuthorSignature, forwardPsaType == nil ? inlineBotNameString : nil, forwardPsaType, nil, forwardInfo.date, CGSize(width: availableWidth, height: CGFloat.greatestFiniteMagnitude))
             }
             
             if replyInfoApply != nil || viaBotApply != nil || forwardInfoSizeApply != nil {
@@ -598,12 +575,14 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
             }
             
             let reactions: ReactionsMessageAttribute
-            if shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions) {
+            if forkHidesMessageReactions(item.message) {
+                reactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+            } else if shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions) {
                 reactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
             } else {
-                reactions = mergedMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId)) ?? ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
+                reactions = forkVisibleMessageReactions(attributes: item.message.attributes, isTags: item.message.areReactionsTags(accountPeerId: item.context.account.peerId)) ?? ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [], recentPeers: [], topPeers: [])
             }
-            
+
             var reactionButtonsFinalize: ((CGFloat) -> (CGSize, (_ animation: ListViewItemUpdateAnimation) -> ChatMessageReactionButtonsNode))?
             if !reactions.reactions.isEmpty {
                 let totalInset = params.leftInset + layoutConstants.bubble.edgeInset * 2.0 + avatarInset + layoutConstants.bubble.contentInsets.left + params.rightInset + layoutConstants.bubble.contentInsets.right
@@ -700,7 +679,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                                 }
                             }
                             let buttonSize = updatedShareButtonNode.update(presentationData: item.presentationData, controllerInteraction: item.controllerInteraction, chatLocation: item.chatLocation, subject: item.associatedData.subject, message: EngineMessage(item.message), accountPeerId: item.context.account.peerId)
-                            updatedShareButtonNode.frame = CGRect(origin: CGPoint(x: min(params.width - buttonSize.width - 8.0, videoFrame.maxX - 7.0), y: videoFrame.maxY - 24.0 - buttonSize.height), size: buttonSize)
+                            updatedShareButtonNode.frame = strongSelf.shareButtonFrame(size: buttonSize, videoFrame: videoFrame, containerWidth: params.width)
                         } else if let shareButtonNode = strongSelf.shareButtonNode {
                             shareButtonNode.removeFromSupernode()
                             strongSelf.shareButtonNode = nil
@@ -979,6 +958,12 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
         case .tap:            
             if let replyInfoNode = self.replyInfoNode, replyInfoNode.frame.contains(location) {
                 if let item = self.item {
+                    // The hidden message is not in the chat, so there is nowhere to go.
+                    if TelegramShadowBan.hidesReplyHeader(in: item.message) {
+                        return .optionalAction({
+                            item.controllerInteraction.displayMessageTooltip(item.message.id, ChatMessageReplyInfoNode.ArenaHiddenTooltip(strings: item.presentationData.strings), false, replyInfoNode, nil)
+                        })
+                    }
                     for attribute in item.message.attributes {
                         if let attribute = attribute as? ReplyMessageAttribute {
                             return .optionalAction({
@@ -1029,6 +1014,61 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
             break
         }
         return nil
+    }
+    
+    /// Places the share button next to the circle, clear of the badges the video node draws in the
+    /// trailing bottom corner (the transcription button and the status pill). Those land exactly
+    /// where the share button's leading bottom corner falls on an incoming message, so without this
+    /// they overlap - by 7x6pt against the transcription button at any font size, and against the
+    /// status pill once a large chat font makes it tall enough.
+    private func shareButtonFrame(size: CGSize, videoFrame: CGRect, containerWidth: CGFloat) -> CGRect {
+        let frame = CGRect(origin: CGPoint(x: min(containerWidth - size.width - 8.0, videoFrame.maxX - 7.0), y: videoFrame.maxY - 24.0 - size.height), size: size)
+        
+        // A minimum gap, not just an overlap test: measured on device the share button and the
+        // transcription chip sat a couple of points apart, which does not intersect but still reads
+        // as one crowded blob.
+        let minimumGap: CGFloat = 10.0
+        var collidingTop: CGFloat?
+        var crowdedTop: CGFloat?
+        for overlayFrame in self.interactiveVideoNode.trailingOverlayFrames {
+            let overlayFrame = overlayFrame.offsetBy(dx: videoFrame.minX, dy: videoFrame.minY)
+            // Only badges sharing a column with the button and reaching into or below its band count.
+            // Testing the badge's bottom rather than its top matters: when the status moves to the row
+            // above the transcription button it starts slightly higher than the button but still
+            // overlaps it.
+            guard overlayFrame.maxX > frame.minX, frame.maxX > overlayFrame.minX, overlayFrame.maxY > frame.minY else {
+                continue
+            }
+            if overlayFrame.intersects(frame) {
+                collidingTop = min(collidingTop ?? overlayFrame.minY, overlayFrame.minY)
+            }
+            if frame.maxY + minimumGap > overlayFrame.minY {
+                crowdedTop = min(crowdedTop ?? overlayFrame.minY, overlayFrame.minY)
+            }
+        }
+        guard let crowdedTop else {
+            return frame
+        }
+        
+        var lifted = frame
+        lifted.origin.y = crowdedTop - minimumGap - size.height
+        
+        // The circle is wider higher up, so a lifted button can need to move outward to stay clear of
+        // it. `min` with the container keeps the push from running the button off the trailing edge.
+        let clearance = videoFrame.width / 2.0 - 2.0 + size.width / 2.0
+        let verticalDistance = abs(lifted.midY - videoFrame.midY)
+        if verticalDistance < clearance {
+            let minimumCenterX = videoFrame.midX + sqrt(clearance * clearance - verticalDistance * verticalDistance)
+            lifted.origin.x = min(containerWidth - size.width - 8.0, max(lifted.origin.x, minimumCenterX - size.width / 2.0))
+        }
+        
+        // Where the trailing edge leaves no room to move outward, lifting would drop the button onto
+        // the video instead. Accept that only when a badge actually overlaps it; plain crowding is
+        // the lesser problem of the two.
+        if collidingTop == nil, hypot(lifted.midX - videoFrame.midX, lifted.midY - videoFrame.midY) < clearance {
+            return frame
+        }
+        return lifted
     }
     
     @objc private func shareButtonPressed() {
@@ -1199,6 +1239,8 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
         guard let item = self.item else {
             return
         }
+        let isSelected = item.controllerInteraction.selectionState.map { $0.selectedIds.contains(item.message.id) }
+        self.updateAccessibilityData(ChatMessageAccessibilityData(item: item, isSelected: isSelected))
         
         if case let .replyThread(replyThreadMessage) = item.chatLocation, replyThreadMessage.effectiveTopId == item.message.id {
             return
@@ -1392,8 +1434,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
         videoApply(videoLayoutData, .None)
         
         if let shareButtonNode = self.shareButtonNode {
-            let buttonSize = shareButtonNode.frame.size
-            shareButtonNode.frame = CGRect(origin: CGPoint(x: min(params.width - buttonSize.width - 8.0, videoFrame.maxX - 7.0), y: videoFrame.maxY - 24.0 - buttonSize.height), size: buttonSize)
+            shareButtonNode.frame = self.shareButtonFrame(size: shareButtonNode.frame.size, videoFrame: videoFrame, containerWidth: params.width)
         }
         
 //        if let viaBotNode = self.viaBotNode {

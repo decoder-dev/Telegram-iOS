@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import AsyncDisplayKit
 import ContextUI
+import ItemListUI
 import TelegramPresentationData
 import Display
 import TelegramUIPreferences
@@ -53,6 +54,7 @@ final class PeerInfoHeaderMultiLineTextFieldNode: ASDisplayNode, PeerInfoHeaderT
         self.clearButtonNode = HighlightableButtonNode()
         self.clearButtonNode.isHidden = true
         self.clearButtonNode.isAccessibilityElement = false
+        self.clearButtonNode.accessibilityTraits = .button
         
         self.maskNode = ASImageNode()
         self.maskNode.isUserInteractionEnabled = false
@@ -85,13 +87,7 @@ final class PeerInfoHeaderMultiLineTextFieldNode: ASDisplayNode, PeerInfoHeaderT
         guard let theme = self.theme else {
             return
         }
-        let font: UIFont
-        if let fontSize = self.fontSize {
-            font = Font.regular(fontSize.itemListBaseFontSize)
-        } else {
-            font = Font.regular(17.0)
-        }
-        let attributedText = NSAttributedString(string: "", font: font, textColor: theme.list.itemPrimaryTextColor)
+        let attributedText = NSAttributedString(string: "", font: self.titleFont(), textColor: theme.list.itemPrimaryTextColor)
         self.textNode.attributedText = attributedText
         self.requestUpdateHeight()
         self.updateClearButtonVisibility()
@@ -130,7 +126,9 @@ final class PeerInfoHeaderMultiLineTextFieldNode: ASDisplayNode, PeerInfoHeaderT
         let attributedPlaceholderText = NSAttributedString(string: placeholder, font: titleFont, textColor: presentationData.theme.list.itemPlaceholderTextColor)
         if self.textNode.attributedPlaceholderText == nil || !self.textNode.attributedPlaceholderText!.isEqual(to: attributedPlaceholderText) {
             self.textNode.attributedPlaceholderText = attributedPlaceholderText
+            self.textNode.textView.accessibilityHint = attributedPlaceholderText.string
         }
+        self.clearButtonNode.accessibilityLabel = presentationData.strings.WebSearch_RecentSectionClear
         
         if let updateText = updateText {
             let attributedText = NSAttributedString(string: updateText, font: titleFont, textColor: presentationData.theme.list.itemPrimaryTextColor)
@@ -180,11 +178,19 @@ final class PeerInfoHeaderMultiLineTextFieldNode: ASDisplayNode, PeerInfoHeaderT
         self.updateClearButtonVisibility()
     }
     
+    private func titleFont() -> UIFont {
+        if let fontSize = self.fontSize {
+            return Font.regular(fontSize.itemListBaseFontSize)
+        } else {
+            return Font.regular(17.0)
+        }
+    }
+    
     private func updateClearButtonVisibility() {
         let isHidden = !self.textNode.isFirstResponder() || self.text.isEmpty
         self.clearIconNode.isHidden = isHidden
         self.clearButtonNode.isHidden = isHidden
-        self.clearButtonNode.isAccessibilityElement = isHidden
+        self.clearButtonNode.isAccessibilityElement = !isHidden
     }
     
     func editableTextNode(_ editableTextNode: ASEditableTextNode, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
@@ -193,7 +199,7 @@ final class PeerInfoHeaderMultiLineTextFieldNode: ASDisplayNode, PeerInfoHeaderT
         }
         let updatedText = (editableTextNode.textView.text as NSString).replacingCharacters(in: range, with: text)
         if updatedText.count > 255 {
-            let attributedText = NSAttributedString(string: String(updatedText[updatedText.startIndex..<updatedText.index(updatedText.startIndex, offsetBy: 255)]), font: Font.regular(17.0), textColor: theme.list.itemPrimaryTextColor)
+            let attributedText = NSAttributedString(string: String(updatedText[updatedText.startIndex..<updatedText.index(updatedText.startIndex, offsetBy: 255)]), font: self.titleFont(), textColor: theme.list.itemPrimaryTextColor)
             self.textNode.attributedText = attributedText
             self.requestUpdateHeight()
             
@@ -209,7 +215,7 @@ final class PeerInfoHeaderMultiLineTextFieldNode: ASDisplayNode, PeerInfoHeaderT
             if measureText.hasSuffix("\n") || measureText.isEmpty {
                measureText += "|"
             }
-            let attributedMeasureText = NSAttributedString(string: measureText, font: Font.regular(17.0), textColor: .black)
+            let attributedMeasureText = NSAttributedString(string: measureText, font: self.titleFont(), textColor: .black)
             self.measureTextNode.attributedText = attributedMeasureText
             let measureTextSize = self.measureTextNode.updateLayout(CGSize(width: width - (leftInset + rightInset) - 16.0 * 2.0 - 38.0, height: .greatestFiniteMagnitude))
             if let currentMeasuredHeight = self.currentMeasuredHeight, abs(measureTextSize.height - currentMeasuredHeight) > 0.1 {

@@ -283,6 +283,7 @@ private final class RecentActionsSettingsContentComponent: Component {
                     ))),
                     AnyComponentWithIdentity(id: 1, component: AnyComponent(MediaSectionExpandIndicatorComponent(
                         theme: theme,
+                        fontSize: presentationData.listsFontSize.baseDisplaySize,
                         title: "\(selectedCount)/\(totalCount)",
                         isExpanded: isExpanded
                     )))
@@ -290,7 +291,7 @@ private final class RecentActionsSettingsContentComponent: Component {
 
                 return AnyComponentWithIdentity(id: actionTypeSection, component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: itemTitle,
                     leftIcon: .check(ListActionItemComponent.LeftIcon.Check(
                         isSelected: selectedCount == totalCount,
@@ -332,7 +333,7 @@ private final class RecentActionsSettingsContentComponent: Component {
 
                     subItems.append(AnyComponentWithIdentity(id: actionType, component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -378,11 +379,11 @@ private final class RecentActionsSettingsContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Channel_AdminLogFilter_FilterActionsTypeTitle,
-                            font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                            font: Font.regular(13.0),
                             textColor: theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -423,7 +424,7 @@ private final class RecentActionsSettingsContentComponent: Component {
             var adminsSectionItems: [AnyComponentWithIdentity<Empty>] = []
             adminsSectionItems.append(AnyComponentWithIdentity(id: adminsSectionItems.count, component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -458,11 +459,11 @@ private final class RecentActionsSettingsContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Channel_AdminLogFilter_FilterActionsAdminsTitle,
-                            font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                            font: Font.regular(13.0),
                             textColor: theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -727,7 +728,7 @@ private final class RecentActionsSettingsResizableSheetComponent: Component {
                     titleItem: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environmentValue.strings.Channel_AdminLogFilter_RecentActionsTitle,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                             textColor: theme.list.itemPrimaryTextColor
                         )),
                         maximumNumberOfLines: 1
@@ -751,7 +752,7 @@ private final class RecentActionsSettingsResizableSheetComponent: Component {
                     ),
                     bottomItem: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: theme.list.itemCheckColors.fillColor,
                             foreground: theme.list.itemCheckColors.foregroundColor,
                             pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -890,21 +891,27 @@ public class RecentActionsSettingsSheet: ViewControllerComponentContainer {
 
 private final class MediaSectionExpandIndicatorComponent: Component {
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let title: String
     let isExpanded: Bool
     
     init(
         theme: PresentationTheme,
+        fontSize: CGFloat,
         title: String,
         isExpanded: Bool
     ) {
         self.theme = theme
+        self.fontSize = fontSize
         self.title = title
         self.isExpanded = isExpanded
     }
     
     static func ==(lhs: MediaSectionExpandIndicatorComponent, rhs: MediaSectionExpandIndicatorComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.title != rhs.title {
@@ -944,7 +951,7 @@ private final class MediaSectionExpandIndicatorComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.semibold(13.0), textColor: component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: component.title, font: Font.semibold(floor(component.fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: 100.0, height: 100.0)

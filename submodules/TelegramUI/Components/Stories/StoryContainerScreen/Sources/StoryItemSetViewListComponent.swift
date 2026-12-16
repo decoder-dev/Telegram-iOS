@@ -709,6 +709,7 @@ public final class StoryItemSetViewListComponent: Component {
                             foreground: .white,
                             button: component.theme.rootController.navigationBar.accentTextColor
                         ),
+                        fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                         cancel: component.strings.Common_Cancel,
                         placeholder: component.strings.Common_Search,
                         isSearchActive: component.isSearchActive,
@@ -1606,6 +1607,7 @@ public final class StoryItemSetViewListComponent: Component {
                         selection: UIColor(rgb: 0xffffff, alpha: 0.09)
                     ),
                     theme: component.theme,
+                    fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                     items: [
                         TabSelectorComponent.Item(
                             id: AnyHashable(ListMode.everyone.rawValue),
@@ -1656,7 +1658,7 @@ public final class StoryItemSetViewListComponent: Component {
             
             let titleSize = self.title.update(
                 transition: .immediate,
-                component: AnyComponent(Text(text: titleText, font: Font.semibold(17.0), color: .white)),
+                component: AnyComponent(Text(text: titleText, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), color: .white)),
                 environment: {},
                 containerSize: CGSize(width: 260.0, height: 100.0)
             )

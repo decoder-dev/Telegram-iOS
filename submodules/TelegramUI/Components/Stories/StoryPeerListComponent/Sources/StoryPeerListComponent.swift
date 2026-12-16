@@ -11,6 +11,7 @@ import TelegramPresentationData
 import StoryContainerScreen
 import EmojiStatusComponent
 import ChatListTitleView
+import TelegramUIPreferences
 
 public final class StoryPeerListComponent: Component {
     public enum PeerStatus: Equatable {
@@ -49,6 +50,7 @@ public final class StoryPeerListComponent: Component {
     public let titleHasLock: Bool
     public let titleHasActivity: Bool
     public let titlePeerStatus: PeerStatus?
+    public let centeredTitle: Bool
     public let minTitleX: CGFloat
     public let maxTitleX: CGFloat
     public let useHiddenList: Bool
@@ -73,6 +75,7 @@ public final class StoryPeerListComponent: Component {
         titleHasLock: Bool,
         titleHasActivity: Bool,
         titlePeerStatus: PeerStatus?,
+        centeredTitle: Bool = false,
         minTitleX: CGFloat,
         maxTitleX: CGFloat,
         useHiddenList: Bool,
@@ -96,6 +99,7 @@ public final class StoryPeerListComponent: Component {
         self.titleHasLock = titleHasLock
         self.titleHasActivity = titleHasActivity
         self.titlePeerStatus = titlePeerStatus
+        self.centeredTitle = centeredTitle
         self.minTitleX = minTitleX
         self.maxTitleX = maxTitleX
         self.useHiddenList = useHiddenList
@@ -136,6 +140,9 @@ public final class StoryPeerListComponent: Component {
             return false
         }
         if lhs.titlePeerStatus != rhs.titlePeerStatus {
+            return false
+        }
+        if lhs.centeredTitle != rhs.centeredTitle {
             return false
         }
         if lhs.minTitleX != rhs.minTitleX {
@@ -341,7 +348,17 @@ public final class StoryPeerListComponent: Component {
         
         private var titleLockView: ChatListTitleLockView?
         private var titleLockButton: HighlightTrackingButton?
+        private let titleTextContainer = UIView()
         private let titleView: UIImageView
+        public var titleTextAlpha: CGFloat {
+            get { return self.titleTextContainer.alpha }
+            set {
+                self.titleTextContainer.alpha = newValue
+                // The status sticker fades with the title while the large title is shown.
+                self.titleIconView?.view?.alpha = self.titleIconFractionAlpha * newValue
+            }
+        }
+        private var titleIconFractionAlpha: CGFloat = 1.0
         private var titleState: TitleState?
         private var titleViewAnimation: TitleAnimationState?
         
@@ -351,6 +368,15 @@ public final class StoryPeerListComponent: Component {
         
         private var component: StoryPeerListComponent?
         private weak var state: EmptyComponentState?
+
+        /// Whether pulling the row past its start opens the story camera. Extras ▸ Chat list ▸ No story camera on
+        /// swipe turns it off: the row then just bounces back, without the haptic and without the compose preview.
+        private var composesOnPull: Bool {
+            guard let component = self.component else {
+                return true
+            }
+            return !component.context.sharedContext.immediateForkExtrasSettings.disableStoryCameraSwipe
+        }
         
         private var requestedLoadMoreToken: String?
         private let loadMoreDisposable = MetaDisposable()
@@ -419,7 +445,9 @@ public final class StoryPeerListComponent: Component {
             self.addSubview(self.scrollView)
             self.addSubview(self.scrollContainerView)
             self.addSubview(self.collapsedButton)
-            self.addSubview(self.titleView)
+            self.titleTextContainer.isUserInteractionEnabled = false
+            self.addSubview(self.titleTextContainer)
+            self.titleTextContainer.addSubview(self.titleView)
             
             self.collapsedButton.highligthedChanged = { [weak self] highlighted in
                 guard let self else {
@@ -602,7 +630,8 @@ public final class StoryPeerListComponent: Component {
             if !self.ignoreScrolling {
                 self.updateScrolling(transition: .immediate)
                 
-                let willComposeOnRelease = scrollView.contentOffset.x <= -70.0
+                let composesOnPull = self.composesOnPull
+                let willComposeOnRelease = composesOnPull && scrollView.contentOffset.x <= -70.0
                 if self.willComposeOnRelease != willComposeOnRelease {
                     self.willComposeOnRelease = willComposeOnRelease
                     
@@ -613,7 +642,7 @@ public final class StoryPeerListComponent: Component {
                     }
                 }
                 
-                if scrollView.isScrollEnabled && scrollView.isTracking, scrollView.contentOffset.x <= -85.0 {
+                if composesOnPull && scrollView.isScrollEnabled && scrollView.isTracking, scrollView.contentOffset.x <= -85.0 {
                     scrollView.isScrollEnabled = false
                     scrollView.panGestureRecognizer.isEnabled = false
                     scrollView.panGestureRecognizer.isEnabled = true
@@ -634,7 +663,7 @@ public final class StoryPeerListComponent: Component {
                 
         public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !self.ignoreScrolling {
-                if scrollView.isScrollEnabled && scrollView.contentOffset.x <= -70.0 {
+                if self.composesOnPull && scrollView.isScrollEnabled && scrollView.contentOffset.x <= -70.0 {
                     scrollView.isScrollEnabled = false
                     scrollView.panGestureRecognizer.isEnabled = false
                     scrollView.panGestureRecognizer.isEnabled = true
@@ -954,6 +983,13 @@ public final class StoryPeerListComponent: Component {
             self.titleOriginWidths = (itemLayout.containerSize.width, placedContentWidth)
             collapsedContentOrigin = StoryPeerListTitleLayout.contentOrigin(containerWidth: itemLayout.containerSize.width, contentWidth: placedContentWidth, minX: component.minTitleX, maxX: component.maxTitleX) + (self.titleOriginOffsetCurve?.value(at: CACurrentMediaTime()) ?? 0.0)
             
+            // Centered: the title is at the screen center when there is room for it, otherwise it moves aside just enough to keep
+            // clear of the right buttons and, together with the collapsed avatars on its left, of the left button.
+            let centeredTitleOffset = min(max((itemLayout.containerSize.width - collapsedState.titleWidth) * 0.5, component.minTitleX + collapsedContentWidth + titleContentSpacing), component.maxTitleX - collapsedState.titleWidth - 4.0)
+            if component.centeredTitle {
+                collapsedContentOrigin = centeredTitleOffset - collapsedContentWidth - titleContentSpacing
+            }
+            
             let collapsedContentOriginOffset: CGFloat = 0.0
             collapsedContentOrigin -= collapsedContentOriginOffset
             
@@ -1206,7 +1242,7 @@ public final class StoryPeerListComponent: Component {
                 unseenCount = itemSet.unseenCount
                 
                 var composeContentOffset: CGFloat?
-                if peer.id == component.context.account.peerId && collapsedState.sideAlphaFraction == 1.0 && self.scrollView.contentOffset.x < 0.0 {
+                if peer.id == component.context.account.peerId && collapsedState.sideAlphaFraction == 1.0 && self.scrollView.contentOffset.x < 0.0 && self.composesOnPull {
                     composeContentOffset = self.scrollView.contentOffset.x * -1.0
                 }
                 
@@ -1445,8 +1481,15 @@ public final class StoryPeerListComponent: Component {
             if self.sortedItems.isEmpty {
                 titleContentOffset = collapsedTitleOffset
             } else {
-                titleContentOffset = titleMinContentOffset.interpolate(to: ((itemLayout.containerSize.width - titleWidth) * 0.5) as CGFloat, amount: min(1.0, collapsedState.maxFraction) * (1.0 - collapsedState.activityFraction))
+                // Centred in the row while clear of the bar's buttons, balanced between them otherwise: a wide right-hand
+                // button group (three glass buttons) must not draw over the expanded title.
+                let expandedTitleOffset = StoryPeerListTitleLayout.contentOrigin(containerWidth: itemLayout.containerSize.width, contentWidth: titleWidth, minX: component.minTitleX, maxX: component.maxTitleX)
+                titleContentOffset = titleMinContentOffset.interpolate(to: expandedTitleOffset, amount: min(1.0, collapsedState.maxFraction) * (1.0 - collapsedState.activityFraction))
                 titleContentOffset += -expandBoundsFraction * 4.0
+            }
+            if component.centeredTitle {
+                // Keep the title and its status at the screen center even with unequal side controls.
+                titleContentOffset = centeredTitleOffset
             }
             
             var titleIndicatorSize: CGSize?
@@ -1573,7 +1616,8 @@ public final class StoryPeerListComponent: Component {
                 let titleIconFraction = 1.0 - collapsedState.activityFraction
                 let titleIconAlpha: CGFloat = titleIconFraction
                 let titleIconScale: CGFloat = titleIconFraction * 1.0 + (1.0 - titleIconFraction) * 0.1
-                titleIconView.alpha = titleIconAlpha
+                self.titleIconFractionAlpha = titleIconAlpha
+                titleIconView.alpha = titleIconAlpha * self.titleTextContainer.alpha
                 titleIconView.layer.transform = CATransform3DMakeScale(titleIconScale, titleIconScale, 1.0)
             }
             
@@ -1627,6 +1671,7 @@ public final class StoryPeerListComponent: Component {
         }
         
         func update(component: StoryPeerListComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            self.titleTextContainer.frame = CGRect(origin: .zero, size: availableSize)
             let incomingAnimation = transition.animation
             var transition = transition
             transition.animation = .none
@@ -1695,7 +1740,7 @@ public final class StoryPeerListComponent: Component {
                             toFraction: 0.0,
                             imageView: previousImageView
                         ))
-                        self.insertSubview(previousImageView, belowSubview: self.titleView)
+                        self.titleTextContainer.insertSubview(previousImageView, belowSubview: self.titleView)
                     }
                     
                     self.titleViewAnimation = TitleAnimationState(
@@ -1749,15 +1794,16 @@ public final class StoryPeerListComponent: Component {
                 animator.invalidate()
             }
             
+            let previousComponent = self.component
             self.component = component
             self.state = state
             
             let updatedTitleState = TitleState(text: component.title, color: component.theme.rootController.navigationBar.primaryTextColor)
-            if self.titleState != updatedTitleState {
+            if self.titleState != updatedTitleState || previousComponent?.centeredTitle != component.centeredTitle || previousComponent?.minTitleX != component.minTitleX || previousComponent?.maxTitleX != component.maxTitleX || previousComponent?.titlePeerStatus != component.titlePeerStatus {
                 self.titleState = updatedTitleState
                 
                 let attributedText = NSAttributedString(string: updatedTitleState.text, attributes: [
-                    NSAttributedString.Key.font: Font.semibold(17.0),
+                    NSAttributedString.Key.font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                     NSAttributedString.Key.foregroundColor: component.theme.rootController.navigationBar.primaryTextColor
                 ])
                 

@@ -783,11 +783,11 @@ public extension TelegramEngine {
         }
 
         public func updateChatListFiltersInteractively(_ f: @escaping ([ChatListFilter]) -> [ChatListFilter]) -> Signal<[ChatListFilter], NoError> {
-            return _internal_updateChatListFiltersInteractively(postbox: self.account.postbox, f)
+            return _internal_updateChatListFiltersInteractively(postbox: self.account.postbox, accountPeerId: self.account.peerId, f)
         }
         
         public func updateChatListFiltersDisplayTags(isEnabled: Bool) {
-            let _ = _internal_updateChatListFiltersDisplayTagsInteractively(postbox: self.account.postbox, displayTags: isEnabled).startStandalone()
+            let _ = _internal_updateChatListFiltersDisplayTagsInteractively(postbox: self.account.postbox, accountPeerId: self.account.peerId, displayTags: isEnabled).startStandalone()
         }
 
         public func updatedChatListFilters() -> Signal<[ChatListFilter], NoError> {
@@ -1331,8 +1331,15 @@ public extension TelegramEngine {
         
         public func updatePeersGroupIdInteractively(peerIds: [EnginePeer.Id], groupId: EngineChatList.Group) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
+                let targetGroupId = groupId._asGroup()
                 for peerId in peerIds {
-                    _internal_updatePeerGroupIdInteractively(transaction: transaction, peerId: peerId, groupId: groupId._asGroup())
+                    let previousGroupId = transaction.getPeerChatListInclusion(peerId).groupId
+                    _internal_updatePeerGroupIdInteractively(transaction: transaction, peerId: peerId, groupId: targetGroupId)
+                    // Archived chats are always muted when entering the archive.
+                    // Leaving the archive does not auto-unmute (preserves intentional mutes).
+                    if targetGroupId == Namespaces.PeerGroup.archive, previousGroupId != Namespaces.PeerGroup.archive {
+                        _internal_updatePeerMuteSetting(account: self.account, transaction: transaction, peerId: peerId, threadId: nil, muteInterval: Int32.max)
+                    }
                 }
             }
             |> ignoreValues
@@ -1901,6 +1908,25 @@ public extension TelegramEngine {
         
         public func getPossibleStarRefBotTargets() -> Signal<[EnginePeer], NoError> {
             return _internal_getPossibleStarRefBotTargets(account: self.account)
+        }
+
+        /// Returns the bots the current account administers, or nil if the request fails.
+        public func managedBotIds() -> Signal<[EnginePeer.Id]?, NoError> {
+            let account = self.account
+            return account.network.request(Api.functions.bots.getAdminedBots())
+            |> map(Optional.some)
+            |> `catch` { _ -> Signal<[Api.User]?, NoError> in
+                return .single(nil)
+            }
+            |> mapToSignal { users -> Signal<[EnginePeer.Id]?, NoError> in
+                guard let users else {
+                    return .single(nil)
+                }
+                return account.postbox.transaction { transaction -> [EnginePeer.Id]? in
+                    updatePeers(transaction: transaction, accountPeerId: account.peerId, peers: AccumulatedPeers(users: users))
+                    return users.map(\.peerId)
+                }
+            }
         }
     }
 }

@@ -8,6 +8,7 @@ import ChatInterfaceState
 import ChatPresentationInterfaceState
 import SwiftSignalKit
 import TextFormat
+import TelegramUIPreferences
 import ChatContextQuery
 import ChatTextInputPanelNode
 
@@ -202,6 +203,10 @@ func inputTextPanelStateForChatPresentationInterfaceState(_ chatPresentationInte
                             showPremiumGift = true
                         }
                     }
+                    // Extras ▸ Messages ▸ hide the composer's gift button.
+                    if context.sharedContext.immediateForkExtrasSettings.hideGiftButton {
+                        showPremiumGift = false
+                    }
                     if isTextEmpty, showPremiumGift, let peer = chatPresentationInterfaceState.renderedPeer?.peer as? TelegramUser, !peer.isDeleted && peer.botInfo == nil && !peer.flags.contains(.isSupport) { //&& chatPresentationInterfaceState.suggestPremiumGift {
                         accessoryItems.append(.gift)
                     }
@@ -228,6 +233,10 @@ func inputTextPanelStateForChatPresentationInterfaceState(_ chatPresentationInte
                     if peer.hasBannedPermission(.banSendStickers) {
                         stickersEnabled = false
                     }
+                }
+                // "Bypass sticker restrictions": the sticker button stays where a sticker can go out as a video.
+                if forkCanSendStickerAsMedia(peer: chatPresentationInterfaceState.renderedPeer?.peer) {
+                    stickersEnabled = true
                 }
                 
                 if let channel = chatPresentationInterfaceState.renderedPeer?.peer as? TelegramChannel, channel.isMonoForum, let mainChannel = chatPresentationInterfaceState.renderedPeer?.chatOrMonoforumMainPeer as? TelegramChannel, (!mainChannel.hasPermission(.manageDirect) || chatPresentationInterfaceState.chatLocation.threadId != nil) {

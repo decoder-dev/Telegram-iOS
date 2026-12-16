@@ -371,7 +371,7 @@ final class VoiceChatTileItemNode: ASDisplayNode {
                 shimmerNode = current
                 shimmerTransition = transition
             } else {
-                shimmerNode = VoiceChatTileShimmeringNode(account: item.account, peer: item.peer)
+                shimmerNode = VoiceChatTileShimmeringNode(account: item.account, peer: item.peer, fontSize: self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
                 self.contentNode.insertSubnode(shimmerNode, aboveSubnode: self.fadeNode)
                 self.shimmerNode = shimmerNode
                 
@@ -426,17 +426,20 @@ final class VoiceChatTileItemNode: ASDisplayNode {
             
             self.videoNode?.updateIsBlurred(isBlurred: item.isPaused, light: true)
             
+            let tileTitleFontSize = floor(self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 13.0 / 17.0)
+            let tilePlaceholderFont = Font.semibold(tileTitleFontSize)
+            
             var showPlaceholder = false
             if item.isVideoLimit {
-                self.placeholderTextNode.attributedText = NSAttributedString(string: item.strings.VoiceChat_VideoParticipantsLimitExceeded(String(item.videoLimit)).string, font: Font.semibold(13.0), textColor: .white)
+                self.placeholderTextNode.attributedText = NSAttributedString(string: item.strings.VoiceChat_VideoParticipantsLimitExceeded(String(item.videoLimit)).string, font: tilePlaceholderFont, textColor: .white)
                 self.placeholderIconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Call/VideoUnavailable"), color: .white)
                 showPlaceholder = true
             } else if item.isOwnScreencast {
-                self.placeholderTextNode.attributedText = NSAttributedString(string: item.strings.VoiceChat_YouAreSharingScreen, font: Font.semibold(13.0), textColor: .white)
+                self.placeholderTextNode.attributedText = NSAttributedString(string: item.strings.VoiceChat_YouAreSharingScreen, font: tilePlaceholderFont, textColor: .white)
                 self.placeholderIconNode.image = generateTintedImage(image: UIImage(bundleImageName: item.isTablet ? "Call/ScreenShareTablet" : "Call/ScreenSharePhone"), color: .white)
                 showPlaceholder = true
             } else if item.isPaused {
-                self.placeholderTextNode.attributedText = NSAttributedString(string: item.strings.VoiceChat_VideoPaused, font: Font.semibold(13.0), textColor: .white)
+                self.placeholderTextNode.attributedText = NSAttributedString(string: item.strings.VoiceChat_VideoPaused, font: tilePlaceholderFont, textColor: .white)
                 self.placeholderIconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Call/Pause"), color: .white)
                 showPlaceholder = true
             }
@@ -445,7 +448,7 @@ final class VoiceChatTileItemNode: ASDisplayNode {
             transition.updateAlpha(node: self.placeholderTextNode, alpha: showPlaceholder ? 1.0 : 0.0)
             transition.updateAlpha(node: self.placeholderIconNode, alpha: showPlaceholder ? 1.0 : 0.0)
             
-            let titleFont = Font.semibold(13.0)
+            let titleFont = Font.semibold(tileTitleFontSize)
             let titleColor = UIColor.white
             var titleAttributedString: NSAttributedString?
             if item.isVideoLimit {
@@ -548,6 +551,7 @@ final class VoiceChatTileItemNode: ASDisplayNode {
         transition.updateFrame(node: self.contentNode, frame: bounds)
         
         let extractedWidth = availableWidth
+        self.statusNode.listsFontBaseSize = self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
         let makeStatusLayout = self.statusNode.asyncLayout()
         let (statusLayout, _) = makeStatusLayout(CGSize(width: availableWidth - 30.0, height: CGFloat.greatestFiniteMagnitude), item.text, true)
                 
@@ -909,7 +913,7 @@ private class VoiceChatTileShimmeringNode: ASDisplayNode {
     private var currentShimmering: Bool?
     private var currentSize: CGSize?
     
-    public init(account: Account, peer: EnginePeer) {
+    public init(account: Account, peer: EnginePeer, fontSize: CGFloat = 17.0) {
         self.backgroundNode = ImageNode(enableHasImage: false, enableEmpty: false, enableAnimatedTransition: true)
         self.backgroundNode.displaysAsynchronously = false
         self.backgroundNode.contentMode = .scaleAspectFill
@@ -929,7 +933,8 @@ private class VoiceChatTileShimmeringNode: ASDisplayNode {
         self.addSubnode(self.borderNode)
         self.borderNode.addSubnode(self.borderEffectNode)
         
-        self.backgroundNode.setSignal(peerAvatarCompleteImage(account: account, peer: peer, size: CGSize(width: 250.0, height: 250.0), round: false, font: Font.regular(16.0), drawLetters: false, fullSize: false, blurred: true))
+        let avatarFontSize = floor(fontSize * 16.0 / 17.0)
+        self.backgroundNode.setSignal(peerAvatarCompleteImage(account: account, peer: peer, size: CGSize(width: 250.0, height: 250.0), round: false, font: Font.regular(avatarFontSize), drawLetters: false, fullSize: false, blurred: true))
     }
     
     public override func didLoad() {

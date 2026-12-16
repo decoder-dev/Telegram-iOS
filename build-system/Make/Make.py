@@ -47,6 +47,9 @@ class BazelCommandLine:
         self.show_actions = False
         self.enable_sandbox = False
         self.disable_provisioning_profiles = False
+        self.disable_extensions = False
+        self.skip_dsym = False
+        self.ci_fast = False
         self.profile_swift = False
         self.embed_watch_app = False
         self.watch_api_id = None
@@ -142,10 +145,28 @@ class BazelCommandLine:
     def set_disable_provisioning_profiles(self):
         self.disable_provisioning_profiles = True
 
+    def set_disable_extensions(self, value=True):
+        self.disable_extensions = value
+
+    def set_skip_dsym(self, value=True):
+        self.skip_dsym = value
+
+    def set_ci_fast(self, value=True):
+        self.ci_fast = value
+
     def set_profile_swift(self, value):
         self.profile_swift = value
 
     def set_configuration(self, configuration):
+        cpus = os.cpu_count() or 4
+        # Bazel action parallelism. Do NOT pass swiftc -j via rules_swift copts when
+        # using split_derived_files_generation — SwiftDeriveFiles treats "-j" as an input file.
+        ci_jobs = [
+            f'--jobs={cpus}',
+            # Bazel 9 removed --local_cpu_resources; --local_resources=cpu=N is its replacement.
+            f'--local_resources=cpu={cpus}',
+        ] if self.ci_fast else []
+
         if configuration == 'debug_arm64':
             self.configuration_args = [
                 # bazel debug build configuration
@@ -156,7 +177,7 @@ class BazelCommandLine:
 
                 # Always build universal Watch binaries.
                 '--watchos_cpus=arm64_32'
-            ] + self.common_debug_args
+            ] + self.common_debug_args + ci_jobs
         elif configuration == 'debug_sim_arm64':
             self.configuration_args = [
                 # bazel debug build configuration
@@ -167,7 +188,7 @@ class BazelCommandLine:
 
                 # Always build universal Watch binaries.
                 '--watchos_cpus=arm64_32'
-            ] + self.common_debug_args
+            ] + self.common_debug_args + ci_jobs
         elif configuration == 'release_sim_arm64':
             self.configuration_args = [
                 # bazel optimized build configuration
@@ -178,7 +199,16 @@ class BazelCommandLine:
 
                 # Always build universal Watch binaries.
                 '--watchos_cpus=arm64_32'
-            ] + self.common_debug_args
+            ] + self.common_debug_args + ci_jobs
+        elif configuration == 'ci_arm64':
+            # Fastest device IPA for GitHub Actions: dbg, no WMO/dSYM, max Bazel jobs.
+            self.configuration_args = [
+                '-c', 'dbg',
+                '--ios_multi_cpus=arm64',
+                '--watchos_cpus=arm64_32',
+                f'--jobs={cpus}',
+                f'--local_resources=cpu={cpus}',
+            ]
         elif configuration == 'release_arm64':
             self.configuration_args = [
                 # bazel optimized build configuration
@@ -189,13 +219,20 @@ class BazelCommandLine:
 
                 # Always build universal Watch binaries.
                 '--watchos_cpus=arm64_32',
+            ]
+            if not self.skip_dsym:
+                self.configuration_args += [
+                    # Generate DSYM files when building.
+                    '--apple_generate_dsym',
 
-                # Generate DSYM files when building.
-                '--apple_generate_dsym',
-
-                # Require DSYM files as build output.
-                '--output_groups=+dsyms',
-            ] + self.common_release_args
+                    # Require DSYM files as build output.
+                    '--output_groups=+dsyms',
+                ]
+            if self.ci_fast:
+                # Skip WMO / -Osize / strip — biggest compile-time wins after dbg.
+                self.configuration_args += ci_jobs
+            else:
+                self.configuration_args += self.common_release_args
         else:
             raise Exception('Unknown configuration {}'.format(configuration))
 
@@ -222,7 +259,7 @@ class BazelCommandLine:
             '--expunge'
         ]
 
-        print('TelegramBuild: running {}'.format(combined_arguments))
+        print('TelegramBuild: running clean')
         call_executable(combined_arguments)
 
     def get_define_arguments(self):
@@ -266,6 +303,8 @@ class BazelCommandLine:
 
     def get_additional_build_arguments(self):
         combined_arguments = []
+        if self.additional_args:
+            combined_arguments += self.additional_args
         if self.split_submodules:
             combined_arguments += [
                 # https://github.com/bazelbuild/rules_swift
@@ -274,7 +313,16 @@ class BazelCommandLine:
                 # rather than as part of the compilation.
                 '--features=swift.split_derived_files_generation',
             ]
-
+        if self.ci_fast:
+            repo_cache = os.environ.get('BAZEL_REPO_CACHE')
+            if repo_cache:
+                combined_arguments += [
+                    f'--repository_cache={repo_cache}',
+                    '--experimental_repository_cache_hardlinks',
+                    # Bazel 9 keeps a repo contents cache under the repository cache and refuses to
+                    # start when that lands inside the workspace, which the CI cache directory does.
+                    '--repo_contents_cache=',
+                ]
         return combined_arguments
 
     def invoke_build(self):
@@ -291,6 +339,8 @@ class BazelCommandLine:
             combined_arguments += [self.custom_target]
         else:
             combined_arguments += ['Telegram/Telegram']
+        if getattr(self, 'compile_extensions', False):
+            combined_arguments += ['//Telegram:ExtensionLibrariesBuildCheck']
 
         if self.continue_on_error:
             combined_arguments += ['--keep_going']
@@ -302,6 +352,9 @@ class BazelCommandLine:
 
         if self.disable_provisioning_profiles:
             combined_arguments += ['--//Telegram:disableProvisioningProfiles']
+
+        if self.disable_extensions:
+            combined_arguments += ['--//Telegram:disableExtensions']
 
         combined_arguments += self.common_args
         combined_arguments += self.common_build_args
@@ -323,7 +376,6 @@ class BazelCommandLine:
             combined_arguments += ['--config=swift_profile']
 
         print('TelegramBuild: running')
-        print(subprocess.list2cmdline(combined_arguments))
         call_executable(combined_arguments)
 
     def invoke_test(self, test_target='Tests/AllTests'):
@@ -356,7 +408,6 @@ class BazelCommandLine:
         combined_arguments += self.configuration_args
 
         print('TelegramBuild: running')
-        print(subprocess.list2cmdline(combined_arguments))
         call_executable(combined_arguments)
 
     def invoke_query(self, query_args):
@@ -387,7 +438,47 @@ class BazelCommandLine:
         combined_arguments += query_args
 
         print('TelegramBuild: running')
-        print(subprocess.list2cmdline(combined_arguments))
+        call_executable(combined_arguments)
+
+    def invoke_spm_build(self):
+        combined_arguments = [
+            self.build_environment.bazel_path
+        ]
+        combined_arguments += self.get_startup_bazel_arguments()
+        combined_arguments += ['build']
+
+        # Build the generate_spm target directly to get the dependency tree JSON
+        combined_arguments += ['//Telegram:spm_build_root']
+
+        if self.continue_on_error:
+            combined_arguments += ['--keep_going']
+        if self.show_actions:
+            combined_arguments += ['--subcommands']
+
+        if self.enable_sandbox:
+            combined_arguments += ['--spawn_strategy=sandboxed']
+
+        if self.disable_provisioning_profiles:
+            combined_arguments += ['--//Telegram:disableProvisioningProfiles']
+
+        combined_arguments += self.common_args
+        combined_arguments += self.common_build_args
+        combined_arguments += self.get_define_arguments()
+        combined_arguments += self.get_additional_build_arguments()
+
+        if self.remote_cache is not None:
+            combined_arguments += [
+                '--remote_cache={}'.format(self.remote_cache),
+                '--experimental_remote_downloader={}'.format(self.remote_cache)
+            ]
+        elif self.cache_dir is not None:
+            combined_arguments += [
+                '--disk_cache={path}'.format(path=self.cache_dir)
+            ]
+
+        combined_arguments += self.configuration_args
+
+        print('TelegramBuild: running SPM build')
         call_executable(combined_arguments)
 
 
@@ -506,7 +597,6 @@ def generate_project(bazel, arguments):
         override_xcode_version=arguments.overrideXcodeVersion,
         bazel_user_root=arguments.bazelUserRoot
     )
-
     if arguments.cacheDir is not None:
         bazel_command_line.add_cache_dir(arguments.cacheDir)
     elif arguments.cacheHost is not None:
@@ -630,6 +720,12 @@ def build(bazel, arguments):
         additional_codesigning_output_path=None
     )
 
+    if getattr(arguments, 'disableExtensions', False):
+        bazel_command_line.set_disable_extensions(True)
+    if getattr(arguments, 'skipDsym', False):
+        bazel_command_line.set_skip_dsym(True)
+    if getattr(arguments, 'ciFast', False):
+        bazel_command_line.set_ci_fast(True)
     bazel_command_line.set_configuration(arguments.configuration)
     if arguments.embedWatchApp:
         if arguments.configuration in ('debug_arm64', 'release_arm64'):
@@ -647,6 +743,7 @@ def build(bazel, arguments):
     bazel_command_line.set_build_number(arguments.buildNumber)
     bazel_command_line.set_custom_target(arguments.target)
     bazel_command_line.set_continue_on_error(arguments.continueOnError)
+    bazel_command_line.compile_extensions = getattr(arguments, 'compileExtensions', False)
     bazel_command_line.set_show_actions(arguments.showActions)
     bazel_command_line.set_enable_sandbox(arguments.sandbox)
     bazel_command_line.set_profile_swift(arguments.profileSwift)
@@ -699,6 +796,7 @@ def test(bazel, arguments):
         override_xcode_version=arguments.overrideXcodeVersion,
         bazel_user_root=arguments.bazelUserRoot
     )
+    bazel_command_line.additional_args = shlex.split(arguments.bazelArguments or '')
 
     if arguments.cacheDir is not None:
         bazel_command_line.add_cache_dir(arguments.cacheDir)
@@ -1032,6 +1130,7 @@ if __name__ == '__main__':
             'debug_sim_arm64',
             'release_sim_arm64',
             'release_arm64',
+            'ci_arm64',
         ],
         required=True,
         help='Build configuration'
@@ -1042,6 +1141,30 @@ if __name__ == '__main__':
         default=False,
         help='Generate .swiftmodule files in parallel to building modules, can speed up compilation on multi-core '
              'systems. '
+    )
+    buildParser.add_argument(
+        '--disableExtensions',
+        action='store_true',
+        default=False,
+        help='Skip app extensions (Share/Widget/NSE/…) for a faster CI IPA.'
+    )
+    buildParser.add_argument(
+        '--skipDsym',
+        action='store_true',
+        default=False,
+        help='Skip dSYM generation on release_arm64 builds (much faster CI artifacts).'
+    )
+    buildParser.add_argument(
+        '--compileExtensions',
+        action='store_true',
+        default=False,
+        help='Compile extension libraries as well, without embedding them in a sideload IPA.'
+    )
+    buildParser.add_argument(
+        '--ciFast',
+        action='store_true',
+        default=False,
+        help='Max out Bazel/Swift parallelism and skip release WMO/osize/strip (CI speed profile).'
     )
     buildParser.add_argument(
         '--profileSwift',
@@ -1376,7 +1499,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     if args.verbose:
-        print(args)
+        # Options may contain signing credentials, API hashes and cache tokens.
+        print('TelegramBuild: command {}'.format(args.commandName))
 
     if args.commandName is None:
         sys.exit(0)

@@ -179,7 +179,6 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
     private var borderMaskView: UIView?
     private var borderShimmerView: ShimmerEffectForegroundView?
             
-    private var chromeView: UIImageView?
     
     private let buttonNode: HighlightTrackingButtonNode
     public let titleNode: ImmediateTextNode
@@ -187,9 +186,12 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
     private let iconNode: ASImageNode
     private var animationNode: SimpleAnimationNode?
     private var progressNode: ASImageNode?
+    private var progressAppearance: (diameter: CGFloat, color: UIColor)?
     private var badgeNode: BadgeNode?
     
-    private let buttonHeight: CGFloat
+    private let minimumButtonHeight: CGFloat
+    private var buttonHeight: CGFloat
+    private var usesAdaptiveTypography = false
     public let buttonCornerRadius: CGFloat
     
     public var pressed: (() -> Void)?
@@ -247,7 +249,7 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
     
     private func updateAccessibilityLabels() {
         self.accessibilityLabel = (self.title ?? "") + " " + (self.subtitle ?? "")
-        if !self.isEnabled {
+        if !self.isEnabled || self.progressNode != nil {
             self.accessibilityTraits = [.button, .notEnabled]
         } else {
             self.accessibilityTraits = [.button]
@@ -350,11 +352,12 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
     
     public init(title: String? = nil, icon: UIImage? = nil, theme: SolidRoundedButtonTheme, glass: Bool = false, glassInset: Bool = false, font: SolidRoundedButtonFont = .bold, fontSize: CGFloat = 17.0, height: CGFloat = 48.0, cornerRadius: CGFloat = 24.0, isShimmering: Bool = false) {
         self.theme = theme
-        self.glass = glass
-        self.glassInset = glassInset
+        self.glass = false
+        self.glassInset = false
         self.font = font
         self.fontSize = fontSize
         self.buttonHeight = height
+        self.minimumButtonHeight = height
         self.buttonCornerRadius = cornerRadius
         self.title = title
         self.isShimmering = isShimmering
@@ -697,9 +700,38 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
     public func updateLayout(width: CGFloat, transition: ContainedViewLayoutTransition) -> CGFloat {
         return self.updateLayout(width: width, previousSubtitle: self.subtitle, transition: transition)
     }
+
+    public func updateLayout(width: CGFloat, fontSize: CGFloat, transition: ContainedViewLayoutTransition) -> CGFloat {
+        self.fontSize = fontSize
+        self.usesAdaptiveTypography = true
+        self.titleNode.maximumNumberOfLines = 0
+        self.titleNode.textAlignment = .center
+        self.titleNode.attributedText = NSAttributedString(string: self.title ?? "", font: self.font == .bold ? Font.semibold(fontSize) : Font.regular(fontSize), textColor: self.isEnabled ? self.theme.foregroundColor : (self.theme.disabledForegroundColor ?? self.theme.foregroundColor))
+        return self.updateLayout(width: width, previousSubtitle: self.subtitle, transition: transition)
+    }
     
     private func updateLayout(width: CGFloat, previousSubtitle: String?, transition: ContainedViewLayoutTransition) -> CGFloat {
         self.validLayout = width
+
+        if self.title != self.titleNode.attributedText?.string {
+            self.titleNode.attributedText = NSAttributedString(string: self.title ?? "", font: self.font == .bold ? Font.semibold(self.fontSize) : Font.regular(self.fontSize), textColor: self.isEnabled ? self.theme.foregroundColor : (self.theme.disabledForegroundColor ?? self.theme.foregroundColor))
+        }
+        let iconSize: CGSize
+        if let _ = self.animationNode {
+            iconSize = self.animationSize
+        } else {
+            iconSize = self.iconNode.image?.size ?? CGSize()
+        }
+        let titleWidth = self.usesAdaptiveTypography ? max(1.0, width - 32.0 - (iconSize.width.isZero ? 0.0 : iconSize.width + self.iconSpacing)) : width
+        let titleSize = self.titleNode.updateLayout(CGSize(width: titleWidth, height: self.usesAdaptiveTypography ? .greatestFiniteMagnitude : self.buttonHeight))
+        if self.subtitle != self.subtitleNode.attributedText?.string {
+            self.subtitleNode.attributedText = NSAttributedString(string: self.subtitle ?? "", font: Font.regular(14.0), textColor: self.theme.foregroundColor)
+        }
+        let subtitleSize = self.subtitleNode.updateLayout(CGSize(width: self.usesAdaptiveTypography ? max(1.0, width - 32.0) : width, height: self.usesAdaptiveTypography ? .greatestFiniteMagnitude : self.buttonHeight))
+        let textHeight = titleSize.height + (self.subtitle == nil ? 0.0 : subtitleSize.height + 4.0)
+        if self.usesAdaptiveTypography {
+            self.buttonHeight = max(self.minimumButtonHeight, ceil(max(textHeight, iconSize.height)) + 24.0)
+        }
         
         let buttonSize = CGSize(width: width, height: self.buttonHeight)
         let buttonFrame = CGRect(origin: CGPoint(), size: buttonSize)
@@ -725,20 +757,13 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
         
         transition.updateFrame(node: self.buttonNode, frame: buttonFrame)
         
-        if self.title != self.titleNode.attributedText?.string {
-            self.titleNode.attributedText = NSAttributedString(string: self.title ?? "", font: self.font == .bold ? Font.semibold(self.fontSize) : Font.regular(self.fontSize), textColor: self.isEnabled ? self.theme.foregroundColor : (self.theme.disabledForegroundColor ?? self.theme.foregroundColor))
-        }
-        
-        let iconSize: CGSize
-        if let _ = self.animationNode {
-            iconSize = self.animationSize
-        } else {
-            iconSize = self.iconNode.image?.size ?? CGSize()
-        }
-        let titleSize = self.titleNode.updateLayout(buttonSize)
-        
         let spacingOffset: CGFloat = 9.0
-        let verticalInset: CGFloat = self.subtitle == nil ? floor((buttonFrame.height - titleSize.height) / 2.0) : floor((buttonFrame.height - titleSize.height) / 2.0) - spacingOffset
+        let verticalInset: CGFloat
+        if self.usesAdaptiveTypography {
+            verticalInset = floor((buttonFrame.height - textHeight) / 2.0)
+        } else {
+            verticalInset = self.subtitle == nil ? floor((buttonFrame.height - titleSize.height) / 2.0) : floor((buttonFrame.height - titleSize.height) / 2.0) - spacingOffset
+        }
 
         let iconSpacing: CGFloat = self.iconSpacing
         
@@ -790,12 +815,8 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
         
         transition.updateFrame(node: self.titleNode, frame: titleFrame)
         
-        if self.subtitle != self.subtitleNode.attributedText?.string {
-            self.subtitleNode.attributedText = NSAttributedString(string: self.subtitle ?? "", font: Font.regular(14.0), textColor: self.theme.foregroundColor)
-        }
-        
-        let subtitleSize = self.subtitleNode.updateLayout(buttonSize)
-        let subtitleFrame = CGRect(origin: CGPoint(x: buttonFrame.minX + floor((buttonFrame.width - subtitleSize.width) / 2.0), y: buttonFrame.minY + floor((buttonFrame.height - titleSize.height) / 2.0) + spacingOffset + 2.0), size: subtitleSize)
+        let subtitleY = self.usesAdaptiveTypography ? titleFrame.maxY + 4.0 : buttonFrame.minY + floor((buttonFrame.height - titleSize.height) / 2.0) + spacingOffset + 2.0
+        let subtitleFrame = CGRect(origin: CGPoint(x: buttonFrame.minX + floor((buttonFrame.width - subtitleSize.width) / 2.0), y: subtitleY), size: subtitleSize)
         transition.updateFrame(node: self.subtitleNode, frame: subtitleFrame)
         
         if previousSubtitle == nil && self.subtitle != nil {
@@ -804,33 +825,37 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
             self.subtitleNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
         }
         
-        if self.glass {
-            let chromeView: UIImageView
-            var chromeTransition = transition
-            if let current = self.chromeView {
-                chromeView = current
-            } else {
-                chromeTransition = .immediate
-                chromeView = UIImageView()
-                self.chromeView = chromeView
-                if let shimmeringView = self.shimmerView {
-                    self.view.insertSubview(chromeView, aboveSubview: shimmeringView)
-                } else {
-                    self.view.insertSubview(chromeView, aboveSubview: self.buttonBackgroundNode.view)
-                }
-                
-                chromeView.layer.compositingFilter = "overlayBlendMode"
-                chromeView.alpha = 0.8
-                chromeView.image = GlassBackgroundView.generateForegroundImage(size: CGSize(width: 26.0 * 2.0, height: 26.0 * 2.0), isDark: self.theme.backgroundColor.lightness < 0.4, fillColor: .clear)
-            }
-            chromeTransition.updateFrame(view: chromeView, frame: CGRect(origin: .zero, size: buttonSize))
-        }
         
+        self.updateProgressLayout(width: width, transition: transition)
         return buttonSize.height
+    }
+
+    private func updateProgressLayout(width: CGFloat, transition: ContainedViewLayoutTransition) {
+        guard let progressNode = self.progressNode else {
+            return
+        }
+        let diameter: CGFloat
+        let color: UIColor
+        let lineWidth: CGFloat
+        switch self.progressType {
+        case .fullSize:
+            diameter = self.buttonHeight
+            color = self.buttonBackgroundNode.backgroundColor ?? .clear
+            lineWidth = 2.0 + UIScreenPixel
+        case .embedded:
+            diameter = self.usesAdaptiveTypography ? min(28.0, self.buttonHeight - 22.0) : self.buttonHeight - 22.0
+            color = self.isEnabled ? self.theme.foregroundColor : self.theme.disabledForegroundColor ?? self.theme.foregroundColor
+            lineWidth = 3.0
+        }
+        if self.progressAppearance?.diameter != diameter || self.progressAppearance?.color != color {
+            self.progressAppearance = (diameter, color)
+            progressNode.image = generateIndefiniteActivityIndicatorImage(color: color, diameter: diameter, lineWidth: lineWidth)
+        }
+        transition.updateFrame(node: progressNode, frame: CGRect(x: floorToScreenPixels((width - diameter) / 2.0), y: floorToScreenPixels((self.buttonHeight - diameter) / 2.0), width: diameter, height: diameter))
     }
     
     @objc private func buttonPressed() {
-        if self.isEnabled {
+        if self.isEnabled && self.progressNode == nil {
             self.pressed?()
         }
     }
@@ -860,7 +885,6 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
             case .fullSize:
                 let progressFrame = CGRect(origin: CGPoint(x: floorToScreenPixels(buttonOffset + (buttonWidth - self.buttonHeight) / 2.0), y: 0.0), size: CGSize(width: self.buttonHeight, height: self.buttonHeight))
                 progressNode.frame = progressFrame
-                progressNode.image = generateIndefiniteActivityIndicatorImage(color: self.buttonBackgroundNode.backgroundColor ?? .clear, diameter: self.buttonHeight, lineWidth: 2.0 + UIScreenPixel)
                                 
                 self.buttonBackgroundNode.layer.cornerRadius = self.buttonHeight / 2.0
                 self.buttonBackgroundNode.layer.animate(from: self.buttonCornerRadius as NSNumber, to: self.buttonHeight / 2.0 as NSNumber, keyPath: "cornerRadius", timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: 0.2)
@@ -875,17 +899,14 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
                 let progressFrame = CGRect(origin: CGPoint(x: floorToScreenPixels(buttonOffset + (buttonWidth - diameter) / 2.0), y: floorToScreenPixels((self.buttonHeight - diameter) / 2.0)), size: CGSize(width: diameter, height: diameter))
                 progressNode.frame = progressFrame
             
-                if !self.isEnabled, let disabledForegroundColor = self.theme.disabledForegroundColor {
-                    progressNode.image = generateIndefiniteActivityIndicatorImage(color: disabledForegroundColor, diameter: diameter, lineWidth: 3.0)
-                } else {
-                    progressNode.image = generateIndefiniteActivityIndicatorImage(color: self.theme.foregroundColor, diameter: diameter, lineWidth: 3.0)
-                }
                 self.addSubnode(progressNode)
         }
         
         progressNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
         progressNode.layer.add(rotationAnimation, forKey: "progressRotation")
         self.progressNode = progressNode
+        self.updateProgressLayout(width: buttonWidth, transition: .immediate)
+        self.updateAccessibilityLabels()
         
         self.titleNode.alpha = 0.0
         self.titleNode.layer.animateAlpha(from: 0.55, to: 0.0, duration: 0.2)
@@ -905,6 +926,7 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
             return
         }
         self.progressNode = nil
+        self.updateAccessibilityLabels()
         
         switch self.progressType {
             case .fullSize:
@@ -920,7 +942,9 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
         
         progressNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak progressNode, weak self] _ in
             progressNode?.removeFromSupernode()
-            self?.isUserInteractionEnabled = true
+            if self?.progressNode == nil {
+                self?.isUserInteractionEnabled = true
+            }
         })
         
         self.titleNode.alpha = 1.0
@@ -1005,7 +1029,7 @@ public final class SolidRoundedButtonView: UIView {
     private func updateAccessibilityLabels() {
         self.accessibilityLabel = (self.title ?? "") + " " + (self.subtitle ?? "")
         self.accessibilityValue = self.label
-        if !self.isEnabled {
+        if !self.isEnabled || self.progressNode != nil {
             self.accessibilityTraits = [.button, .notEnabled]
         } else {
             self.accessibilityTraits = [.button]
@@ -1343,6 +1367,7 @@ public final class SolidRoundedButtonView: UIView {
         progressNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
         progressNode.layer.add(rotationAnimation, forKey: "progressRotation")
         self.progressNode = progressNode
+        self.updateAccessibilityLabels()
         
         self.titleNode.alpha = 0.0
         self.titleNode.layer.animateAlpha(from: 0.55, to: 0.0, duration: 0.2)
@@ -1362,6 +1387,7 @@ public final class SolidRoundedButtonView: UIView {
             return
         }
         self.progressNode = nil
+        self.updateAccessibilityLabels()
         
         switch self.progressType {
             case .fullSize:
@@ -1377,7 +1403,9 @@ public final class SolidRoundedButtonView: UIView {
         
         progressNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak progressNode, weak self] _ in
             progressNode?.removeFromSuperview()
-            self?.isUserInteractionEnabled = true
+            if self?.progressNode == nil {
+                self?.isUserInteractionEnabled = true
+            }
         })
         
         self.titleNode.alpha = 1.0

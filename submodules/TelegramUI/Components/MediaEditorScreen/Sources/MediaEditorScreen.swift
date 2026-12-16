@@ -840,6 +840,8 @@ final class MediaEditorScreenComponent: Component {
             self.component = component
             self.state = state
             
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            
             self.setupIfNeeded()
                         
             let mediaEditor = controller.node.mediaEditor
@@ -947,7 +949,7 @@ final class MediaEditorScreenComponent: Component {
                 transition.setBounds(view: cancelButtonView, bounds: CGRect(origin: .zero, size: cancelButtonFrame.size))
             }
             
-            let doneButtonFont = Font.with(size: 16.0, design: .round, weight: .semibold)
+            let doneButtonFont = Font.with(size: floor(fontSize * 16.0 / 17.0), design: .round, weight: .semibold)
             var doneButtonItems: [AnyComponentWithIdentity<Empty>] = []
             var doneButtonExplicitSize: CGSize?
             switch controller.mode {
@@ -2214,7 +2216,7 @@ final class MediaEditorScreenComponent: Component {
                         let scrubberLabelSize = scrubberLabel.update(
                             transition: scrubberTransition,
                             component: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: environment.strings.PhotoEditor_SelectCoverFrame, font: Font.regular(14.0), textColor: UIColor(rgb: 0xffffff, alpha: 0.7)))
+                                text: .plain(NSAttributedString(string: environment.strings.PhotoEditor_SelectCoverFrame, font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: UIColor(rgb: 0xffffff, alpha: 0.7)))
                             )),
                             environment: {},
                             containerSize: availableSize
@@ -2619,7 +2621,8 @@ final class MediaEditorScreenComponent: Component {
                             content: AnyComponent(CutoutButtonContentComponent(
                                 backgroundColor: UIColor(rgb: 0xffffff, alpha: 0.18),
                                 icon: state.image(.undo),
-                                title: environment.strings.MediaEditor_Undo
+                                title: environment.strings.MediaEditor_Undo,
+                                fontSize: fontSize
                             )),
                             effectAlignment: .center,
                             action: {
@@ -2665,7 +2668,8 @@ final class MediaEditorScreenComponent: Component {
                             content: AnyComponent(CutoutButtonContentComponent(
                                 backgroundColor: UIColor(rgb: 0xffffff, alpha: 0.18),
                                 icon: state.image(.cutout),
-                                title: environment.strings.MediaEditor_Cutout
+                                title: environment.strings.MediaEditor_Cutout,
+                                fontSize: fontSize
                             )),
                             effectAlignment: .center,
                             action: {
@@ -2719,7 +2723,8 @@ final class MediaEditorScreenComponent: Component {
                                 icon: state.image(.erase),
                                 title: environment.strings.MediaEditor_Erase,
                                 minWidth: 160.0,
-                                selected: component.isDisplayingTool == .cutoutErase
+                                selected: component.isDisplayingTool == .cutoutErase,
+                                fontSize: fontSize
                             )),
                             effectAlignment: .center,
                             action: {
@@ -2742,7 +2747,8 @@ final class MediaEditorScreenComponent: Component {
                                     icon: state.image(.restore),
                                     title: environment.strings.MediaEditor_Restore,
                                     minWidth: 160.0,
-                                    selected: component.isDisplayingTool == .cutoutRestore
+                                    selected: component.isDisplayingTool == .cutoutRestore,
+                                    fontSize: fontSize
                                 )),
                                 effectAlignment: .center,
                                 action: {
@@ -2823,7 +2829,8 @@ final class MediaEditorScreenComponent: Component {
                                 icon: state.image(.outline),
                                 title: environment.strings.MediaEditor_Outline,
                                 minWidth: 160.0,
-                                selected: isOutlineActive
+                                selected: isOutlineActive,
+                                fontSize: fontSize
                             )),
                             effectAlignment: .center,
                             action: { [weak self, weak controller] in
@@ -2878,7 +2885,7 @@ final class MediaEditorScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(Button(
                     content: AnyComponent(
-                        Text(text: environment.strings.Common_Cancel, font: Font.regular(17.0), color: .white)
+                        Text(text: environment.strings.Common_Cancel, font: Font.regular(fontSize), color: .white)
                     ),
                     action: { [weak controller] in
                         if let controller {
@@ -2907,7 +2914,7 @@ final class MediaEditorScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(Button(
                     content: AnyComponent(
-                        Text(text: environment.strings.Common_Done, font: Font.regular(17.0), color: .white)
+                        Text(text: environment.strings.Common_Done, font: Font.regular(fontSize), color: .white)
                     ),
                     action: { [weak controller] in
                         if let controller {
@@ -4389,10 +4396,18 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 if location.x > self.view.frame.width - 44.0 && location.y > self.view.frame.height - 180.0 {
                     return false
                 }
-                if let reactionNode = self.view.subviews.last?.asyncdisplaykit_node as? ReactionContextNode {
-                    if let hitTestResult = self.view.hitTest(location, with: nil), hitTestResult.isDescendant(of: reactionNode.view) {
+                let hitView = self.view.hitTest(location, with: nil)
+                // A drag on a scrubber handle, playhead or track belongs to the scrubber.
+                var ancestor = hitView
+                while let view = ancestor {
+                    if view is MediaScrubberComponent.View {
                         return false
                     }
+                    ancestor = view.superview
+                }
+                if let reactionNode = self.view.subviews.last?.asyncdisplaykit_node as? ReactionContextNode,
+                   let hitView, hitView.isDescendant(of: reactionNode.view) {
+                    return false
                 }
                 if self.stickerScreen != nil {
                     return false
@@ -5414,7 +5429,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         
         func presentAudioFilePicker() {
             var isSettingTrack = false
-            self.controller?.present(legacyICloudFilePicker(theme: self.presentationData.theme, mode: .import, documentTypes: ["public.mp3", "public.mpeg-4-audio", "public.aac-audio", "org.xiph.flac"], forceDarkTheme: true, dismissed: { [weak self] in
+            self.controller?.present(legacyICloudFilePicker(theme: self.presentationData.theme, mode: .import, documentTypes: ["public.audio", "public.mp3", "public.mpeg-4-audio", "public.aac-audio", "org.xiph.flac", "public.wav", "public.aiff-audio", "org.xiph.ogg"], forceDarkTheme: true, dismissed: { [weak self] in
                 if let self {
                     Queue.mainQueue().after(0.1) {
                         if !isSettingTrack {
@@ -8927,15 +8942,18 @@ private final class DoneButtonContentComponent: CombinedComponent {
     let backgroundColor: UIColor
     let icon: UIImage?
     let title: String?
+    let fontSize: CGFloat
 
     init(
         backgroundColor: UIColor,
         icon: UIImage?,
-        title: String?
+        title: String?,
+        fontSize: CGFloat
     ) {
         self.backgroundColor = backgroundColor
         self.icon = icon
         self.title = title
+        self.fontSize = fontSize
     }
 
     static func ==(lhs: DoneButtonContentComponent, rhs: DoneButtonContentComponent) -> Bool {
@@ -8943,6 +8961,9 @@ private final class DoneButtonContentComponent: CombinedComponent {
             return false
         }
         if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -8974,7 +8995,7 @@ private final class DoneButtonContentComponent: CombinedComponent {
                 title = text.update(
                     component: Text(
                         text: titleText,
-                        font: Font.with(size: 16.0, design: .round, weight: .semibold),
+                        font: Font.with(size: floor(context.component.fontSize * 16.0 / 17.0), design: .round, weight: .semibold),
                         color: .white
                     ),
                     availableSize: CGSize(width: 180.0, height: 100.0),
@@ -9031,19 +9052,22 @@ final class CutoutButtonContentComponent: CombinedComponent {
     let title: String?
     let minWidth: CGFloat?
     let selected: Bool
+    let fontSize: CGFloat
     
     init(
         backgroundColor: UIColor,
         icon: UIImage,
         title: String?,
         minWidth: CGFloat? = nil,
-        selected: Bool = false
+        selected: Bool = false,
+        fontSize: CGFloat
     ) {
         self.backgroundColor = backgroundColor
         self.icon = icon
         self.title = title
         self.minWidth = minWidth
         self.selected = selected
+        self.fontSize = fontSize
     }
 
     static func ==(lhs: CutoutButtonContentComponent, rhs: CutoutButtonContentComponent) -> Bool {
@@ -9057,6 +9081,9 @@ final class CutoutButtonContentComponent: CombinedComponent {
             return false
         }
         if lhs.selected != rhs.selected {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -9088,7 +9115,7 @@ final class CutoutButtonContentComponent: CombinedComponent {
                 title = text.update(
                     component: Text(
                         text: titleText,
-                        font: Font.with(size: 17.0, weight: .semibold),
+                        font: Font.with(size: context.component.fontSize, weight: .semibold),
                         color: textColor
                     ),
                     availableSize: CGSize(width: 240.0, height: 100.0),

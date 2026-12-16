@@ -1,4 +1,5 @@
-import Foundation
+﻿import Foundation
+
 import UIKit
 import AsyncDisplayKit
 import Display
@@ -26,6 +27,79 @@ private let anonymousSavedMessagesDarkIcon = generateTintedImage(image: UIImage(
 private let myNotesIcon = generateTintedImage(image: UIImage(bundleImageName: "Avatar/MyNotesIcon"), color: .white)
 private let cameraIcon = generateTintedImage(image: UIImage(bundleImageName: "Avatar/CameraIcon"), color: .white)
 private let storyIcon = generateTintedImage(image: UIImage(bundleImageName: "Share/Story"), color: .white)
+
+/// Fade a row's glow to zero before the clipping edge, so adjacent pinned rows cannot
+/// expose a horizontal cut through a blurred shadow. Coordinates are in the glow layer.
+func avatarGlowMaskStops(height: CGFloat, lowerBound: CGFloat, upperBound: CGFloat) -> [CGFloat] {
+    guard height.isFinite, height > 0, lowerBound.isFinite, upperBound.isFinite else { return [0, 0, 1, 1] }
+    let lower = max(0, min(height, lowerBound))
+    let upper = max(lower, min(height, upperBound))
+    let fade = min(6.0, (upper - lower) * 0.5)
+    return [lower / height, (lower + fade) / height, (upper - fade) / height, upper / height]
+}
+
+private func avatarGlowColor(from image: UIImage) -> UIColor? {
+    guard let cgImage = image.cgImage, let context = DrawingContext(size: CGSize(width: 16.0, height: 16.0), scale: 1.0, clear: true) else {
+        return nil
+    }
+    context.withFlippedContext { context in
+        context.interpolationQuality = .low
+        context.draw(cgImage, in: CGRect(x: 0.0, y: 0.0, width: 16.0, height: 16.0))
+    }
+
+    // Prefer a prominent color over an average that mixes unrelated hues into grey.
+    var weights = [CGFloat](repeating: 0.0, count: 12)
+    var reds = weights
+    var greens = weights
+    var blues = weights
+    var totalWeight: CGFloat = 0.0
+    var totalRed: CGFloat = 0.0
+    var totalGreen: CGFloat = 0.0
+    var totalBlue: CGFloat = 0.0
+    for y in 0 ..< 16 {
+        for x in 0 ..< 16 {
+            let color = context.colorAt(CGPoint(x: CGFloat(x), y: CGFloat(y)))
+            var red: CGFloat = 0.0
+            var green: CGFloat = 0.0
+            var blue: CGFloat = 0.0
+            var alpha: CGFloat = 0.0
+            guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha), alpha > 0.1 else {
+                continue
+            }
+            var hue: CGFloat = 0.0
+            var saturation: CGFloat = 0.0
+            var brightness: CGFloat = 0.0
+            color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+            let index = Int((hue * 12.0).rounded()) % 12
+            let weight = alpha * saturation * saturation * brightness
+            weights[index] += weight
+            reds[index] += red * weight
+            greens[index] += green * weight
+            blues[index] += blue * weight
+            totalWeight += alpha
+            totalRed += red * alpha
+            totalGreen += green * alpha
+            totalBlue += blue * alpha
+        }
+    }
+    guard totalWeight > 0.0 else { return nil }
+    var strongestIndex = 0
+    for index in 1 ..< weights.count where weights[index] > weights[strongestIndex] {
+        strongestIndex = index
+    }
+    let color: UIColor
+    if weights[strongestIndex] > totalWeight * 0.015 {
+        let weight = weights[strongestIndex]
+        color = UIColor(red: reds[strongestIndex] / weight, green: greens[strongestIndex] / weight, blue: blues[strongestIndex] / weight, alpha: 1.0)
+    } else {
+        color = UIColor(red: totalRed / totalWeight, green: totalGreen / totalWeight, blue: totalBlue / totalWeight, alpha: 1.0)
+    }
+    var hue: CGFloat = 0.0
+    var saturation: CGFloat = 0.0
+    var brightness: CGFloat = 0.0
+    color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+    return UIColor(hue: hue, saturation: min(1.0, saturation * 1.15), brightness: max(0.7, brightness), alpha: 1.0)
+}
 
 public func avatarPlaceholderFont(size: CGFloat) -> UIFont {
     return Font.with(size: size, design: .round, weight: .bold)
@@ -378,7 +452,13 @@ public final class AvatarNode: ASDisplayNode {
                 }
             }
         }
-        private var parameters: AvatarNodeParameters?
+        private var parameters: AvatarNodeParameters? {
+            didSet {
+                self.glowHasImage = self.parameters?.hasImage ?? false
+                self.glowPlaceholderColors = self.parameters?.colors ?? []
+                self.glowContentUpdated?()
+            }
+        }
         private var theme: PresentationTheme?
         private var overrideImage: AvatarNodeImageOverride?
         public let imageNode: ImageNode
@@ -389,7 +469,27 @@ public final class AvatarNode: ASDisplayNode {
         fileprivate var state: AvatarNodeState = .empty
         
         public var unroundedImage: UIImage?
-        private var currentImage: UIImage?
+        private var currentImage: UIImage? {
+            didSet {
+                self.cachedGlowColor = nil
+                self.glowContentUpdated?()
+            }
+        }
+        private var cachedGlowColor: UIColor?
+        private var glowHasImage = false
+        private var glowPlaceholderColors: [UIColor] = []
+        fileprivate var glowContentUpdated: (() -> Void)?
+
+        fileprivate var glowColor: UIColor {
+            if self.glowHasImage, let image = self.currentImage {
+                if let cachedGlowColor = self.cachedGlowColor { return cachedGlowColor }
+                let color = avatarGlowColor(from: image) ?? .gray
+                self.cachedGlowColor = color
+                return color
+            }
+            guard let first = self.glowPlaceholderColors.first else { return .gray }
+            return first.mixedWith(self.glowPlaceholderColors.last ?? first, alpha: 0.5).withAlphaComponent(1.0)
+        }
         
         private var params: Params?
         private var loadDisposable = MetaDisposable()
@@ -646,6 +746,7 @@ public final class AvatarNode: ASDisplayNode {
             let updatedState: AvatarNodeState = .peerAvatar(peer?.id ?? EnginePeer.Id(0), peer?.nameColor, peer?.displayLetters ?? [], representation, clipStyle, cutoutRect)
             if updatedState != self.state || overrideImage != self.overrideImage || theme !== self.theme {
                 self.state = updatedState
+                self.currentImage = nil
                 self.overrideImage = overrideImage
                 self.theme = theme
                 
@@ -730,11 +831,17 @@ public final class AvatarNode: ASDisplayNode {
                 displayDimensions: displayDimensions,
                 clipStyle: clipStyle
             )
+            self.glowHasImage = smallProfileImage != nil
+            self.glowPlaceholderColors = calculateAvatarColors(context: genericContext, explicitColorIndex: nil, peerId: peer?.id, nameColor: peer?.nameColor, icon: .none, theme: theme)
             if self.params == params {
+                self.glowContentUpdated?()
                 return
             }
             let previousSize = self.params?.displayDimensions
             self.params = params
+            self.loadDisposable.set(nil)
+            self.currentImage = nil
+            self.imageNode.contents = nil
             
             switch clipStyle {
             case .none:
@@ -775,13 +882,15 @@ public final class AvatarNode: ASDisplayNode {
                 if let result = imageCache.getAvatarImage(peer: peerReference, resource: MediaResourceReference.avatar(peer: peerReference, resource: smallProfileImage.resource), immediateThumbnail: peer.profileImageRepresentations.first?.immediateThumbnailData, size: Int(displayDimensions.width * UIScreenScale), synchronous: synchronousLoad) {
                     if let image = result.image {
                         self.imageNode.contents = image.cgImage
+                        self.currentImage = image
                     }
                     if let loadSignal = result.loadSignal {
                         self.loadDisposable.set((loadSignal |> deliverOnMainQueue).start(next: { [weak self] image in
-                            guard let self else {
+                            guard let self, self.params == params else {
                                 return
                             }
                             self.imageNode.contents = image?.cgImage
+                            self.currentImage = image
                         }).strict())
                     }
                 }
@@ -853,6 +962,7 @@ public final class AvatarNode: ASDisplayNode {
             let updatedState: AvatarNodeState = .peerAvatar(peer?.id ?? EnginePeer.Id(0), peer?.nameColor, peer?.displayLetters ?? [], representation, clipStyle, cutoutRect)
             if updatedState != self.state || overrideImage != self.overrideImage || theme !== self.theme {
                 self.state = updatedState
+                self.currentImage = nil
                 self.overrideImage = overrideImage
                 self.theme = theme
                 
@@ -930,6 +1040,7 @@ public final class AvatarNode: ASDisplayNode {
             let updatedState: AvatarNodeState = .custom(letter: letters, explicitColorIndex: explicitIndex, explicitIcon: icon)
             if updatedState != self.state {
                 self.state = updatedState
+                self.currentImage = nil
                 
                 let parameters: AvatarNodeParameters
                 if let icon = icon, case .phone = icon {
@@ -1163,6 +1274,69 @@ public final class AvatarNode: ASDisplayNode {
     }
     
     public let contentNode: ContentNode
+    private var glowObserver: NSObjectProtocol?
+    private var glowLayer: CAShapeLayer?
+    private var glowMask: CAGradientLayer?
+    /// Optional row edges expressed in avatar coordinates. The mask affects only the glow,
+    /// leaving the avatar, story ring and online badges intact.
+    public var glowVerticalBounds: ClosedRange<CGFloat>? {
+        didSet {
+            if self.glowVerticalBounds != oldValue { self.updateGlow() }
+        }
+    }
+
+    private func updateGlow() {
+        if !Thread.isMainThread {
+            Queue.mainQueue().async { [weak self] in self?.updateGlow() }
+            return
+        }
+        guard self.isNodeLoaded else { return }
+        self.layer.shadowOpacity = 0.0
+        self.layer.shadowPath = nil
+        let enabled = ArenaSettings.shared.avatarGlow && !self.bounds.isEmpty
+        guard enabled else {
+            self.glowLayer?.isHidden = true
+            return
+        }
+        let glow: CAShapeLayer
+        if let current = self.glowLayer {
+            glow = current
+        } else {
+            glow = CAShapeLayer()
+            self.glowLayer = glow
+            self.layer.insertSublayer(glow, at: 0)
+        }
+        let radius = min(12.0, self.bounds.width * 0.18)
+        let spread = radius * 3.0
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glow.isHidden = false
+        glow.frame = self.bounds.insetBy(dx: -spread, dy: -spread)
+        let path = UIBezierPath(ovalIn: CGRect(origin: CGPoint(x: spread, y: spread), size: self.bounds.size)).cgPath
+        glow.path = path
+        glow.fillColor = UIColor.clear.cgColor
+        glow.shadowColor = self.contentNode.glowColor.cgColor
+        glow.shadowOffset = .zero
+        glow.shadowRadius = radius
+        glow.shadowOpacity = 0.8
+        glow.shadowPath = path
+        if let row = self.glowVerticalBounds {
+            let mask: CAGradientLayer
+            if let current = self.glowMask {
+                mask = current
+            } else {
+                mask = CAGradientLayer()
+                self.glowMask = mask
+            }
+            mask.frame = glow.bounds
+            mask.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+            mask.locations = avatarGlowMaskStops(height: glow.bounds.height, lowerBound: row.lowerBound + spread, upperBound: row.upperBound + spread).map { NSNumber(value: Double($0)) }
+            glow.mask = mask
+        } else {
+            glow.mask = nil
+        }
+        CATransaction.commit()
+    }
     private var storyIndicator: ComponentView<Empty>?
     public private(set) var storyPresentationParams: StoryPresentationParams?
     
@@ -1237,11 +1411,19 @@ public final class AvatarNode: ASDisplayNode {
         
         super.init()
         
+        self.contentNode.glowContentUpdated = { [weak self] in
+            self?.updateGlow()
+        }
+
         self.onDidLoad { [weak self] _ in
             guard let self else {
                 return
             }
             self.updateStoryIndicator(transition: .immediate)
+            self.updateGlow()
+            self.glowObserver = NotificationCenter.default.addObserver(forName: ArenaSettings.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.updateGlow()
+            }
         }
         
         self.addSubnode(self.contentNode)
@@ -1249,6 +1431,7 @@ public final class AvatarNode: ASDisplayNode {
     
     deinit {
         self.cancelLoading()
+        if let glowObserver = self.glowObserver { NotificationCenter.default.removeObserver(glowObserver) }
     }
     
     override public var frame: CGRect {
@@ -1266,6 +1449,12 @@ public final class AvatarNode: ASDisplayNode {
     
     override public func nodeDidLoad() {
         super.nodeDidLoad()
+        self.updateGlow()
+    }
+
+    override public func layout() {
+        super.layout()
+        self.updateGlow()
     }
     
     public func updateSize(size: CGSize) {
@@ -1273,6 +1462,7 @@ public final class AvatarNode: ASDisplayNode {
         self.contentNode.bounds = CGRect(origin: CGPoint(), size: size)
         
         self.contentNode.updateSize(size: size)
+        self.updateGlow()
         
         self.updateStoryIndicator(transition: .immediate)
     }

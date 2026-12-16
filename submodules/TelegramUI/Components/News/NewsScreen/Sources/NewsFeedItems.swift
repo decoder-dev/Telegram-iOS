@@ -80,7 +80,7 @@ private func newsPostPeer(_ message: EngineMessage) -> EnginePeer? {
     return message.enginePeers[message.id.peerId] ?? message.author
 }
 
-func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMessage], environment: NewsFeedItemEnvironment, fresh: NewsFreshSegment? = nil) -> CoreListComponentItem? {
+func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMessage], environment: NewsFeedItemEnvironment, fresh: NewsFreshSegment? = nil, searchWords: [String] = []) -> CoreListComponentItem? {
     let resolved = entry.messageIds.compactMap { messages[$0] }
     guard let first = resolved.first, let peer = newsPostPeer(first) else {
         return nil
@@ -138,6 +138,7 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
         fading: fading,
         appearTime: environment.feedback?.postAppearTimes[identity],
         swipe: isLeaving ? nil : environment.postSwipe?(peer, messageId, identity),
+        searchWords: searchWords,
         action: {
             if !isLeaving {
                 openPost(peer, messageId)
@@ -178,6 +179,6 @@ func newsPlaceholderItems(count: Int, theme: PresentationTheme, rowLayout: NewsS
     }
 }
 
-func newsStatusItem(theme: PresentationTheme, text: String, actionTitle: String?, action: (() -> Void)?) -> CoreListComponentItem {
-    return CoreListComponentItem(identity: AnyHashable("status"), component: AnyComponent(NewsStatusRowComponent(theme: theme, text: text, actionTitle: actionTitle, action: action)))
+func newsStatusItem(theme: PresentationTheme, text: String, actionTitle: String?, action: (() -> Void)?, fontSize: CGFloat) -> CoreListComponentItem {
+    return CoreListComponentItem(identity: AnyHashable("status"), component: AnyComponent(NewsStatusRowComponent(theme: theme, text: text, actionTitle: actionTitle, action: action, fontSize: fontSize)))
 }

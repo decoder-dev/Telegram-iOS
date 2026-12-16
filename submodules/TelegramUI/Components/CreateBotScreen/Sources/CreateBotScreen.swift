@@ -204,6 +204,8 @@ final class CreateBotContentComponent: Component {
             
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
             
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            
             let isFirstTime = self.component == nil
             self.component = component
             self.environment = environment
@@ -259,7 +261,7 @@ final class CreateBotContentComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(BalancedTextComponent(
-                    text: .plain(NSAttributedString(string: environment.strings.CreateBot_Title, font: Font.bold(24.0), textColor: environment.theme.list.itemPrimaryTextColor)),
+                    text: .plain(NSAttributedString(string: environment.strings.CreateBot_Title, font: Font.bold(floor(fontSize * 24.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor)),
                     horizontalAlignment: .center,
                     maximumNumberOfLines: 0,
                     lineSpacing: 0.12
@@ -278,8 +280,8 @@ final class CreateBotContentComponent: Component {
             contentHeight += titleSize.height
             contentHeight += 10.0
             
-            let textFont = Font.regular(15.0)
-            let boldTextFont = Font.semibold(15.0)
+            let textFont = Font.regular(floor(fontSize * 15.0 / 17.0))
+            let boldTextFont = Font.semibold(floor(fontSize * 15.0 / 17.0))
             let textColor = environment.theme.actionSheet.primaryTextColor
             let linkColor = environment.theme.actionSheet.controlAccentColor
             let markdownAttributes = MarkdownAttributes(body: MarkdownAttributeSet(font: textFont, textColor: textColor), bold: MarkdownAttributeSet(font: boldTextFont, textColor: textColor), link: MarkdownAttributeSet(font: boldTextFont, textColor: linkColor), linkAttribute: { contents in
@@ -312,11 +314,11 @@ final class CreateBotContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.CreateBot_SectionName,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             textColor: environment.theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -325,7 +327,7 @@ final class CreateBotContentComponent: Component {
                     items: [
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListMultilineTextFieldItemComponent(
                             externalState: self.nameInputState,
-                            style: .glass,
+                            style: .legacy,
                             context: component.context,
                             theme: environment.theme,
                             strings: environment.strings,
@@ -340,6 +342,7 @@ final class CreateBotContentComponent: Component {
                                 component: AnyComponent(EditLabelComponent(
                                     theme: environment.theme,
                                     strings: environment.strings,
+                                    fontSize: fontSize,
                                     action: { [weak self] in
                                         guard let self, let itemView = self.nameSection.findTaggedView(tag: self.nameInputTag) as? ListMultilineTextFieldItemComponent.View else {
                                             return
@@ -384,9 +387,9 @@ final class CreateBotContentComponent: Component {
             let footerLinkColor = environment.theme.list.itemAccentColor
             let footerString: (String, UIColor) -> NSMutableAttributedString = { text, color in
                 return NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString(text, attributes: MarkdownAttributes(
-                    body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: color),
-                    bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: color),
-                    link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: footerLinkColor),
+                    body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: color),
+                    bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: color),
+                    link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: footerLinkColor),
                     linkAttribute: { contents in
                         return ("URL", contents)
                     }
@@ -436,11 +439,11 @@ final class CreateBotContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.CreateBot_SectionUsername,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             textColor: environment.theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -464,7 +467,7 @@ final class CreateBotContentComponent: Component {
                     items: [
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListMultilineTextFieldItemComponent(
                             externalState: usernameInputState,
-                            style: .glass,
+                            style: .legacy,
                             context: component.context,
                             theme: environment.theme,
                             strings: environment.strings,
@@ -475,13 +478,14 @@ final class CreateBotContentComponent: Component {
                             autocorrectionType: .no,
                             keyboardType: .asciiCapable,
                             characterLimit: CreateBotUsername.maxLength,
-                            prefix: NSAttributedString(string: "@", font: Font.regular(17.0), textColor: environment.theme.list.itemPrimaryTextColor),
-                            suffix: resolvedUsername.appendedSuffix.flatMap { NSAttributedString(string: $0, font: Font.regular(17.0), textColor: environment.theme.list.itemSecondaryTextColor) },
+                            prefix: NSAttributedString(string: "@", font: Font.regular(fontSize), textColor: environment.theme.list.itemPrimaryTextColor),
+                            suffix: resolvedUsername.appendedSuffix.flatMap { NSAttributedString(string: $0, font: Font.regular(fontSize), textColor: environment.theme.list.itemSecondaryTextColor) },
                             rightAccessory: ListMultilineTextFieldItemComponent.RightAccessory(component: AnyComponentWithIdentity(
                                 id: 0,
                                 component: AnyComponent(EditLabelComponent(
                                     theme: environment.theme,
                                     strings: environment.strings,
+                                    fontSize: fontSize,
                                     action: { [weak self] in
                                         guard let self, let itemView = self.usernameSection.findTaggedView(tag: self.usernameInputTag) as? ListMultilineTextFieldItemComponent.View else {
                                             return
@@ -691,8 +695,9 @@ private final class CreateBotSheetComponent: Component {
                     }
                 })
             }, error: { [weak self] error in
-                Task { @MainActor in
-                    guard let self, let environment = self.environment, let component = self.component else {
+                let environment = self?.environment
+                    Task { @MainActor in
+                    guard let self, let environment, let component = self.component else {
                         return
                     }
                     
@@ -1001,7 +1006,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.actionSheet.primaryTextColor.withMultipliedAlpha(0.1).blitOver(component.theme.list.blocksBackgroundColor, alpha: 1.0),
                         foreground: component.theme.actionSheet.primaryTextColor,
                         pressedColor: component.theme.actionSheet.primaryTextColor.withMultipliedAlpha(0.1).withMultipliedAlpha(0.9)
@@ -1032,7 +1037,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -1093,15 +1098,18 @@ private final class ActionButtonsComponent: Component {
 private final class EditLabelComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
+    let fontSize: CGFloat
     let action: () -> Void
     
     init(
         theme: PresentationTheme,
         strings: PresentationStrings,
+        fontSize: CGFloat,
         action: @escaping () -> Void
     ) {
         self.theme = theme
         self.strings = strings
+        self.fontSize = fontSize
         self.action = action
     }
     
@@ -1110,6 +1118,9 @@ private final class EditLabelComponent: Component {
             return false
         }
         if lhs.strings !== rhs.strings {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -1152,7 +1163,7 @@ private final class EditLabelComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.strings.CreateBot_InputBadge, font: Font.regular(11.0), textColor: component.theme.list.itemAccentColor))
+                    text: .plain(NSAttributedString(string: component.strings.CreateBot_InputBadge, font: Font.regular(floor(component.fontSize * 11.0 / 17.0)), textColor: component.theme.list.itemAccentColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: 100.0, height: 100.0)

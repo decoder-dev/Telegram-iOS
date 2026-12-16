@@ -197,24 +197,36 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         }
         
         self.ringingStatesDisposable = (combineLatest(ringingStatesByAccount, enableCallKit, enabledMicrophoneAccess)
-        |> mapToSignal { ringingStatesByAccount, enableCallKit, enabledMicrophoneAccess -> Signal<([(AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType)], Bool), NoError> in
+        |> mapToSignal { ringingStatesByAccount, enableCallKit, enabledMicrophoneAccess -> Signal<([(AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType, Bool)], Bool), NoError> in
             if ringingStatesByAccount.isEmpty {
                 return .single(([], enableCallKit && enabledMicrophoneAccess))
             } else {
-                return combineLatest(ringingStatesByAccount.map { context, state, networkType -> Signal<(AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType)?, NoError> in
-                    return context.engine.data.get(
-                        TelegramEngine.EngineData.Item.Peer.Peer(id: state.peerId),
-                        TelegramEngine.EngineData.Item.Peer.IsContact(id: state.peerId)
+                return combineLatest(ringingStatesByAccount.map { context, state, networkType -> Signal<(AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType, Bool)?, NoError> in
+                    return combineLatest(
+                        context.engine.data.get(
+                            TelegramEngine.EngineData.Item.Peer.Peer(id: state.peerId),
+                            TelegramEngine.EngineData.Item.Peer.IsContact(id: state.peerId)
+                        ),
+                        // A hidden account that has not been opened with its owner's password rings without a name too.
+                        combineLatest(
+                            hiddenAccountIsLocked(accountManager: context.sharedContext.accountManager, accountId: context.account.id.int64),
+                            context.account.postbox.transaction { transaction -> Bool in
+                                return archiveNotificationShouldRedact(transaction: transaction, peerId: state.peerId)
+                            }
+                        )
+                        |> map { hiddenAccountLocked, archiveRedacts -> Bool in
+                            return hiddenAccountLocked || archiveRedacts
+                        }
                     )
-                    |> map { peer, isContact -> (AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType)? in
-                        if let peer = peer {
-                            return (context, peer, state, isContact, networkType)
+                    |> map { peerAndContact, shouldRedact -> (AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType, Bool)? in
+                        if let peer = peerAndContact.0 {
+                            return (context, peer, state, peerAndContact.1, networkType, shouldRedact)
                         } else {
                             return nil
                         }
                     }
                 })
-                |> map { ringingStatesByAccount -> ([(AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType)], Bool) in
+                |> map { ringingStatesByAccount -> ([(AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType, Bool)], Bool) in
                     return (ringingStatesByAccount.compactMap({ $0 }), enableCallKit && enabledMicrophoneAccess)
                 }
             }
@@ -304,6 +316,20 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         })
     }
     
+    /// The proxy a call (1-1 or group) should actually dial, resolved at call-creation time. A
+    /// WEB proxy cannot be spoken to by tgcalls, but the sidecar exposes a loopback SOCKS5
+    /// bridge when the relay supports arbitrary stream targets; without that bridge the call
+    /// stays direct, exactly as before. Reading the bridge live (not from the settings
+    /// subscription) matters: it can appear after the settings change, once the relay's WELCOME
+    /// arrives. Group calls resolve this at join time and route their media through the same
+    /// managed SOCKS5 bridge (no P2P/STUN leak).
+    public func resolvedCallProxyServer() -> ProxyServerSettings? {
+        guard let proxyServer = self.proxyServer, case .web = proxyServer.connection else {
+            return self.proxyServer
+        }
+        return webProxySidecarCallProxySettings()
+    }
+    
     deinit {
         self.currentCallDisposable.dispose()
         self.ringingStatesDisposable?.dispose()
@@ -316,7 +342,16 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         self.isConferenceReadyDisposable?.dispose()
     }
     
-    private func ringingStatesUpdated(_ ringingStates: [(AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType)], enableCallKit: Bool) {
+    private func ringingStatesUpdated(_ ringingStates: [(AccountContext, EnginePeer, CallSessionRingingState, Bool, NetworkType, Bool)], enableCallKit: Bool) {
+        for (context, _, state, _, _, shouldRedact) in ringingStates {
+            if shouldRedact {
+                // Same drop as the PushKit path: never create in-app call UI (name/avatar)
+                // for a peer sitting in a password-protected Archive.
+                self.callKitIntegration?.dropCall(uuid: state.id)
+                context.account.callSessionManager.drop(internalId: state.id, reason: .hangUp, debugLog: .single(nil))
+            }
+        }
+        let ringingStates = ringingStates.filter { !$0.5 }
         if let firstState = ringingStates.first {
             if self.currentCall == nil && self.currentGroupCall == nil {
                 self.currentCallDisposable.set((combineLatest(
@@ -353,7 +388,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         isOutgoing: false,
                         incomingConferenceSource: firstState.2.conferenceSource,
                         peer: firstState.1,
-                        proxyServer: strongSelf.proxyServer,
+                        proxyServer: strongSelf.resolvedCallProxyServer(),
                         auxiliaryServers: [],
                         currentNetworkType: firstState.4,
                         updatedNetworkType: firstState.0.account.networkType,
@@ -402,7 +437,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         isOutgoing: false,
                         incomingConferenceSource: firstState.2.conferenceSource,
                         peer: firstState.1,
-                        proxyServer: strongSelf.proxyServer,
+                        proxyServer: strongSelf.resolvedCallProxyServer(),
                         auxiliaryServers: [],
                         currentNetworkType: firstState.4,
                         updatedNetworkType: firstState.0.account.networkType,
@@ -417,7 +452,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     call.answer()
                 }))
             } else {
-                for (context, _, state, _, _) in ringingStates {
+                for (context, _, state, _, _, _) in ringingStates {
                     if state.id != self.currentCall?.internalId {
                         self.callKitIntegration?.dropCall(uuid: state.id)
                         context.account.callSessionManager.drop(internalId: state.id, reason: .busy, debugLog: .single(nil))
@@ -446,8 +481,10 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         }
         
         if let alreadyInCallType, !endCurrentIfAny {
+            Logger.shared.log("CallTap", "manager: refused, a call is already in progress (\(alreadyInCallType))")
             return .alreadyInProgress(alreadyInCallType)
         }
+        Logger.shared.log("CallTap", "manager: starting, callKit=\(callKitIntegrationIfEnabled(self.callKitIntegration, settings: self.callSettings) != nil) current=\(self.currentCall != nil)")
         if let _ = callKitIntegrationIfEnabled(self.callKitIntegration, settings: self.callSettings) {
             let begin: () -> Void = { [weak self] in
                 guard let strongSelf = self else {
@@ -512,17 +549,12 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     if case let .user(peer) = peer, let phone = peer.phone {
                         phoneNumber = formatPhoneNumber(context: context, number: phone)
                     }
-                    strongSelf.callKitIntegration?.startCall(context: context, peerId: peerId, phoneNumber: phoneNumber, localContactId: localContactId, isVideo: isVideo, displayTitle: peer.debugDisplayTitle, completion: { [weak self] error in
-                        guard error != nil, let strongSelf = self else {
+                    strongSelf.callKitIntegration?.startCall(context: context, peerId: peerId, phoneNumber: phoneNumber, localContactId: localContactId, isVideo: isVideo, displayTitle: peer.debugDisplayTitle, failed: { [weak self] in
+                        guard let strongSelf = self, strongSelf.currentCall == nil else {
                             return
                         }
-                        // CallKit refused the start action: the provider never performs it, so no
-                        // call object and no call screen ever appear. Without this the tap is a
-                        // silent no-op. The error itself is in the log ("error in requestTransaction").
-                        let (presentationData, present, _) = strongSelf.getDeviceAccessData()
-                        present(textAlertController(sharedContext: context.sharedContext, title: presentationData.strings.Call_StatusFailed, text: presentationData.strings.Call_SystemStartErrorMessage, actions: [
-                            TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
-                        ]), nil)
+                        Logger.shared.log("PresentationCallManager", "CallKit refused the outgoing call, placing it without system integration")
+                        let _ = strongSelf.startCall(context: context, peerId: peerId, isVideo: isVideo, bypassCallKit: true).start()
                     })
                 }))
             }
@@ -592,7 +624,8 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         context: AccountContext,
         peerId: EnginePeer.Id,
         isVideo: Bool,
-        internalId: CallSessionInternalId = CallSessionInternalId()
+        internalId: CallSessionInternalId = CallSessionInternalId(),
+        bypassCallKit: Bool = false
     ) -> Signal<Bool, NoError> {
         let (presentationData, present, openSettings) = self.getDeviceAccessData()
         
@@ -671,7 +704,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         context: context,
                         audioSession: strongSelf.audioSession,
                         callSessionManager: context.account.callSessionManager,
-                        callKitIntegration: callKitIntegrationIfEnabled(
+                        callKitIntegration: bypassCallKit ? nil : callKitIntegrationIfEnabled(
                             strongSelf.callKitIntegration,
                             settings: strongSelf.callSettings
                         ),
@@ -684,7 +717,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         isOutgoing: true,
                         incomingConferenceSource: nil,
                         peer: nil,
-                        proxyServer: strongSelf.proxyServer,
+                        proxyServer: strongSelf.resolvedCallProxyServer(),
                         auxiliaryServers: [],
                         currentNetworkType: currentNetworkType,
                         updatedNetworkType: context.account.networkType,

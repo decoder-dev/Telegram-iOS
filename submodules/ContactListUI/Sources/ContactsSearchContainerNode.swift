@@ -133,7 +133,7 @@ private enum ContactListSearchEntry: Comparable, Identifiable {
     func item(context: AccountContext, presentationData: PresentationData, nameSortOrder: PresentationPersonNameOrder, nameDisplayOrder: PresentationPersonNameOrder, timeFormat: PresentationDateTimeFormat, isPeerEnabled: @escaping (ContactListPeer) -> Bool, addContact: ((String) -> Void)?, openPeer: @escaping (ContactListPeer, ContactsSearchContainerNode.OpenPeerAction) -> Void, openDisabledPeer: @escaping (EnginePeer, ChatListDisabledPeerReason) -> Void, contextAction: ((EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?) -> ListViewItem {
         switch self {
             case let .addContact(theme, strings, phoneNumber):
-                return ContactsAddItem(context: context, theme: theme, strings: strings, phoneNumber: phoneNumber, header: ChatListSearchItemHeader(type: .phoneNumber, theme: theme, strings: strings, actionTitle: nil, action: nil), action: {
+                return ContactsAddItem(context: context, theme: theme, strings: strings, listFontSize: presentationData.listsFontSize.baseDisplaySize, phoneNumber: phoneNumber, header: ChatListSearchItemHeader(type: .phoneNumber, theme: theme, strings: strings, actionTitle: nil, action: nil), action: {
                     addContact?(phoneNumber)
                 })
             case let .peer(_, theme, strings, peer, presence, group, enabled, requiresPremiumForMessaging, displayCallIcons):
@@ -152,7 +152,7 @@ private enum ContactListSearchEntry: Comparable, Identifiable {
                         if case let .peer(peer, _, _) = peer, let _ = peer.addressName {
                             status = .addressName("")
                         } else {
-                            status = .none
+                            status = .presence(presence ?? EnginePeer.Presence(status: .longTimeAgo, lastActivity: 0), timeFormat)
                         }
                     case .deviceContacts:
                         header = ChatListSearchItemHeader(type: .deviceContacts, theme: theme, strings: strings, actionTitle: nil, action: nil)
@@ -192,13 +192,21 @@ private enum ContactListSearchEntry: Comparable, Identifiable {
     }
 }
 
-struct ContactListSearchContainerTransition {
+private struct ContactListSearchContainerTransition {
     let deletions: [ListViewDeleteItem]
     let insertions: [ListViewInsertItem]
     let updates: [ListViewUpdateItem]
     let isSearching: Bool
     let emptyResults: Bool
     let query: String
+    let entries: [ContactListSearchEntry]
+}
+
+private func isAccessibilitySubtreeFocused(in view: UIView) -> Bool {
+    if view.isAccessibilityElement && view.accessibilityElementIsFocused() {
+        return true
+    }
+    return view.subviews.contains(where: { isAccessibilitySubtreeFocused(in: $0) })
 }
 
 private func contactListSearchContainerPreparedRecentTransition(from fromEntries: [ContactListSearchEntry], to toEntries: [ContactListSearchEntry], isSearching: Bool, emptyResults: Bool, query: String, context: AccountContext, presentationData: PresentationData, nameSortOrder: PresentationPersonNameOrder, nameDisplayOrder: PresentationPersonNameOrder, timeFormat: PresentationDateTimeFormat, isPeerEnabled: @escaping (ContactListPeer) -> Bool, addContact: ((String) -> Void)?, openPeer: @escaping (ContactListPeer, ContactsSearchContainerNode.OpenPeerAction) -> Void, openDisabledPeer: @escaping (EnginePeer, ChatListDisabledPeerReason) -> Void, contextAction: ((EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?) -> ContactListSearchContainerTransition {
@@ -208,7 +216,7 @@ private func contactListSearchContainerPreparedRecentTransition(from fromEntries
     let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, nameSortOrder: nameSortOrder, nameDisplayOrder: nameDisplayOrder, timeFormat: timeFormat, isPeerEnabled: isPeerEnabled, addContact: addContact, openPeer: openPeer, openDisabledPeer: openDisabledPeer, contextAction: contextAction), directionHint: nil) }
     let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, nameSortOrder: nameSortOrder, nameDisplayOrder: nameDisplayOrder, timeFormat: timeFormat, isPeerEnabled: isPeerEnabled, addContact: addContact, openPeer: openPeer, openDisabledPeer: openDisabledPeer, contextAction: contextAction), directionHint: nil) }
     
-    return ContactListSearchContainerTransition(deletions: deletions, insertions: insertions, updates: updates, isSearching: isSearching, emptyResults: emptyResults, query: query)
+    return ContactListSearchContainerTransition(deletions: deletions, insertions: insertions, updates: updates, isSearching: isSearching, emptyResults: emptyResults, query: query, entries: toEntries)
 }
 
 public struct ContactsSearchCategories: OptionSet {
@@ -257,6 +265,7 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
     
     private var containerViewLayout: (ContainerViewLayout, CGFloat)?
     private var enqueuedTransitions: [ContactListSearchContainerTransition] = []
+    private var displayedEntries: [ContactListSearchEntry] = []
     
     private let searchInput = ComponentView<Empty>()
     
@@ -310,7 +319,7 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
         
         self.emptyResultsTitleNode = ImmediateTextNode()
         self.emptyResultsTitleNode.displaysAsynchronously = false
-        self.emptyResultsTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.Contacts_Search_NoResults, font: Font.semibold(17.0), textColor: self.presentationData.theme.list.freeTextColor)
+        self.emptyResultsTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.Contacts_Search_NoResults, font: Font.semibold(self.presentationData.listsFontSize.baseDisplaySize), textColor: self.presentationData.theme.list.freeTextColor)
         self.emptyResultsTitleNode.textAlignment = .center
         self.emptyResultsTitleNode.alpha = 0.0
         self.emptyResultsTitleNode.isUserInteractionEnabled = false
@@ -382,12 +391,22 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
                 let foundPeers = Promise<FoundPeers>()
                 foundPeers.set(combineLatest(
                     foundLocalContacts,
-                    foundRemoteContacts
+                    foundRemoteContacts,
+                    archiveLockedPeerIdsSignal(context: context)
                 )
-                |> map { foundLocalContacts, foundRemoteContacts -> FoundPeers in
+                |> map { foundLocalContacts, foundRemoteContacts, lockedArchivePeerIds -> FoundPeers in
+                    let remote = foundRemoteContacts.map { local, global in
+                        return (
+                            local.filter { !lockedArchivePeerIds.contains($0.peer.id) },
+                            global.filter { !lockedArchivePeerIds.contains($0.peer.id) }
+                        )
+                    }
                     return FoundPeers(
-                        foundLocalContacts: foundLocalContacts,
-                        foundRemoteContacts: foundRemoteContacts
+                        foundLocalContacts: (
+                            foundLocalContacts.0.filter { !lockedArchivePeerIds.contains($0.id) },
+                            foundLocalContacts.1.filter { !lockedArchivePeerIds.contains($0.key) }
+                        ),
+                        foundRemoteContacts: remote
                     )
                 })
                 
@@ -801,9 +820,30 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
             let isSearching = transition.isSearching
             let emptyResults = transition.emptyResults
             let query = transition.query
+            var focusedEntryId: ContactListSearchEntryId?
+            if UIAccessibility.isVoiceOverRunning {
+                for itemNode in self.listNode.visibleItemNodes() {
+                    guard let index = itemNode.index, self.displayedEntries.indices.contains(index) else {
+                        continue
+                    }
+                    if isAccessibilitySubtreeFocused(in: itemNode.view) {
+                        focusedEntryId = self.displayedEntries[index].stableId
+                        break
+                    }
+                }
+            }
             self.listNode.transaction(deleteIndices: transition.deletions, insertIndicesAndItems: transition.insertions, updateIndicesAndItems: transition.updates, options: options, updateSizeAndInsets: nil, updateOpaqueState: nil, completion: { [weak self] _ in
                 guard let strongSelf = self else {
                     return
+                }
+                strongSelf.displayedEntries = transition.entries
+                if let focusedEntryId, let index = transition.entries.firstIndex(where: { $0.stableId == focusedEntryId }) {
+                    for itemNode in strongSelf.listNode.visibleItemNodes() {
+                        if itemNode.index == index, !isAccessibilitySubtreeFocused(in: itemNode.view) {
+                            UIAccessibility.post(notification: .layoutChanged, argument: firstAccessibilityElement(in: itemNode.view) ?? itemNode.view)
+                            break
+                        }
+                    }
                 }
                 
                 strongSelf.emptyResultsTextNode.attributedText = NSAttributedString(string: strongSelf.presentationData.strings.Contacts_Search_NoResultsQueryDescription(query).string, font: Font.regular(15.0), textColor: strongSelf.presentationData.theme.list.freeTextColor)

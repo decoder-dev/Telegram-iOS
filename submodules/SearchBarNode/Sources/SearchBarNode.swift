@@ -14,19 +14,19 @@ import EmojiStatusComponent
 import ComponentDisplayAdapters
 
 private func generateLoupeIcon(color: UIColor) -> UIImage? {
-    return generateTintedImage(image: UIImage(bundleImageName: "Components/Search Bar/Loupe"), color: color)
+    return generateTintedImage(image: UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15.0, weight: .regular)) ?? UIImage(bundleImageName: "Components/Search Bar/Loupe"), color: color)
 }
 
 private func generateHashtagIcon(color: UIColor) -> UIImage? {
-    return generateTintedImage(image: UIImage(bundleImageName: "Components/Search Bar/Hashtag"), color: color)
+    return generateTintedImage(image: UIImage(systemName: "number", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17.0, weight: .regular)) ?? UIImage(bundleImageName: "Components/Search Bar/Hashtag"), color: color)
 }
 
 private func generateCashtagIcon(color: UIColor) -> UIImage? {
-    return generateTintedImage(image: UIImage(bundleImageName: "Components/Search Bar/Cashtag"), color: color)
+    return generateTintedImage(image: UIImage(systemName: "dollarsign", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17.0, weight: .regular)) ?? UIImage(bundleImageName: "Components/Search Bar/Cashtag"), color: color)
 }
 
 private func generateClearIcon(color: UIColor) -> UIImage? {
-    return generateTintedImage(image: UIImage(bundleImageName: "Components/Search Bar/Clear"), color: color)
+    return generateTintedImage(image: UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17.0, weight: .regular)) ?? UIImage(bundleImageName: "Components/Search Bar/Clear"), color: color)
 }
 
 private func generateBackground(foregroundColor: UIColor, diameter: CGFloat) -> UIImage? {
@@ -836,10 +836,10 @@ public enum SearchBarStyle {
     case inlineNavigation
     case glass
     
-    var font: UIFont {
+    func font(contentFontSize: CGFloat) -> UIFont {
         switch self {
         case .modern, .inlineNavigation, .glass:
-            return Font.regular(17.0)
+            return Font.regular(contentFontSize)
         case .legacy:
             return Font.regular(14.0)
         }
@@ -1018,10 +1018,11 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
     private var preferClearGlass: Bool
     private var strings: PresentationStrings?
     private let cancelText: String?
+    private var contentFontSize: CGFloat
     
     private var isAnimatingOut: Bool = false
     
-    public init(theme: SearchBarNodeTheme, presentationTheme: PresentationTheme, preferClearGlass: Bool = false, strings: PresentationStrings, fieldStyle: SearchBarStyle = .legacy, icon: Icon = .loupe, forceSeparator: Bool = false, displayBackground: Bool = true, cancelText: String? = nil, hasOwnGlassContainer: Bool = true) {
+    public init(theme: SearchBarNodeTheme, presentationTheme: PresentationTheme, preferClearGlass: Bool = false, strings: PresentationStrings, fieldStyle: SearchBarStyle = .legacy, icon: Icon = .loupe, forceSeparator: Bool = false, displayBackground: Bool = true, cancelText: String? = nil, hasOwnGlassContainer: Bool = true, contentFontSize: CGFloat = 17.0) {
         self.presentationTheme = presentationTheme
         self.preferClearGlass = preferClearGlass
         
@@ -1029,6 +1030,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         self.forceSeparator = forceSeparator
         self.cancelText = cancelText
         self.icon = icon
+        self.contentFontSize = contentFontSize
         
         self.inlineSearchPlaceholder = SearchBarPlaceholderNode(fieldStyle: .glass, hasOwnGlassContainer: hasOwnGlassContainer)
                 
@@ -1051,17 +1053,19 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         
         self.textField = SearchBarTextField(theme: theme, style: fieldStyle)
         self.textField.accessibilityTraits = .searchField
+        self.textField.accessibilityIdentifier = "search.field"
         self.textField.autocorrectionType = .no
         self.textField.returnKeyType = .search
-        self.textField.font = self.fieldStyle.font
+        self.textField.font = Font.regular(self.contentFontSize)
         
         self.clearButton = HighlightableButtonNode(pointerStyle: .lift)
+        self.clearButton.accessibilityIdentifier = "search.clear"
         self.clearButton.imageNode.displaysAsynchronously = false
         self.clearButton.imageNode.displayWithoutProcessing = true
         self.clearButton.displaysAsynchronously = false
         
         self.cancelButton = HighlightableButtonNode(pointerStyle: .default)
-        self.cancelButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -8.0, bottom: -8.0, right: -8.0)
+        self.cancelButton.accessibilityIdentifier = "search.cancel"
         self.cancelButton.displaysAsynchronously = false
         
         super.init()
@@ -1115,11 +1119,19 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         self.updateIsEmpty(animated: false)
     }
         
-    public func updateThemeAndStrings(theme: SearchBarNodeTheme, presentationTheme: PresentationTheme, preferClearGlass: Bool = false, strings: PresentationStrings) {
+    public func updateThemeAndStrings(theme: SearchBarNodeTheme, presentationTheme: PresentationTheme, preferClearGlass: Bool = false, strings: PresentationStrings, contentFontSize: CGFloat? = nil) {
+        if let contentFontSize {
+            self.contentFontSize = contentFontSize
+            self.textField.font = Font.regular(contentFontSize)
+        }
         if self.theme != theme || self.strings !== strings {
             self.clearButton.accessibilityLabel = strings.WebSearch_RecentSectionClear
             self.cancelButton.accessibilityLabel = self.cancelText ?? strings.Common_Cancel
-            self.cancelButton.setAttributedTitle(NSAttributedString(string: self.cancelText ?? strings.Common_Cancel, font: self.cancelText != nil ? Font.semibold(17.0) : Font.regular(17.0), textColor: theme.accent), for: [])
+            self.inlineSearchPlaceholderContentsView?.cancelAccessibilityLabel = self.cancelButton.accessibilityLabel
+            self.takenSearchPlaceholderContentView?.cancelAccessibilityLabel = self.cancelButton.accessibilityLabel
+            self.cancelButton.setAttributedTitle(NSAttributedString(string: self.cancelText ?? strings.Common_Cancel, font: self.cancelText != nil ? Font.semibold(self.contentFontSize) : Font.regular(self.contentFontSize), textColor: theme.accent), for: [])
+        } else if contentFontSize != nil {
+            self.cancelButton.setAttributedTitle(NSAttributedString(string: self.cancelText ?? strings.Common_Cancel, font: self.cancelText != nil ? Font.semibold(self.contentFontSize) : Font.regular(self.contentFontSize), textColor: theme.accent), for: [])
         }
         if self.theme != theme {
             self.backgroundNode.updateColor(color: theme.background, transition: .immediate) 
@@ -1178,7 +1190,8 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         case .legacy, .modern:
             verticalOffset = boundingSize.height - 82.0
         }
-        let cancelButtonSize = self.cancelButton.measure(CGSize(width: 100.0, height: CGFloat.infinity))
+        let cancelLabelSize = self.cancelButton.measure(CGSize(width: 100.0, height: CGFloat.infinity))
+        let cancelButtonSize = CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, cancelLabelSize.width), height: max(PresentationLayoutMetrics.minimumInteractiveSize, cancelLabelSize.height))
         transition.updateFrame(node: self.cancelButton, frame: CGRect(origin: CGPoint(x: contentFrame.maxX - 10.0 - cancelButtonSize.width, y: verticalOffset + textBackgroundHeight + floorToScreenPixels((textBackgroundHeight - cancelButtonSize.height) / 2.0)), size: cancelButtonSize))
         
         let searchPlaceholderFrame = CGRect(origin: CGPoint(x: leftInset + 16.0, y: 0.0), size: CGSize(width: max(0.0, boundingSize.width - 16.0 * 2.0 - leftInset - rightInset), height: 44.0))
@@ -1192,9 +1205,9 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         }
         transition.updateFrame(node: self.textBackgroundNode, frame: textBackgroundFrame)
         
-        var textFrame = CGRect(origin: CGPoint(x: 0.0, y: textBackgroundFrame.minY), size: CGSize(width: max(1.0, textBackgroundFrame.size.width - 24.0 - 27.0), height: textBackgroundFrame.size.height))
+        var textFrame = CGRect(origin: CGPoint(x: 0.0, y: textBackgroundFrame.minY), size: CGSize(width: max(1.0, textBackgroundFrame.size.width - 24.0 - PresentationLayoutMetrics.minimumInteractiveSize), height: textBackgroundFrame.size.height))
         if case .inlineNavigation = self.fieldStyle {
-            textFrame.size.width = boundingSize.width - 27.0
+            textFrame.size.width = max(1.0, boundingSize.width - PresentationLayoutMetrics.minimumInteractiveSize)
             textBackgroundFrame.size.width = boundingSize.width
         } else {
             textFrame.origin.x = textBackgroundFrame.minX + 24.0
@@ -1211,6 +1224,9 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         }
         
         let clearSize = self.clearButton.measure(CGSize(width: 100.0, height: 100.0))
+        let clearHorizontalInset = max(0.0, (PresentationLayoutMetrics.minimumInteractiveSize - clearSize.width) * 0.5)
+        let clearVerticalInset = max(0.0, (PresentationLayoutMetrics.minimumInteractiveSize - clearSize.height) * 0.5)
+        self.clearButton.hitTestSlop = UIEdgeInsets(top: -clearVerticalInset, left: -clearHorizontalInset, bottom: -clearVerticalInset, right: -clearHorizontalInset)
         transition.updateFrame(node: self.clearButton, frame: CGRect(origin: CGPoint(x: textBackgroundFrame.maxX - 6.0 - clearSize.width, y: textBackgroundFrame.minY + floor((textBackgroundFrame.size.height - clearSize.height) / 2.0)), size: clearSize))
         
         self.textField.frame = textFrame
@@ -1227,7 +1243,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                     constrainedSize: searchPlaceholderFrame.size,
                     expansionProgress: 1.0,
                     iconColor: theme.inputIcon,
-                    foregroundColor: self.presentationTheme.chat.inputPanel.panelControlColor,
+                    foregroundColor: theme.inputFill,
                     backgroundColor: self.presentationTheme.rootController.navigationBar.opaqueBackgroundColor,
                     controlColor: self.presentationTheme.chat.inputPanel.panelControlColor,
                     preferClearGlass: self.preferClearGlass,
@@ -1236,6 +1252,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                 if self.inlineSearchPlaceholderContentsView == nil {
                     isFirstTime = true
                     let inlineSearchPlaceholderContentsView = self.inlineSearchPlaceholder.takeContents()
+                    inlineSearchPlaceholderContentsView.cancelAccessibilityLabel = self.cancelText ?? self.strings?.Common_Cancel
                     inlineSearchPlaceholderContentsView.onCancel = { [weak self] in
                         guard let self else {
                             return
@@ -1285,6 +1302,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         self.inlineSearchPlaceholder.isHidden = true
         
         let takenSearchPlaceholderContentView = node.takeContents()
+        takenSearchPlaceholderContentView.cancelAccessibilityLabel = self.cancelText ?? self.strings?.Common_Cancel
         takenSearchPlaceholderContentView.onCancel = { [weak self] in
             guard let self else {
                 return
@@ -1551,9 +1569,9 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                 textBackgroundFrame.size.width -= padding
             }
             
-            var textFrame = CGRect(origin: CGPoint(x: 0.0, y: textBackgroundFrame.minY), size: CGSize(width: max(1.0, textBackgroundFrame.size.width - 24.0 - 27.0), height: textBackgroundFrame.size.height))
+            var textFrame = CGRect(origin: CGPoint(x: 0.0, y: textBackgroundFrame.minY), size: CGSize(width: max(1.0, textBackgroundFrame.size.width - 24.0 - PresentationLayoutMetrics.minimumInteractiveSize), height: textBackgroundFrame.size.height))
             if case .inlineNavigation = self.fieldStyle {
-                textFrame.size.width = sourceFrame.width - 27.0
+                textFrame.size.width = max(1.0, sourceFrame.width - PresentationLayoutMetrics.minimumInteractiveSize)
                 textBackgroundFrame.size.width = sourceFrame.width
             } else {
                 textFrame.origin.x = textBackgroundFrame.minX + 24.0
@@ -1646,6 +1664,8 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         transition.updateAlpha(node: self.clearButton.imageNode, alpha: clearIsHidden ? 0.0 : 1.0)
         transition.updateTransformScale(node: self.clearButton, scale: clearIsHidden ? 0.2 : 1.0)
         self.clearButton.isUserInteractionEnabled = !clearIsHidden
+        self.clearButton.isEnabled = !clearIsHidden
+        self.clearButton.isAccessibilityElement = !clearIsHidden
     }
     
     @objc private func cancelPressed() {

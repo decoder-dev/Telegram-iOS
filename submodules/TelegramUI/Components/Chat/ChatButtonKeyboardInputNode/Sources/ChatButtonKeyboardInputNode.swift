@@ -98,7 +98,8 @@ private final class ChatButtonKeyboardInputButtonNode: HighlightTrackingButtonNo
             self.backgroundView.tintColor = theme.overallDarkAppearance ? UIColor(white: 1.0, alpha: 0.25) : UIColor(white: 1.0, alpha: 0.85)
         }
         
-        let title = NSAttributedString(string: button.title, font: Font.regular(16.0), textColor: titleColor, paragraphAlignment: .center)
+        let fontSize = context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+        let title = NSAttributedString(string: button.title, font: Font.regular(floor(fontSize * 16.0 / 17.0)), textColor: titleColor, paragraphAlignment: .center)
         
         self.textNode.attributedText = title
         self.accessibilityLabel = title.string
@@ -211,7 +212,6 @@ public final class ChatButtonKeyboardInputNode: ChatInputNode, UIScrollViewDeleg
     private let backgroundView: BlurredBackgroundView
     private let backgroundTintView: UIImageView
     private let backgroundTintMaskView: UIView
-    private let backgroundChromeView: UIImageView
     
     private let scrollNode: ASScrollNode
     
@@ -230,7 +230,6 @@ public final class ChatButtonKeyboardInputNode: ChatInputNode, UIScrollViewDeleg
         self.backgroundTintMaskView = UIView()
         self.backgroundTintMaskView.backgroundColor = .white
         
-        self.backgroundChromeView = UIImageView()
         
         self.scrollNode = ASScrollNode()
         
@@ -244,7 +243,6 @@ public final class ChatButtonKeyboardInputNode: ChatInputNode, UIScrollViewDeleg
             self.backgroundTintView.mask = self.backgroundTintMaskView
         }
         
-        self.view.addSubview(self.backgroundChromeView)
         
         self.addSubnode(self.scrollNode)
         self.scrollNode.view.delaysContentTouches = false
@@ -361,9 +359,6 @@ public final class ChatButtonKeyboardInputNode: ChatInputNode, UIScrollViewDeleg
             backgroundFrame.size.height += 32.0
             let keyboardCornerRadius: CGFloat = 30.0
             
-            if self.backgroundChromeView.image == nil || updatedTheme {
-                self.backgroundChromeView.image = GlassBackgroundView.generateForegroundImage(size: CGSize(width: keyboardCornerRadius * 2.0, height: keyboardCornerRadius * 2.0), isDark: interfaceState.theme.overallDarkAppearance, fillColor: .clear)
-            }
             
             if self.backgroundTintView.image == nil {
                 self.backgroundTintView.image = generateStretchableFilledCircleImage(diameter: keyboardCornerRadius * 2.0, color: .white)?.withRenderingMode(.alwaysTemplate)
@@ -377,7 +372,6 @@ public final class ChatButtonKeyboardInputNode: ChatInputNode, UIScrollViewDeleg
             self.backgroundView.updateColor(color: .clear, forceKeepBlur: true, transition: .immediate)
             self.backgroundView.update(size: backgroundFrame.size, cornerRadius: keyboardCornerRadius, maskedCorners: [.layerMinXMinYCorner, .layerMaxXMinYCorner], transition: transition)
             
-            transition.updateFrame(view: self.backgroundChromeView, frame: backgroundFrame.insetBy(dx: -1.0, dy: 0.0))
             
             return (panelHeight, 0.0)
         } else {

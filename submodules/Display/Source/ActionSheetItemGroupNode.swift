@@ -2,6 +2,8 @@ import UIKit
 import AsyncDisplayKit
 
 final class ActionSheetItemGroupNode: ASDisplayNode, ASScrollViewDelegate {
+    private static let groupCornerRadius: CGFloat = 16.0
+
     private let theme: ActionSheetControllerTheme
     
     private let centerDimView: UIImageView
@@ -24,7 +26,7 @@ final class ActionSheetItemGroupNode: ASDisplayNode, ASScrollViewDelegate {
         self.theme = theme
         
         self.centerDimView = UIImageView()
-        self.centerDimView.image = generateStretchableFilledCircleImage(radius: 16.0, color: nil, backgroundColor: self.theme.dimColor)
+        self.centerDimView.image = generateStretchableFilledCircleImage(radius: ActionSheetItemGroupNode.groupCornerRadius, color: nil, backgroundColor: self.theme.dimColor)
         
         self.topDimView = UIView()
         self.topDimView.backgroundColor = self.theme.dimColor
@@ -39,9 +41,18 @@ final class ActionSheetItemGroupNode: ASDisplayNode, ASScrollViewDelegate {
         
         self.clippingNode = ASDisplayNode()
         self.clippingNode.clipsToBounds = true
-        self.clippingNode.cornerRadius = 16.0
+        self.clippingNode.cornerRadius = ActionSheetItemGroupNode.groupCornerRadius
+        if UIAccessibility.isReduceTransparencyEnabled {
+            self.clippingNode.backgroundColor = self.theme.itemBackgroundColor.withAlphaComponent(1.0)
+        }
         
-        self.backgroundEffectView = UIVisualEffectView(effect: UIBlurEffect(style: self.theme.backgroundType == .light ? .light : .dark))
+        let backgroundEffect: UIVisualEffect?
+        if UIAccessibility.isReduceTransparencyEnabled {
+            backgroundEffect = nil
+        } else {
+            backgroundEffect = UIBlurEffect(style: self.theme.backgroundType == .light ? .light : .dark)
+        }
+        self.backgroundEffectView = UIVisualEffectView(effect: backgroundEffect)
         
         self.scrollNode = ASScrollNode()
         self.scrollNode.canCancelAllTouchesInViews = true
@@ -124,7 +135,7 @@ final class ActionSheetItemGroupNode: ASDisplayNode, ASScrollViewDelegate {
             }
             previousHadSeparator = node.hasSeparator
             
-            let nodeSize = node.updateLayout(constrainedSize: CGSize(width: constrainedSize.width, height: constrainedSize.height - itemNodesHeight), transition: transition)
+            let nodeSize = node.updateLayout(constrainedSize: CGSize(width: constrainedSize.width, height: max(0.0, constrainedSize.height - itemNodesHeight)), transition: transition)
             node.frame = CGRect(origin: CGPoint(x: 0.0, y: itemNodesHeight), size: nodeSize)
             
             itemNodesHeight += nodeSize.height

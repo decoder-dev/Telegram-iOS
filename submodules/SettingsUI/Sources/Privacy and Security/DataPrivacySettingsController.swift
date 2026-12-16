@@ -245,17 +245,17 @@ private enum DataPrivacyEntry: ItemListNodeEntry {
         case let .contactsHeader(_, text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .deleteContacts(_, text, value):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: value ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: text, kind: value ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.deleteContacts()
             }, tag: DataPrivacyEntryTag.deleteSynced)
         case let .syncContacts(_, text, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
                 arguments.updateSyncContacts(updatedValue)
             }, tag: DataPrivacyEntryTag.syncContacts)
         case let .syncContactsInfo(_, text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .frequentContacts(_, text, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: !value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, enableInteractiveChanges: !value, sectionId: self.section, style: .blocks, updated: { updatedValue in
                 arguments.updateSuggestFrequentContacts(updatedValue)
             }, tag: DataPrivacyEntryTag.suggestContacts)
         case let .frequentContactsInfo(_, text):
@@ -263,13 +263,13 @@ private enum DataPrivacyEntry: ItemListNodeEntry {
         case let .chatsHeader(_, text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .deleteCloudDrafts(_, text, value):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: value ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: text, kind: value ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.deleteCloudDrafts()
             }, tag: DataPrivacyEntryTag.deleteCloudDrafts)
         case let .paymentHeader(_, text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .clearPaymentInfo(_, text, enabled):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: enabled ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: text, kind: enabled ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.clearPaymentInfo()
             }, tag: DataPrivacyEntryTag.clearPaymentInfo)
         case let .paymentInfo(_, text):
@@ -277,7 +277,7 @@ private enum DataPrivacyEntry: ItemListNodeEntry {
         case let .secretChatLinkPreviewsHeader(_, text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .secretChatLinkPreviews(_, text, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
                 arguments.updateSecretChatLinkPreviews(updatedValue)
             }, tag: DataPrivacyEntryTag.linkPreviews)
         case let .secretChatLinkPreviewsInfo(_, text):
@@ -285,7 +285,7 @@ private enum DataPrivacyEntry: ItemListNodeEntry {
         case .botList:
             return ItemListDisclosureItem(
                 presentationData: presentationData,
-                systemStyle: .glass,
+                systemStyle: .legacy,
                 title: presentationData.strings.Settings_BotListSettings,
                 label: "",
                 sectionId: self.section,

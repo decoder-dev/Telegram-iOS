@@ -248,7 +248,19 @@ private final class UniversalVideoGalleryItemOverlayNode: GalleryOverlayContentN
             return
         }
         self.message = message
-        
+
+        if ForkExtrasHotFlags.hideAds {
+            // "Hide ads": behave as if the video has no ads, without asking the server for any.
+            self.adContext = nil
+            self.adDisposable.set(nil)
+            self.adState = nil
+            self.adSchedule = []
+            if let validLayout = self.validLayout {
+                self.updateLayout(size: validLayout.size, metrics: validLayout.metrics, insets: validLayout.insets, isHidden: validLayout.isHidden, transition: .immediate)
+            }
+            return
+        }
+
         let adContext = context.engine.messages.adMessages(peerId: message.id.peerId, messageId: message.id)
         self.adContext = adContext
         self.adDisposable.set((adContext.state
@@ -970,9 +982,11 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
     private let statusDisposable = MetaDisposable()
     
     private let moreButtonStateDisposable = MetaDisposable()
+    private let defaultVideoQualityDisposable = MetaDisposable()
     private let mediaPlaybackStateDisposable = MetaDisposable()
     
     private let fetchDisposable = MetaDisposable()
+    private let mediaClipboardDisposable = MetaDisposable()
     private var fetchStatus: MediaResourceStatus?
     private var fetchControls: FetchControls?
     
@@ -1200,8 +1214,10 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
     }
     
     deinit {
+        self.mediaClipboardDisposable.dispose()
         self.statusDisposable.dispose()
         self.moreButtonStateDisposable.dispose()
+        self.defaultVideoQualityDisposable.dispose()
         self.mediaPlaybackStateDisposable.dispose()
         self.scrubbingFrameDisposable?.dispose()
         self.hideControlsDisposable?.dispose()
@@ -1227,11 +1243,13 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
             return true
         }
         
-        if case let .playback(_, seekable) = self.footerContentNode.content, seekable {
+        // Fork (Donutgram doubleTapSeekSeconds): the step is a setting; 0 turns double-tap seeking off.
+        let seekSeconds = BananaMediaTweaks.doubleTapSeekSeconds
+        if case let .playback(_, seekable) = self.footerContentNode.content, seekable, seekSeconds > 0 {
             if location.x >= self.bounds.width * 0.3 {
-                self.footerContentNode.seekForward?(15.0)
+                self.footerContentNode.seekForward?(Double(seekSeconds))
             } else {
-                self.footerContentNode.seekBackward?(15.0)
+                self.footerContentNode.seekBackward?(Double(seekSeconds))
             }
             return true
         }
@@ -1443,7 +1461,10 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
             if let content = item.content as? NativeVideoContent {
                 isAnimated = content.fileReference.media.isAnimated
                 self.videoFramePreview = MediaPlayerFramePreview(postbox: item.context.account.postbox, userLocation: content.userLocation, userContentType: .video, fileReference: content.fileReference)
-                if case let .message(message, _) = item.contentInfo, let _ = message.effectiveMedia.first(where: { $0 is TelegramMediaImage }) {
+                // Only the video that is the paired part of that message's image is a live photo: a rich
+                // message can hold an image and an unrelated real video, which got live-photo
+                // controls and actions.
+                if case let .message(message, _) = item.contentInfo, message.effectiveMedia.contains(where: { ($0 as? TelegramMediaImage)?.video?.fileId == content.fileReference.media.fileId }) {
                     self.isLivePhoto = true
                     disablePlayerControls = true
                     isAnimated = false
@@ -1589,6 +1610,24 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                 }
             }
             self.videoNode = videoNode
+            // Regram default video quality (Extras > Media): 1 highest, 2 lowest of the versions the video offers.
+            let defaultVideoQuality = item.context.sharedContext.immediateForkExtrasSettings.defaultVideoQuality
+            if defaultVideoQuality != 0 {
+                self.defaultVideoQualityDisposable.set((videoNode.videoQualityStateSignal()
+                |> filter { state in
+                    return (state?.available.count ?? 0) > 1
+                }
+                |> take(1)
+                |> deliverOnMainQueue).startStrict(next: { [weak self] state in
+                    guard let self, let state, case .auto = self.videoQuality else {
+                        return
+                    }
+                    let chosen = defaultVideoQuality == 1 ? state.available.max() : state.available.min()
+                    if let chosen {
+                        self.updateVideoQuality(.quality(chosen))
+                    }
+                }))
+            }
             self.videoNodeUserInteractionEnabled = disablePlayerControls || forceEnableUserInteraction
             videoNode.isUserInteractionEnabled = disablePlayerControls || forceEnableUserInteraction
             videoNode.backgroundColor = UIColor.black
@@ -1889,7 +1928,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
             self.zoomableContent = (videoSize, videoNode)
             
             
-            if case let .message(message, _) = item.contentInfo, let content = item.content as? NativeVideoContent, let image = message.effectiveMedia.first(where: { $0 is TelegramMediaImage }), let imageReference = content.fileReference.abstract.withUpdatedMedia(image).concrete(TelegramMediaImage.self) {
+            if self.isLivePhoto, case let .message(message, _) = item.contentInfo, let content = item.content as? NativeVideoContent, let image = message.effectiveMedia.first(where: { ($0 as? TelegramMediaImage)?.video?.fileId == content.fileReference.media.fileId }), let imageReference = content.fileReference.abstract.withUpdatedMedia(image).concrete(TelegramMediaImage.self) {
                 let imageNode = TransformImageNode()
                 imageNode.alpha = 1.0
                 imageNode.isUserInteractionEnabled = false
@@ -3560,7 +3599,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
             
             if isSettings {
                 let sliderValuePromise = ValuePromise<Double?>(nil)
-                topItems.append(.custom(SliderContextItem(title: strongSelf.presentationData.strings.Gallery_VideoSettings_SpeedControlTitle, minValue: 0.2, maxValue: 2.5, value: status.baseRate, valueChanged: { [weak self] newValue, _ in
+                topItems.append(.custom(SliderContextItem(title: strongSelf.presentationData.strings.Gallery_VideoSettings_SpeedControlTitle, minValue: 0.2, maxValue: 4.0, value: status.baseRate, valueChanged: { [weak self] newValue, _ in
                     guard let strongSelf = self, let videoNode = strongSelf.videoNode else {
                         return
                     }
@@ -3688,7 +3727,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     }
                 }
             } else {
-                if let (message, maybeFile, _) = strongSelf.contentInfo(), let file = maybeFile, !message.isCopyProtected() && !item.peerIsCopyProtected && message.paidContent == nil {
+                if let (message, maybeFile, _) = strongSelf.contentInfo(), let file = maybeFile, message.paidContent == nil, (!message.isCopyProtected() && !item.peerIsCopyProtected) || ForkBypassDownloadRestrictionsSettings.enabled {
                     items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Gallery_MenuSaveToGallery, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Download"), color: theme.actionSheet.primaryTextColor) }, action: { c, _ in
                         guard let self else {
                             c?.dismiss(result: .default, completion: nil)
@@ -3835,6 +3874,24 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     })))
                 }
                 
+                if let (message, file, _) = strongSelf.contentInfo(), let file, !message.isCopyProtected() && !item.peerIsCopyProtected && message.paidContent == nil {
+                    let context = strongSelf.context
+                    items.append(.action(ContextMenuActionItem(text: (ForkPresentationLanguage.prefersRussianStrings ? "Копировать кадр" : "Copy frame"), icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor) }, action: { [weak self] _, f in
+                        f(.default)
+                        guard let self else {
+                            return
+                        }
+                        self.mediaClipboardDisposable.set((bananaMediaClipboardImage(context: context, mediaReference: .message(message: MessageReference(message), media: file), timestamp: self.playerStatusValue?.timestamp ?? 0.0)
+                        |> deliverOnMainQueue).start(next: { [weak self] image in
+                            guard let self, let controller = self.galleryController(), let image else {
+                                return
+                            }
+                            UIPasteboard.general.image = image
+                            controller.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: (ForkPresentationLanguage.prefersRussianStrings ? "Кадр скопирован" : "Frame copied")), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                        }))
+                    })))
+                }
+
                 if !items.isEmpty {
                     items.append(.separator)
                 }
@@ -3862,7 +3919,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     })))
                 }
                 
-                if let (message, _, _) = strongSelf.contentInfo(), let image = message.effectiveMedia.first(where: { $0 is TelegramMediaImage }) as? TelegramMediaImage, !message.isCopyProtected() && !item.peerIsCopyProtected && message.paidContent == nil {
+                if let (message, _, _) = strongSelf.contentInfo(), let image = message.effectiveMedia.first(where: { $0 is TelegramMediaImage }) as? TelegramMediaImage, message.paidContent == nil, (!message.isCopyProtected() && !item.peerIsCopyProtected) || ForkBypassDownloadRestrictionsSettings.enabled {
                     let context = strongSelf.context
                     var videoReference: AnyMediaReference?
                     if let video = image.video {

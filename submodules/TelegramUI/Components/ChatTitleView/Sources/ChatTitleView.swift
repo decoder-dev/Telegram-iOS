@@ -24,7 +24,6 @@ import GlassBackgroundComponent
 import AnimatedTextComponent
 
 private let titleFont = Font.with(size: 17.0, design: .regular, weight: .semibold, traits: [.monospacedNumbers])
-private let subtitleFont = Font.regular(13.0)
 
 public enum ChatTitleContent: Equatable {
     public struct PeerData: Equatable {
@@ -35,6 +34,8 @@ public enum ChatTitleContent: Equatable {
         public var notificationSettings: TelegramPeerNotificationSettings?
         public var peerPresences: [EnginePeer.Id: EngineRawPeerPresence]
         public var cachedData: EngineCachedPeerData?
+        // "Hide phone number in chat title" when the data was made: toggling it gives unequal data, so the title redraws.
+        public var hidesPhoneNumber: Bool
 
         public init(peerId: EnginePeer.Id, peer: EngineRawPeer?, isContact: Bool, isSavedMessages: Bool, notificationSettings: TelegramPeerNotificationSettings?, peerPresences: [EnginePeer.Id: EngineRawPeerPresence], cachedData: EngineCachedPeerData?) {
             self.peerId = peerId
@@ -44,6 +45,7 @@ public enum ChatTitleContent: Equatable {
             self.notificationSettings = notificationSettings
             self.peerPresences = peerPresences
             self.cachedData = cachedData
+            self.hidesPhoneNumber = ForkChatTitleSettings.hidesPhoneNumber
         }
         
         public init(peerView: EngineRawPeerView) {
@@ -56,6 +58,9 @@ public enum ChatTitleContent: Equatable {
                     return false
                 }
             } else if (lhs.peer == nil) != (rhs.peer == nil) {
+                return false
+            }
+            if lhs.hidesPhoneNumber != rhs.hidesPhoneNumber {
                 return false
             }
             if lhs.isContact != rhs.isContact {
@@ -189,6 +194,10 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
     
     private let context: AccountContext
     
+    private var subtitleFont: UIFont {
+        return Font.regular(floor(self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 13.0 / 17.0))
+    }
+    
     private var theme: PresentationTheme
     private var strings: PresentationStrings
     private var dateTimeFormat: PresentationDateTimeFormat
@@ -296,7 +305,7 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                 } else if peerView.peerId.isAnonymousSavedMessages {
                                     segments = [.text(0, NSAttributedString(string: self.strings.ChatList_AuthorHidden, font: titleFont, textColor: titleTheme.rootController.navigationBar.primaryTextColor))]
                                 } else {
-                                    if !peerView.isContact, let user = peer as? TelegramUser, !user.flags.contains(.isSupport), user.botInfo == nil, let phone = user.phone, !phone.isEmpty {
+                                    if !peerView.hidesPhoneNumber, !peerView.isContact, let user = peer as? TelegramUser, !user.flags.contains(.isSupport), user.botInfo == nil, let phone = user.phone, !phone.isEmpty {
                                         segments = [.text(0, NSAttributedString(string: formatPhoneNumber(context: self.context, number: phone), font: titleFont, textColor: titleTheme.rootController.navigationBar.primaryTextColor))]
                                     } else {
                                         segments = [.text(0, NSAttributedString(string: EnginePeer(peer).displayTitle(strings: self.strings, displayOrder: self.nameDisplayOrder), font: titleFont, textColor: titleTheme.rootController.navigationBar.primaryTextColor))]
@@ -308,16 +317,18 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                         titleCredibilityIcon = .fake
                                     } else if peer.isScam {
                                         titleCredibilityIcon = .scam
+                                    } else if BananaIdentityBadges.hidesPremiumStatus(peerId: peer.id, accountPeerId: self.context.account.peerId) {
+                                        titleCredibilityIcon = .none
                                     } else if !hidePeerStatus, let emojiStatus = peer.emojiStatus {
                                         titleStatusIcon = .emojiStatus(emojiStatus)
                                     } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled {
                                         titleCredibilityIcon = .premium
                                     }
                                     
-                                    if peer.isVerified {
+                                    if peer.isVerified && !BananaIdentityBadges.hidesVerification {
                                         titleCredibilityIcon = .verified
                                     }
-                                    if let verificationIconFileId = peer.verificationIconFileId {
+                                    if !BananaIdentityBadges.hidesVerification, let verificationIconFileId = peer.verificationIconFileId {
                                         titleVerifiedIcon = .emojiStatus(PeerEmojiStatus(content: .emoji(fileId: verificationIconFileId), expirationDate: nil))
                                     }
                                 }
@@ -358,7 +369,7 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                             }
                             
                             if commentsPart.contains("[") && commentsPart.contains("]") {
-                                if let startIndex = commentsPart.firstIndex(of: "["), let endIndex = commentsPart.firstIndex(of: "]") {
+                                if let startIndex = commentsPart.firstIndex(of: "["), let endIndex = commentsPart.firstIndex(of: "]"), startIndex <= endIndex {
                                     commentsPart.removeSubrange(startIndex ... endIndex)
                                 }
                             } else {
@@ -374,6 +385,7 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                             }
 
                             let rawText = rawTextAndRanges.string
+                            let rawTextUTF16 = rawText as NSString
 
                             var textIndex = 0
                             var latestIndex = 0
@@ -386,14 +398,14 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                     lowerSegmentIndex = min(lowerSegmentIndex, latestIndex)
                                 } else {
                                     if latestIndex < range.lowerBound {
-                                        let part = String(rawText[rawText.index(rawText.startIndex, offsetBy: latestIndex) ..< rawText.index(rawText.startIndex, offsetBy: range.lowerBound)])
+                                        let part = rawTextUTF16.substring(with: NSRange(location: latestIndex, length: range.lowerBound - latestIndex))
                                         segments.append(.text(textIndex, NSAttributedString(string: part, font: textFont, textColor: textColor)))
                                         textIndex += 1
                                     }
                                 }
                                 latestIndex = range.upperBound
                                 
-                                let part = String(rawText[rawText.index(rawText.startIndex, offsetBy: lowerSegmentIndex) ..< rawText.index(rawText.startIndex, offsetBy: min(rawText.count, range.upperBound))])
+                                let part = rawTextUTF16.substring(with: NSRange(location: lowerSegmentIndex, length: min(rawTextUTF16.length, range.upperBound) - lowerSegmentIndex))
                                 if index == 0 {
                                     segments.append(.number(count, NSAttributedString(string: part, font: textFont, textColor: textColor)))
                                 } else {
@@ -401,8 +413,8 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                     textIndex += 1
                                 }
                             }
-                            if latestIndex < rawText.count {
-                                let part = String(rawText[rawText.index(rawText.startIndex, offsetBy: latestIndex)...])
+                            if latestIndex < rawTextUTF16.length {
+                                let part = rawTextUTF16.substring(from: latestIndex)
                                 segments.append(.text(textIndex, NSAttributedString(string: part, font: textFont, textColor: textColor)))
                                 textIndex += 1
                             }
@@ -527,8 +539,10 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
             switch self.networkState {
             case .waitingForNetwork:
                 infoText = self.strings.ChatState_WaitingForNetwork
-            case .connecting:
-                infoText = self.strings.ChatState_Connecting
+            case let .connecting(proxy):
+                infoText = proxy != nil
+                    ? self.strings.ChatState_ConnectingToProxy
+                    : self.strings.ChatState_Connecting
             case .updating:
                 infoText = self.strings.ChatState_Updating
             case .online:

@@ -9,7 +9,6 @@ import LegacyComponents
 import LegacyUI
 import AttachmentUI
 import MediaPickerUI
-import LegacyCamera
 import LegacyMediaPickerUI
 import LocationUI
 import AttachmentFileController
@@ -72,7 +71,7 @@ public func presentPollAttachmentScreen(
     let attachmentController = AttachmentController(
         context: context,
         updatedPresentationData: updatedPresentationData,
-        style: .glass,
+        style: .legacy,
         chatLocation: nil,
         isScheduledMessages: false,
         buttons: availableButtons,
@@ -149,7 +148,7 @@ public func presentPollAttachmentScreen(
             let controller = MediaPickerScreenImpl(
                 context: context,
                 updatedPresentationData: updatedPresentationData,
-                style: .glass,
+                style: .legacy,
                 peer: nil,
                 threadTitle: nil,
                 chatLocation: nil,
@@ -191,7 +190,7 @@ public func presentPollAttachmentScreen(
                     let controller = MediaPickerScreenImpl(
                         context: context,
                         updatedPresentationData: updatedPresentationData,
-                        style: .glass,
+                        style: .legacy,
                         peer: nil,
                         threadTitle: nil,
                         chatLocation: nil,
@@ -217,7 +216,7 @@ public func presentPollAttachmentScreen(
                     attachmentController?.dismiss(animated: true)
 
                     let presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
-                    let controller = legacyICloudFilePicker(theme: presentationData.theme, documentTypes: ["public.item"], completion: { urls in
+                    let controller = legacyICloudFilePicker(theme: presentationData.theme, mode: .import, documentTypes: ["public.item"], completion: { urls in
                         guard let url = urls.first else {
                             return
                         }
@@ -254,7 +253,7 @@ public func presentPollAttachmentScreen(
         case .location:
             let controller = LocationPickerController(
                 context: context,
-                style: .glass,
+                style: .legacy,
                 updatedPresentationData: updatedPresentationData,
                 mode: .share(peer: nil, selfPeer: nil, hasLiveLocation: false),
                 source: .poll(locationPickerPollSubject),

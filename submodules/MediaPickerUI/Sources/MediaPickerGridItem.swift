@@ -18,6 +18,28 @@ import MediaEditor
 import RadialStatusNode
 import MediaAssetsContext
 
+/// Video / slo-mo / time-lapse badges for the picker grid.
+///
+/// The four call sites below used to ask for `Media Editor/MediaVideo`, `…/MediaSlomo` and
+/// `…/MediaTimelapse`. No imageset by any of those names ships in the app — the only `MediaVideo`
+/// in the tree belongs to the watchOS target — so every video thumbnail rendered its duration with
+/// an empty 19 pt square where the glyph belongs. These are the same three symbols Photos itself
+/// uses for the same three subtypes, so take them from SF Symbols instead of inventing artwork.
+private enum MediaTypeBadge: String {
+    case video = "video.fill"
+    case slomo = "slowmo"
+    case timelapse = "timelapse"
+}
+
+/// Sized to sit inside the 19×19 `typeIconNode`, which centres whatever it is given. Returned
+/// already tinted white and `.alwaysOriginal`, because that node draws with
+/// `displayWithoutProcessing` and so applies no tint of its own.
+private func mediaTypeBadgeImage(_ badge: MediaTypeBadge) -> UIImage? {
+    let configuration = UIImage.SymbolConfiguration(pointSize: 12.0, weight: .semibold)
+    return UIImage(systemName: badge.rawValue, withConfiguration: configuration)?
+        .withTintColor(.white, renderingMode: .alwaysOriginal)
+}
+
 private let leftShadowImage: UIImage = {
     let baseImage = UIImage(bundleImageName: "Peer Info/MediaGridShadow")!
     let image = generateImage(baseImage.size, rotatedContext: { size, context in
@@ -77,14 +99,17 @@ final class MediaPickerGridItem: GridItem {
         switch self.content {
         case let .asset(fetchResult, index):
             let node = MediaPickerGridItemNode()
+            node.selectionAccessibilityLabel = self.strings.Common_Select
             node.setup(interaction: self.interaction, fetchResult: fetchResult, index: index, theme: self.theme, selectable: self.selectable, enableAnimations: self.enableAnimations, stories: self.stories)
             return node
         case let .media(media, index):
             let node = MediaPickerGridItemNode()
+            node.selectionAccessibilityLabel = self.strings.Common_Select
             node.setup(interaction: self.interaction, media: media, index: index, theme: self.theme, selectable: self.selectable, enableAnimations: self.enableAnimations, stories: self.stories)
             return node
         case let .draft(draft, index):
             let node = MediaPickerGridItemNode()
+            node.selectionAccessibilityLabel = self.strings.Common_Select
             node.setup(interaction: self.interaction, draft: draft, index: index, theme: self.theme, strings: self.strings, selectable: self.selectable, enableAnimations: self.enableAnimations, stories: self.stories)
             return node
         }
@@ -95,6 +120,7 @@ final class MediaPickerGridItem: GridItem {
             assertionFailure()
             return
         }
+        node.selectionAccessibilityLabel = self.strings.Common_Select
         switch self.content {
         case let .asset(fetchResult, index):
             node.setup(interaction: self.interaction, fetchResult: fetchResult, index: index, theme: self.theme, selectable: self.selectable, enableAnimations: self.enableAnimations, stories: self.stories)
@@ -107,6 +133,7 @@ final class MediaPickerGridItem: GridItem {
 }
 
 final class MediaPickerGridItemNode: GridItemNode {
+    var selectionAccessibilityLabel: String?
     var currentMediaState: (TGMediaSelectableItem, Int)?
     var currentAssetState: (PHFetchResult<PHAsset>, Int)?
     var currentAsset: PHAsset?
@@ -245,6 +272,8 @@ final class MediaPickerGridItemNode: GridItemNode {
     func updateSelectionState(isFirstTime: Bool = false, animated: Bool = false) {
         if self.checkNode == nil, let _ = self.interaction?.selectionState, self.selectable, let theme = self.theme {
             let checkNode = InteractiveCheckNode(theme: CheckNodeTheme(theme: theme, style: .overlay))
+            checkNode.isAccessibilityElement = true
+            checkNode.accessibilityIdentifier = "attachments.select-item"
             checkNode.valueChanged = { [weak self] value in
                 if let strongSelf = self, let interaction = strongSelf.interaction, let selectableItem = strongSelf.selectableItem {
                     if !interaction.toggleSelection(selectableItem, value, false) {
@@ -273,6 +302,8 @@ final class MediaPickerGridItemNode: GridItemNode {
                 }
             }
             self.checkNode?.setSelected(selected, animated: animated)
+            self.checkNode?.accessibilityLabel = self.selectionAccessibilityLabel
+            self.checkNode?.accessibilityTraits = selected ? [.button, .selected] : [.button]
             self.selectionPromise.set(SelectionState(selected: selected, index: selectionIndex, count: selectionState.selectedItems().count))
         }
     }
@@ -370,7 +401,7 @@ final class MediaPickerGridItemNode: GridItemNode {
             }
             
             if draft.isVideo {
-                self.typeIconNode.image = UIImage(bundleImageName: "Media Editor/MediaVideo")
+                self.typeIconNode.image = mediaTypeBadgeImage(.video)
                 
                 self.durationNode.attributedText = NSAttributedString(string: stringForDuration(Int32(draft.duration ?? 0.0)), font: Font.semibold(11.0), textColor: .white)
                 
@@ -558,11 +589,11 @@ final class MediaPickerGridItemNode: GridItemNode {
                 duration = "GIF"
             } else if asset.mediaType == .video {
                 if asset.mediaSubtypes.contains(.videoHighFrameRate) {
-                    typeIcon = UIImage(bundleImageName: "Media Editor/MediaSlomo")
+                    typeIcon = mediaTypeBadgeImage(.slomo)
                 } else if asset.mediaSubtypes.contains(.videoTimelapse) {
-                    typeIcon = UIImage(bundleImageName: "Media Editor/MediaTimelapse")
+                    typeIcon = mediaTypeBadgeImage(.timelapse)
                 } else {
-                    typeIcon = UIImage(bundleImageName: "Media Editor/MediaVideo")
+                    typeIcon = mediaTypeBadgeImage(.video)
                 }
                 duration = stringForDuration(Int32(asset.duration))
             } else {
@@ -764,7 +795,10 @@ final class MediaPickerGridItemNode: GridItemNode {
             return
         }
         var effectiveMode: TGMediaLivePhotoMode
-        if let mode, mode != .off {
+        // A stored `.off` is an explicit choice for this photo (the send code honours it); only a
+        // photo with no stored mode follows the global toggle. Treating `.off` as "unset" showed the
+        // Live icon on photos that were then sent as stills.
+        if let mode {
             effectiveMode = mode
         } else {
             if self.interaction?.editingState.isForceLivePhotoEnabled() == true {

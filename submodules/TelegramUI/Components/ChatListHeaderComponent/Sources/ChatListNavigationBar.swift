@@ -9,10 +9,11 @@ import SearchUI
 import AccountContext
 import TelegramCore
 import StoryPeerListComponent
-import EdgeEffect
 import GlassBackgroundComponent
 import SideColumnLayout
 import NavigationBarComponent
+import ChatListTitleView
+import EmojiStatusComponent
 
 private func searchScrollHeightValue() -> CGFloat {
     return 54.0
@@ -63,6 +64,7 @@ public final class ChatListNavigationBar: Component {
     public let rightInset: CGFloat
     /// iPhone Duo: see `ChatListHeaderComponent.trailingButtonsInset`.
     public let trailingButtonsInset: CGFloat
+    public let largeTitle: String?
     public let search: Search?
     public let activeSearch: ActiveSearch?
     public let primaryContent: ChatListHeaderComponent.Content?
@@ -95,6 +97,7 @@ public final class ChatListNavigationBar: Component {
         leftInset: CGFloat,
         rightInset: CGFloat,
         trailingButtonsInset: CGFloat = 0.0,
+        largeTitle: String? = nil,
         search: Search?,
         activeSearch: ActiveSearch?,
         primaryContent: ChatListHeaderComponent.Content?,
@@ -124,12 +127,13 @@ public final class ChatListNavigationBar: Component {
         self.leftInset = leftInset
         self.rightInset = rightInset
         self.trailingButtonsInset = trailingButtonsInset
+        self.largeTitle = largeTitle
         self.search = search
         self.activeSearch = activeSearch
         self.primaryContent = primaryContent
         self.secondaryContent = secondaryContent
         self.secondaryTransition = secondaryTransition
-        self.storySubscriptions = storySubscriptions
+        self.storySubscriptions = BananaChatListHeader.current.hidesStories ? nil : storySubscriptions
         self.storiesIncludeHidden = storiesIncludeHidden
         self.uploadProgress = uploadProgress
         self.headerPanels = headerPanels
@@ -167,6 +171,9 @@ public final class ChatListNavigationBar: Component {
             return false
         }
         if lhs.trailingButtonsInset != rhs.trailingButtonsInset {
+            return false
+        }
+        if lhs.largeTitle != rhs.largeTitle {
             return false
         }
         if lhs.search != rhs.search {
@@ -235,7 +242,40 @@ public final class ChatListNavigationBar: Component {
     public static let storiesScrollHeight: CGFloat = storiesHeightValue()
 
     public final class View: UIView {
-        private let edgeEffectView: EdgeEffectView
+        private let edgeEffectView: BlurredBackgroundView
+        private let headerSeparator = UIView()
+        private let largeTitleContainer = UIView()
+        private let largeTitleLabel = UILabel()
+        /// The account's status sticker beside the large title; the small title's own fades out meanwhile.
+        private var largeTitleStatus: ComponentView<Empty>?
+        private var largeTitleStatusValue: NetworkStatusTitle.Status?
+        private var largeTitleHeight: CGFloat = 0.0
+        private var fullLargeTitleHeight: CGFloat = 0.0
+
+        public var primaryScrollHeight: CGFloat {
+            guard let component = self.component else {
+                return 0.0
+            }
+            return self.fullLargeTitleHeight + (component.search == nil ? 0.0 : ChatListNavigationBar.searchScrollHeight)
+        }
+
+        public var scrollHeight: CGFloat {
+            guard let component = self.component else {
+                return 0.0
+            }
+            return self.largeTitleHeight + (component.search == nil ? 0.0 : ChatListNavigationBar.searchScrollHeight)
+        }
+
+        public func scrollSnapOffset(for offset: CGFloat) -> CGFloat? {
+            guard let component = self.component else {
+                return nil
+            }
+            return ChatListHeaderScrollGeometry(offset: offset, largeTitleHeight: self.largeTitleHeight, searchHeight: component.search == nil ? 0.0 : ChatListNavigationBar.searchScrollHeight).snappingOffset
+        }
+
+        public var hasLargeTitle: Bool {
+            return self.component?.largeTitle != nil
+        }
 
         // Layout remains in navigation bar coordinates when this view is hosted externally.
         public var edgeEffectBackgroundView: UIView {
@@ -305,7 +345,7 @@ public final class ChatListNavigationBar: Component {
         fileprivate var currentEdgeEffectColor: UIColor?
         
         override public init(frame: CGRect) {
-            self.edgeEffectView = EdgeEffectView()
+            self.edgeEffectView = BlurredBackgroundView(color: .clear, enableBlur: true)
             
             self.headerBackgroundContainer = SparseContainerView()
             self.headerBackgroundContainer.layer.anchorPoint = CGPoint()
@@ -316,8 +356,16 @@ public final class ChatListNavigationBar: Component {
             super.init(frame: frame)
             
             self.addSubview(self.contentView)
+            self.edgeEffectView.isUserInteractionEnabled = false
             self.contentView.addSubview(self.edgeEffectView)
+            self.edgeEffectView.addSubview(self.headerSeparator)
             self.contentView.addSubview(self.bottomContentsContainer)
+            self.largeTitleContainer.clipsToBounds = true
+            self.largeTitleContainer.isUserInteractionEnabled = false
+            self.largeTitleLabel.accessibilityTraits = .header
+            self.largeTitleLabel.numberOfLines = 1
+            self.largeTitleContainer.addSubview(self.largeTitleLabel)
+            self.contentView.addSubview(self.largeTitleContainer)
 
             self.glassHold.changed = { [weak self] in
                 self?.applyGlassVisibility()
@@ -349,6 +397,12 @@ public final class ChatListNavigationBar: Component {
                 if let result = columnView.hitTest(self.convert(point, to: columnView), with: event) {
                     return result
                 }
+            }
+            if self.largeTitleContainer.alpha > 0.0 && self.largeTitleContainer.frame.contains(point) {
+                if let statusView = self.largeTitleStatus?.view, statusView.superview != nil, statusView.frame.contains(self.convert(point, to: self.largeTitleContainer)) {
+                    return statusView.hitTest(self.convert(point, to: statusView), with: event) ?? statusView
+                }
+                return nil
             }
             if point.y >= self.currentHeight {
                 return nil
@@ -461,16 +515,9 @@ public final class ChatListNavigationBar: Component {
             self.scrollSearch = component.search
             self.scrollHasOwnGlassContainer = component.hasOwnGlassContainer
             
-            let searchOffsetDistance: CGFloat = ChatListNavigationBar.searchScrollHeight
-            
-            let minContentOffset: CGFloat
-            if component.search != nil {
-                minContentOffset = ChatListNavigationBar.searchScrollHeight
-            } else {
-                minContentOffset = 0.0
-            }
-            
-            let clippedScrollOffset = min(minContentOffset, offset)
+            let allowsStoriesExpansion = allowAvatarsExpansion && component.storySubscriptions != nil && component.activeSearch == nil
+            let geometry = ChatListHeaderScrollGeometry(offset: offset, largeTitleHeight: self.largeTitleHeight, searchHeight: component.search == nil ? 0.0 : ChatListNavigationBar.searchScrollHeight, allowsStoriesExpansion: allowsStoriesExpansion)
+            let clippedScrollOffset = geometry.clippedOffset
             if self.clippedScrollOffset == clippedScrollOffset
                 && !self.hasDeferredScrollOffset
                 && !forceUpdate
@@ -545,8 +592,7 @@ public final class ChatListNavigationBar: Component {
                     searchFrame.origin.y -= component.accessoryPanelContainerHeight
                 }
                 
-                let clippedSearchOffset = max(0.0, min(clippedScrollOffset, searchOffsetDistance))
-                let searchOffsetFraction = clippedSearchOffset / searchOffsetDistance
+                let searchOffsetFraction = 1.0 - geometry.searchFraction
                 searchContentNode.expansionProgress = 1.0 - searchOffsetFraction
                 embeddedSearchBarExpansionHeight = 60.0 - floorToScreenPixels((1.0 - searchOffsetFraction) * searchSize.height)
                 if searchOffsetFraction > 0.0 {
@@ -576,24 +622,22 @@ public final class ChatListNavigationBar: Component {
                 }
             }
             
-            var edgeEffectHeight: CGFloat = currentLayout.size.height + 14.0
-            if component.search != nil {
-                if component.activeSearch != nil {
-                } else {
-                    edgeEffectHeight -= embeddedSearchBarExpansionHeight
-                }
-            } else if component.activeSearch != nil {
+            var edgeEffectHeight = currentLayout.size.height - geometry.titleOffset - min(0.0, clippedScrollOffset)
+            if component.search != nil && component.activeSearch == nil {
+                edgeEffectHeight -= embeddedSearchBarExpansionHeight
             }
             edgeEffectHeight = max(0.0, edgeEffectHeight)
             let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: currentLayout.size.width, height: edgeEffectHeight))
             transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
-            self.edgeEffectView.update(content: nil, blur: true, alpha: ChatListNavigationBar.View.edgeEffectTintAlpha, rect: edgeEffectFrame, edge: .top, edgeSize: min(ChatListNavigationBar.View.edgeEffectEdgeLength, edgeEffectHeight), transition: transition)
+            self.edgeEffectView.update(size: edgeEffectFrame.size, transition: transition.containedViewLayoutTransition)
+            self.headerSeparator.backgroundColor = component.theme.rootController.navigationBar.separatorColor
+            transition.setFrame(view: self.headerSeparator, frame: CGRect(x: 0.0, y: edgeEffectHeight - UIScreenPixel, width: edgeEffectFrame.width, height: UIScreenPixel))
             
             let headerTransition = transition
             
             let storiesOffsetFraction: CGFloat
             let storiesUnlocked: Bool
-            if allowAvatarsExpansion {
+            if allowsStoriesExpansion {
                 storiesOffsetFraction = max(0.0, min(4.0, -offset / ChatListNavigationBar.storiesScrollHeight))
                 if offset <= -65.0 {
                     storiesUnlocked = true
@@ -714,17 +758,33 @@ public final class ChatListNavigationBar: Component {
                 
                 if (component.activeSearch != nil) != (headerContentView.alpha == 0.0) {
                     headerContentView.alpha = component.activeSearch != nil ? 0.0 : 1.0
+                    self.headerBackgroundContainer.alpha = component.activeSearch != nil ? 0.0 : 1.0
                     
                     if !transition.animation.isImmediate {
                         if component.activeSearch != nil {
                             headerContentView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.14)
+                            self.headerBackgroundContainer.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.14)
                         } else {
                             headerContentView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
+                            self.headerBackgroundContainer.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
                         }
                     }
                 }
             }
             
+            let titleWidth = max(1.0, currentLayout.size.width - component.leftInset - component.rightInset - 32.0)
+            let visibleTitleHeight = max(0.0, self.largeTitleHeight - geometry.titleOffset)
+            transition.setFrame(view: self.largeTitleContainer, frame: CGRect(x: component.leftInset + 16.0, y: headerContentFrame.maxY, width: titleWidth, height: visibleTitleHeight))
+            let labelHeight = ceil(self.largeTitleLabel.font.lineHeight)
+            let largeTitleLabelFrame = CGRect(x: 0.0, y: floor((self.largeTitleHeight - labelHeight) * 0.5) - geometry.titleOffset, width: titleWidth, height: labelHeight)
+            transition.setFrame(view: self.largeTitleLabel, frame: largeTitleLabelFrame)
+            self.updateLargeTitleStatus(component: component, labelFrame: largeTitleLabelFrame, transition: transition)
+            let storiesTitleFraction = component.storySubscriptions == nil ? 0.0 : min(1.0, storiesOffsetFraction)
+            let largeTitleAlpha = geometry.titleFraction * max(0.0, min(1.0, 1.0 - component.secondaryTransition)) * (1.0 - storiesTitleFraction)
+            transition.setAlpha(view: self.largeTitleContainer, alpha: largeTitleAlpha)
+            self.largeTitleLabel.isAccessibilityElement = largeTitleAlpha > 0.5
+            (self.headerContent.view as? ChatListHeaderComponent.View)?.updateTitleTextAlpha(max(1.0 - geometry.titleFraction, storiesTitleFraction))
+
             self.updateSideColumn(component: component, transition: transition)
             
             let bottomContentsContainerPosition: CGPoint
@@ -828,6 +888,70 @@ public final class ChatListNavigationBar: Component {
             }
         }
         
+        private func updateLargeTitleStatus(component: ChatListNavigationBar, labelFrame: CGRect, transition: ComponentTransition) {
+            let status = component.largeTitle == nil ? nil : component.primaryContent?.chatListTitle?.peerStatus
+            guard let status else {
+                if let largeTitleStatus = self.largeTitleStatus {
+                    self.largeTitleStatus = nil
+                    self.largeTitleStatusValue = nil
+                    largeTitleStatus.view?.removeFromSuperview()
+                }
+                return
+            }
+            let theme = component.theme
+            let content: EmojiStatusComponent.Content
+            var particleColor: UIColor?
+            switch status {
+            case .premium:
+                content = .premium(color: theme.list.itemAccentColor)
+            case let .emoji(emojiStatus):
+                content = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 56.0, height: 56.0), placeholderColor: theme.list.mediaPlaceholderColor, themeColor: theme.list.itemAccentColor, loopMode: .count(2))
+                if let color = emojiStatus.color {
+                    particleColor = UIColor(rgb: UInt32(bitPattern: color))
+                }
+            }
+            let statusView: ComponentView<Empty>
+            var statusTransition = transition
+            if let current = self.largeTitleStatus {
+                statusView = current
+                if self.largeTitleStatusValue != status {
+                    statusTransition = ComponentTransition(animation: .curve(duration: 0.2, curve: .easeInOut))
+                }
+            } else {
+                statusView = ComponentView()
+                self.largeTitleStatus = statusView
+                statusTransition = .immediate
+            }
+            self.largeTitleStatusValue = status
+            let iconSide = floor(labelFrame.height * 0.72)
+            let iconSize = statusView.update(
+                transition: statusTransition,
+                component: AnyComponent(EmojiStatusComponent(
+                    context: component.context,
+                    animationCache: component.context.animationCache,
+                    animationRenderer: component.context.animationRenderer,
+                    content: content,
+                    particleColor: particleColor,
+                    isVisibleForAnimations: true,
+                    action: { [weak self] in
+                        self?.openEmojiStatusSetup()
+                    }
+                )),
+                environment: {},
+                containerSize: CGSize(width: iconSide, height: iconSide)
+            )
+            guard let view = statusView.view else {
+                return
+            }
+            if view.superview == nil {
+                self.largeTitleContainer.addSubview(view)
+            }
+            let textWidth = min(labelFrame.width - iconSize.width - 6.0, ceil(self.largeTitleLabel.sizeThatFits(CGSize(width: labelFrame.width, height: labelFrame.height)).width))
+            let isRightToLeft = self.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let x = isRightToLeft ? labelFrame.maxX - textWidth - 6.0 - iconSize.width : labelFrame.minX + textWidth + 6.0
+            transition.setFrame(view: view, frame: CGRect(origin: CGPoint(x: x, y: floorToScreenPixels(labelFrame.midY - iconSize.height * 0.5)), size: iconSize))
+        }
+
         public func openEmojiStatusSetup() {
             if let headerContentView = self.headerContent.view as? ChatListHeaderComponent.View {
                 headerContentView.openEmojiStatusSetup()
@@ -847,6 +971,7 @@ public final class ChatListNavigationBar: Component {
                     leftInset: component.leftInset,
                     rightInset: component.rightInset,
                     trailingButtonsInset: component.trailingButtonsInset,
+                    largeTitle: component.largeTitle,
                     search: component.search,
                     activeSearch: component.activeSearch,
                     primaryContent: component.primaryContent,
@@ -917,9 +1042,9 @@ public final class ChatListNavigationBar: Component {
             if let edgeEffectColor = component.edgeEffectColor {
                 color = edgeEffectColor
             } else {
-                var defaultColor = component.theme.list.plainBackgroundColor
+                var defaultColor = component.theme.rootController.navigationBar.blurredBackgroundColor
                 if component.activeSearch == nil {
-                    defaultColor = component.theme.list.plainBackgroundColor.mixedWith(component.theme.chatList.pinnedItemBackgroundColor, alpha: self.pinnedFraction)
+                    defaultColor = defaultColor.mixedWith(component.theme.chatList.pinnedItemBackgroundColor, alpha: self.pinnedFraction)
                 }
                 if !component.hasEdgeEffect {
                     defaultColor = component.theme.list.itemModalBlocksBackgroundColor
@@ -927,7 +1052,7 @@ public final class ChatListNavigationBar: Component {
                 color = defaultColor
             }
             self.currentEdgeEffectColor = color
-            self.edgeEffectView.updateColor(color: color, transition: transition)
+            self.edgeEffectView.updateColor(color: color, transition: transition.containedViewLayoutTransition)
         }
         
         func update(component: ChatListNavigationBar, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
@@ -944,7 +1069,17 @@ public final class ChatListNavigationBar: Component {
             
             self.component = component
             self.state = state
-            
+            self.largeTitleLabel.text = component.largeTitle
+            self.largeTitleLabel.textColor = component.theme.rootController.navigationBar.primaryTextColor
+            self.largeTitleLabel.font = Font.bold(UIFont.preferredFont(forTextStyle: .largeTitle).pointSize)
+            self.largeTitleLabel.textAlignment = self.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
+            if component.largeTitle != nil && component.activeSearch == nil {
+                self.fullLargeTitleHeight = max(52.0, ceil(self.largeTitleLabel.font.lineHeight) + 8.0)
+            } else {
+                self.fullLargeTitleHeight = 0.0
+            }
+            self.largeTitleHeight = self.fullLargeTitleHeight * (1.0 - max(0.0, min(1.0, component.secondaryTransition)))
+
             var contentHeight = component.statusBarHeight
             contentHeight += 3.0
             if let activeSearch = component.activeSearch {
@@ -954,6 +1089,7 @@ public final class ChatListNavigationBar: Component {
             } else {
                 contentHeight += 44.0
                 contentHeight += 9.0
+                contentHeight += self.largeTitleHeight
                 
                 if component.search != nil {
                     contentHeight += navigationBarSearchContentHeight + 2.0
@@ -1163,7 +1299,8 @@ extension ChatListNavigationBar.View: NavigationBarComponentTransitionSource {
             trailingPressGlows: barView.detachedRightPressGlows,
             backdropTintAlpha: ChatListNavigationBar.View.edgeEffectTintAlpha,
             backdropEdgeLength: ChatListNavigationBar.View.edgeEffectEdgeLength,
-            keepsLoneBackdrop: true
+            keepsLoneBackdrop: true,
+            titleFontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
         )
     }
 }

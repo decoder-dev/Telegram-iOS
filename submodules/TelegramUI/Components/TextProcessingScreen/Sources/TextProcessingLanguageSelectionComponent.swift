@@ -375,6 +375,7 @@ final class TextProcessingLanguageSelectionComponent: Component {
                             transition: itemTransition,
                             component: AnyComponent(LanguageItemComponent(
                                 theme: component.theme,
+                                fontSize: 17.0,
                                 title: item.name,
                                 isSelected: item.languageCode == component.selectedLanguageCode,
                                 action: { [weak self] in
@@ -426,6 +427,7 @@ final class TextProcessingLanguageSelectionComponent: Component {
             self.component = component
             self.state = state
             
+            
             if self.mainItems.isEmpty {
                 self.mainItems = supportedTranslationLanguages.compactMap { item in
                     return Language(id: item, languageCode: item, name: localizedLanguageName(strings: component.strings, language: item, kind: .neutral))
@@ -471,6 +473,7 @@ final class TextProcessingLanguageSelectionComponent: Component {
                 transition: .immediate,
                 component: AnyComponent(LanguageItemComponent(
                     theme: component.theme,
+                    fontSize: 17.0,
                     title: "A",
                     isSelected: false,
                     action: {
@@ -518,6 +521,7 @@ final class TextProcessingLanguageSelectionComponent: Component {
                         component: AnyComponent(StyleItemComponent(
                             context: component.context,
                             theme: component.theme,
+                            fontSize: 17.0,
                             iconFileId: item.iconFileId,
                             iconFile: item.iconFile,
                             title: item.title,
@@ -591,6 +595,7 @@ final class TextProcessingLanguageSelectionComponent: Component {
                 transition: transition,
                 component: AnyComponent(SearchItemComponent(
                     theme: component.theme,
+                    fontSize: 17.0,
                     placeholder: component.strings.Common_Search,
                     externalState: self.searchExternalState,
                     valueChanged: { [weak self] query in
@@ -740,17 +745,20 @@ final class TextProcessingLanguageSelectionComponent: Component {
 
 private final class LanguageItemComponent: Component {
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let title: String
     let isSelected: Bool
     let action: () -> Void
     
     init(
         theme: PresentationTheme,
+        fontSize: CGFloat,
         title: String,
         isSelected: Bool,
         action: @escaping () -> Void
     ) {
         self.theme = theme
+        self.fontSize = fontSize
         self.title = title
         self.isSelected = isSelected
         self.action = action
@@ -758,6 +766,9 @@ private final class LanguageItemComponent: Component {
     
     static func ==(lhs: LanguageItemComponent, rhs: LanguageItemComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.title != rhs.title {
@@ -807,7 +818,7 @@ private final class LanguageItemComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.regular(17.0), textColor: component.theme.contextMenu.primaryColor))
+                    text: .plain(NSAttributedString(string: component.title, font: Font.regular(component.fontSize), textColor: component.theme.contextMenu.primaryColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - leftTitleInset - rightTitleInset, height: 100.0)
@@ -871,6 +882,7 @@ private final class LanguageItemComponent: Component {
 private final class StyleItemComponent: Component {
     let context: AccountContext
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let iconFileId: Int64?
     let iconFile: TelegramMediaFile?
     let title: String
@@ -879,6 +891,7 @@ private final class StyleItemComponent: Component {
     init(
         context: AccountContext,
         theme: PresentationTheme,
+        fontSize: CGFloat,
         iconFileId: Int64?,
         iconFile: TelegramMediaFile?,
         title: String,
@@ -886,6 +899,7 @@ private final class StyleItemComponent: Component {
     ) {
         self.context = context
         self.theme = theme
+        self.fontSize = fontSize
         self.iconFileId = iconFileId
         self.iconFile = iconFile
         self.title = title
@@ -894,6 +908,9 @@ private final class StyleItemComponent: Component {
 
     static func ==(lhs: StyleItemComponent, rhs: StyleItemComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.iconFileId != rhs.iconFileId {
@@ -984,7 +1001,7 @@ private final class StyleItemComponent: Component {
                 ))
             } else {
                 iconComponent = AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: "❌", font: Font.regular(25.0), textColor: .black))
+                    text: .plain(NSAttributedString(string: "❌", font: Font.regular(floor(component.fontSize * 25.0 / 17.0)), textColor: .black))
                 ))
             }
 
@@ -1005,7 +1022,7 @@ private final class StyleItemComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.semibold(10.0), textColor: iconTintColor))
+                    text: .plain(NSAttributedString(string: component.title, font: Font.semibold(floor(component.fontSize * 10.0 / 17.0)), textColor: iconTintColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width, height: 100.0)
@@ -1037,17 +1054,20 @@ private final class SearchItemComponent: Component {
     }
 
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let placeholder: String
     let externalState: ExternalState
     let valueChanged: (String) -> Void
 
     init(
         theme: PresentationTheme,
+        fontSize: CGFloat,
         placeholder: String,
         externalState: ExternalState,
         valueChanged: @escaping (String) -> Void
     ) {
         self.theme = theme
+        self.fontSize = fontSize
         self.placeholder = placeholder
         self.externalState = externalState
         self.valueChanged = valueChanged
@@ -1055,6 +1075,9 @@ private final class SearchItemComponent: Component {
 
     static func ==(lhs: SearchItemComponent, rhs: SearchItemComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.placeholder != rhs.placeholder {
@@ -1139,12 +1162,12 @@ private final class SearchItemComponent: Component {
             // Text field
             let inputInset: CGFloat = 60.0
             let inputRightInset: CGFloat = 36.0
-            self.textField.font = Font.regular(17.0)
+            self.textField.font = Font.regular(component.fontSize)
             self.textField.textColor = component.theme.contextMenu.primaryColor
             self.textField.attributedPlaceholder = NSAttributedString(
                 string: component.placeholder,
                 attributes: [
-                    .font: Font.regular(17.0),
+                    .font: Font.regular(component.fontSize),
                     .foregroundColor: component.theme.contextMenu.secondaryColor
                 ]
             )

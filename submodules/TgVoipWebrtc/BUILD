@@ -247,6 +247,7 @@ sources = glob([
     ":reference_core_embedded_src",
     "tgcalls/tgcalls/v2/NativeNetworkingImpl.cpp",
     "tgcalls/tgcalls/v2/RawTcpSocket.cpp",
+    "tgcalls/tgcalls/v2/RawTcpSocketFactory.cpp",
     "tgcalls/tgcalls/v2/ReflectorPort.cpp",
     "tgcalls/tgcalls/v2/ReflectorRelayPortFactory.cpp",
     "tgcalls/tgcalls/v2/Signaling.cpp",
@@ -255,6 +256,9 @@ sources = glob([
     "tgcalls/tgcalls/v2/SignalingSctpConnection.cpp",
     "tgcalls/tgcalls/v2/CustomDcSctpSocket.cpp",
     "tgcalls/tgcalls/v2/SignalingTranslator.cpp",
+
+    "tgcalls/tgcalls/v2/Socks5ProxySocket.cpp",
+    "tgcalls/tgcalls/v2/Socks5UdpSocketFactory.cpp",
 ]
 
 objc_library(
@@ -293,6 +297,7 @@ objc_library(
         "//third-party/webrtc",
         "//third-party/webrtc:webrtc_objc",
         "//submodules/MtProtoKit:MtProtoKit",
+        "//submodules/ForkVoiceDSP:ForkVoiceDSP",
         "//third-party/boringssl:crypto",
         "//third-party/boringssl:ssl",
         "//third-party/ogg:ogg",
@@ -324,6 +329,54 @@ objc_library(
 cc_test(
     name = "mtproto_dtls_transport_test",
     srcs = ["tgcalls/tgcalls/v2/MtProtoDtlsTransportTest.cpp"],
+    copts = [
+        "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+        "-Ithird-party/webrtc/webrtc",
+        "-Ithird-party/webrtc/dependencies",
+        "-Ithird-party/webrtc/absl",
+        "-Ithird-party/libyuv",
+        "-DRTC_ENABLE_VP9",
+        "-DNDEBUG",
+        "-std=c++17",
+        "-w",
+    ] + select({
+        "@platforms//os:linux": ["-DWEBRTC_LINUX", "-DWEBRTC_POSIX"],
+        "//conditions:default": ["-DWEBRTC_MAC", "-DWEBRTC_POSIX"],
+    }),
+    linkopts = select({
+        "@platforms//os:linux": ["-lpthread", "-lm", "-ldl"],
+        "//conditions:default": ["-framework", "CoreFoundation", "-framework", "Security"],
+    }),
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "content_negotiation_test",
+    srcs = ["tgcalls/tgcalls/v2/ContentNegotiationTest.cpp"],
+    copts = [
+        "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+        "-Ithird-party/webrtc/webrtc",
+        "-Ithird-party/webrtc/dependencies",
+        "-Ithird-party/webrtc/absl",
+        "-Ithird-party/libyuv",
+        "-DRTC_ENABLE_VP9",
+        "-DNDEBUG",
+        "-std=c++17",
+        "-w",
+    ] + select({
+        "@platforms//os:linux": ["-DWEBRTC_LINUX", "-DWEBRTC_POSIX"],
+        "//conditions:default": ["-DWEBRTC_MAC", "-DWEBRTC_POSIX"],
+    }),
+    linkopts = select({
+        "@platforms//os:linux": ["-lpthread", "-lm", "-ldl"],
+        "//conditions:default": ["-framework", "CoreFoundation", "-framework", "Security"],
+    }),
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "signaling_sctp_options_test",
+    srcs = ["tgcalls/tgcalls/v2/SignalingSctpOptionsTest.cpp"],
     copts = [
         "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
         "-Ithird-party/webrtc/webrtc",

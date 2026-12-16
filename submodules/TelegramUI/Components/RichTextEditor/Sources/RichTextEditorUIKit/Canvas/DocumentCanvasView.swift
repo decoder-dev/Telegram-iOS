@@ -64,6 +64,9 @@ class DocumentCanvasView: UIView {
     let root = BlockStack()
     final var boxes: [CanvasBlock] { get { root.boxes } set { root.boxes = newValue } }
     final var mapper: AttributedStringMapper
+    /// Keyboard return-key appearance (UITextInputTraits). Used by the chat composer when
+    /// "Return sends message" is enabled in Extras.
+    var returnKeyType: UIReturnKeyType = .default
     /// The whole-document writing-direction override (the model side of `applyWritingDirectionOverride`).
     /// Mirrored into `Document.layoutDirection` by the façade getter; render-only auto-detection is separate.
     final var layoutDirectionModel: DocumentLayoutDirection = .auto
@@ -225,6 +228,10 @@ class DocumentCanvasView: UIView {
     /// (e.g. sent the message) and the editor does nothing. The SOFTWARE keyboard's Return never triggers a
     /// keyCommand, so it always inserts a newline (there's a separate send button) — matching the legacy input.
     final var onHardwareReturn: ((UIKeyModifierFlags) -> Bool)?
+    /// Asked before a Return from the on-screen keyboard inserts a paragraph break: true inserts it, false means the host
+    /// consumed the key (send-on-Return). The hardware Return goes through `onHardwareReturn` instead.
+    final var onSoftwareReturn: (() -> Bool)?
+    final var isPerformingHardwareReturn = false
 
     /// Interior content margins — interactable padding around the document, ADDED to the built-in
     /// `pageMargin`. Unlike the host's scroll insets (covered by chrome/keyboard, content scrolls under),
@@ -1439,7 +1446,11 @@ class DocumentCanvasView: UIView {
     /// Ask the host first (send-on-Enter etc.). true (or no host) → insert a newline like a normal Return;
     /// false → the host consumed it (sent the message), so the editor does nothing.
     final func performHardwareReturn(_ modifierFlags: UIKeyModifierFlags) {
-        if onHardwareReturn?(modifierFlags) ?? true { insertText("\n") }
+        if onHardwareReturn?(modifierFlags) ?? true {
+            isPerformingHardwareReturn = true
+            insertText("\n")
+            isPerformingHardwareReturn = false
+        }
     }
     @objc private final func keyToggleBold() { toggleBold() }
     @objc private final func keyToggleItalic() { toggleItalic() }

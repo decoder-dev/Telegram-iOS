@@ -160,19 +160,21 @@ private final class WalletTransferSigningCardComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
     let content: WalletTransferPresentation.SigningContent
+    let fontSize: CGFloat
     let controller: () -> ViewController?
     let scrollViewUpdated: (UIScrollView?) -> Void
 
-    init(theme: PresentationTheme, strings: PresentationStrings, content: WalletTransferPresentation.SigningContent, controller: @escaping () -> ViewController?, scrollViewUpdated: @escaping (UIScrollView?) -> Void) {
+    init(theme: PresentationTheme, strings: PresentationStrings, content: WalletTransferPresentation.SigningContent, fontSize: CGFloat, controller: @escaping () -> ViewController?, scrollViewUpdated: @escaping (UIScrollView?) -> Void) {
         self.theme = theme
         self.strings = strings
         self.content = content
+        self.fontSize = fontSize
         self.controller = controller
         self.scrollViewUpdated = scrollViewUpdated
     }
 
     static func ==(lhs: WalletTransferSigningCardComponent, rhs: WalletTransferSigningCardComponent) -> Bool {
-        return lhs.theme === rhs.theme && lhs.strings === rhs.strings && lhs.content == rhs.content
+        return lhs.theme === rhs.theme && lhs.strings === rhs.strings && lhs.content == rhs.content && lhs.fontSize == rhs.fontSize
     }
 
     final class View: UIView {
@@ -211,7 +213,7 @@ private final class WalletTransferSigningCardComponent: Component {
                 let titleSize = self.warningTitle.update(
                     transition: transition,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: component.strings.Wallet_Sign_BinaryContent, font: Font.regular(17.0), textColor: component.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: component.strings.Wallet_Sign_BinaryContent, font: Font.regular(component.fontSize), textColor: component.theme.list.itemPrimaryTextColor)),
                         maximumNumberOfLines: 0
                     )),
                     environment: {},
@@ -225,7 +227,7 @@ private final class WalletTransferSigningCardComponent: Component {
                 let textSize = self.warningText.update(
                     transition: transition,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: component.strings.Wallet_Sign_BinaryWarning, font: Font.regular(17.0), textColor: component.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: component.strings.Wallet_Sign_BinaryWarning, font: Font.regular(component.fontSize), textColor: component.theme.list.itemPrimaryTextColor)),
                         maximumNumberOfLines: 0
                     )),
                     environment: {},
@@ -244,9 +246,9 @@ private final class WalletTransferSigningCardComponent: Component {
             let text = NSMutableAttributedString()
             switch component.content {
             case let .text(value):
-                text.append(NSAttributedString(string: value, font: Font.with(size: 17.0, design: .monospace), textColor: component.theme.list.itemPrimaryTextColor))
+                text.append(NSAttributedString(string: value, font: Font.with(size: component.fontSize, design: .monospace), textColor: component.theme.list.itemPrimaryTextColor))
             case let .message(groups):
-                let font = Font.with(size: 14.0, design: .monospace)
+                let font = Font.with(size: floor(component.fontSize * 14.0 / 17.0), design: .monospace)
                 for (groupIndex, fields) in groups.enumerated() {
                     if groupIndex != 0 { text.append(NSAttributedString(string: "\n\n", font: font, textColor: component.theme.list.itemPrimaryTextColor)) }
                     for (fieldIndex, field) in fields.enumerated() {
@@ -353,6 +355,7 @@ private final class WalletTransferSheetContent: Component {
         ) -> CGSize {
             let environment = environment[EnvironmentType.self].value
             let theme = environment.theme
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             transition.setBackgroundColor(view: self, color: theme.list.modalPlainBackgroundColor)
 
             let safeContentWidth = max(
@@ -400,7 +403,7 @@ private final class WalletTransferSheetContent: Component {
                     }
                     contentHeight += size.height
                 }
-                addText(environment.strings.Wallet_Sign_Data, view: self.dataTitle, font: Font.semibold(17.0), topInset: 0.0)
+                addText(environment.strings.Wallet_Sign_Data, view: self.dataTitle, font: Font.semibold(fontSize), topInset: 0.0)
                 contentHeight += 12.0
                 self.signingCard.parentState = state
                 let cardSize = self.signingCard.update(
@@ -409,6 +412,7 @@ private final class WalletTransferSheetContent: Component {
                         theme: theme,
                         strings: environment.strings,
                         content: signingContent,
+                        fontSize: fontSize,
                         controller: environment.controller,
                         scrollViewUpdated: component.scrollViewUpdated
                     )),
@@ -420,9 +424,9 @@ private final class WalletTransferSheetContent: Component {
                     transition.setFrame(view: cardView, frame: CGRect(origin: CGPoint(x: cardX, y: contentHeight), size: cardSize))
                 }
                 contentHeight += cardSize.height
-                addText(signingContent.explanation(strings: environment.strings) ?? "", view: self.signingExplanation, font: Font.regular(14.0), topInset: 10.0)
-                addText(presentation.submissionText(strings: environment.strings) ?? "", view: self.signingSubmission, font: Font.regular(14.0), topInset: 16.0)
-                addText(presentation.feeText(strings: environment.strings, dateTimeFormat: environment.dateTimeFormat), view: self.fee, font: Font.regular(14.0), topInset: 20.0)
+                addText(signingContent.explanation(strings: environment.strings) ?? "", view: self.signingExplanation, font: Font.regular(floor(fontSize * 14.0 / 17.0)), topInset: 10.0)
+                addText(presentation.submissionText(strings: environment.strings) ?? "", view: self.signingSubmission, font: Font.regular(floor(fontSize * 14.0 / 17.0)), topInset: 16.0)
+                addText(presentation.feeText(strings: environment.strings, dateTimeFormat: environment.dateTimeFormat), view: self.fee, font: Font.regular(floor(fontSize * 14.0 / 17.0)), topInset: 20.0)
                 return CGSize(width: availableSize.width, height: contentHeight + 16.0 + component.bottomInset)
             }
             self.dataTitle.view?.isHidden = true
@@ -473,7 +477,7 @@ private final class WalletTransferSheetContent: Component {
                 component: AnyComponent(BalancedTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Wallet_Sign_ConfirmAction,
-                        font: Font.bold(22.0),
+                        font: Font.bold(floor(fontSize * 22.0 / 17.0)),
                         textColor: primaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -502,7 +506,7 @@ private final class WalletTransferSheetContent: Component {
                 id: "domain",
                 component: AnyComponent(Text(
                     text: component.request.domain,
-                    font: Font.semibold(15.0),
+                    font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
                     color: accentColor
                 ))
             )]
@@ -572,7 +576,7 @@ private final class WalletTransferSheetContent: Component {
                 component: AnyComponent(BalancedTextComponent(
                     text: .plain(NSAttributedString(
                         string: feeText,
-                        font: Font.regular(14.0),
+                        font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                         textColor: secondaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -628,6 +632,7 @@ private final class WalletTransferActionsComponent: Component {
     let confirmTitle: String
     let isBusy: Bool
     let isConfirming: Bool
+    let fontSize: CGFloat
     let cancel: () -> Void
     let confirm: () -> Void
 
@@ -637,6 +642,7 @@ private final class WalletTransferActionsComponent: Component {
         confirmTitle: String,
         isBusy: Bool,
         isConfirming: Bool,
+        fontSize: CGFloat,
         cancel: @escaping () -> Void,
         confirm: @escaping () -> Void
     ) {
@@ -645,6 +651,7 @@ private final class WalletTransferActionsComponent: Component {
         self.confirmTitle = confirmTitle
         self.isBusy = isBusy
         self.isConfirming = isConfirming
+        self.fontSize = fontSize
         self.cancel = cancel
         self.confirm = confirm
     }
@@ -655,6 +662,7 @@ private final class WalletTransferActionsComponent: Component {
             && lhs.confirmTitle == rhs.confirmTitle
             && lhs.isBusy == rhs.isBusy
             && lhs.isConfirming == rhs.isConfirming
+            && lhs.fontSize == rhs.fontSize
     }
 
     final class View: UIView {
@@ -676,7 +684,6 @@ private final class WalletTransferActionsComponent: Component {
             availableSize: CGSize,
             transition: ComponentTransition
         ) -> CGSize {
-            self.component = component
 
             let buttonSpacing: CGFloat = 10.0
             let height = min(52.0, availableSize.height)
@@ -687,7 +694,7 @@ private final class WalletTransferActionsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.1),
                         foreground: component.theme.list.itemPrimaryTextColor,
                         pressedColor: component.theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.16),
@@ -697,7 +704,7 @@ private final class WalletTransferActionsComponent: Component {
                         id: "cancel",
                         component: AnyComponent(Text(
                             text: component.strings.Common_Cancel,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(component.fontSize),
                             color: component.theme.list.itemPrimaryTextColor
                         ))
                     ),
@@ -720,7 +727,7 @@ private final class WalletTransferActionsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -730,7 +737,7 @@ private final class WalletTransferActionsComponent: Component {
                         id: "confirm",
                         component: AnyComponent(Text(
                             text: component.confirmTitle,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(component.fontSize),
                             color: component.theme.list.itemCheckColors.foregroundColor
                         ))
                     ),
@@ -915,6 +922,7 @@ private final class WalletTransferSheetComponent: CombinedComponent {
             let controller = environment.controller
             let theme = environment.theme.withModalBlocksBackground()
             let isSigning = WalletTransferPresentation(request: component.request, walletState: componentState.walletState).isSigning
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
 
             let dismiss: (Bool) -> Void = { [weak componentState] animated in
                 componentState?.finish(
@@ -981,7 +989,7 @@ private final class WalletTransferSheetComponent: CombinedComponent {
                         id: "title",
                         component: AnyComponent(Text(
                             text: isSigning ? environment.strings.Wallet_Sign_SignData : environment.strings.Wallet_Sign_ConfirmAction,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(fontSize),
                             color: theme.actionSheet.primaryTextColor
                         ))
                     ),
@@ -989,7 +997,7 @@ private final class WalletTransferSheetComponent: CombinedComponent {
                         id: "domain",
                         component: AnyComponent(Text(
                             text: component.request.domain,
-                            font: Font.regular(13.0),
+                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                             color: theme.actionSheet.secondaryTextColor
                         ))
                     )
@@ -1043,6 +1051,7 @@ private final class WalletTransferSheetComponent: CombinedComponent {
                         confirmTitle: isSigning ? environment.strings.Wallet_Sign_Sign : environment.strings.Wallet_Sign_Confirm,
                         isBusy: componentState.isBusy,
                         isConfirming: componentState.isConfirming,
+                        fontSize: fontSize,
                         cancel: {
                             dismiss(true)
                         },

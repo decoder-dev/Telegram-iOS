@@ -534,6 +534,9 @@ extension DocumentCanvasView: UIKeyInput {
     /// `default:` early return. A bracket added at the backend would double every one of them
     /// (measured: six recorded events became ten for the sibling `replace` witness).
     func legacyInsertText(_ text: String) {
+        if text == "\n", !isPerformingHardwareReturn, let onSoftwareReturn, !onSoftwareReturn() {
+            return
+        }
         imageObjectDeletePending = nil   // a non-delete edit cancels a pending structural-media delete
         // A committing keystroke while composing: replace the WHOLE marked range with `text`, then
         // finalize the composition as one undo step. (The system delivers a confirming char this way.)
@@ -1178,7 +1181,7 @@ extension DocumentCanvasView: UIKeyInput {
         // (merges with the previous sibling). Mirrors the flat empty-quote branch above, adapted for the
         // `BlockQuoteBox` container structure.
         if selFrom == selTo, isInsideBlockQuote(head),
-           let active = activeStack(at: head), let child = active.box as? BlockBox,
+           let active = activeStack(at: head), active.box is BlockBox,
            active.local == 0,
            active.stack.boxes.count == 1 {
             unwrapBlockQuoteLevel()   // already wraps itself in editing { }

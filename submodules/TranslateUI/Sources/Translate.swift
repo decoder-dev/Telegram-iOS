@@ -3,6 +3,7 @@ import UIKit
 import Display
 import SwiftSignalKit
 import AccountContext
+import TelegramUIPreferences
 import NaturalLanguage
 import TelegramCore
 import SwiftUI
@@ -174,6 +175,13 @@ public func normalizeTranslationLanguage(_ code: String) -> String {
 
 public func canTranslateChats(context: AccountContext) -> Bool {
     let translationConfiguration = TranslationConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
+    if #available(iOS 18.0, *), context.sharedContext.immediateForkExtrasSettings.translationBackend == .system {
+        // The user forced Apple's on-device translation, which does not depend on the server's translation config.
+        return true
+    }
+    if context.sharedContext.immediateForkExtrasSettings.translationBackend.isThirdParty {
+        return true
+    }
     var chatTranslationAvailable = true
     switch translationConfiguration.auto {
     case .system:
@@ -189,7 +197,7 @@ public func canTranslateChats(context: AccountContext) -> Bool {
     return chatTranslationAvailable
 }
 
-public func canTranslateText(context: AccountContext, text: String, showTranslate: Bool, showTranslateIfTopical: Bool = false, ignoredLanguages: [String]?) -> (canTranslate: Bool, language: String?) {
+public func canTranslateText(context: AccountContext, text: String, showTranslate: Bool, showTranslateIfTopical: Bool = false, ignoredLanguages: [String]?, forceShow: Bool = false) -> (canTranslate: Bool, language: String?) {
     guard showTranslate || showTranslateIfTopical, text.count > 0 else {
         return (false, nil)
     }
@@ -206,7 +214,16 @@ public func canTranslateText(context: AccountContext, text: String, showTranslat
     default:
         break
     }
+    if #available(iOS 18.0, *), context.sharedContext.immediateForkExtrasSettings.translationBackend == .system {
+        translateButtonAvailable = true
+    }
+    if context.sharedContext.immediateForkExtrasSettings.translationBackend.isThirdParty {
+        translateButtonAvailable = true
+    }
     
+    if forceShow {
+        return (translateButtonAvailable && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, nil)
+    }
     let showTranslate = showTranslate && translateButtonAvailable
         
     if #available(iOS 12.0, *) {

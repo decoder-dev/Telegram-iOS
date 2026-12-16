@@ -902,6 +902,11 @@ public enum StoryUploadResult {
     case completed(Int32?)
 }
 
+public enum StoryUploadEvent {
+    case completed(stableId: Int32, id: Int32)
+    case failed
+}
+
 enum PendingStoryUploadInternalPhase {
     case processing
     case uploading
@@ -910,6 +915,7 @@ enum PendingStoryUploadInternalPhase {
 enum PendingStoryUploadResult {
     case progress(Float, PendingStoryUploadInternalPhase)
     case completed(Int32?)
+    case failed
 }
 
 private func prepareUploadStoryContent(account: Account, media: EngineStoryInputMedia) -> Media {
@@ -962,6 +968,13 @@ private func prepareUploadStoryContent(account: Account, media: EngineStoryInput
 
 private func uploadedStoryContent(postbox: Postbox, network: Network, media: Media, mediaReference: AnyMediaReference?, embeddedStickers: [TelegramMediaFile], accountPeerId: PeerId, messageMediaPreuploadManager: MessageMediaPreuploadManager, revalidationContext: MediaReferenceRevalidationContext, auxiliaryMethods: AccountAuxiliaryMethods, passFetchProgress: Bool) -> (signal: Signal<PendingMessageUploadedContentResult?, NoError>, media: Media) {
     let originalMedia: Media = media
+    let uploadMedia: Media
+    if let file = media as? TelegramMediaFile, file.isVideo, !file.attributes.contains(.hintFileIsLarge) {
+        // An incremental video export can upload its first part before its final size is known.
+        uploadMedia = file.withUpdatedAttributes(file.attributes + [.hintFileIsLarge])
+    } else {
+        uploadMedia = media
+    }
     let contentToUpload: MessageContentToUpload
     
     var attributes: [MessageAttribute] = []
@@ -980,12 +993,12 @@ private func uploadedStoryContent(postbox: Postbox, network: Network, media: Med
         forceReupload: true,
         isGrouped: false,
         passFetchProgress: passFetchProgress,
-        forceNoBigParts: true,
+        forceNoBigParts: false,
         peerId: accountPeerId,
         messageId: nil,
         attributes: attributes,
         text: "",
-        media: [media],
+        media: [uploadMedia],
         mediaReference: mediaReference
     )
         
@@ -1001,6 +1014,7 @@ private func uploadedStoryContent(postbox: Postbox, network: Network, media: Med
         contentSignal
         |> map(Optional.init)
         |> `catch` { _ -> Signal<PendingMessageUploadedContentResult?, NoError> in
+            Logger.shared.log("StoryUpload", "Could not prepare or upload story media")
             return .single(nil)
         },
         originalMedia
@@ -1118,7 +1132,11 @@ func _internal_uploadStory(
 }
 
 func _internal_cancelStoryUpload(account: Account, stableId: Int32) {
-    let _ = (account.postbox.transaction { transaction in
+    let _ = removePendingStoryUpload(postbox: account.postbox, stableId: stableId).start()
+}
+
+func removePendingStoryUpload(postbox: Postbox, stableId: Int32) -> Signal<Bool, NoError> {
+    return postbox.transaction { transaction in
         var currentState: Stories.LocalState
         if let value = transaction.getLocalStoryState()?.get(Stories.LocalState.self) {
             currentState = value
@@ -1173,8 +1191,10 @@ func _internal_cancelStoryUpload(account: Account, stableId: Int32) {
                 currentState.items.remove(at: index)
             }
             transaction.setLocalStoryState(state: CodableEntry(currentState))
+            return true
         }
-    }).start()
+        return false
+    }
 }
 
 func _internal_beginStoryLivestream(account: Account, peerId: EnginePeer.Id, rtmp: Bool, privacy: EngineStoryPrivacy, isForwardingDisabled: Bool, messagesEnabled: Bool, sendPaidMessageStars: Int64?) -> Signal<EngineStoryItem?, NoError> {
@@ -1342,7 +1362,7 @@ func _internal_uploadStoryImpl(
     }
     |> mapToSignal { inputPeerAndForwardInfoPeer -> Signal<PendingStoryUploadResult, NoError> in
         guard let (inputPeer, forwardInfoPeer) = inputPeerAndForwardInfoPeer, let inputPeer = apiInputPeer(inputPeer) else {
-            return .single(.completed(nil))
+            return .single(.failed)
         }
         
         var mediaReference: AnyMediaReference?
@@ -1427,6 +1447,7 @@ func _internal_uploadStoryImpl(
                             apiMusic = .inputDocument(.init(id: resource.fileId, accessHash: resource.accessHash, fileReference: Buffer(data: fileReference)))
                         }
                         
+                        Logger.shared.log("StoryUpload", "Sending story publication request")
                         return network.request(Api.functions.stories.sendStory(
                             flags: flags,
                             peer: inputPeer,
@@ -1443,10 +1464,16 @@ func _internal_uploadStoryImpl(
                             music: apiMusic
                         ))
                         |> map(Optional.init)
-                        |> `catch` { _ -> Signal<Api.Updates?, NoError> in
+                        |> `catch` { error -> Signal<Api.Updates?, NoError> in
+                            let description = error.errorDescription ?? ""
+                            let reason = description.range(of: "^[A-Z][A-Z0-9_]{0,79}$", options: .regularExpression) != nil ? description : "unknown"
+                            Logger.shared.log("StoryUpload", "Story publication failed: \(error.errorCode) \(reason)")
                             return .single(nil)
                         }
                         |> mapToSignal { updates -> Signal<PendingStoryUploadResult, NoError> in
+                            guard updates != nil else {
+                                return .single(.failed)
+                            }
                             return postbox.transaction { transaction -> PendingStoryUploadResult in
                                 var currentState: Stories.LocalState
                                 if let value = transaction.getLocalStoryState()?.get(Stories.LocalState.self) {
@@ -1470,7 +1497,7 @@ func _internal_uploadStoryImpl(
                                                 if let parsedStory = Stories.StoredItem(apiStoryItem: story, peerId: toPeerId, transaction: transaction) {
                                                     var items = transaction.getStoryItems(peerId: toPeerId)
                                                     var updatedItems: [Stories.Item] = []
-                                                    if items.firstIndex(where: { $0.id == id }) == nil, case let .item(item) = parsedStory {
+                                                    if !items.contains(where: { $0.id == idValue }), case let .item(item) = parsedStory {
                                                         let updatedItem = Stories.Item(
                                                             id: item.id,
                                                             timestamp: item.timestamp,
@@ -1536,12 +1563,12 @@ func _internal_uploadStoryImpl(
                             }
                         }
                     default:
-                        return .complete()
+                        return .single(.failed)
                     }
                 }
                 |> switchToLatest
             default:
-                return .complete()
+                return .single(.failed)
             }
         }
     }
@@ -1573,7 +1600,7 @@ func _internal_uploadBotPreviewImpl(
     }
     |> mapToSignal { inputUser -> Signal<PendingStoryUploadResult, NoError> in
         guard let inputUser else {
-            return .single(.completed(nil))
+            return .single(.failed)
         }
         
         let passFetchProgress = media is TelegramMediaFile
@@ -1601,7 +1628,7 @@ func _internal_uploadBotPreviewImpl(
                         }
                         |> mapToSignal { resultPreviewMedia -> Signal<PendingStoryUploadResult, NoError> in
                             guard let resultPreviewMedia else {
-                                return .single(.completed(nil))
+                                return .single(.failed)
                             }
                             switch resultPreviewMedia {
                             case let .botPreviewMedia(botPreviewMediaData):
@@ -1655,12 +1682,12 @@ func _internal_uploadBotPreviewImpl(
                             }
                         }
                     default:
-                        return .complete()
+                        return .single(.failed)
                     }
                 }
                 |> switchToLatest
             default:
-                return .complete()
+                return .single(.failed)
             }
         }
     }
@@ -2071,6 +2098,10 @@ func _internal_deleteStories(account: Account, peerId: PeerId, ids: [Int32]) -> 
 }
 
 func _internal_markStoryAsSeen(account: Account, peerId: PeerId, id: Int32, asPinned: Bool) -> Signal<Never, NoError> {
+    // AyuGram Ghost Mode: Don't Read Stories.
+    if ForkGhostModeSettings.suppressStoryViews {
+        return .complete()
+    }
     if asPinned {
         return account.postbox.transaction { transaction -> Api.InputPeer? in
             return transaction.getPeer(peerId).flatMap(apiInputPeer)

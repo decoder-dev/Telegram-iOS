@@ -10,16 +10,18 @@ import AccountContext
 import ContextUI
 
 public final class InstantPageUrlItem: Equatable {
+    public let button: ReplyMarkupButton?
     public let url: String
     public let webpageId: EngineMedia.Id?
     
-    public init(url: String, webpageId: EngineMedia.Id?) {
+    public init(url: String, webpageId: EngineMedia.Id?, button: ReplyMarkupButton? = nil) {
+        self.button = button
         self.url = url
         self.webpageId = webpageId
     }
     
     public static func ==(lhs: InstantPageUrlItem, rhs: InstantPageUrlItem) -> Bool {
-        return lhs.url == rhs.url && lhs.webpageId == rhs.webpageId
+        return lhs.url == rhs.url && lhs.webpageId == rhs.webpageId && lhs.button == rhs.button
     }
 }
 
@@ -842,7 +844,7 @@ private func richTextIsOnlyCustomEmoji(_ text: RichText) -> Bool {
              let .subscript(inner), let .superscript(inner), let .marked(inner):
             return scan(inner)
         case let .url(inner, _, _), let .email(inner, _), let .phone(inner, _), let .anchor(inner, _),
-             let .textMentionName(inner, _):
+             let .textMentionName(inner, _), let .button(inner, _, _):
             return scan(inner)
         case let .textAutoEmail(inner), let .textAutoPhone(inner), let .textAutoUrl(inner),
              let .textBankCard(inner), let .textTonAddress(inner), let .textBotCommand(inner), let .textCashtag(inner),
@@ -1036,6 +1038,14 @@ private func attributedStringForRichTextContent(_ text: RichText, styleStack: In
         case let .fixed(text):
             styleStack.push(.fontFixed(true))
             let result = attributedStringForRichText(text, styleStack: styleStack, url: url, inlineButtonMaxWidth: inlineButtonMaxWidth, formatDate: formatDate, quoteSource: quoteSource)
+            styleStack.pop()
+            return result
+        case let .button(text, button, _):
+            if case .disabled = button.action {
+                return attributedStringForRichText(text, styleStack: styleStack, formatDate: formatDate)
+            }
+            styleStack.push(.link(false))
+            let result = attributedStringForRichText(text, styleStack: styleStack, url: InstantPageUrlItem(url: "", webpageId: nil, button: button), formatDate: formatDate)
             styleStack.pop()
             return result
         case let .url(text, url, webpageId):

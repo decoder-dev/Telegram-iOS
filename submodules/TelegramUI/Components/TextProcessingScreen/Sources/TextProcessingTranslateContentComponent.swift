@@ -14,6 +14,7 @@ import TooltipComponent
 import Markdown
 import PlainButtonComponent
 import TextFieldComponent
+import TelegramUIPreferences
 
 private let languageRecognizer = NLLanguageRecognizer()
 
@@ -279,10 +280,14 @@ final class TextProcessingTranslateContentComponent: Component {
                 
                 if let mappedMode {
                     component.externalState.isProcessing = true
-                    self.processDisposable = (component.context.engine.messages.composeAIMessage(
+                    var processSignal = component.context.engine.messages.composeAIMessage(
                         text: component.inputText,
                         mode: mappedMode
-                    ) |> deliverOnMainQueue).startStrict(next: { [weak self] processedText in
+                    )
+                    if case .translate = component.mode, case let .plain(text, entities) = component.inputText, !component.externalState.emojify, component.externalState.style == .neutral {
+                        processSignal = forkTranslationSignal(context: component.context, telegram: processSignal, text: text, entities: entities, toLang: result.language)
+                    }
+                    self.processDisposable = (processSignal |> deliverOnMainQueue).startStrict(next: { [weak self] processedText in
                         guard let self, let component = self.component else {
                             return
                         }
@@ -326,6 +331,7 @@ final class TextProcessingTranslateContentComponent: Component {
             defer {
                 self.isUpdating = false
             }
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let previousComponent = self.component
             
             if component.externalState.sourceLanguage == nil {
@@ -499,9 +505,9 @@ final class TextProcessingTranslateContentComponent: Component {
                     }
                     component.externalState.sectionFooter = AnyComponentWithIdentity(id: "style_by_\(authorPeer.id.toInt64())", component: AnyComponent(MultilineTextComponent(
                         text: .markdown(text: footerText, attributes: MarkdownAttributes(
-                            body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.freeTextColor),
-                            bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: component.theme.list.freeTextColor),
-                            link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.itemAccentColor),
+                            body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.freeTextColor),
+                            bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.freeTextColor),
+                            link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemAccentColor),
                             linkAttribute: { url in
                                 return ("URL", url)
                             }
@@ -530,9 +536,9 @@ final class TextProcessingTranslateContentComponent: Component {
                 component.externalState.sectionHeader = AnyComponentWithIdentity(id: "preview", component: AnyComponent(HStack([
                     AnyComponentWithIdentity(id: 0, component: AnyComponent(MultilineTextComponent(
                         text: .markdown(text: component.strings.TextProcessing_StylePreview_ExampleHeader, attributes: MarkdownAttributes(
-                            body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.freeTextColor),
-                            bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: component.theme.list.freeTextColor),
-                            link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.itemAccentColor),
+                            body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.freeTextColor),
+                            bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.freeTextColor),
+                            link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemAccentColor),
                             linkAttribute: { url in
                                 return ("URL", url)
                             }
@@ -545,7 +551,7 @@ final class TextProcessingTranslateContentComponent: Component {
                                 tintColor: component.theme.list.itemAccentColor
                             ))),
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: component.strings.TextProcessing_StylePreview_ExampleHeaderRefresh, font: Font.regular(13.0), textColor: component.theme.list.itemAccentColor))
+                                text: .plain(NSAttributedString(string: component.strings.TextProcessing_StylePreview_ExampleHeaderRefresh, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemAccentColor))
                             )))
                         ], spacing: 2.0)),
                         action: { [weak self] in
@@ -573,9 +579,9 @@ final class TextProcessingTranslateContentComponent: Component {
                 }
                 component.externalState.sectionFooter = AnyComponentWithIdentity(id: "style_by_\(authorPeer?.id.toInt64() ?? 0)", component: AnyComponent(MultilineTextComponent(
                     text: .markdown(text: footerText, attributes: MarkdownAttributes(
-                        body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.freeTextColor),
-                        bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: component.theme.list.freeTextColor),
-                        link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.itemAccentColor),
+                        body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.freeTextColor),
+                        bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.freeTextColor),
+                        link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemAccentColor),
                         linkAttribute: { url in
                             return ("URL", url)
                         }
@@ -836,7 +842,7 @@ final class TextProcessingTranslateContentComponent: Component {
                         insets: UIEdgeInsets(top: topInset, left: 0.0, bottom: bottomInset, right: 0.0),
                         hideKeyboard: false,
                         customInputView: nil,
-                        placeholder: NSAttributedString(string: component.strings.TextProcessing_PromptPlaceholder, font: Font.regular(17.0), textColor: component.theme.list.itemPlaceholderTextColor),
+                        placeholder: NSAttributedString(string: component.strings.TextProcessing_PromptPlaceholder, font: Font.regular(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: component.theme.list.itemPlaceholderTextColor),
                         placeholderVerticalOffset: 3.0,
                         resetText: nil,
                         isOneLineWhenUnfocused: false,
@@ -948,7 +954,7 @@ final class TextProcessingTranslateContentComponent: Component {
                     transition: tooltipTransition,
                     component: AnyComponent(TooltipComponent(
                         content: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: component.strings.TextProcessing_StyleTooltip, font: Font.regular(15.0), textColor: .white))
+                            text: .plain(NSAttributedString(string: component.strings.TextProcessing_StyleTooltip, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: .white))
                         ))
                     )),
                     environment: {},
@@ -988,5 +994,29 @@ final class TextProcessingTranslateContentComponent: Component {
 
     func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
+    }
+}
+
+/// Extras › Translation on this screen: Google, DeepL or Yandex translate instead of Telegram when chosen, and step in
+/// when Telegram fails if Automatic Fallback is on. They return plain text.
+private func forkTranslationSignal(context: AccountContext, telegram: Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError>, text: String, entities: [MessageTextEntity], toLang: String) -> Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError> {
+    let backends = forkTranslationBackends(settings: context.sharedContext.immediateForkExtrasSettings)
+    let thirdParty = backends.filter { $0.isThirdParty }
+    if thirdParty.isEmpty {
+        return telegram
+    }
+    let translated = forkTranslateText(context: context, text: text, entities: entities, toLang: toLang, backends: thirdParty)
+    |> map { result -> TelegramAIComposeMessageResult in
+        return TelegramAIComposeMessageResult(text: .plain(text: result.0, entities: result.1), diffRanges: [])
+    }
+    |> mapError { _ -> TelegramAIComposeMessageError in
+        return .generic
+    }
+    if !backends[0].isThirdParty {
+        return telegram |> `catch` { _ in translated }
+    } else if backends.contains(.default) {
+        return translated |> `catch` { _ in telegram }
+    } else {
+        return translated
     }
 }

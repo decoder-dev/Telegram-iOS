@@ -518,6 +518,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
             let theme = environment.theme
             let strings = environment.strings
             let dateTimeFormat = environment.dateTimeFormat
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             
             let state = context.state
             
@@ -541,7 +542,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                        
             var descriptionText: String = ""
           
-            let tableFont = Font.regular(15.0)
+            let tableFont = Font.regular(floor(fontSize * 15.0 / 17.0))
             let tableTextColor = theme.list.itemPrimaryTextColor
     
             let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
@@ -788,7 +789,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                 component: MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: titleString,
-                        font: Font.bold(20.0),
+                        font: Font.bold(floor(fontSize * 20.0 / 17.0)),
                         textColor: .white,
                         paragraphAlignment: .center
                     )),
@@ -809,7 +810,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                     color: buttonColor,
                     tinted: true,
                     starsColor: isEnded ? .clear : UIColor(white: 1.0, alpha: 0.5),
-                    font: Font.medium(13.0),
+                    font: Font.medium(floor(fontSize * 13.0 / 17.0)),
                     height: 24.0
                 ),
                 availableSize: CGSize(width: context.availableSize.width - sideInset * 2.0 - 50.0, height: CGFloat.greatestFiniteMagnitude),
@@ -819,8 +820,8 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                 .position(CGPoint(x: context.availableSize.width / 2.0, y: 167.0 + description.size.height / 2.0))
             )
             
-            let textFont = Font.regular(13.0)
-            let boldTextFont = Font.semibold(13.0)
+            let textFont = Font.regular(floor(fontSize * 13.0 / 17.0))
+            let boldTextFont = Font.semibold(floor(fontSize * 13.0 / 17.0))
             let textColor = UIColor.white
             let linkColor = UIColor.white
             let markdownAttributes = MarkdownAttributes(body: MarkdownAttributeSet(font: textFont, textColor: textColor), bold: MarkdownAttributeSet(font: boldTextFont, textColor: textColor), link: MarkdownAttributeSet(font: textFont, textColor: linkColor), linkAttribute: { contents in
@@ -863,7 +864,8 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
             let table = table.update(
                 component: TableComponent(
                     theme: environment.theme,
-                    items: tableItems
+                    items: tableItems,
+                    fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 ),
                 availableSize: CGSize(width: context.availableSize.width - sideInset * 2.0, height: .greatestFiniteMagnitude),
                 transition: context.transition
@@ -883,7 +885,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                     component: PlainButtonComponent(content: AnyComponent(
                         HStack([
                             AnyComponentWithIdentity(id: "count", component: AnyComponent(
-                                MultilineTextComponent(text: .plain(NSAttributedString(string: presentationStringsFormattedNumber(Int32(acquiredGiftsCount), dateTimeFormat.groupingSeparator), font: Font.regular(17.0), textColor: theme.actionSheet.controlAccentColor)))
+                                MultilineTextComponent(text: .plain(NSAttributedString(string: presentationStringsFormattedNumber(Int32(acquiredGiftsCount), dateTimeFormat.groupingSeparator), font: Font.regular(fontSize), textColor: theme.actionSheet.controlAccentColor)))
                             )),
                             AnyComponentWithIdentity(id: "spacing", component: AnyComponent(
                                 Rectangle(color: .clear, width: 8.0, height: 1.0)
@@ -899,7 +901,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                                 )
                             )),
                             AnyComponentWithIdentity(id: "text", component: AnyComponent(
-                                MultilineTextComponent(text: .plain(NSAttributedString(string: "  \(strings.Gift_Auction_ItemsBought(Int32(acquiredGiftsCount)))", font: Font.regular(17.0), textColor: theme.actionSheet.controlAccentColor)))
+                                MultilineTextComponent(text: .plain(NSAttributedString(string: "  \(strings.Gift_Auction_ItemsBought(Int32(acquiredGiftsCount)))", font: Font.regular(fontSize), textColor: theme.actionSheet.controlAccentColor)))
                             )),
                             AnyComponentWithIdentity(id: "arrow", component: AnyComponent(
                                 BundleIconComponent(name: "Chat/Context Menu/Arrow", tintColor: theme.actionSheet.controlAccentColor)
@@ -931,7 +933,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                         component: PlainButtonComponent(content: AnyComponent(
                             HStack([
                                 AnyComponentWithIdentity(id: "count", component: AnyComponent(
-                                    MultilineTextComponent(text: .plain(NSAttributedString(string: presentationStringsFormattedNumber(listedCount, dateTimeFormat.groupingSeparator), font: Font.regular(17.0), textColor: theme.actionSheet.controlAccentColor)))
+                                    MultilineTextComponent(text: .plain(NSAttributedString(string: presentationStringsFormattedNumber(listedCount, dateTimeFormat.groupingSeparator), font: Font.regular(fontSize), textColor: theme.actionSheet.controlAccentColor)))
                                 )),
                                 AnyComponentWithIdentity(id: "spacing", component: AnyComponent(
                                     Rectangle(color: .clear, width: 8.0, height: 1.0)
@@ -947,7 +949,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                                     )
                                 )),
                                 AnyComponentWithIdentity(id: "text", component: AnyComponent(
-                                    MultilineTextComponent(text: .plain(NSAttributedString(string: "  \(strings.Gift_Value_ForSaleOnTelegram)", font: Font.regular(17.0), textColor: theme.actionSheet.controlAccentColor)))
+                                    MultilineTextComponent(text: .plain(NSAttributedString(string: "  \(strings.Gift_Value_ForSaleOnTelegram)", font: Font.regular(fontSize), textColor: theme.actionSheet.controlAccentColor)))
                                 )),
                                 AnyComponentWithIdentity(id: "arrow", component: AnyComponent(
                                     BundleIconComponent(name: "Chat/Context Menu/Arrow", tintColor: theme.actionSheet.controlAccentColor)
@@ -975,7 +977,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                         component: PlainButtonComponent(content: AnyComponent(
                             HStack([
                                 AnyComponentWithIdentity(id: "count", component: AnyComponent(
-                                    MultilineTextComponent(text: .plain(NSAttributedString(string: presentationStringsFormattedNumber(listedCount, dateTimeFormat.groupingSeparator), font: Font.regular(17.0), textColor: theme.actionSheet.controlAccentColor)))
+                                    MultilineTextComponent(text: .plain(NSAttributedString(string: presentationStringsFormattedNumber(listedCount, dateTimeFormat.groupingSeparator), font: Font.regular(fontSize), textColor: theme.actionSheet.controlAccentColor)))
                                 )),
                                 AnyComponentWithIdentity(id: "spacing", component: AnyComponent(
                                     Rectangle(color: .clear, width: 8.0, height: 1.0)
@@ -991,7 +993,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                                     )
                                 )),
                                 AnyComponentWithIdentity(id: "text", component: AnyComponent(
-                                    MultilineTextComponent(text: .plain(NSAttributedString(string: "  \(strings.Gift_Value_ForSaleOnFragment)", font: Font.regular(17.0), textColor: theme.actionSheet.controlAccentColor)))
+                                    MultilineTextComponent(text: .plain(NSAttributedString(string: "  \(strings.Gift_Value_ForSaleOnFragment)", font: Font.regular(fontSize), textColor: theme.actionSheet.controlAccentColor)))
                                 )),
                                 AnyComponentWithIdentity(id: "arrow", component: AnyComponent(
                                     BundleIconComponent(name: "Chat/Context Menu/Arrow", tintColor: theme.actionSheet.controlAccentColor)
@@ -1041,7 +1043,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                     component: PlainButtonComponent(content: AnyComponent(
                         HStack([
                             AnyComponentWithIdentity(id: "view", component: AnyComponent(
-                                MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Auction_ViewVariants, font: Font.regular(13.0), textColor: theme.actionSheet.controlAccentColor)))
+                                MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_Auction_ViewVariants, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: theme.actionSheet.controlAccentColor)))
                             )),
                             AnyComponentWithIdentity(id: "spacing", component: AnyComponent(
                                 Rectangle(color: .clear, width: 7.0, height: 1.0)
@@ -1080,7 +1082,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                                 )
                             )),
                             AnyComponentWithIdentity(id: "text", component: AnyComponent(
-                                MultilineTextComponent(text: .plain(NSAttributedString(string: "  \(strings.Gift_Auction_Variants(upgradeVariantsCount))", font: Font.regular(13.0), textColor: theme.actionSheet.controlAccentColor)))
+                                MultilineTextComponent(text: .plain(NSAttributedString(string: "  \(strings.Gift_Auction_Variants(upgradeVariantsCount))", font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: theme.actionSheet.controlAccentColor)))
                             )),
                             AnyComponentWithIdentity(id: "arrow", component: AnyComponent(
                                 BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: theme.actionSheet.controlAccentColor)
@@ -1112,7 +1114,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
             let buttonInsets = ContainerViewLayout.concentricInsets(bottomInset: environment.safeInsets.bottom, innerDiameter: 52.0, sideInset: 30.0)
             let buttonSize = CGSize(width: context.availableSize.width - buttonInsets.left - buttonInsets.right, height: 52.0)
             let buttonBackground = ButtonComponent.Background(
-                style: .glass,
+                style: .legacy,
                 color: theme.list.itemCheckColors.fillColor,
                 foreground: theme.list.itemCheckColors.foregroundColor,
                 pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -1120,7 +1122,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
             
             let buttonChild: _UpdatedChildComponent
             if !isEnded {
-                let buttonAttributedString = NSMutableAttributedString(string: isUpcoming ? strings.Gift_Auction_EarlyBid : strings.Gift_Auction_Join, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+                let buttonAttributedString = NSMutableAttributedString(string: isUpcoming ? strings.Gift_Auction_EarlyBid : strings.Gift_Auction_Join, font: Font.semibold(fontSize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
                 
                 let endTimeout: Int32
                 if currentTime < startTime {
@@ -1172,7 +1174,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                 let items: [AnyComponentWithIdentity<Empty>] = [
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(text: .plain(buttonAttributedString)))),
                     AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(AnimatedTextComponent(
-                        font: Font.with(size: 12.0, weight: .medium, traits: .monospacedNumbers),
+                        font: Font.with(size: floor(fontSize * 12.0 / 17.0), weight: .medium, traits: .monospacedNumbers),
                         color: theme.list.itemCheckColors.foregroundColor.withAlphaComponent(0.7),
                         items: buttonAnimatedTitleItems,
                         noDelay: true
@@ -1203,7 +1205,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
                         background: buttonBackground,
                         content: AnyComponentWithIdentity(
                             id: AnyHashable("ok"),
-                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Common_OK, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Common_OK, font: Font.semibold(fontSize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                         ),
                         isEnabled: true,
                         displaysProgress: false,
@@ -1330,7 +1332,7 @@ final class GiftAuctionViewSheetComponent: CombinedComponent {
                         animateOut: animateOut,
                         getController: controller
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

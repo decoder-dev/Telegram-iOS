@@ -359,6 +359,20 @@ extension RichTextEngineEditorView {
         set { composerHostState.onHardwareReturn = newValue }
     }
 
+    /// The host's answer to an on-screen Return (the "Send with Return" setting): false means it handled the key
+    /// (sent the message) and no paragraph break is inserted. The surface gate asks it for a lone "\n"
+    /// (`installTextInputGate`), as the legacy canvas does for the "\n" it is about to insert.
+    public var onSoftwareReturn: (() -> Bool)? {
+        get { composerHostState.onSoftwareReturn }
+        set { composerHostState.onSoftwareReturn = newValue }
+    }
+
+    /// Stored for the host; the engine's keyboard keeps its own return key.
+    public var composerReturnKeyType: UIReturnKeyType {
+        get { composerHostState.composerReturnKeyType }
+        set { composerHostState.composerReturnKeyType = newValue }
+    }
+
     /// Fired after the ENGINE takes the responder role — see `+Responder.swift`, where the wrapper
     /// deliberately never calls `super.becomeFirstResponder()`.
     public var onBecameFirstResponder: (() -> Void)? {
@@ -451,6 +465,11 @@ public struct ComposerHostState {
     /// composer sets it `false` explicitly.
     public var tapBelowAddsTrailingParagraph = true
     public var onHardwareReturn: ((UIKeyModifierFlags) -> Bool)?
+    public var onSoftwareReturn: (() -> Bool)?
+    /// True while a hardware Return, which the host already decided, is typed as "\n": the surface gate must not ask
+    /// the host a second time (`onSoftwareReturn`).
+    var isPerformingHardwareReturn = false
+    public var composerReturnKeyType: UIReturnKeyType = .default
     public var onBecameFirstResponder: (() -> Void)?
     public var onResignedFirstResponder: (() -> Void)?
     public var theme: RichTextEditorTheme = .default

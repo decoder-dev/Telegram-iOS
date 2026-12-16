@@ -232,8 +232,6 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
         let transition = ComponentTransition(transition)
         
         if let contentData = self.contentData {
-            let displayBackground: Bool = true
-            
             let titleSize = self.title.update(
                 transition: transition,
                 component: AnyComponent(ChatTitleComponent(
@@ -243,7 +241,7 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
                     strings: contentData.strings,
                     dateTimeFormat: contentData.dateTimeFormat,
                     nameDisplayOrder: contentData.nameDisplayOrder,
-                    displayBackground: displayBackground,
+                    displayBackground: false,
                     content: contentData.content,
                     activities: self.activities,
                     networkState: self.networkState,
@@ -537,8 +535,19 @@ public final class ChatTitleComponent: Component {
                 return .waitForSingleTap
             }
             self.contentContainer.addGestureRecognizer(recognizer)
+            self.isAccessibilityElement = true
+            self.accessibilityIdentifier = "chat.title"
+            self.accessibilityTraits = .button
         }
-        
+
+        override public func accessibilityActivate() -> Bool {
+            guard let component = self.component else {
+                return false
+            }
+            component.tapped()
+            return true
+        }
+
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
         }
@@ -627,7 +636,7 @@ public final class ChatTitleComponent: Component {
                                 content: .text(component.strings.ChatList_AuthorHidden)
                             )]
                         } else {
-                            if !peerView.isContact, let user = peer as? TelegramUser, !user.flags.contains(.isSupport), user.botInfo == nil, let phone = user.phone, !phone.isEmpty {
+                            if !peerView.hidesPhoneNumber, !peerView.isContact, let user = peer as? TelegramUser, !user.flags.contains(.isSupport), user.botInfo == nil, let phone = user.phone, !phone.isEmpty {
                                 titleSegments = [AnimatedTextComponent.Item(
                                     id: AnyHashable(0),
                                     isUnbreakable: true,
@@ -647,16 +656,18 @@ public final class ChatTitleComponent: Component {
                                 titleCredibilityIcon = .fake
                             } else if peer.isScam {
                                 titleCredibilityIcon = .scam
+                            } else if BananaIdentityBadges.hidesPremiumStatus(peerId: peer.id, accountPeerId: component.context.account.peerId) {
+                                titleCredibilityIcon = .none
                             } else if !hidePeerStatus, let emojiStatus = peer.emojiStatus {
                                 titleStatusIcon = .emojiStatus(emojiStatus)
                             } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled {
                                 titleCredibilityIcon = .premium
                             }
                             
-                            if peer.isVerified {
+                            if peer.isVerified && !BananaIdentityBadges.hidesVerification {
                                 titleCredibilityIcon = .verified
                             }
-                            if let verificationIconFileId = peer.verificationIconFileId {
+                            if !BananaIdentityBadges.hidesVerification, let verificationIconFileId = peer.verificationIconFileId {
                                 titleVerifiedIcon = .emojiStatus(PeerEmojiStatus(content: .emoji(fileId: verificationIconFileId), expirationDate: nil))
                             }
                         }
@@ -689,7 +700,7 @@ public final class ChatTitleComponent: Component {
                                     participation = .kicked
                                 }
                             }
-                            let featureEnabled = isNewsFeedEnabled(appConfiguration: component.context.currentAppConfiguration.with { $0 })
+                            let featureEnabled = isNewsFeedEnabled(appConfiguration: component.context.currentAppConfiguration.with { $0 }, isPremium: component.context.isPremium)
                             if newsChatTitleShowsMuteIcon(isBroadcast: isBroadcast, participation: participation, isMuted: isMutedNow, isVerified: titleCredibilityIcon == .verified, featureEnabled: featureEnabled) {
                                 titleRightIcon = .mute
                             }
@@ -713,7 +724,7 @@ public final class ChatTitleComponent: Component {
                     }
                     
                     if commentsPart.contains("[") && commentsPart.contains("]") {
-                        if let startIndex = commentsPart.firstIndex(of: "["), let endIndex = commentsPart.firstIndex(of: "]") {
+                        if let startIndex = commentsPart.firstIndex(of: "["), let endIndex = commentsPart.firstIndex(of: "]"), startIndex <= endIndex {
                             commentsPart.removeSubrange(startIndex ... endIndex)
                         }
                     } else {
@@ -729,6 +740,7 @@ public final class ChatTitleComponent: Component {
                     }
                     
                     let rawText = rawTextAndRanges.string
+                    let rawTextUTF16 = rawText as NSString
                     
                     var textIndex = 0
                     var latestIndex = 0
@@ -741,7 +753,7 @@ public final class ChatTitleComponent: Component {
                             lowerSegmentIndex = min(lowerSegmentIndex, latestIndex)
                         } else {
                             if latestIndex < range.lowerBound {
-                                let part = String(rawText[rawText.index(rawText.startIndex, offsetBy: latestIndex) ..< rawText.index(rawText.startIndex, offsetBy: range.lowerBound)])
+                                let part = rawTextUTF16.substring(with: NSRange(location: latestIndex, length: range.lowerBound - latestIndex))
                                 
                                 titleSegments.append(AnimatedTextComponent.Item(
                                     id: AnyHashable(textIndex),
@@ -753,7 +765,7 @@ public final class ChatTitleComponent: Component {
                         }
                         latestIndex = range.upperBound
                         
-                        let part = String(rawText[rawText.index(rawText.startIndex, offsetBy: lowerSegmentIndex) ..< rawText.index(rawText.startIndex, offsetBy: min(rawText.count, range.upperBound))])
+                        let part = rawTextUTF16.substring(with: NSRange(location: lowerSegmentIndex, length: min(rawTextUTF16.length, range.upperBound) - lowerSegmentIndex))
                         if index == 0 {
                             titleSegments.append(AnimatedTextComponent.Item(
                                 id: AnyHashable(textIndex),
@@ -770,8 +782,8 @@ public final class ChatTitleComponent: Component {
                             textIndex += 1
                         }
                     }
-                    if latestIndex < rawText.count {
-                        let part = String(rawText[rawText.index(rawText.startIndex, offsetBy: latestIndex)...])
+                    if latestIndex < rawTextUTF16.length {
+                        let part = rawTextUTF16.substring(from: latestIndex)
                         titleSegments.append(AnimatedTextComponent.Item(
                             id: AnyHashable(textIndex),
                             isUnbreakable: true,
@@ -842,7 +854,7 @@ public final class ChatTitleComponent: Component {
                 inputActivitiesAllowed = false
             }
             
-            let subtitleFont = Font.regular(12.0)
+            let subtitleFont = Font.regular(floor(chatTitleCappedFontSize(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize) * 12.0 / 17.0))
             var state: ChatTitleActivityNodeState = .none
             switch component.networkState {
             case .waitingForNetwork, .connecting, .updating:
@@ -850,8 +862,10 @@ public final class ChatTitleComponent: Component {
                 switch component.networkState {
                 case .waitingForNetwork:
                     infoText = component.strings.ChatState_WaitingForNetwork
-                case .connecting:
-                    infoText = component.strings.ChatState_Connecting
+                case let .connecting(proxy):
+                    infoText = proxy != nil
+                        ? component.strings.ChatState_ConnectingToProxy
+                        : component.strings.ChatState_Connecting
                 case .updating:
                     infoText = component.strings.ChatState_Updating
                 case .online, .none:
@@ -1275,7 +1289,7 @@ public final class ChatTitleComponent: Component {
             let titleSize = self.title.update(
                 transition: transition,
                 component: AnyComponent(AnimatedTextComponent(
-                    font: Font.semibold(17.0),
+                    font: Font.semibold(chatTitleCappedFontSize(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)),
                     color: component.theme.chat.inputPanel.panelControlColor,
                     items: titleSegments,
                     noDelay: false,
@@ -1471,4 +1485,10 @@ public final class ChatTitleComponent: Component {
     public func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
+}
+
+/// The title capsule has a fixed height, as navigation bar titles do in iOS, which do not grow with Dynamic Type.
+/// Past a little growth the title and its status line stop scaling, so the status line is never cut off.
+private func chatTitleCappedFontSize(_ size: CGFloat) -> CGFloat {
+    return min(size, 19.0)
 }

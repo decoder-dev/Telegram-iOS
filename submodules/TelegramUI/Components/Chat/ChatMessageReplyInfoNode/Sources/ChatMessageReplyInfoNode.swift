@@ -56,6 +56,11 @@ private let groupIcon: UIImage = {
 }()
 
 public class ChatMessageReplyInfoNode: ASDisplayNode {
+    /// The tooltip for a tap on the placeholder of a reply to a shadow-banned message.
+    public static func ArenaHiddenTooltip(strings: PresentationStrings) -> String {
+        return arenaShadowBanString("Сообщение скрыто теневым баном", strings: strings)
+    }
+
     public final class TransitionReplyPanel {
         public let titleView: UIView
         public let textView: UIView
@@ -90,6 +95,8 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
         public let animationCache: AnimationCache?
         public let animationRenderer: MultiAnimationRenderer?
         public let associatedData: ChatMessageItemAssociatedData
+        /// The reply points to a shadow-banned message: draw a placeholder, nothing of that message.
+        public let ArenaHidden: Bool
         
         public init(
             presentationData: ChatPresentationData,
@@ -106,7 +113,8 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             constrainedSize: CGSize,
             animationCache: AnimationCache?,
             animationRenderer: MultiAnimationRenderer?,
-            associatedData: ChatMessageItemAssociatedData
+            associatedData: ChatMessageItemAssociatedData,
+            ArenaHidden: Bool = false
         ) {
             self.presentationData = presentationData
             self.strings = strings
@@ -123,6 +131,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             self.animationCache = animationCache
             self.animationRenderer = animationRenderer
             self.associatedData = associatedData
+            self.ArenaHidden = ArenaHidden
         }
     }
     
@@ -192,6 +201,32 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
         let isQuoteExpanded = maybeNode?.isQuoteExpanded ?? false
         
         return { arguments in
+
+
+            // A reply to a shadow-banned message keeps only a placeholder: nothing of that message reaches the layout.
+            let arguments: Arguments = arguments.ArenaHidden ? Arguments(
+                presentationData: arguments.presentationData,
+                strings: arguments.strings,
+                context: arguments.context,
+                type: arguments.type,
+                message: nil,
+                replyForward: nil,
+                quote: nil,
+                innerSubject: nil,
+                story: nil,
+                isSummarized: arguments.isSummarized,
+                parentMessage: arguments.parentMessage,
+                constrainedSize: arguments.constrainedSize,
+                animationCache: arguments.animationCache,
+                animationRenderer: arguments.animationRenderer,
+                associatedData: arguments.associatedData,
+                ArenaHidden: true
+            ) : arguments
+            let isStickerReply = [arguments.message, Optional(arguments.parentMessage)].compactMap { $0 }.contains { message in
+                message.media.contains { ($0 as? TelegramMediaFile)?.isSticker == true }
+            } || (arguments.replyForward?.quote?.media as? TelegramMediaFile)?.isSticker == true
+            // Fork (Donutgram): colours = 1, emoji pattern = 2, background = 4; Extras can switch each off.
+            let replyOptions = ArenaSettings.shared.replyDecorationOptions(isSticker: isStickerReply)
             let fontSize = floor(arguments.presentationData.fontSize.baseDisplaySize * 14.0 / 17.0)
             let titleFont = Font.semibold(fontSize)
             let textFont = Font.regular(fontSize)
@@ -226,7 +261,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             }
             
             var giftEmojiFileId: Int64?
-            switch author?.nameColor {
+            switch replyOptions & 1 != 0 ? author?.nameColor : nil {
             case let .preset(nameColor):
                 let colors = arguments.context.peerNameColors.get(nameColor, dark: arguments.presentationData.theme.theme.overallDarkAppearance)
                 authorNameColor = colors.main
@@ -244,6 +279,9 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             
             if arguments.isSummarized {
                 authorNameColor = nil
+            }
+            if replyOptions & 2 == 0 {
+                giftEmojiFileId = nil
             }
             
             switch arguments.type {
@@ -359,7 +397,12 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 }
                 
                 let (textStringValue, isMediaValue, isTextValue) = descriptionStringForMessage(contentSettings: arguments.context.currentContentSettings.with { $0 }, message: EngineMessage(message), strings: arguments.strings, nameDisplayOrder: arguments.presentationData.nameDisplayOrder, dateTimeFormat: arguments.presentationData.dateTimeFormat, accountPeerId: arguments.context.account.peerId)
-                textString = textStringValue
+                // Fork (Donutgram): a reply to a sticker reads "Sticker" instead of the sticker's emoji.
+                if isMediaValue && ArenaSettings.shared.hidesStickerReplyEmoji && message.media.contains(where: { ($0 as? TelegramMediaFile)?.isSticker == true }) {
+                    textString = NSAttributedString(string: arguments.strings.Message_Sticker)
+                } else {
+                    textString = textStringValue
+                }
                 isMedia = isMediaValue
                 isText = isTextValue
             } else if let replyForward = arguments.replyForward {
@@ -376,7 +419,9 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                     if let text = replyForward.quote?.text, !text.isEmpty {
                         isMedia = false
                     } else {
-                        if let contentKind = mediaContentKind(EngineMedia(media), message: nil, strings: arguments.strings, nameDisplayOrder: arguments.presentationData.nameDisplayOrder, dateTimeFormat: arguments.presentationData.dateTimeFormat, accountPeerId: arguments.context.account.peerId) {
+                        if ArenaSettings.shared.hidesStickerReplyEmoji, (media as? TelegramMediaFile)?.isSticker == true {
+                            textString = NSAttributedString(string: arguments.strings.Message_Sticker)
+                        } else if let contentKind = mediaContentKind(EngineMedia(media), message: nil, strings: arguments.strings, nameDisplayOrder: arguments.presentationData.nameDisplayOrder, dateTimeFormat: arguments.presentationData.dateTimeFormat, accountPeerId: arguments.context.account.peerId) {
                             let (string, _) = stringForMediaKind(contentKind, strings: arguments.strings)
                             textString = string
                         } else {
@@ -549,7 +594,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                         hasRoundImage = true
                     }
                 }
-            } else if let message = arguments.message, !message.containsSecretMedia {
+            } else if let message = arguments.message, !message.shouldDrawSecretMediaBlur {
                 for media in message.media {
                     if let image = media as? TelegramMediaImage {
                         updatedMediaReference = .message(message: MessageReference(message), media: image)
@@ -667,6 +712,10 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             }
             adjustedConstrainedTextSize.width -= textLeftInset
             
+            if arguments.ArenaHidden {
+                titleString = NSAttributedString(string: arenaShadowBanString("Скрытое сообщение", strings: arguments.strings), font: titleFont, textColor: titleColor)
+                messageText = NSAttributedString(string: arenaShadowBanString("Автор в теневом бане", strings: arguments.strings), font: textFont, textColor: textColor)
+            }
             if arguments.isSummarized {
                 titleString = NSAttributedString(string: arguments.presentationData.strings.Conversation_Summary_Title, font: titleFont, textColor: titleColor)
                 messageText = NSAttributedString(string: arguments.presentationData.strings.Conversation_Summary_Text, font: textFont, textColor: titleColor)
@@ -807,7 +856,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                     node.imageNode = nil
                 }
                 if let message = arguments.message {
-                    node.imageNode?.captureProtected = arguments.associatedData.isCopyProtectionEnabled || message.isCopyProtected()
+                    node.imageNode?.captureProtected = (arguments.associatedData.isCopyProtectionEnabled || message.isCopyProtected()) && !ForkProtectedScreenshotSettings.allow
                 }
                 
                 titleNode.frame = CGRect(origin: CGPoint(x: leftInset - textInsets.left - 2.0, y: spacing - textInsets.top + 1.0), size: titleLayout.size)
@@ -902,7 +951,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 node.backgroundView.frame = backgroundFrame
                 
                 var pattern: MessageInlineBlockBackgroundView.Pattern?
-                if let backgroundEmojiId = author?.backgroundEmojiId {
+                if replyOptions & 2 != 0, let backgroundEmojiId = author?.backgroundEmojiId {
                     pattern = MessageInlineBlockBackgroundView.Pattern(
                         context: arguments.context,
                         fileId: backgroundEmojiId,
@@ -923,7 +972,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                     primaryColor: mainColor,
                     secondaryColor: secondaryColor,
                     thirdColor: tertiaryColor,
-                    backgroundColor: nil,
+                    backgroundColor: replyOptions & 4 != 0 ? nil : .clear,
                     pattern: pattern,
                     animation: animation
                 )

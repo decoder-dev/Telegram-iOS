@@ -193,7 +193,7 @@ private class VoiceChatRecordingSetupControllerNode: ViewControllerTracingNode, 
         let title = isLivestream ? self.presentationData.strings.LiveStream_RecordTitle : self.presentationData.strings.VoiceChat_RecordTitle
         
         self.titleNode = ASTextNode()
-        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.bold(17.0), textColor: textColor)
+        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.bold(self.presentationData.listsFontSize.baseDisplaySize), textColor: textColor)
                 
         self.doneButton = VoiceChatActionButton()
         
@@ -210,14 +210,15 @@ private class VoiceChatRecordingSetupControllerNode: ViewControllerTracingNode, 
         
         self.videoAudioButton = HighlightTrackingButtonNode()
         self.videoAudioTitleNode = ImmediateTextNode()
-        self.videoAudioTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordVideoAndAudio, font: Font.regular(17.0), textColor: .white, paragraphAlignment: .left)
+        let labelFontSize = self.presentationData.listsFontSize.baseDisplaySize
+        self.videoAudioTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordVideoAndAudio, font: Font.regular(labelFontSize), textColor: .white, paragraphAlignment: .left)
         self.videoAudioCheckNode = ASImageNode()
         self.videoAudioCheckNode.displaysAsynchronously = false
         self.videoAudioCheckNode.image = UIImage(bundleImageName: "Call/Check")
         
         self.audioButton = HighlightTrackingButtonNode()
         self.audioTitleNode = ImmediateTextNode()
-        self.audioTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordOnlyAudio, font: Font.regular(17.0), textColor: .white, paragraphAlignment: .left)
+        self.audioTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordOnlyAudio, font: Font.regular(labelFontSize), textColor: .white, paragraphAlignment: .left)
         self.audioCheckNode = ASImageNode()
         self.audioCheckNode.displaysAsynchronously = false
         self.audioCheckNode.image = UIImage(bundleImageName: "Call/Check")
@@ -227,14 +228,15 @@ private class VoiceChatRecordingSetupControllerNode: ViewControllerTracingNode, 
         self.portraitButton.cornerRadius = 11.0
         self.portraitIconNode = PreviewIconNode()
         self.portraitTitleNode = ImmediateTextNode()
-        self.portraitTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordPortrait, font: Font.semibold(15.0), textColor: UIColor(rgb: 0x8e8e93), paragraphAlignment: .left)
+        let modeTitleFont = Font.semibold(floor(self.presentationData.listsFontSize.baseDisplaySize * 15.0 / 17.0))
+        self.portraitTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordPortrait, font: modeTitleFont, textColor: UIColor(rgb: 0x8e8e93), paragraphAlignment: .left)
         
         self.landscapeButton = HighlightTrackingButtonNode()
         self.landscapeButton.backgroundColor = UIColor(rgb: 0x303032)
         self.landscapeButton.cornerRadius = 11.0
         self.landscapeIconNode = PreviewIconNode()
         self.landscapeTitleNode = ImmediateTextNode()
-        self.landscapeTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordLandscape, font: Font.semibold(15.0), textColor: UIColor(rgb: 0x8e8e93), paragraphAlignment: .left)
+        self.landscapeTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordLandscape, font: modeTitleFont, textColor: UIColor(rgb: 0x8e8e93), paragraphAlignment: .left)
         
         self.selectionNode = ASImageNode()
         self.selectionNode.displaysAsynchronously = false
@@ -539,8 +541,9 @@ private class VoiceChatRecordingSetupControllerNode: ViewControllerTracingNode, 
         
         transition.updateAlpha(node: self.selectionNode, alpha: buttonsAlpha)
         
-        self.portraitTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordPortrait, font: Font.semibold(15.0), textColor: self.videoMode == .portrait ? UIColor(rgb: 0xb56df4) : UIColor(rgb: 0x8e8e93), paragraphAlignment: .left)
-        self.landscapeTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordLandscape, font: Font.semibold(15.0), textColor: self.videoMode == .landscape ? UIColor(rgb: 0xb56df4) : UIColor(rgb: 0x8e8e93), paragraphAlignment: .left)
+        let modeTitleFont = Font.semibold(floor(self.presentationData.listsFontSize.baseDisplaySize * 15.0 / 17.0))
+        self.portraitTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordPortrait, font: modeTitleFont, textColor: self.videoMode == .portrait ? UIColor(rgb: 0xb56df4) : UIColor(rgb: 0x8e8e93), paragraphAlignment: .left)
+        self.landscapeTitleNode.attributedText = NSAttributedString(string: self.presentationData.strings.VoiceChat_RecordLandscape, font: modeTitleFont, textColor: self.videoMode == .landscape ? UIColor(rgb: 0xb56df4) : UIColor(rgb: 0x8e8e93), paragraphAlignment: .left)
         
         let buttonWidth = floorToScreenPixels((rowWidth - 11.0) / 2.0)
         let portraitButtonFrame = CGRect(x: leftInset, y: 56.0 + itemHeight * 2.0 + 25.0, width: buttonWidth, height: 140.0)
@@ -571,7 +574,7 @@ private class VoiceChatRecordingSetupControllerNode: ViewControllerTracingNode, 
             self.selectionNode.frame = landscapeButtonFrame.insetBy(dx: -1.0, dy: -1.0)
         }
                    
-        self.doneButton.update(size: centralButtonSize, buttonSize: CGSize(width: 112.0, height: 112.0), state: .button(text: self.presentationData.strings.VoiceChat_RecordStartRecording), title: "", subtitle: "", dark: false, small: false)
+        self.doneButton.update(size: centralButtonSize, buttonSize: CGSize(width: 112.0, height: 112.0), state: .button(text: self.presentationData.strings.VoiceChat_RecordStartRecording), title: "", subtitle: "", dark: false, small: false, buttonTextFontSize: self.presentationData.listsFontSize.baseDisplaySize)
         
         let cancelButtonHeight = self.cancelButton.updateLayout(width: contentFrame.width - buttonInset * 2.0 - bottomStripInsets.left - bottomStripInsets.right, transition: transition)
         transition.updateFrame(node: self.cancelButton, frame: CGRect(x: buttonInset + bottomStripInsets.left, y: contentHeight - cancelButtonHeight - insets.bottom - 16.0, width: contentFrame.width - bottomStripInsets.left - bottomStripInsets.right, height: cancelButtonHeight))

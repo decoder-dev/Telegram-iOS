@@ -366,12 +366,12 @@ private final class StarsPurchaseScreenContentComponent: CombinedComponent {
                         id: product.id,
                         component: AnyComponent(ListSectionComponent(
                             theme: environment.theme,
-                            style: .glass,
+                            style: .legacy,
                             header: nil,
                             footer: nil,
                             items: [AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 background: backgroundComponent,
                                 title: titleComponent,
                                 contentInsets: UIEdgeInsets(top: 12.0, left: -6.0, bottom: 12.0, right: 0.0),
@@ -423,12 +423,12 @@ private final class StarsPurchaseScreenContentComponent: CombinedComponent {
                     id: items.count,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: [AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                             theme: environment.theme,
-                            style: .glass,
+                            style: .legacy,
                             title: titleCombinedComponent,
                             titleAlignment: .center,
                             contentInsets: UIEdgeInsets(top: 11.0, left: 0.0, bottom: 11.0, right: 0.0),
@@ -777,6 +777,7 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
         let contentExternalState = StarsPurchaseScreenContentComponent.ExternalState()
                 
         return { context in
+            let fontSize = context.component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let environment = context.environment[EnvironmentType.self].value
             let state = context.state
             
@@ -841,7 +842,7 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
             
             let title = title.update(
                 component: MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: titleText, font: Font.bold(28.0), textColor: environment.theme.rootController.navigationBar.primaryTextColor)),
+                    text: .plain(NSAttributedString(string: titleText, font: Font.bold(floor(fontSize * 28.0 / 17.0)), textColor: environment.theme.rootController.navigationBar.primaryTextColor)),
                     horizontalAlignment: .center,
                     truncationType: .end,
                     maximumNumberOfLines: 1
@@ -854,7 +855,7 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
                 component: MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Stars_Purchase_Balance,
-                        font: Font.regular(14.0),
+                        font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                         textColor: environment.theme.actionSheet.primaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -864,8 +865,8 @@ private final class StarsPurchaseScreenComponent: CombinedComponent {
             )
             
             let formattedBalance = formatStarsAmountText(state.starsState?.balance ?? StarsAmount.zero, dateTimeFormat: environment.dateTimeFormat)
-            let smallLabelFont = Font.regular(11.0)
-            let labelFont = Font.semibold(14.0)
+            let smallLabelFont = Font.regular(floor(fontSize * 11.0 / 17.0))
+            let labelFont = Font.semibold(floor(fontSize * 14.0 / 17.0))
             let balanceText = tonAmountAttributedString(formattedBalance, integralFont: labelFont, fractionalFont: smallLabelFont, color: environment.theme.actionSheet.primaryTextColor, decimalSeparator: environment.dateTimeFormat.decimalSeparator)
             let balanceValue = balanceValue.update(
                 component: MultilineTextComponent(

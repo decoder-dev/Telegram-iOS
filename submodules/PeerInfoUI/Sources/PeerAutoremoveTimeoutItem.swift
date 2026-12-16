@@ -6,7 +6,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
-import LegacyComponents
+import SliderComponent
 import ItemListUI
 import PresentationDataUtils
 import AppBundle
@@ -96,7 +96,7 @@ class PeerRemoveTimeoutItemNode: ListViewItemNode, ItemListItemNode {
     private let bottomStripeNode: ASDisplayNode
     private let maskNode: ASImageNode
     
-    private var sliderView: TGPhotoEditorSliderView?
+    private var sliderView: EditorStyleSliderView?
     private let titleNodes: [TextNode]
     private let disabledOverlayNode: ASDisplayNode
     
@@ -135,7 +135,7 @@ class PeerRemoveTimeoutItemNode: ListViewItemNode, ItemListItemNode {
     override func didLoad() {
         super.didLoad()
         
-        let sliderView = TGPhotoEditorSliderView()
+        let sliderView = EditorStyleSliderView()
         sliderView.enablePanHandling = true
         sliderView.trackCornerRadius = 2.0
         sliderView.lineSize = 4.0
@@ -157,8 +157,8 @@ class PeerRemoveTimeoutItemNode: ListViewItemNode, ItemListItemNode {
             sliderView.trackColor = item.enabled ? item.presentationData.theme.list.itemAccentColor : item.presentationData.theme.list.itemDisabledTextColor
             sliderView.knobImage = PresentationResourcesItemList.knobImage(item.presentationData.theme)
             
-            let sliderInset: CGFloat = params.leftInset + 16.0
-            let sliderRightInset: CGFloat = params.rightInset + 16.0
+            let sliderInset: CGFloat = params.leftInset + PresentationLayoutMetrics.listHorizontalInset
+            let sliderRightInset: CGFloat = params.rightInset + PresentationLayoutMetrics.listHorizontalInset
             
             sliderView.frame = CGRect(origin: CGPoint(x: sliderInset, y: 38.0), size: CGSize(width: params.width - sliderInset - sliderRightInset, height: 44.0))
         }
@@ -204,8 +204,8 @@ class PeerRemoveTimeoutItemNode: ListViewItemNode, ItemListItemNode {
                     strongSelf.item = item
                     strongSelf.layoutParams = params
                     
-                    let leftInset = 16.0 + params.leftInset
-                    let rightInset = 16.0 + params.rightInset
+                    let leftInset = PresentationLayoutMetrics.listHorizontalInset + params.leftInset
+                    let rightInset = PresentationLayoutMetrics.listHorizontalInset + params.rightInset
                     
                     strongSelf.backgroundNode.backgroundColor = item.presentationData.theme.list.itemBlocksBackgroundColor
                     strongSelf.topStripeNode.backgroundColor = item.presentationData.theme.list.itemBlocksSeparatorColor
@@ -242,7 +242,7 @@ class PeerRemoveTimeoutItemNode: ListViewItemNode, ItemListItemNode {
                     let bottomStripeOffset: CGFloat
                     switch neighbors.bottom {
                         case .sameSection(false):
-                            bottomStripeInset = params.leftInset + 16.0
+                            bottomStripeInset = params.leftInset + PresentationLayoutMetrics.listHorizontalInset
                             bottomStripeOffset = -separatorHeight
                             strongSelf.bottomStripeNode.isHidden = false
                         default:

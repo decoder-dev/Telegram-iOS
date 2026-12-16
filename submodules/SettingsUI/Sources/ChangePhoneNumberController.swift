@@ -5,6 +5,7 @@ import AsyncDisplayKit
 import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
+import TelegramUIPreferences
 import ProgressNavigationButtonNode
 import AccountContext
 import AlertUI
@@ -14,6 +15,12 @@ import PhoneNumberFormat
 import CoreTelephony
 import MessageUI
 import AuthorizationUI
+
+func changePhonePaymentRequiredText(strings: PresentationStrings) -> String {
+    return ForkPresentationLanguage.prefersRussianStrings
+        ? "Telegram требует оплату за проверочное SMS на этот номер. Ваш текущий номер и сеанс остаются активными."
+        : strings.ChangePhone_PaymentRequired
+}
 
 public func ChangePhoneNumberController(context: AccountContext) -> ViewController {
     var dismissImpl: (() -> Void)?
@@ -35,7 +42,13 @@ public func ChangePhoneNumberController(context: AccountContext) -> ViewControll
         requestDisposable.set((
             authorizationPushConfiguration
             |> castError(RequestChangeAccountPhoneNumberVerificationError.self)
-            |> mapToSignal { authorizationPushConfiguration in
+            |> mapToSignal { authorizationPushConfiguration -> Signal<ChangeAccountPhoneNumberData, RequestChangeAccountPhoneNumberVerificationError> in
+                #if targetEnvironment(simulator)
+                if CommandLine.arguments.contains("--ui-test"),
+                   CommandLine.arguments.contains("--ui-test-phone-payment-required") {
+                    return .fail(.paymentRequired)
+                }
+                #endif
                 return context.engine.accountData.requestChangeAccountPhoneNumberVerification(
                     apiId: context.sharedContext.networkArguments.apiId,
                     apiHash: context.sharedContext.networkArguments.apiHash,
@@ -122,6 +135,7 @@ public func ChangePhoneNumberController(context: AccountContext) -> ViewControll
         }, error: { [weak controller] error in
             controller?.inProgress = false
                             
+            var title: String? = nil
             let text: String
             var actions: [TextAlertAction] = []
             switch error {
@@ -165,17 +179,24 @@ public func ChangePhoneNumberController(context: AccountContext) -> ViewControll
                         controller?.present(alertController, in: .window(.root))
                     }
                 }))
+            case .paymentRequired:
+                title = presentationData.strings.Login_Fee_Title
+                text = changePhonePaymentRequiredText(strings: presentationData.strings)
+                actions.append(TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: { [weak controller] in
+                    controller?.dismiss()
+                }))
             case .generic:
                 text = presentationData.strings.Login_UnknownError
                 actions.append(TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {}))
             }
             
             controller?.dismissConfirmation()
-            controller?.present(textAlertController(context: context, title: nil, text: text, actions: actions), in: .window(.root))
+            controller?.present(textAlertController(context: context, title: title, text: text, actions: actions), in: .window(.root))
         }))
     }
     
     dismissImpl = { [weak controller] in
+        requestDisposable.set(nil)
         controller?.dismiss()
     }
     

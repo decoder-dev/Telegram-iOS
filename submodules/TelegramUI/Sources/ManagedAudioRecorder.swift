@@ -1,3 +1,4 @@
+import TelegramUIPreferences
 import Foundation
 import SwiftSignalKit
 import CoreMedia
@@ -177,6 +178,13 @@ final class ManagedAudioRecorderContext {
     
     private var recordingStateUpdateTimestamp: Double?
     
+    /// Fork (Ghostgram): the voice changer, fixed for the whole recording; it runs before the waveform and the encoder,
+    /// so the real voice is never stored (`ForkVoiceChanger`).
+    private let voiceChangerEffect: ForkVoiceRecorderEffect?
+    /// The voice changer settings the recording began with, kept in its resume data: a recording continued from a draft
+    /// sounds the same even if the settings changed in between.
+    private let voiceChangerState: ForkVoiceChanger.State
+    
     private var hasAudioSession = false
     private var audioSessionDisposable: Disposable?
     
@@ -216,6 +224,9 @@ final class ManagedAudioRecorderContext {
         self.queue = queue
         self.mediaManager = mediaManager
         self.oggWriter = TGOggOpusWriter()
+        let voiceChangerState = resumeData.flatMap { ForkVoiceChanger.recordedState(resumeData: $0.resumeData) } ?? ForkVoiceChanger.current
+        self.voiceChangerState = voiceChangerState
+        self.voiceChangerEffect = ForkVoiceChanger.makeRecorderEffect(state: voiceChangerState)
         
         if let resumeData {
             self.dataItem = TGDataItem(data: resumeData.compressedData)
@@ -237,7 +248,7 @@ final class ManagedAudioRecorderContext {
                 }
                 return ActionDisposable {
                 }
-            }), playAndRecord: true, soundMuted: false, ambient: false, mixWithOthers: false, forceAudioToSpeaker: false, baseRate: 1.0, audioLevelPipe: ValuePipe<Float>(), updatedRate: {
+            }), playAndRecord: true, soundMuted: false, ambient: false, mixWithOthers: !BananaAudioPolicy.current.pauseMusicOnVoiceRecording, forceAudioToSpeaker: false, baseRate: 1.0, audioLevelPipe: ValuePipe<Float>(), updatedRate: {
             }, audioPaused: {})
             self.toneRenderer = toneRenderer
             
@@ -342,10 +353,14 @@ final class ManagedAudioRecorderContext {
                 Logger.shared.log("ManagedAudioRecorder", "Failed to deserialize JSON")
                 return
             }
-            let success = self.oggWriter.resume(with: self.dataItem, encoderState: stateDict)
-            if !success {
-                Logger.shared.log("ManagedAudioRecorder", "Failed to resume OggWriter")
-                return
+            // A draft's compressed data is the finished stream, which the paused encoder state does not match;
+            // appending re-encodes it into a fresh writer instead.
+            if !self.oggWriter.resume(with: self.dataItem, encoderState: stateDict) {
+                self.oggWriter = TGOggOpusWriter()
+                if !self.oggWriter.beginAppend(with: self.dataItem) {
+                    Logger.shared.log("ManagedAudioRecorder", "Failed to resume OggWriter")
+                    return
+                }
             }
         } else {
             self.oggWriter.begin(with: self.dataItem)
@@ -440,7 +455,7 @@ final class ManagedAudioRecorderContext {
     
         if self.audioSessionDisposable == nil {
             let queue = self.queue
-            self.audioSessionDisposable = self.mediaManager.audioSession.push(audioSessionType: .voiceMessageRecording(beginWithTone: self.beginWithTone, pauseMusicOnRecording: self.pauseMusicOnRecording), activate: { [weak self] state in
+            self.audioSessionDisposable = self.mediaManager.audioSession.push(audioSessionType: .voiceMessageRecording(beginWithTone: self.beginWithTone, pauseMusicOnRecording: BananaAudioPolicy.current.pauseMusicOnVoiceRecording), activate: { [weak self] state in
                 queue.async {
                     if let strongSelf = self, !strongSelf.paused {
                         strongSelf.hasAudioSession = true
@@ -557,7 +572,8 @@ final class ManagedAudioRecorderContext {
         self.audioSessionDisposable = nil
         audioSessionDisposable?.dispose()
         
-        if let stateDict = state as? [String: Any] {
+        if var stateDict = state as? [String: Any] {
+            stateDict[ForkVoiceChanger.resumeDataKey] = ForkVoiceChanger.resumeDataValue(self.voiceChangerState)
             do {
                 let jsonData = try JSONSerialization.data(withJSONObject: stateDict, options: [])
                 self.resumeData = jsonData
@@ -624,6 +640,8 @@ final class ManagedAudioRecorderContext {
                 self.audioBuffer.append(currentEncoderPacket.assumingMemoryBound(to: UInt8.self), count: currentEncoderPacketSize)
                 break
             } else {
+                // Fork (Ghostgram): the voice changer, in place and of the same length (`ForkVoiceChanger`).
+                self.voiceChangerEffect?.process(currentEncoderPacket.assumingMemoryBound(to: Int16.self), count: currentEncoderPacketSize / 2)
                 self.processWaveformPreview(samples: currentEncoderPacket.assumingMemoryBound(to: Int16.self), count: currentEncoderPacketSize / 2)
                 
                 self.oggWriter.writeFrame(currentEncoderPacket.assumingMemoryBound(to: UInt8.self), frameByteCount: UInt(currentEncoderPacketSize))
@@ -694,6 +712,21 @@ final class ManagedAudioRecorderContext {
     }
     
     func takeData() -> RecordedAudioData? {
+        // writeFrame(nil) finishes the stream for good: the writer drops every later frame. Finish a copy and
+        // put the live writer back from its paused state, so a resumed recording keeps appending.
+        let liveState = self.oggWriter.pause()
+        let liveData = self.dataItem.data()
+        defer {
+            let dataItem: TGDataItem = TGDataItem(data: liveData)
+            let oggWriter = TGOggOpusWriter()
+            if oggWriter.resume(with: dataItem, encoderState: liveState) {
+                self.dataItem = dataItem
+                self.oggWriter = oggWriter
+            } else {
+                Logger.shared.log("ManagedAudioRecorder", "Failed to restore OggWriter after taking data")
+            }
+        }
+
         if self.oggWriter.writeFrame(nil, frameByteCount: 0) {
             let scaledSamplesMemory = malloc(100 * 2)!
             let scaledSamples: UnsafeMutablePointer<Int16> = scaledSamplesMemory.assumingMemoryBound(to: Int16.self)

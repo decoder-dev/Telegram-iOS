@@ -39,10 +39,137 @@ func _internal_deleteEphemeralReplacements(transaction: Transaction, anchorIds: 
     }
 }
 
-public func _internal_deleteMessages(transaction: Transaction, mediaBox: MediaBox, ids: [MessageId], deleteMedia: Bool = true, manualAddMessageThreadStatsDifference: ((MessageThreadKey, Int, Int) -> Void)? = nil) {
+/// Convert eligible messages (incoming or outgoing) into in-chat deleted markers (anti-recall).
+/// Returns message ids that were converted (and must not be hard-deleted).
+func convertEligibleMessagesToDeletedMarkers(transaction: Transaction, mediaBox: MediaBox?, ids: [MessageId]) -> Set<MessageId> {
+    var converted = Set<MessageId>()
+    let now = Int32(Date().timeIntervalSince1970)
+    let saveMedia = MessageSavingBridge.settings.with { $0.saveMedia }
+    for id in ids {
+        guard let message = transaction.getMessage(id) else { continue }
+        if message.isLocallyDeleted {
+            // Already retained — leave it alone (history validation re-hits).
+            converted.insert(id)
+            continue
+        }
+        guard MessageSavingBridge.shouldRetainInChat(message: message) else { continue }
+
+        var mediaPath: String?
+        if saveMedia, let mediaBox {
+            mediaPath = MessageSavingAttachments.scheduleCopy(message: message, mediaBox: mediaBox)
+        }
+
+        transaction.updateMessage(id, update: { currentMessage in
+            if currentMessage.isLocallyDeleted {
+                return .skip
+            }
+            var storeForwardInfo: StoreMessageForwardInfo?
+            if let forwardInfo = currentMessage.forwardInfo {
+                storeForwardInfo = StoreMessageForwardInfo(
+                    authorId: forwardInfo.author?.id,
+                    sourceId: forwardInfo.source?.id,
+                    sourceMessageId: forwardInfo.sourceMessageId,
+                    date: forwardInfo.date,
+                    authorSignature: forwardInfo.authorSignature,
+                    psaType: forwardInfo.psaType,
+                    flags: forwardInfo.flags
+                )
+            }
+            var attributes = currentMessage.attributes.filter { attribute in
+                !(attribute is AutoremoveTimeoutMessageAttribute)
+                    && !(attribute is AutoclearTimeoutMessageAttribute)
+                    && !(attribute is DeletedMessageAttribute)
+            }
+            attributes.append(DeletedMessageAttribute(date: now, mediaPath: mediaPath))
+            return .update(StoreMessage(
+                id: currentMessage.id,
+                customStableId: nil,
+                globallyUniqueId: currentMessage.globallyUniqueId,
+                groupingKey: currentMessage.groupingKey,
+                threadId: currentMessage.threadId,
+                timestamp: currentMessage.timestamp,
+                flags: StoreMessageFlags(currentMessage.flags),
+                tags: currentMessage.tags,
+                globalTags: currentMessage.globalTags,
+                localTags: currentMessage.localTags.union(.bananaDeleted),
+                forwardInfo: storeForwardInfo,
+                authorId: currentMessage.author?.id,
+                text: currentMessage.text,
+                attributes: attributes,
+                media: currentMessage.media
+            ))
+        })
+        converted.insert(id)
+    }
+    return converted
+}
+
+func bananaIndexRetainedMessages(transaction: Transaction, accountPeerId: PeerId, peerId: PeerId) {
+    let ids = MessageSavingBridge.retainedMessageIds.with { $0 }?(accountPeerId.toInt64(), peerId.toInt64()) ?? []
+    for id in Set(ids) {
+        guard let message = transaction.getMessage(id), message.isLocallyDeleted, !message.localTags.contains(.bananaDeleted) else { continue }
+        transaction.updateMessage(id, update: { currentMessage in
+        var storeForwardInfo: StoreMessageForwardInfo?
+        if let forwardInfo = currentMessage.forwardInfo {
+            storeForwardInfo = StoreMessageForwardInfo(
+                authorId: forwardInfo.author?.id,
+                sourceId: forwardInfo.source?.id,
+                sourceMessageId: forwardInfo.sourceMessageId,
+                date: forwardInfo.date,
+                authorSignature: forwardInfo.authorSignature,
+                psaType: forwardInfo.psaType,
+                flags: forwardInfo.flags
+            )
+        }
+        return .update(StoreMessage(
+            id: currentMessage.id,
+            customStableId: nil,
+            globallyUniqueId: currentMessage.globallyUniqueId,
+            groupingKey: currentMessage.groupingKey,
+            threadId: currentMessage.threadId,
+            timestamp: currentMessage.timestamp,
+            flags: StoreMessageFlags(currentMessage.flags),
+            tags: currentMessage.tags,
+            globalTags: currentMessage.globalTags,
+            localTags: currentMessage.localTags.union(.bananaDeleted),
+            forwardInfo: storeForwardInfo,
+            authorId: currentMessage.author?.id,
+            text: currentMessage.text,
+            attributes: currentMessage.attributes,
+            media: currentMessage.media
+        ))
+        })
+    }
+}
+
+/// - Parameter allowDeletedMarkers: when true (remote / TTL / validation), eligible
+///   messages stay in chat with `DeletedMessageAttribute`. When false
+///   (user interactive delete), always hard-remove — including existing markers.
+public func _internal_deleteMessages(transaction: Transaction, mediaBox: MediaBox, ids: [MessageId], deleteMedia: Bool = true, allowDeletedMarkers: Bool = true, manualAddMessageThreadStatsDifference: ((MessageThreadKey, Int, Int) -> Void)? = nil) {
+    // Snapshot before any hard delete / conversion. Duplicates are deduped in MessageSavingStore.
+    // A user's own interactive delete (allowDeletedMarkers == false) is only kept when they asked for it with
+    // Save My Deleted Messages, and then only their own sent messages; the bubble is removed either way.
+    if allowDeletedMarkers {
+        MessageSavingBridge.snapshotDeletedMessages(transaction: transaction, messageIds: ids, mediaBox: mediaBox)
+    } else {
+        MessageSavingBridge.snapshotLocallyDeletedMessages(transaction: transaction, messageIds: ids, mediaBox: mediaBox)
+    }
+
+    var hardDeleteIds = ids
+    if allowDeletedMarkers {
+        let converted = convertEligibleMessagesToDeletedMarkers(transaction: transaction, mediaBox: mediaBox, ids: ids)
+        if !converted.isEmpty {
+            hardDeleteIds = ids.filter { !converted.contains($0) }
+        }
+    }
+
+    guard !hardDeleteIds.isEmpty else {
+        return
+    }
+
     var resourceIds: [MediaResourceId] = []
     if deleteMedia {
-        for id in ids {
+        for id in hardDeleteIds {
             if id.peerId.namespace == Namespaces.Peer.SecretChat {
                 if let message = transaction.getMessage(id) {
                     addMessageMediaResourceIdsToRemove(message: message, resourceIds: &resourceIds)
@@ -53,7 +180,7 @@ public func _internal_deleteMessages(transaction: Transaction, mediaBox: MediaBo
     if !resourceIds.isEmpty {
         let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
     }
-    for id in ids {
+    for id in hardDeleteIds {
         if id.peerId.namespace == Namespaces.Peer.CloudChannel && id.namespace == Namespaces.Message.Cloud {
             if let message = transaction.getMessage(id) {
                 if let threadId = message.threadId {
@@ -69,8 +196,8 @@ public func _internal_deleteMessages(transaction: Transaction, mediaBox: MediaBo
             }
         }
     }
-    let replacementMessageIds = _internal_ephemeralReplacementMessageIds(transaction: transaction, anchorIds: ids)
-    transaction.deleteMessages(ids + replacementMessageIds, forEachMedia: { _ in
+    let replacementMessageIds = _internal_ephemeralReplacementMessageIds(transaction: transaction, anchorIds: hardDeleteIds)
+    transaction.deleteMessages(hardDeleteIds + replacementMessageIds, forEachMedia: { _ in
     })
 }
 

@@ -1,4 +1,4 @@
-import Foundation
+﻿import Foundation
 import UIKit
 import Intents
 import TelegramPresentationData
@@ -33,6 +33,7 @@ import AttachmentUI
 import MinimizedContainer
 import BrowserUI
 import NewsFeedSupport
+import TelegramIntents
 
 final class UnauthorizedApplicationContext {
     let sharedContext: SharedAccountContextImpl
@@ -168,12 +169,28 @@ final class AuthorizedApplicationContext {
         
         self.context = context
         
+        bindArchiveLockSession(context: context)
+        
         self.showCallsTab = showCallsTab
-        self.showNewsTab = isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 })
+        self.showNewsTab = isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium)
         
         self.notificationController = NotificationContainerController(context: context)
         
         self.rootController = TelegramRootController(context: context)
+        
+        // Handlers capture `self`; assign only after all stored properties (incl. rootController) are set.
+        ArchiveLockSession.shared.willRelockHandler = { [weak self] in
+            guard let self else {
+                return
+            }
+            prepareArchivePrivacyOnResignActive(context: self.context)
+        }
+        ArchiveLockSession.shared.didBecomeActiveHandler = { [weak self] in
+            guard let self else {
+                return
+            }
+            restoreArchivePrivacyOnBecomeActive(context: self.context)
+        }
         self.rootController.minimizedContainer = self.sharedApplicationContext.minimizedContainer[context.account.id]
         self.rootController.minimizedContainerUpdated = { [weak self] minimizedContainer in
             guard let self else {
@@ -206,9 +223,7 @@ final class AuthorizedApplicationContext {
                         guard !locked else {
                             return
                         }
-                        if let tabController = strongSelf.rootController.rootTabController {
-                            let selectedController = tabController.controllers[tabController.selectedIndex]
-                            
+                        if let tabController = strongSelf.rootController.rootTabController, let selectedController = tabController.selectedController {
                             if let index = strongSelf.rootController.viewControllers.lastIndex(where: { controller in
                                 guard let controller = controller as? ViewController else {
                                     return false
@@ -254,22 +269,29 @@ final class AuthorizedApplicationContext {
         if self.rootController.rootTabController == nil {
             self.rootController.addRootControllers(showCallsTab: self.showCallsTab, showNewsTab: self.showNewsTab)
         }
-        if let tabsController = self.rootController.viewControllers.first as? TabBarController, !tabsController.controllers.isEmpty, tabsController.selectedIndex >= 0 {
-            let controller = tabsController.controllers[tabsController.selectedIndex]
+        // Runs on launch and on every account switch, where the controller list is rebuilt. The
+        // conditions here used to bound the subscript from below and rule out an empty list, but
+        // never from above.
+        if let tabsController = self.rootController.viewControllers.first as? TabBarController, let controller = tabsController.selectedController {
             let combinedReady = combineLatest(tabsController.ready.get(), controller.ready.get())
             |> map { $0 && $1 }
             |> filter { $0 }
             |> take(1)
-            self.isReady.set(combinedReady)
+            self.isReady.set(combinedReady
+            |> timeout(2.5, queue: Queue.mainQueue(), alternate: .single(true)))
         } else {
             self.isReady.set(.single(true))
         }
         
         let accountId = context.account.id
+        let accountPeerId = context.account.peerId
         self.loggedOutDisposable.set((context.account.loggedOut
         |> deliverOnMainQueue).start(next: { [weak self] value in
             if value {
                 Logger.shared.log("ApplicationContext", "account logged out")
+                // Don't leave an orphaned Archive-lock password hash behind for an account
+                // that no longer exists on this device.
+                ArchivePasswordKeychain.clear(peerId: accountPeerId)
                 let _ = logoutFromAccount(id: accountId, accountManager: accountManager, alreadyLoggedOutRemotely: false).start()
                 if let strongSelf = self {
                     strongSelf.rootController.currentWindow?.forEachController { controller in
@@ -310,6 +332,9 @@ final class AuthorizedApplicationContext {
                     guard let message = item.0.first else {
                         return false
                     }
+                    if TelegramShadowBan.isHidden(message) {
+                        return false
+                    }
                     if let maybeChatListIndex = chatListIndexMap[message.id.peerId], maybeChatListIndex != nil {
                         return true
                     } else {
@@ -325,8 +350,16 @@ final class AuthorizedApplicationContext {
 
             if let strongSelf = self, let (messages, _, notify, threadData) = messageList.last, let firstMessage = messages.first {
                 if UIApplication.shared.applicationState == .active {
+                    let botThreadId: Int64?
+                    if let user = firstMessage.peers[firstMessage.id.peerId] as? TelegramUser,
+                       let botInfo = user.botInfo, botInfo.flags.contains(.hasForum),
+                       let threadId = firstMessage.threadId, threadId > 0 {
+                        botThreadId = threadId
+                    } else {
+                        botThreadId = nil
+                    }
                     let chatLocation: NavigateToChatControllerParams.Location
-                    if let _ = threadData, let threadId = firstMessage.threadId {
+                    if let threadId = botThreadId ?? (threadData != nil ? firstMessage.threadId : nil) {
                         chatLocation = .replyThread(ChatReplyThreadMessage(
                             peerId: firstMessage.id.peerId, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false
                         ).normalized)
@@ -339,7 +372,7 @@ final class AuthorizedApplicationContext {
                     
                     var chatIsVisible = false
                     if let topController = strongSelf.rootController.topViewController as? ChatControllerImpl, topController.traceVisibility() {
-                        if topController.chatLocation.peerId == firstMessage.id.peerId, (topController.chatLocation.threadId == nil || topController.chatLocation.threadId == firstMessage.threadId) {
+                        if topController.chatLocation.peerId == firstMessage.id.peerId, (topController.chatLocation.threadId == firstMessage.threadId || (botThreadId == nil && topController.chatLocation.threadId == nil)) {
                             chatIsVisible = true
                         }
                     }
@@ -366,15 +399,58 @@ final class AuthorizedApplicationContext {
                     }
                     
                     if let appLockContext = strongSelf.context.sharedContext.appLockContext as? AppLockContextImpl {
-                        let _ = (appLockContext.isCurrentlyLocked
-                        |> take(1)
-                        |> deliverOnMainQueue).start(next: { locked in
+                        let _ = (combineLatest(
+                            appLockContext.isCurrentlyLocked |> take(1),
+                            // A locked, password-protected Archive peer must not produce an
+                            // in-app foreground toast either — that's a separate code path from
+                            // the OS push banner (NotificationService.swift) and was leaking
+                            // sender name/text the same way.
+                            context.account.postbox.transaction { transaction -> [EngineRawMessage] in
+                                guard !archiveNotificationShouldRedact(transaction: transaction, peerId: firstMessage.id.peerId) else {
+                                    return []
+                                }
+                                // A later update may delete a message while this notification is queued.
+                                return messages.compactMap { transaction.getMessage($0.id) }.filter { !$0.isLocallyDeleted && !TelegramShadowBan.isHidden($0) }
+                            }
+                        )
+                        |> deliverOnMainQueue).start(next: { locked, messages in
                             guard let strongSelf = self else {
                                 return
                             }
-                            
-                            guard !locked else {
+
+                            guard !locked, UIApplication.shared.applicationState == .active,
+                                  let currentFirstMessage = messages.first, currentFirstMessage.id == firstMessage.id else {
                                 return
+                            }
+                            let firstMessage = currentFirstMessage
+                            // Fork extras: "suppress notifications for mentions / pinned messages". The
+                            // Notification Service Extension applies the same filter to pushes, but a
+                            // sideloaded build gets no APNs, so this in-app banner (and its sound) is
+                            // what users actually see. Only the notification is skipped; the message,
+                            // its unread-mention badge and the chat's mute state are untouched.
+                            let forkExtrasSettings = strongSelf.context.sharedContext.immediateForkExtrasSettings
+                            if forkExtrasSettings.hideMentionNotifications || forkExtrasSettings.hidePinnedNotifications {
+                                let peerNamespace = firstMessage.id.peerId.namespace
+                                let isGroupLike = peerNamespace != Namespaces.Peer.CloudUser && peerNamespace != Namespaces.Peer.SecretChat
+                                // Same signal the server uses for mention pushes: the `mentioned` flag
+                                // (an @mention or a reply to one of our messages) stored as `.personal`.
+                                let isMention = isGroupLike && firstMessage.attributes.contains(where: { attribute in
+                                    if let attribute = attribute as? NotificationInfoMessageAttribute {
+                                        return attribute.flags.contains(.personal)
+                                    } else {
+                                        return false
+                                    }
+                                })
+                                let isPinnedUpdate = firstMessage.media.contains(where: { media in
+                                    if let action = media as? TelegramMediaAction, case .pinnedMessageUpdated = action.action {
+                                        return true
+                                    } else {
+                                        return false
+                                    }
+                                })
+                                if (isMention && forkExtrasSettings.hideMentionNotifications) || (isPinnedUpdate && forkExtrasSettings.hidePinnedNotifications) {
+                                    return
+                                }
                             }
                             let isMuted = firstMessage.attributes.contains(where: { attribute in
                                 if let attribute = attribute as? NotificationInfoMessageAttribute {
@@ -441,7 +517,7 @@ final class AuthorizedApplicationContext {
                                             return true
                                         }
                                         
-                                        if let topController = strongSelf.rootController.topViewController as? ChatControllerImpl, topController.chatLocation.peerId == chatLocation.peerId, (topController.chatLocation.threadId == nil || topController.chatLocation.threadId == chatLocation.threadId) {
+                                        if botThreadId == nil, let topController = strongSelf.rootController.topViewController as? ChatControllerImpl, topController.chatLocation.peerId == chatLocation.peerId, (topController.chatLocation.threadId == chatLocation.threadId || topController.chatLocation.threadId == nil) {
                                             strongSelf.notificationController.removeItemsWithGroupingKey(firstMessage.id.peerId)
                                             
                                             return false
@@ -454,6 +530,12 @@ final class AuthorizedApplicationContext {
                                                 topContoller.minimizeIfNeeded()
                                             }  else if let topContoller = strongSelf.rootController.topViewController as? BrowserScreen {
                                                 topContoller.requestMinimize(topEdgeOffset: nil, initialVelocity: nil)
+                                            }
+
+                                            if let botThreadId {
+                                                strongSelf.notificationController.removeItemsWithGroupingKey(firstMessage.id.peerId)
+                                                strongSelf.openBotNotificationThread(peerId: firstMessage.id.peerId, threadId: botThreadId, messageId: firstMessage.id)
+                                                return false
                                             }
 
                                             for controller in strongSelf.rootController.viewControllers {
@@ -567,6 +649,7 @@ final class AuthorizedApplicationContext {
                         return
                     }
                     let accountId = strongSelf.context.account.id
+                    let accountPeerId = strongSelf.context.account.peerId
                     let accountManager = strongSelf.context.sharedContext.accountManager
                     let _ = (strongSelf.context.engine.auth.deleteAccount(reason: "GDPR", password: nil)
                     |> deliverOnMainQueue).start(error: { _ in
@@ -578,6 +661,7 @@ final class AuthorizedApplicationContext {
                         (strongSelf.rootController.viewControllers.last as? ViewController)?.present(controller, in: .window(.root))
                     }, completed: {
                         controller?.dismiss()
+                        ArchivePasswordKeychain.clear(peerId: accountPeerId)
                         let _ = logoutFromAccount(id: accountId, accountManager: accountManager, alreadyLoggedOutRemotely: true).start()
                     })
                 }
@@ -604,6 +688,10 @@ final class AuthorizedApplicationContext {
             self.permissionsDisposable.set((combineLatest(queue: .mainQueue(), requiredPermissions(context: context), permissionUISplitTest(postbox: context.account.postbox), permissionsPosition.get(), context.sharedContext.accountManager.noticeEntry(key: ApplicationSpecificNotice.permissionWarningKey(permission: .contacts)!), context.sharedContext.accountManager.noticeEntry(key: ApplicationSpecificNotice.permissionWarningKey(permission: .notifications)!), context.sharedContext.accountManager.noticeEntry(key: ApplicationSpecificNotice.permissionWarningKey(permission: .cellularData)!))
             |> deliverOnMainQueue).start(next: { [weak self] required, splitTest, position, contactsPermissionWarningNotice, notificationsPermissionWarningNotice, cellularDataPermissionWarningNotice in
                 guard let strongSelf = self else {
+                    return
+                }
+                if CommandLine.arguments.contains("--ui-test-skip-permission-prompts") {
+                    strongSelf.currentPermissionsState = nil
                     return
                 }
                 
@@ -759,6 +847,7 @@ final class AuthorizedApplicationContext {
                     if isDropAuth {
                         actions = [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.LogoutOptions_LogOut, action: {
                             if let strongSelf = self {
+                                ArchivePasswordKeychain.clear(peerId: strongSelf.context.account.peerId)
                                 let _ = logoutFromAccount(id: strongSelf.context.account.id, accountManager: strongSelf.context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).start()
                             }
                         })]
@@ -822,9 +911,12 @@ final class AuthorizedApplicationContext {
             }
         })
 
-        self.showNewsTabDisposable = (context.appConfiguration
-        |> map { appConfiguration -> Bool in
-            return isNewsFeedEnabled(appConfiguration: appConfiguration)
+        self.showNewsTabDisposable = (combineLatest(
+            context.appConfiguration,
+            context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+        )
+        |> map { appConfiguration, peer -> Bool in
+            return isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: peer?.isPremium ?? false)
         }
         |> distinctUntilChanged
         |> deliverOnMainQueue).start(next: { [weak self] value in
@@ -882,87 +974,173 @@ final class AuthorizedApplicationContext {
             guard let strongSelf = self else {
                 return
             }
-            let _ = strongSelf.context.sharedContext.callManager?.requestCall(context: strongSelf.context, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false)
+            // Route through AccountContextImpl.requestCall (not callManager directly) so this
+            // Handoff/Siri/URL-scheme call entry point also honors confirmBeforeCall.
+            strongSelf.context.requestCall(peerId: peerId, isVideo: isVideo, completion: {})
         }))
     }
     
-    func openChatWithPeerId(peerId: EnginePeer.Id, threadId: Int64?, messageId: EngineMessage.Id? = nil, activateInput: Bool = false, storyId: EngineStoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false) {
+    private func openBotNotificationThread(peerId: EnginePeer.Id, threadId: Int64, messageId: EngineMessage.Id?) {
+        if let controller = self.rootController.topViewController as? ChatControllerImpl,
+           controller.chatLocation.peerId == peerId, controller.chatLocation.threadId == threadId,
+           controller.subject != .scheduledMessages {
+            controller.hideTopicsPanel = true
+            if let messageId {
+                controller.navigateToMessage(
+                    messageLocation: .id(messageId, .init(timestamp: nil, quote: nil)),
+                    animated: true,
+                    forceInCurrentChat: true
+                )
+            }
+            return
+        }
+
+        let location = NavigateToChatControllerParams.Location.replyThread(ChatReplyThreadMessage(
+            peerId: peerId, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false
+        ))
+        let subject: ChatControllerSubject? = messageId.map {
+            .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false)
+        }
+        let controller = ChatControllerImpl(context: self.context, chatLocation: location.asChatLocation, subject: subject)
+        controller.hideTopicsPanel = true
+        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(
+            navigationController: self.rootController,
+            chatController: controller,
+            context: self.context,
+            chatLocation: location,
+            useExisting: false
+        ))
+    }
+
+    func openChatWithPeerId(peerId: EnginePeer.Id, threadId: Int64?, messageId: EngineMessage.Id? = nil, notificationMessageId: EngineMessage.Id? = nil, activateInput: Bool = false, storyId: EngineStoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false) -> Signal<Never, NoError> {
         if let storyId {
-            var controllers = self.rootController.viewControllers
-            controllers = controllers.filter { c in
-                if c is StoryContainerScreen {
-                    return false
-                }
-                return true
-            }
+            let controllers = self.rootController.viewControllers.filter { !($0 is StoryContainerScreen) }
             self.rootController.setViewControllers(controllers, animated: false)
-            
             self.rootController.chatListController?.openStoriesFromNotification(peerId: storyId.peerId, storyId: storyId.id)
+            return .complete()
+        }
+
+        var visiblePeerId: EnginePeer.Id?
+        if let controller = self.rootController.topViewController as? ChatControllerImpl, controller.chatLocation.peerId == peerId, controller.chatLocation.threadId == threadId {
+            visiblePeerId = peerId
+        }
+        guard visiblePeerId != peerId || messageId != nil || notificationMessageId != nil else {
+            return .complete()
+        }
+
+        let isOutgoingMessage: Signal<Bool, NoError>
+        if let messageId {
+            let accountPeerId = self.context.account.peerId
+            isOutgoingMessage = self.context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: messageId))
+            |> map { message in
+                return message.map { !$0._asMessage().effectivelyIncoming(accountPeerId) } ?? false
+            }
         } else {
-            var visiblePeerId: EnginePeer.Id?
-            if let controller = self.rootController.topViewController as? ChatControllerImpl, controller.chatLocation.peerId == peerId, controller.chatLocation.threadId == threadId {
-                visiblePeerId = peerId
+            isOutgoingMessage = .single(false)
+        }
+
+        return combineLatest(
+            queue: Queue.mainQueue(),
+            self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)),
+            isOutgoingMessage
+        )
+        |> mapToSignal { [weak self] peer, isOutgoingMessage -> Signal<Never, NoError> in
+            guard let self, let peer else {
+                return .complete()
             }
-            
-            if visiblePeerId != peerId || messageId != nil {
-                let isOutgoingMessage: Signal<Bool, NoError>
-                if let messageId {
-                    let accountPeerId = self.context.account.peerId
-                    isOutgoingMessage = self.context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: messageId))
-                    |> map { message -> Bool in
-                        if let message {
-                            return !message._asMessage().effectivelyIncoming(accountPeerId)
-                        } else {
-                            return false
-                        }
-                    }
-                } else {
-                    isOutgoingMessage = .single(false)
+
+            let isThreadedBot: Bool
+            if case let .user(user) = peer, let botInfo = user.botInfo, botInfo.flags.contains(.hasForum) {
+                isThreadedBot = true
+            } else {
+                isThreadedBot = false
+            }
+            if isThreadedBot, let threadId {
+                self.openBotNotificationThread(peerId: peerId, threadId: threadId, messageId: notificationMessageId)
+                return .complete()
+            }
+
+            let openChat = { [weak self] in
+                guard let self else {
+                    return
                 }
-                let _ = combineLatest(
-                    queue: Queue.mainQueue(),
-                    self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)),
-                    isOutgoingMessage
-                ).start(next: { peer, isOutgoingMessage in
-                    guard let peer = peer else {
-                        return
-                    }
-                    
-                    let chatLocation: NavigateToChatControllerParams.Location
-                    if let threadId = threadId {
-                        chatLocation = .replyThread(ChatReplyThreadMessage(
-                            peerId: peerId, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false
-                        ))
-                    } else {
-                        chatLocation = .peer(peer)
-                    }
-                    
-                    if openAppIfAny, case let .user(user) = peer, let botInfo = user.botInfo, botInfo.flags.contains(.hasWebApp), let parentController = self.rootController.viewControllers.last as? ViewController {
-                        self.context.sharedContext.openWebApp(
-                            context: self.context,
-                            parentController: parentController,
-                            updatedPresentationData: nil,
-                            botPeer: peer,
-                            chatPeer: nil,
-                            threadId: nil,
-                            buttonText: "",
-                            url: "",
-                            simple: true,
-                            source: .generic,
-                            skipTermsOfService: true,
-                            payload: nil,
-                            verifyAgeCompletion: nil
-                        )
-                    } else {
-                        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: self.rootController, context: self.context, chatLocation: chatLocation, subject: alwaysKeepMessageId || isOutgoingMessage ? messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false) } : nil, activateInput: activateInput ? .text : nil))
-                    }
-                })
+                if openAppIfAny, case let .user(user) = peer, let botInfo = user.botInfo, botInfo.flags.contains(.hasWebApp), let parentController = self.rootController.viewControllers.last as? ViewController {
+                    self.context.sharedContext.openWebApp(
+                        context: self.context,
+                        parentController: parentController,
+                        updatedPresentationData: nil,
+                        botPeer: peer,
+                        chatPeer: nil,
+                        threadId: nil,
+                        buttonText: "",
+                        url: "",
+                        simple: true,
+                        source: .generic,
+                        skipTermsOfService: true,
+                        payload: nil,
+                        verifyAgeCompletion: nil
+                    )
+                    return
+                }
+                let chatLocation: NavigateToChatControllerParams.Location
+                if let threadId {
+                    chatLocation = .replyThread(ChatReplyThreadMessage(
+                        peerId: peerId, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false
+                    ))
+                } else {
+                    chatLocation = .peer(peer)
+                }
+                self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: self.rootController, context: self.context, chatLocation: chatLocation, subject: alwaysKeepMessageId || isOutgoingMessage ? messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false) } : nil, activateInput: activateInput ? .text : nil))
             }
+
+            if isThreadedBot, let notificationMessageId, notificationMessageId.namespace == Namespaces.Message.Cloud {
+                return self.context.engine.messages.downloadMessage(messageId: notificationMessageId)
+                |> deliverOnMainQueue
+                |> mapToSignal { [weak self] message -> Signal<Never, NoError> in
+                    if let message, message.id == notificationMessageId, let threadId = message.threadId, threadId > 0 {
+                        self?.openBotNotificationThread(peerId: peerId, threadId: threadId, messageId: notificationMessageId)
+                    } else {
+                        openChat()
+                    }
+                    return .complete()
+                }
+            }
+            if visiblePeerId != peerId || messageId != nil {
+                openChat()
+            }
+            return .complete()
         }
     }
-    
+
     func openUrl(_ url: URL, external: Bool = false) {
         if self.rootController.rootTabController != nil {
+            let scheme = url.scheme?.lowercased()
+            let host = url.host?.lowercased()
+            if scheme == "anva", host == "ask_my_bot" {
+                guard let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                      let value = queryItems.first(where: { $0.name == "bot" })?.value.flatMap(anvaBotShareUserId) else {
+                    return
+                }
+                let botPeerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(value))
+                if let value = queryItems.first(where: { $0.name == "photos" })?.value,
+                   let sessionId = UUID(uuidString: value) {
+                    let photos = self.takeAnvaSharedPhotos(sessionId: sessionId)
+                    if !photos.isEmpty {
+                        self.rootController.openAnvaBotNewThread(botPeerId: botPeerId, sharedPhotos: photos)
+                    }
+                } else if let value = queryItems.first(where: { $0.name == "url" })?.value,
+                          let sharedLink = URL(string: value),
+                          let linkScheme = sharedLink.scheme?.lowercased(),
+                          linkScheme == "http" || linkScheme == "https",
+                          let linkHost = sharedLink.host, !linkHost.isEmpty {
+                    self.rootController.openAnvaBotNewThread(botPeerId: botPeerId, sharedLink: sharedLink)
+                }
+                return
+            }
+            if (scheme == "anva" && host == "new_thread") || (scheme == "tg" && host == "anva_new_thread") {
+                self.rootController.openAnvaBotNewThread()
+                return
+            }
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             self.context.sharedContext.openExternalUrl(context: self.context, urlContext: external ? .external : .generic, url: url.absoluteString, forceExternal: false, presentationData: presentationData, navigationController: self.rootController, dismissInput: { [weak self] in
                 self?.rootController.view.endEditing(true)
@@ -970,6 +1148,26 @@ final class AuthorizedApplicationContext {
         } else {
             self.scheduledOpenExternalUrl = url
         }
+    }
+
+    private func takeAnvaSharedPhotos(sessionId: UUID) -> [UIImage] {
+        let container = URL(fileURLWithPath: self.context.sharedContext.applicationBindings.containerPath, isDirectory: true)
+        let directory = container.appendingPathComponent("telegram-data/share/ask-my-bot", isDirectory: true)
+            .appendingPathComponent(sessionId.uuidString, isDirectory: true)
+        let fileManager = FileManager.default
+        defer { try? fileManager.removeItem(at: directory) }
+        guard let entries = try? fileManager.contentsOfDirectory(atPath: directory.path), (1 ... 10).contains(entries.count) else {
+            return []
+        }
+        var photos: [UIImage] = []
+        for index in 0 ..< entries.count {
+            let file = directory.appendingPathComponent("\(index)")
+            guard let bytes = try? Data(contentsOf: file), let image = UIImage(data: bytes) else {
+                return []
+            }
+            photos.append(image)
+        }
+        return photos
     }
     
     func openRootSearch() {

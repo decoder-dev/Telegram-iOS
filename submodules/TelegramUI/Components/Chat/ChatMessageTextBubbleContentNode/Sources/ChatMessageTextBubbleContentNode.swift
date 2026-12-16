@@ -281,6 +281,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 if item.attributes.updatingMedia != nil {
                     edited = true
                 }
+                let deleted = item.message.isLocallyDeleted
                 var viewCount: Int?
                 var dateReplies = 0
                 var starsCount: Int64?
@@ -301,6 +302,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     } else if let attribute = attribute as? PaidStarsMessageAttribute, item.message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
                         starsCount = attribute.stars.value
                     }
+                }
+                if deleted {
+                    edited = false
                 }
                 
                 let dateFormat: MessageTimestampStatusFormat
@@ -331,8 +335,6 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     } else {
                         displayStatus = false
                     }
-                } else if !item.presentationData.chatBubbleCorners.hasTails {
-                    displayStatus = false
                 } else if case let .messageOptions(_, _, info) = item.associatedData.subject, case let .link(link) = info, link.isCentered {
                     displayStatus = false
                 }
@@ -414,7 +416,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     
                     let translateToLanguage = item.associatedData.translateToLanguage
                     var isSummarized = false
-                    if item.controllerInteraction.summarizedMessageIds.contains(item.message.id) {
+                    if !ForkAIFeaturesSettings.hidden && item.controllerInteraction.summarizedMessageIds.contains(item.message.id) {
                         isSummarized = true
                     }
                     
@@ -598,7 +600,15 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                         }
                     }
                     
-                    attributedText = stringWithAppliedEntities(rawText, entities: entities, strings: item.presentationData.strings, dateTimeFormat: item.presentationData.dateTimeFormat, baseColor: messageTheme.primaryTextColor, linkColor: messageTheme.linkTextColor, baseQuoteTintColor: mainColor, baseQuoteSecondaryTintColor: secondaryColor, baseQuoteTertiaryTintColor: tertiaryColor, codeBlockTitleColor: codeBlockTitleColor, codeBlockAccentColor: codeBlockAccentColor, codeBlockBackgroundColor: codeBlockBackgroundColor, codeBlockFillColor: codeBlockFillColor, baseFont: textFont, linkFont: textFont, boldFont: item.presentationData.messageBoldFont, italicFont: item.presentationData.messageItalicFont, boldItalicFont: item.presentationData.messageBoldItalicFont, fixedFont: item.presentationData.messageFixedFont, blockQuoteFont: item.presentationData.messageBlockQuoteFont, underlineLinks: underlineLinks, message: item.message, adjustQuoteFontSize: true, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight)
+                    let entitiesAppliedText = stringWithAppliedEntities(rawText, entities: entities, strings: item.presentationData.strings, dateTimeFormat: item.presentationData.dateTimeFormat, baseColor: messageTheme.primaryTextColor, linkColor: messageTheme.linkTextColor, baseQuoteTintColor: mainColor, baseQuoteSecondaryTintColor: secondaryColor, baseQuoteTertiaryTintColor: tertiaryColor, codeBlockTitleColor: codeBlockTitleColor, codeBlockAccentColor: codeBlockAccentColor, codeBlockBackgroundColor: codeBlockBackgroundColor, codeBlockFillColor: codeBlockFillColor, baseFont: textFont, linkFont: textFont, boldFont: item.presentationData.messageBoldFont, italicFont: item.presentationData.messageItalicFont, boldItalicFont: item.presentationData.messageBoldItalicFont, fixedFont: item.presentationData.messageFixedFont, blockQuoteFont: item.presentationData.messageBlockQuoteFont, underlineLinks: underlineLinks, message: item.message, adjustQuoteFontSize: true, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight)
+                    // Extras "avatars in mentions" (Arena/Donutgram). `textWithMentionAvatars` indexes the
+                    // string with the entities' own offsets, which index `rawText`; it is only applied
+                    // when no entity substitution (e.g. `.FormattedDate`) changed the text's length.
+                    if ArenaSettings.shared.showsMentionAvatars, entitiesAppliedText.length == (rawText as NSString).length {
+                        attributedText = textWithMentionAvatars(entitiesAppliedText, entities: entities, peers: item.message.peers.map { EnginePeer($0.1) })
+                    } else {
+                        attributedText = entitiesAppliedText
+                    }
                 } else if !rawText.isEmpty {
                     attributedText = NSAttributedString(string: rawText, font: textFont, textColor: messageTheme.primaryTextColor)
                 } else {
@@ -667,7 +677,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     cutout: nil,
                     insets: textInsets,
                     lineColor: messageTheme.accentControlColor,
-                    displayContentsUnderSpoilers: displayContentsUnderSpoilers.value,
+                    displayContentsUnderSpoilers: displayContentsUnderSpoilers.value || ForkExtrasHotFlags.autoRevealSpoilers,
                     customTruncationToken: customTruncationToken,
                     expandedBlocks: expandedBlockIds,
                     computeCharacterRects: true
@@ -709,6 +719,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                         context: item.context,
                         presentationData: item.presentationData,
                         edited: edited && !item.presentationData.isPreview,
+                        deleted: deleted && !item.presentationData.isPreview,
                         impressionCount: !item.presentationData.isPreview ? viewCount : nil,
                         dateText: dateText,
                         type: statusType,
@@ -1580,7 +1591,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
     }
     
     override public func willUpdateIsExtractedToContextPreview(_ value: Bool) {
-        if !value {
+        if !value, self.textSelectionNode?.messageAction == nil {
             if let textSelectionNode = self.textSelectionNode {
                 self.textSelectionNode = nil
                 textSelectionNode.highlightAreaNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
@@ -1592,6 +1603,22 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         }
     }
     
+    override public func canSelectText(at point: CGPoint) -> Bool {
+        let textNode = self.textNode.textNode
+        let localPoint = self.view.convert(point, to: textNode.view)
+        return textNode.bounds.contains(localPoint) && textNode.attributesAtPoint(localPoint, orNearest: false) != nil
+    }
+
+    override public func selectText(at point: CGPoint, messageAction: (title: String, perform: () -> Void)) -> Bool {
+        self.updateIsExtractedToContextPreview(true)
+        guard let selection = self.textSelectionNode else { return false }
+        selection.messageAction = messageAction
+        selection.cancelSelectionOnOutsideTap = true
+        if selection.selectWord(at: self.view.convert(point, to: selection.view)) { return true }
+        selection.cancelSelection()
+        return false
+    }
+
     override public func updateIsExtractedToContextPreview(_ value: Bool) {
         if value {
             if self.textSelectionNode == nil, let item = self.item, let rootNode = item.controllerInteraction.chatControllerNode() {
@@ -1606,7 +1633,16 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 }
                 
                 let textSelectionNode = TextSelectionNode(theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: item.presentationData.theme.theme.overallDarkAppearance), strings: item.presentationData.strings, textNodeOrView: .node(self.textNode.textNode), updateIsActive: { [weak self] value in
-                    self?.updateIsTextSelectionActive?(value)
+                    guard let self else {
+                        return
+                    }
+                    if !value, let selection = self.textSelectionNode, selection.messageAction != nil {
+                        selection.messageAction = nil
+                        selection.isUserInteractionEnabled = false
+                        self.updateIsExtractedToContextPreview(false)
+                    } else if self.textSelectionNode?.messageAction == nil {
+                        self.updateIsTextSelectionActive?(value)
+                    }
                 }, present: { [weak self] c, a in
                     guard let self, let item = self.item else {
                         return
@@ -1661,7 +1697,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 if item.message.id.peerId.namespace == Namespaces.Peer.SecretChat || item.message.id.peerId.isVerificationCodes {
                     enableQuote = false
                 }
-                if item.message.containsSecretMedia {
+                if item.message.shouldDrawSecretMediaBlur {
                     enableQuote = false
                 }
                 if item.associatedData.translateToLanguage != nil {
@@ -1671,6 +1707,12 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 textSelectionNode.enableQuote = enableQuote
                 textSelectionNode.enableTranslate = enableOtherActions
                 textSelectionNode.enableShare = enableOtherActions && enableCopy
+                if enableOtherActions {
+                    let lang = item.presentationData.strings.baseLanguageCode
+                    textSelectionNode.addFilterTitle = lang.hasPrefix("ru") ? "Добавить фильтр" : "Add filter"
+                } else {
+                    textSelectionNode.addFilterTitle = nil
+                }
                 textSelectionNode.menuSkipCoordnateConversion = !enableOtherActions
                 self.textSelectionNode = textSelectionNode
                 self.containerNode.addSubnode(textSelectionNode)
@@ -1679,7 +1721,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 textSelectionNode.highlightAreaNode.frame = self.textNode.textNode.frame
             }
         } else {
-            if let textSelectionNode = self.textSelectionNode {
+            if let textSelectionNode = self.textSelectionNode, textSelectionNode.messageAction == nil {
                 self.textSelectionNode = nil
                 self.updateIsTextSelectionActive?(false)
                 textSelectionNode.highlightAreaNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
@@ -1689,7 +1731,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 })
             }
             
-            if self.displayContentsUnderSpoilers.value {
+            if self.textSelectionNode?.messageAction == nil && self.displayContentsUnderSpoilers.value {
                 self.updateDisplayContentsUnderSpoilers(value: false, at: nil)
             }
         }

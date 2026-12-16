@@ -7,10 +7,11 @@ import ComponentFlow
 import ComponentDisplayAdapters
 import TabBarComponent
 import TabBarLayout
-import GlassControls
 
 final class TabBarControllerNode: ASDisplayNode {
     private struct Params: Equatable {
+        let tabBarLayout: BananaTabBarLayout
+        let showsSearch: Bool
         let layout: ContainerViewLayout
         let toolbar: Toolbar?
         let isTabBarHidden: Bool
@@ -25,6 +26,9 @@ final class TabBarControllerNode: ASDisplayNode {
             currentControllerSearchState: ViewController.TabBarSearchState?,
             itemCount: Int
         ) {
+            let tabBarLayout = BananaTabBarLayout.current
+            self.tabBarLayout = tabBarLayout
+            self.showsSearch = tabBarLayout.showsSearch(hideChatListSearch: BananaChatListHeader.current.hidesSearch)
             self.layout = layout
             self.toolbar = toolbar
             self.isTabBarHidden = isTabBarHidden
@@ -55,6 +59,7 @@ final class TabBarControllerNode: ASDisplayNode {
     
     private var theme: PresentationTheme
     private var strings: PresentationStrings
+    private var contentFontSize: CGFloat
     private let itemSelected: (Int, Bool, [ASDisplayNode]) -> Void
     private let itemHasDoubleTapAction: (Int) -> Bool
     private let itemDoubleTapped: (Int) -> Void
@@ -63,7 +68,7 @@ final class TabBarControllerNode: ASDisplayNode {
     private let tabBarView = ComponentView<Empty>()
     
     private let disabledOverlayNode: ASDisplayNode
-    private var toolbar: ComponentView<Empty>?
+    private var toolbarNode: ToolbarNode?
     private let toolbarActionSelected: (ToolbarActionOption) -> Void
     private let disabledPressed: () -> Void
     private let activateSearch: () -> Void
@@ -75,11 +80,18 @@ final class TabBarControllerNode: ASDisplayNode {
     private weak var currentController: ViewController?
     
     private var layoutResult: LayoutResult?
+    private var tabSettingsObservers: [NSObjectProtocol] = []
     /// What the last layout pass applied to the bar; its placement is nil while the bar is horizontal.
     private var appliedPlacement: TabBarAppliedPlacement?
     private var isUpdateRequested: Bool = false
     private var isChangingSelectedIndex: Bool = false
     
+    deinit {
+        for tabSettingsObserver in self.tabSettingsObservers {
+            NotificationCenter.default.removeObserver(tabSettingsObserver)
+        }
+    }
+
     func setCurrentController(_ controller: ViewController?) -> () -> Void {
         guard controller !== self.currentController else {
             return {}
@@ -112,9 +124,10 @@ final class TabBarControllerNode: ASDisplayNode {
         return nil
     }
     
-    init(theme: PresentationTheme, strings: PresentationStrings, itemSelected: @escaping (Int, Bool, [ASDisplayNode]) -> Void, itemHasDoubleTapAction: @escaping (Int) -> Bool, itemDoubleTapped: @escaping (Int) -> Void, contextAction: @escaping (Int, ContextExtractedContentContainingView, ContextGesture) -> Void, swipeAction: @escaping (Int, TabBarItemSwipeDirection) -> Void, toolbarActionSelected: @escaping (ToolbarActionOption) -> Void, disabledPressed: @escaping () -> Void, activateSearch: @escaping () -> Void, deactivateSearch: @escaping () -> Void) {
+    init(theme: PresentationTheme, strings: PresentationStrings, contentFontSize: CGFloat = 17.0, itemSelected: @escaping (Int, Bool, [ASDisplayNode]) -> Void, itemHasDoubleTapAction: @escaping (Int) -> Bool, itemDoubleTapped: @escaping (Int) -> Void, contextAction: @escaping (Int, ContextExtractedContentContainingView, ContextGesture) -> Void, swipeAction: @escaping (Int, TabBarItemSwipeDirection) -> Void, toolbarActionSelected: @escaping (ToolbarActionOption) -> Void, disabledPressed: @escaping () -> Void, activateSearch: @escaping () -> Void, deactivateSearch: @escaping () -> Void) {
         self.theme = theme
         self.strings = strings
+        self.contentFontSize = contentFontSize
         self.itemSelected = itemSelected
         self.itemHasDoubleTapAction = itemHasDoubleTapAction
         self.itemDoubleTapped = itemDoubleTapped
@@ -128,6 +141,12 @@ final class TabBarControllerNode: ASDisplayNode {
         self.deactivateSearch = deactivateSearch
 
         super.init()
+        for name in [BananaTabBarLayout.didChangeNotification, BananaChatListHeader.didChangeNotification] {
+            self.tabSettingsObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, let result = self.layoutResult else { return }
+                let _ = self.containerLayoutUpdated(result.params.layout, toolbar: result.params.toolbar, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.35, curve: .spring))
+            })
+        }
         
         self.setViewBlock({
             return View(frame: CGRect())
@@ -168,7 +187,18 @@ final class TabBarControllerNode: ASDisplayNode {
         self.backgroundColor = theme.list.plainBackgroundColor
         
         self.disabledOverlayNode.backgroundColor = theme.rootController.tabBar.backgroundColor.withAlphaComponent(0.5)
-        self.requestUpdate()
+        if self.isNodeLoaded {
+            self.requestUpdate()
+        }
+    }
+    
+    func updateContentFontSize(_ contentFontSize: CGFloat) {
+        if self.contentFontSize != contentFontSize {
+            self.contentFontSize = contentFontSize
+            if self.isNodeLoaded {
+                self.requestUpdate()
+            }
+        }
     }
     
     func updateIsTabBarEnabled(_ value: Bool, transition: ContainedViewLayoutTransition) {
@@ -219,7 +249,7 @@ final class TabBarControllerNode: ASDisplayNode {
 
         var tabBarBottomInset: CGFloat = panelsBottomInset
         if let currentController = self.currentController {
-            if let tabBarSearchState = currentController.tabBarSearchState, tabBarSearchState.isActive, let inputHeight = params.layout.inputHeight, inputHeight != 0.0 {
+            if params.showsSearch, let tabBarSearchState = currentController.tabBarSearchState, tabBarSearchState.isActive, let inputHeight = params.layout.inputHeight, inputHeight != 0.0 {
                 tabBarBottomInset = max(tabBarBottomInset, inputHeight + 8.0)
             }
         }
@@ -268,6 +298,7 @@ final class TabBarControllerNode: ASDisplayNode {
             component: AnyComponent(TabBarComponent(
                 theme: self.theme,
                 strings: self.strings,
+                contentFontSize: self.contentFontSize,
                 items: self.tabBarItems.map { item in
                     let itemId = AnyHashable(ObjectIdentifier(item.item))
                     
@@ -301,7 +332,7 @@ final class TabBarControllerNode: ASDisplayNode {
                         }
                     )
                 },
-                search: sidePlacement != nil ? nil : self.currentController?.tabBarSearchState.flatMap { tabBarSearchState in
+                search: sidePlacement != nil || !params.showsSearch ? nil : self.currentController?.tabBarSearchState.flatMap { tabBarSearchState in
                     return TabBarComponent.Search(
                         isActive: tabBarSearchState.isActive,
                         activate: { [weak self] in
@@ -321,7 +352,9 @@ final class TabBarControllerNode: ASDisplayNode {
                 selectedId: selectedId,
                 outerInsets: UIEdgeInsets(top: 0.0, left: sideInset, bottom: tabBarBottomInset, right: sideInset),
                 axis: sidePlacement == nil ? .horizontal : .vertical,
-                isCompact: tabBarIsCompact(layout: params.layout, sidePlacement: sidePlacement)
+                isCompact: tabBarIsCompact(layout: params.layout, sidePlacement: sidePlacement),
+                layout: params.tabBarLayout,
+                usesClassicAppearance: true
             )),
             environment: {},
             containerSize: sidePlacement?.frame.size ?? CGSize(width: params.layout.size.width - sideInset * 2.0, height: 100.0)
@@ -356,101 +389,51 @@ final class TabBarControllerNode: ASDisplayNode {
         
         tabBarFrameTransition.updateFrame(node: self.disabledOverlayNode, frame: tabBarFrame)
         
-        let toolbarHeight = 44.0
-        let toolbarFrame: CGRect
-        if sidePlacement != nil {
-            toolbarFrame = tabBarSideToolbarFrame(layout: params.layout, sideMargin: sideInset, bottomInset: panelsBottomInset, height: toolbarHeight)
-        } else {
-            toolbarFrame = CGRect(origin: CGPoint(x: sideInset, y: params.layout.size.height - panelsBottomInset - toolbarHeight), size: CGSize(width: params.layout.size.width - sideInset * 2.0, height: toolbarHeight))
-        }
-        
+        let toolbarHeight: CGFloat = 44.0
+        let toolbarInset = panelsBottomInset + toolbarHeight
         if let toolbarData = params.toolbar {
-            let toolbar: ComponentView<Empty>
-            var toolbarTransition = ComponentTransition(transition)
-            if let current = self.toolbar {
-                toolbar = current
+            let toolbarNode: ToolbarNode
+            let theme = ToolbarTheme(rootControllerTheme: self.theme)
+            if let current = self.toolbarNode {
+                toolbarNode = current
+                toolbarNode.updateTheme(theme)
             } else {
-                toolbar = ComponentView()
-                self.toolbar = toolbar
-                toolbarTransition = .immediate
+                toolbarNode = ToolbarNode(
+                    theme: theme,
+                    displaySeparator: true,
+                    left: { [weak self] in self?.toolbarActionSelected(.left) },
+                    right: { [weak self] in self?.toolbarActionSelected(.right) },
+                    middle: { [weak self] in self?.toolbarActionSelected(.middle) }
+                )
+                toolbarNode.alpha = 0.0
+                self.toolbarNode = toolbarNode
+                self.addSubnode(toolbarNode)
             }
-            
-            let _ = toolbar.update(
-                transition: toolbarTransition,
-                component: AnyComponent(GlassControlPanelComponent(
-                    theme: self.theme,
-                    leftItem: toolbarData.leftAction.flatMap { value in
-                        return GlassControlPanelComponent.Item(
-                            items: [GlassControlGroupComponent.Item(
-                                id: "left_" + value.title,
-                                content: .text(value.title),
-                                action: value.isEnabled ? { [weak self] in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.toolbarActionSelected(.left)
-                                } : nil
-                            )],
-                            background: .panel
-                        )
-                    },
-                    centralItem: toolbarData.middleAction.flatMap { value in
-                        return GlassControlPanelComponent.Item(
-                            items: [GlassControlGroupComponent.Item(
-                                id: "right_" + value.title,
-                                content: .text(value.title),
-                                action: value.isEnabled ? { [weak self] in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.toolbarActionSelected(.middle)
-                                } : nil
-                            )],
-                            background: .panel
-                        )
-                    },
-                    rightItem: toolbarData.rightAction.flatMap { value in
-                        return GlassControlPanelComponent.Item(
-                            items: [GlassControlGroupComponent.Item(
-                                id: "right_" + value.title,
-                                content: .text(value.title),
-                                action: value.isEnabled ? { [weak self] in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.toolbarActionSelected(.right)
-                                } : nil
-                            )],
-                            background: .panel
-                        )
-                    },
-                    centerAlignmentIfPossible: true
-                )),
-                environment: {},
-                containerSize: toolbarFrame.size
-            )
-            
-            if let toolbarView = toolbar.view {
-                if toolbarView.superview == nil {
-                    self.view.addSubview(toolbarView)
-                    toolbarView.alpha = 0.0
-                }
-                toolbarTransition.setFrame(view: toolbarView, frame: toolbarFrame)
-                ComponentTransition(transition).setAlpha(view: toolbarView, alpha: 1.0)
+
+            let toolbarFrame: CGRect
+            let safeInsets: UIEdgeInsets
+            if sidePlacement != nil {
+                toolbarFrame = tabBarSideToolbarFrame(layout: params.layout, sideMargin: sideInset, bottomInset: panelsBottomInset, height: toolbarHeight)
+                safeInsets = .zero
+            } else {
+                toolbarFrame = CGRect(x: 0.0, y: params.layout.size.height - toolbarInset, width: params.layout.size.width, height: toolbarInset)
+                safeInsets = params.layout.safeInsets
             }
-        } else if let toolbar = self.toolbar {
-            self.toolbar = nil
-            if let toolbarView = toolbar.view {
-                ComponentTransition(transition).setAlpha(view: toolbarView, alpha: 0.0, completion: { [weak toolbarView] _ in
-                    toolbarView?.removeFromSuperview()
-                })
-            }
+            transition.updateFrame(node: toolbarNode, frame: toolbarFrame)
+            toolbarNode.updateLayout(size: toolbarFrame.size, leftInset: safeInsets.left, rightInset: safeInsets.right, additionalSideInsets: .zero, bottomInset: toolbarFrame.height - toolbarHeight, toolbar: toolbarData, transition: transition, fontSize: self.contentFontSize)
+            transition.updateAlpha(node: toolbarNode, alpha: 1.0)
+            return toolbarInset
+        } else if let toolbarNode = self.toolbarNode {
+            self.toolbarNode = nil
+            toolbarNode.isUserInteractionEnabled = false
+            transition.updateAlpha(node: toolbarNode, alpha: 0.0, completion: { [weak toolbarNode] _ in
+                toolbarNode?.removeFromSupernode()
+            })
         }
-        
+
         if sidePlacement != nil {
-            // The content already keeps clear of the strip through the side safe inset; only the edit
-            // toolbar at the bottom needs an inset.
-            return params.toolbar != nil ? panelsBottomInset + toolbarHeight : nil
+            // The content already keeps clear of the strip through the side safe inset.
+            return nil
         }
         return params.layout.size.height - tabBarFrame.minY
     }

@@ -4,9 +4,9 @@ import Display
 import ComponentFlow
 import TelegramPresentationData
 
-public func generateDisclosureActionBoostLevelBadgeImage(text: String) -> UIImage {
+public func generateDisclosureActionBoostLevelBadgeImage(text: String, fontSize: CGFloat = 17.0) -> UIImage {
     let attributedText = NSAttributedString(string: text, attributes: [
-        .font: Font.medium(12.0),
+        .font: Font.medium(floor(fontSize * 12.0 / 17.0)),
         .foregroundColor: UIColor.white
     ])
     let bounds = attributedText.boundingRect(with: CGSize(width: 100.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil)
@@ -44,13 +44,16 @@ public func generateDisclosureActionBoostLevelBadgeImage(text: String) -> UIImag
 public final class BoostLevelIconComponent: Component {
     let strings: PresentationStrings
     let level: Int
+    let fontSize: CGFloat
     
     public init(
         strings: PresentationStrings,
-        level: Int
+        level: Int,
+        fontSize: CGFloat = 17.0
     ) {
         self.strings = strings
         self.level = level
+        self.fontSize = fontSize
     }
     
     public static func ==(lhs: BoostLevelIconComponent, rhs: BoostLevelIconComponent) -> Bool {
@@ -58,6 +61,9 @@ public final class BoostLevelIconComponent: Component {
             return false
         }
         if lhs.level != rhs.level {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -82,7 +88,7 @@ public final class BoostLevelIconComponent: Component {
         
         func update(component: BoostLevelIconComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
             if self.component != component {
-                self.imageView.image = generateDisclosureActionBoostLevelBadgeImage(text: component.strings.Channel_Appearance_BoostLevel("\(component.level)").string)
+                self.imageView.image = generateDisclosureActionBoostLevelBadgeImage(text: component.strings.Channel_Appearance_BoostLevel("\(component.level)").string, fontSize: component.fontSize)
             }
             self.component = component
             

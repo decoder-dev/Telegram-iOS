@@ -175,6 +175,7 @@ private final class WalletPeerSelectionRecipientView: UIControl {
     func update(
         recipient: WalletContext.ResolvedTransferRecipient,
         theme: PresentationTheme,
+        listsFontSizeBase: CGFloat,
         size: CGSize,
         transition: ComponentTransition
     ) {
@@ -189,10 +190,10 @@ private final class WalletPeerSelectionRecipientView: UIControl {
         }
 
         self.titleLabel.text = title
-        self.titleLabel.font = Font.medium(16.0)
+        self.titleLabel.font = Font.medium(floor(listsFontSizeBase * 16.0 / 17.0))
         self.titleLabel.textColor = theme.list.itemPrimaryTextColor
         self.subtitleLabel.text = subtitle
-        self.subtitleLabel.font = Font.regular(14.0)
+        self.subtitleLabel.font = Font.regular(floor(listsFontSizeBase * 14.0 / 17.0))
         self.subtitleLabel.textColor = theme.list.itemSecondaryTextColor
         self.subtitleLabel.isHidden = subtitle == nil
         self.chevronView.image = generateTintedImage(
@@ -365,7 +366,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
             case let .moveToGifts(title):
                 return ContactListActionItem(
                     presentationData: ItemListPresentationData(listNode.presentationData),
-                    systemStyle: .glass,
+                    systemStyle: .legacy,
                     title: title,
                     icon: .generic(walletMoveActionIcon("Wallet/MoveToGifts")!),
                     actionStyle: .generic,
@@ -1277,7 +1278,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
                 titleComponent: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: strings.Wallet_Recipient_Title,
-                        font: Font.semibold(17.0),
+                        font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                         textColor: theme.rootController.navigationBar.primaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -1413,6 +1414,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
             }
 
             let environment = environment[EnvironmentType.self].value
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let themeUpdated = self.environment?.theme !== environment.theme
             self.component = component
             self.environment = environment
@@ -1525,7 +1527,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
                             id: AnyHashable("paste"),
                             component: AnyComponent(Text(
                                 text: environment.strings.Common_Paste,
-                                font: Font.semibold(15.0),
+                                font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
                                 color: environment.theme.list.itemAccentColor
                             ))
                         ),
@@ -1590,7 +1592,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
                     )
                     searchBarNode.placeholderString = NSAttributedString(
                         string: environment.strings.Wallet_Recipient_Placeholder,
-                        font: Font.regular(17.0),
+                        font: Font.regular(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                         textColor: searchBarTheme.placeholder
                     )
                     searchBarNode.autocapitalization = .none
@@ -1685,6 +1687,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
                 self.recipientView.update(
                     recipient: recipient,
                     theme: environment.theme,
+                    listsFontSizeBase: fontSize,
                     size: recipientFrame.size,
                     transition: .immediate
                 )
@@ -1901,7 +1904,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
                         component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.Wallet_Recipient_NoResults,
-                                font: Font.semibold(17.0),
+                                font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                                 textColor: environment.theme.list.itemSecondaryTextColor
                             )),
                             horizontalAlignment: .center
@@ -1916,7 +1919,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: emptyResultsText,
-                            font: Font.regular(15.0),
+                            font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                             textColor: environment.theme.list.itemSecondaryTextColor
                         )),
                         horizontalAlignment: .center,
@@ -2036,7 +2039,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: environment.theme.list.itemCheckColors.fillColor,
                         foreground: environment.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -2046,7 +2049,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
                         component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.Wallet_Continue,
-                                font: Font.semibold(17.0),
+                                font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                                 textColor: environment.theme.list.itemCheckColors.foregroundColor
                             )),
                             horizontalAlignment: .center,

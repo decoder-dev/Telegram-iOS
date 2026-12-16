@@ -114,6 +114,8 @@ import MediaEditorScreen
 import WallpaperGalleryScreen
 import WallpaperGridScreen
 import VideoMessageCameraScreen
+import Photos
+import AVFoundation
 import TopMessageReactions
 import AudioWaveform
 import PeerNameColorScreen
@@ -137,7 +139,7 @@ extension ChatControllerImpl {
                 self.context.sharedContext.mediaManager.audioRecorder(
                     resumeData: resumeData,
                     beginWithTone: beginWithTone,
-                    pauseMusicOnRecording: self.context.sharedContext.currentMediaInputSettings.with({ $0.pauseMusicOnRecording }),
+                    pauseMusicOnRecording: self.context.sharedContext.currentMediaInputSettings.with({ $0.pauseMusicOnVoiceRecording }),
                     applicationBindings: self.context.sharedContext.applicationBindings,
                     beganWithTone: { _ in
                     }
@@ -146,7 +148,8 @@ extension ChatControllerImpl {
         }
     }
     
-    func requestVideoRecorder() {
+    @discardableResult
+    func requestVideoRecorder(existingVideo: VideoMessageCameraScreen.CaptureResult.Video? = nil) -> VideoMessageCameraScreen? {
         if self.videoRecorderValue == nil {
             if let currentInputPanelFrame = self.chatDisplayNode.currentInputPanelFrame() {
                 if self.recorderFeedback == nil {
@@ -179,8 +182,9 @@ extension ChatControllerImpl {
                     updatedPresentationData: self.updatedPresentationData,
                     allowLiveUpload: allowLiveUpload,
                     viewOnceAvailable: viewOnceAvailable,
-                    inputPanelFrame: (currentInputPanelFrame, self.chatDisplayNode.inputNode != nil),
+                    inputPanelHeight: currentInputPanelFrame.height,
                     chatNode: self.chatDisplayNode.historyNode,
+                    existingVideo: existingVideo,
                     completion: { [weak self] message, silentPosting, scheduleTime, repeatPeriod in
                         guard let self, let videoController = self.videoRecorderValue else {
                             return
@@ -242,10 +246,104 @@ extension ChatControllerImpl {
                     self.resumeMediaRecorder()
                 }
                 self.videoRecorder.set(.single(controller))
+                return controller
             }
         }
+        return nil
     }
     
+    /// The input panel's preview of a finished video recording (play, trim, delete, send), as when a recording stops.
+    private func showVideoRecordingPreview(_ data: VideoMessageCameraScreen.RecordedVideoData) {
+        self.updateChatPresentationInterfaceState(animated: true, interactive: true, {
+            $0.updatedInterfaceState {
+                $0.withUpdatedMediaDraftState(.video(
+                    ChatInterfaceMediaDraftState.Video(
+                        duration: data.duration,
+                        frames: data.frames,
+                        framesUpdateTimestamp: data.framesUpdateTimestamp,
+                        trimRange: data.trimRange
+                    )
+                ))
+            }.updatedInputTextPanelState { panelState in
+                return panelState.withUpdatedMediaRecordingState(nil)
+            }
+        })
+        self.recorderFeedback = nil
+        self.updateDownButtonVisibility()
+    }
+
+    /// Fork: "Send as round video" from the gallery. The video is cut to the camera's square and opened in the
+    /// round-video screen as a recording that has just stopped: the circle plays it, the input panel trims it, Send
+    /// sends it through the screen's own video-message export.
+    ///
+    /// The screen and its panel are the chat's, under the attachment menu, so the menu is closed first; the video is
+    /// prepared meanwhile. A menu already on its way out never calls back, so its closing is assumed after 0.6 s.
+    func presentRoundVideoPreview(_ request: MediaPickerRoundVideoRequest) {
+        guard self.videoRecorderValue == nil else {
+            return
+        }
+        Logger.shared.log("RoundVideo", "preview: preparing, crop=\(request.normalizedCrop) trim=\(request.trimRange)")
+
+        let menuClosed: Signal<Void, NoError>
+        if let attachmentController = self.attachmentController {
+            menuClosed = Signal<Void, NoError> { subscriber in
+                attachmentController.dismiss(animated: true, completion: {
+                    subscriber.putNext(Void())
+                    subscriber.putCompletion()
+                })
+                return EmptyDisposable
+            }
+            |> timeout(0.6, queue: Queue.mainQueue(), alternate: .single(Void()))
+        } else {
+            menuClosed = .single(Void())
+        }
+
+        let video: Signal<VideoMessageCameraScreen.CaptureResult.Video, RoundVideoPreparationError> = roundVideoSourceAsset(request.asset)
+        |> castError(RoundVideoPreparationError.self)
+        |> mapToSignal { asset -> Signal<VideoMessageCameraScreen.CaptureResult.Video, RoundVideoPreparationError> in
+            guard let asset else {
+                return .fail(.noVideoTrack)
+            }
+            return prepareRoundVideo(asset: asset, normalizedCrop: request.normalizedCrop, trimRange: request.trimRange)
+        }
+
+        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        // Cancellable: a video still in iCloud downloads first and can take a while.
+        let statusController = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: { [weak self] in
+            Logger.shared.log("RoundVideo", "preview: cancelled while preparing")
+            self?.recorderDataDisposable.set(nil)
+        }))
+        self.present(statusController, in: .window(.root))
+
+        self.recorderDataDisposable.set((combineLatest(menuClosed |> castError(RoundVideoPreparationError.self), video)
+        |> take(1)
+        |> deliverOnMainQueue).startStrict(next: { [weak self, weak statusController] _, video in
+            statusController?.dismiss()
+            guard let self, self.videoRecorderValue == nil else {
+                return
+            }
+            Logger.shared.log("RoundVideo", "preview: ready, \(video.dimensions.width)x\(video.dimensions.height) \(video.duration)s")
+            guard let videoRecorder = self.requestVideoRecorder(existingVideo: video) else {
+                return
+            }
+            self.recorderDataDisposable.set((videoRecorder.takenRecordedData()
+            |> deliverOnMainQueue).startStrict(next: { [weak self] data in
+                if let self, let data {
+                    self.showVideoRecordingPreview(data)
+                }
+            }))
+        }, error: { [weak self, weak statusController] error in
+            statusController?.dismiss()
+            Logger.shared.log("RoundVideo", "preview: could not prepare the video: \(error)")
+            guard let self else {
+                return
+            }
+            let isRussian = ForkPresentationLanguage.prefersRussianStrings
+            let text = isRussian ? "Не удалось сделать кружок из этого видео." : "Couldn't make a round video from this video."
+            self.present(textAlertController(context: self.context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+        }))
+    }
+
     func dismissMediaRecorder(_ action: ChatFinishMediaRecordingAction) {
         var updatedAction = action
         var isScheduledMessages = false
@@ -254,6 +352,12 @@ extension ChatControllerImpl {
         }
         
         if let _ = self.presentationInterfaceState.slowmodeState, !isScheduledMessages {
+            updatedAction = .preview
+        }
+        
+        // Extras ▸ Confirm before sending voice and round video: releasing the button opens the recording
+        // preview (play it back, trim it) and the user sends it from there, instead of sending at once.
+        if BananaVoiceSendConfirmation.enabled, case .send = action {
             updatedAction = .preview
         }
         
@@ -430,22 +534,7 @@ extension ChatControllerImpl {
                                     strongSelf.recorderDataDisposable.set(nil)
                                     strongSelf.videoRecorder.set(.single(nil))
                                 } else {
-                                    strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
-                                        $0.updatedInterfaceState {
-                                            $0.withUpdatedMediaDraftState(.video(
-                                                ChatInterfaceMediaDraftState.Video(
-                                                    duration: data.duration,
-                                                    frames: data.frames,
-                                                    framesUpdateTimestamp: data.framesUpdateTimestamp,
-                                                    trimRange: data.trimRange
-                                                )
-                                            ))
-                                        }.updatedInputTextPanelState { panelState in
-                                            return panelState.withUpdatedMediaRecordingState(nil)
-                                        }
-                                    })
-                                    strongSelf.recorderFeedback = nil
-                                    strongSelf.updateDownButtonVisibility()
+                                    strongSelf.showVideoRecordingPreview(data)
                                 }
                             }
                         }))
@@ -479,9 +568,15 @@ extension ChatControllerImpl {
     }
     
     func resumeMediaRecorder() {
+        if let videoRecorderValue = self.videoRecorderValue, videoRecorderValue.existingVideo != nil {
+            // A picked video has no camera running to record more into.
+            return
+        }
         self.recorderDataDisposable.set(nil)
         
-        self.context.sharedContext.mediaManager.playlistControl(.playback(.pause), type: nil)
+        let settings = self.context.sharedContext.currentMediaInputSettings.with { $0 }
+        let pauseMusic = self.videoRecorderValue != nil ? settings.pauseMusicOnRecording : settings.pauseMusicOnVoiceRecording
+        self.context.sharedContext.mediaManager.playlistControl(.playback(.pause), type: pauseMusic ? nil : .voice)
         
         if let videoRecorderValue = self.videoRecorderValue {
             self.updateChatPresentationInterfaceState(animated: true, interactive: true, {
@@ -767,6 +862,22 @@ extension ChatControllerImpl {
                 return
             }
             videoRecorderValue.sendVideoRecording(silentPosting: silentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, messageEffect: messageEffect)
+        }
+    }
+}
+
+/// The playable video of a gallery asset; a video kept only in iCloud is downloaded first. Nil when there is none.
+private func roundVideoSourceAsset(_ asset: PHAsset) -> Signal<AVAsset?, NoError> {
+    return Signal { subscriber in
+        let options = PHVideoRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.deliveryMode = .highQualityFormat
+        let requestId = PHImageManager.default().requestAVAsset(forVideo: asset, options: options, resultHandler: { avAsset, _, _ in
+            subscriber.putNext(avAsset)
+            subscriber.putCompletion()
+        })
+        return ActionDisposable {
+            PHImageManager.default().cancelImageRequest(requestId)
         }
     }
 }

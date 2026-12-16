@@ -537,6 +537,7 @@ static inline uint64_t mygcd(uint64_t a, uint64_t b)
 
 bool MTFactorize(uint64_t what, uint64_t *resA, uint64_t *resB)
 {
+    // pq comes from the server. 0 and 1 divide by zero or never terminate, so only [4, 2^63) is factored.
     if (what < 4 || what >= ((uint64_t)1 << 63))
     {
         return false;

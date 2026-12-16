@@ -28,6 +28,47 @@ import LottieComponent
 import ButtonComponent
 import ContextUI
 
+private func isAccessibilitySubtreeFocused(in view: UIView) -> Bool {
+    if view.isAccessibilityElement && view.accessibilityElementIsFocused() {
+        return true
+    }
+    for subview in view.subviews {
+        if isAccessibilitySubtreeFocused(in: subview) {
+            return true
+        }
+    }
+    return false
+}
+
+private func firstAccessibilityElementView(in view: UIView) -> UIView? {
+    if view.isAccessibilityElement {
+        return view
+    }
+    for subview in view.subviews {
+        if let result = firstAccessibilityElementView(in: subview) {
+            return result
+        }
+    }
+    return nil
+}
+
+private final class GiftAccessibilityAction: UIAccessibilityCustomAction {
+    enum Kind {
+        case movePrevious
+        case moveNext
+        case togglePinned
+    }
+
+    let reference: StarGiftReference
+    let kind: Kind
+
+    init(name: String, reference: StarGiftReference, kind: Kind, target: Any, selector: Selector) {
+        self.reference = reference
+        self.kind = kind
+        super.init(name: name, target: target, selector: selector)
+    }
+}
+
 final class GiftsListView: UIView {
     private let context: AccountContext
     private let peerId: EnginePeer.Id
@@ -68,6 +109,11 @@ final class GiftsListView: UIView {
         self.statusPromise.get()
     }
             
+    private var disappearedItemDates: [String: Int32] = [:]
+    private weak var disappearedGiftController: GiftViewScreen?
+    private var disappearedGiftsObserver: NSObjectProtocol?
+    private var showingDisappearedGifts = BananaSpyStorage.trackDisappearedGifts
+    
     private var starsProducts: [ProfileGiftsContext.State.StarGift]?
     private var starsItems: [AnyHashable: (StarGiftReference?, ComponentView<Empty>)] = [:]
 
@@ -155,6 +201,7 @@ final class GiftsListView: UIView {
             let isFirstTime = self.starsProducts == nil
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             self.statusPromise.set(.single(PeerInfoStatusData(text: presentationData.strings.SharedMedia_GiftCount(state.count ?? 0), isActivity: true, key: .gifts)))
+            self.disappearedItemDates = [:]
             
             if self.isReordering {
                 var stateItems: [ProfileGiftsContext.State.StarGift] = state.gifts
@@ -189,10 +236,14 @@ final class GiftsListView: UIView {
             } else {
                 self.starsProducts = state.filteredGifts
                 self.pinnedReferences = Array(state.gifts.filter { $0.pinnedToTop }.compactMap { $0.reference })
+                if self.showingDisappearedGifts && !self.canSelect && self.profileGifts.collectionId == nil && self.peerId != self.context.account.peerId && state.filter == .All && state.sorting == .date && !state.disappearedGifts.isEmpty {
+                    self.starsProducts = self.giftsWithDisappeared(current: state.filteredGifts, history: state.disappearedGifts, isComplete: state.hasAllGifts)
+                }
             }
             
-            self.resultsAreEmpty = state.filter == .All && state.gifts.isEmpty && state.dataState != .loading
+            self.resultsAreEmpty = state.filter == .All && (self.starsProducts?.isEmpty ?? true) && state.dataState != .loading
             self.filteredResultsAreEmpty = state.filter != .All && state.filteredGifts.isEmpty
+            self.loadAllGiftsIfNeeded(state: state)
         
             if !self.didSetReady {
                 self.didSetReady = true
@@ -243,6 +294,17 @@ final class GiftsListView: UIView {
         self.reorderRecognizer = reorderRecognizer
         self.addGestureRecognizer(reorderRecognizer)
         reorderRecognizer.isEnabled = false
+        
+        self.disappearedGiftsObserver = NotificationCenter.default.addObserver(forName: BananaSpyStorage.trackDisappearedGiftsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            let enabled = BananaSpyStorage.trackDisappearedGifts
+            if enabled != self.showingDisappearedGifts {
+                self.showingDisappearedGifts = enabled
+                self.profileGifts.updateTracksDisappearedGifts(enabled)
+            }
+        }
     }
     
     required init?(coder: NSCoder) {
@@ -251,6 +313,109 @@ final class GiftsListView: UIView {
     
     deinit {
         self.dataDisposable?.dispose()
+        if let disappearedGiftsObserver = self.disappearedGiftsObserver {
+            NotificationCenter.default.removeObserver(disappearedGiftsObserver)
+        }
+    }
+    
+    private func giftItemStableId(_ gift: ProfileGiftsContext.State.StarGift, index: Int32) -> String {
+        let info: String
+        switch gift.gift {
+        case let .generic(value):
+            info = "g_\(value.id)"
+        case let .unique(value):
+            info = "u_\(value.id)"
+        }
+        let stableId = gift.reference?.stringValue ?? "\(index)"
+        return "\(stableId)_\(info)"
+    }
+    
+    /// The live gifts with the remembered missing ones put back where they used to be; the missing ones are remembered by
+    /// their item id, which draws them dimmed and opens the "no longer on the profile" sheet.
+    private func giftsWithDisappeared(current: [ProfileGiftsContext.State.StarGift], history: [ProfileGiftsContext.State.DisappearedGift], isComplete: Bool) -> [ProfileGiftsContext.State.StarGift] {
+        let result = ProfileGiftsContext.State.giftsWithDisappeared(current: current, history: history, isComplete: isComplete)
+        
+        self.disappearedItemDates = [:]
+        for (index, value) in result.enumerated() {
+            if value.isMissing {
+                self.disappearedItemDates[self.giftItemStableId(value.gift, index: Int32(index))] = value.lastSeen
+            }
+        }
+        return result.map { $0.gift }
+    }
+    
+    // The gifts that are in the profile now, without the disappeared ones mixed in.
+    private var liveProducts: [ProfileGiftsContext.State.StarGift] {
+        guard let starsProducts = self.starsProducts else {
+            return []
+        }
+        if self.disappearedItemDates.isEmpty {
+            return starsProducts
+        }
+        return starsProducts.enumerated().filter { index, gift in
+            return self.disappearedItemDates[self.giftItemStableId(gift, index: Int32(index))] == nil
+        }.map { $0.element }
+    }
+    
+    // While the gifts pane is on screen and disappeared gifts are tracked, the
+    // list is loaded to its end: only the whole list tells which gifts are
+    // gone and where each of them stood.
+    var isCurrentPane = false {
+        didSet {
+            if self.isCurrentPane != oldValue, let state = self.profileGifts.currentState {
+                self.loadAllGiftsIfNeeded(state: state)
+            }
+        }
+    }
+    
+    private func loadAllGiftsIfNeeded(state: ProfileGiftsContext.State) {
+        guard self.isCurrentPane, self.showingDisappearedGifts, !self.canSelect, state.wantsAllGifts, state.filter == .All, state.sorting == .date, case .ready(true, _) = state.dataState else {
+            return
+        }
+        Queue.mainQueue().justDispatch { [weak self] in
+            self?.profileGifts.loadMore()
+        }
+    }
+    
+    private func openDisappearedGift(_ gift: ProfileGiftsContext.State.StarGift, lastSeen: Int32) {
+        if let previousController = self.disappearedGiftController {
+            previousController.dismiss(animated: false, completion: nil)
+            self.disappearedGiftController = nil
+        }
+        
+        let russian = ForkPresentationLanguage.prefersRussianStrings
+        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        let headerText: String
+        if lastSeen > 0 {
+            let dateText = stringForMediumDate(timestamp: lastSeen, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, withTime: false)
+            headerText = (russian ? "Последний раз был в профиле %@" : "Last seen in the profile %@").replacingOccurrences(of: "%@", with: dateText)
+        } else {
+            headerText = russian ? "Подарка больше нет в профиле" : "The gift is no longer in the profile"
+        }
+        
+        // A snapshot with no actions: the gift is no longer this profile's to
+        // buy, upgrade or manage, so no profile context is passed either.
+        let subject = GiftViewScreen.Subject.profileGift(self.peerId, gift.withoutActions())
+        let controller = GiftViewScreen(
+            context: self.context,
+            subject: subject,
+            allSubjects: [subject],
+            index: 0,
+            headerText: headerText,
+            deleteDisappearedGift: { [weak self] in
+                self?.profileGifts.removeDisappearedGift(gift)
+            }
+        )
+        self.disappearedGiftController = controller
+        controller.disposed = { [weak self, weak controller] in
+            guard let self else {
+                return
+            }
+            if self.disappearedGiftController === controller {
+                self.disappearedGiftController = nil
+            }
+        }
+        self.parentController?.push(controller)
     }
         
     func item(at point: CGPoint) -> (AnyHashable, ComponentView<Empty>)? {
@@ -398,6 +563,37 @@ final class GiftsListView: UIView {
             }
         }
     }
+
+    @objc private func performAccessibilityGiftAction(_ action: UIAccessibilityCustomAction) -> Bool {
+        guard let action = action as? GiftAccessibilityAction, let items = self.starsProducts, let index = items.firstIndex(where: { $0.reference == action.reference }) else {
+            return false
+        }
+        switch action.kind {
+        case .movePrevious:
+            guard index > 0 else {
+                return false
+            }
+            self.reorderIfPossible(reference: action.reference, toIndex: index - 1)
+            self.updateScrolling(transition: .spring(duration: 0.3))
+            return true
+        case .moveNext:
+            guard index + 1 < items.count else {
+                return false
+            }
+            self.reorderIfPossible(reference: action.reference, toIndex: index + 1)
+            self.updateScrolling(transition: .spring(duration: 0.3))
+            return true
+        case .togglePinned:
+            let item = items[index]
+            let pinnedToTop = !item.pinnedToTop
+            if pinnedToTop && self.pinnedReferences.count >= self.maxPinnedCount {
+                self.displayUnpinScreen?(item, nil)
+                return true
+            }
+            self.profileGifts.updateStarGiftPinnedToTop(reference: action.reference, pinnedToTop: pinnedToTop)
+            return true
+        }
+    }
                     
     func loadMore() {
         self.profileGifts.loadMore()
@@ -424,6 +620,14 @@ final class GiftsListView: UIView {
         
         guard let starsProducts = self.starsProducts, let params = self.currentParams else {
             return 0.0
+        }
+
+        var focusedItemId: AnyHashable?
+        for (id, item) in self.starsItems {
+            if let itemView = item.1.view, isAccessibilitySubtreeFocused(in: itemView) {
+                focusedItemId = id
+                break
+            }
         }
         
         let optionSpacing: CGFloat = 10.0
@@ -456,15 +660,8 @@ final class GiftsListView: UIView {
             }
             
             if isVisible {
-                let info: String
-                switch product.gift {
-                case let .generic(gift):
-                    info = "g_\(gift.id)"
-                case let .unique(gift):
-                    info = "u_\(gift.id)"
-                }
-                let stableId = product.reference?.stringValue ?? "\(index)"
-                let id = "\(stableId)_\(info)"
+                let id = self.giftItemStableId(product, index: index)
+                let disappearedDate = self.disappearedItemDates[id]
                 let itemId = AnyHashable(id)
                 validIds.append(itemId)
                 
@@ -504,9 +701,11 @@ final class GiftsListView: UIView {
                     } else {
                         peer = nil
                     }
-                    resellAmount = gift.resellAmounts?.first(where: { $0.currency == .stars })
+                    // A disappeared gift's last price is not an offer anymore.
+                    let resellAmounts = disappearedDate == nil ? (gift.resellAmounts ?? []) : []
+                    resellAmount = resellAmounts.first(where: { $0.currency == .stars })
                     
-                    if !(gift.resellAmounts ?? []).isEmpty {
+                    if !resellAmounts.isEmpty {
                         ribbonText = params.presentationData.strings.PeerInfo_Gifts_Sale
                         ribbonFont = .larger
                         ribbonColor = .green
@@ -534,26 +733,33 @@ final class GiftsListView: UIView {
                 if isAdded {
                     itemAlpha = 0.3
                 }
+                if disappearedDate != nil {
+                    itemAlpha = 0.42
+                }
                 
                 let _ = visibleItem.update(
                     transition: itemTransition,
                     component: AnyComponent(
                         GiftItemComponent(
                             context: self.context,
-                            style: .glass,
+                            style: .legacy,
                             theme: params.presentationData.theme,
                             strings: params.presentationData.strings,
                             peer: peer,
                             subject: subject,
                             ribbon: ribbonText.flatMap { GiftItemComponent.Ribbon(text: $0, font: ribbonFont, color: ribbonColor, outline: ribbonOutline) },
                             resellPrice: resellAmount?.amount.value,
-                            isHidden: !product.savedToProfile,
+                            isHidden: disappearedDate == nil && !product.savedToProfile,
                             isSelected: self.selectedItemIds.contains(itemReferenceId),
-                            isPinned: !self.canSelect && product.pinnedToTop,
+                            isPinned: disappearedDate == nil && !self.canSelect && product.pinnedToTop,
                             isEditing: self.isReordering && !self.isCollection,
                             mode: self.canSelect && !isAdded ? .select : .profile,
                             action: { [weak self] in
                                 guard let self, !isAdded, let presentationData = self.currentParams?.presentationData else {
+                                    return
+                                }
+                                if let disappearedDate {
+                                    self.openDisappearedGift(product, lastSeen: disappearedDate)
                                     return
                                 }
                                 if self.canSelect {
@@ -597,8 +803,10 @@ final class GiftsListView: UIView {
                                         }
                                     }
                                 } else {
-                                    let allSubjects: [GiftViewScreen.Subject] = (self.starsProducts ?? []).map { .profileGift(self.peerId, $0) }
-                                    let index = self.starsProducts?.firstIndex(where: { $0 == product }) ?? 0
+                                    // Disappeared gifts are not paged to: they open on their own, without actions.
+                                    let liveProducts = self.liveProducts
+                                    let allSubjects: [GiftViewScreen.Subject] = liveProducts.map { .profileGift(self.peerId, $0) }
+                                    let index = liveProducts.firstIndex(where: { $0 == product }) ?? 0
                                     
                                     var dismissImpl: (() -> Void)?
                                     let controller = GiftViewScreen(
@@ -617,7 +825,10 @@ final class GiftsListView: UIView {
                                             guard let self else {
                                                 return
                                             }
-                                            self.profileGifts.convertStarGift(reference: reference)
+                                            let starsContext = self.context.starsContext
+                                            self.profileGifts.convertStarGift(reference: reference, completion: {
+                                                starsContext?.load(force: true)
+                                            })
                                         },
                                         dropOriginalDetails: { [weak self] reference in
                                             guard let self else {
@@ -691,7 +902,7 @@ final class GiftsListView: UIView {
                                     self.parentController?.push(controller)
                                 }
                             },
-                            contextAction: self.isReordering || self.canSelect ? nil : { [weak self] view, gesture in
+                            contextAction: self.isReordering || self.canSelect || disappearedDate != nil ? nil : { [weak self] view, gesture in
                                 guard let self else {
                                     return
                                 }
@@ -726,6 +937,59 @@ final class GiftsListView: UIView {
                     if itemAlpha < 1.0 {
                         itemView.layer.allowsGroupOpacity = true
                     }
+
+                    if let accessibilityView = firstAccessibilityElementView(in: itemView) {
+                        let isSelected = self.selectedItemIds.contains(itemReferenceId)
+                        let isSelectionLimitReached = self.canSelect && !isSelected && self.selectedItemIds.count >= Int(self.remainingSelectionCount)
+                        if isSelected {
+                            accessibilityView.accessibilityTraits.insert(.selected)
+                        } else {
+                            accessibilityView.accessibilityTraits.remove(.selected)
+                        }
+                        if isSelectionLimitReached {
+                            accessibilityView.accessibilityTraits.insert(.notEnabled)
+                            accessibilityView.accessibilityHint = params.presentationData.strings.RequestPeer_ReachedMaximum(self.remainingSelectionCount)
+                        } else {
+                            accessibilityView.accessibilityTraits.remove(.notEnabled)
+                            accessibilityView.accessibilityHint = nil
+                        }
+
+                        var accessibilityActions: [UIAccessibilityCustomAction] = accessibilityView.accessibilityCustomActions ?? []
+                        if let reference = product.reference {
+                            if self.isReordering, let itemIndex = starsProducts.firstIndex(where: { $0.reference == reference }) {
+                                if itemIndex > 0 {
+                                    accessibilityActions.append(GiftAccessibilityAction(
+                                        name: "\(params.presentationData.strings.PeerInfo_Gifts_Context_Reorder) ←",
+                                        reference: reference,
+                                        kind: .movePrevious,
+                                        target: self,
+                                        selector: #selector(self.performAccessibilityGiftAction(_:))
+                                    ))
+                                }
+                                if itemIndex + 1 < starsProducts.count {
+                                    accessibilityActions.append(GiftAccessibilityAction(
+                                        name: "\(params.presentationData.strings.PeerInfo_Gifts_Context_Reorder) →",
+                                        reference: reference,
+                                        kind: .moveNext,
+                                        target: self,
+                                        selector: #selector(self.performAccessibilityGiftAction(_:))
+                                    ))
+                                }
+                            }
+                            if !self.canSelect && !self.isCollection && self.peerId == self.context.account.peerId {
+                                if case .unique = product.gift {
+                                    accessibilityActions.append(GiftAccessibilityAction(
+                                        name: product.pinnedToTop ? params.presentationData.strings.PeerInfo_Gifts_Context_Unpin : params.presentationData.strings.PeerInfo_Gifts_Context_Pin,
+                                        reference: reference,
+                                        kind: .togglePinned,
+                                        target: self,
+                                        selector: #selector(self.performAccessibilityGiftAction(_:))
+                                    ))
+                                }
+                            }
+                        }
+                        accessibilityView.accessibilityCustomActions = accessibilityActions.isEmpty ? nil : accessibilityActions
+                    }
                     
                     if self.isReordering && (product.pinnedToTop || self.isCollection) {
                         if itemView.layer.animation(forKey: "shaking_position") == nil {
@@ -752,6 +1016,7 @@ final class GiftsListView: UIView {
             if !validIds.contains(id) {
                 removeIds.append(id)
                 if let itemView = item.1.view {
+                    itemView.accessibilityElementsHidden = true
                     if !transition.animation.isImmediate {
                         itemView.layer.animateScale(from: 1.0, to: 0.01, duration: 0.25, removeOnCompletion: false)
                         itemView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.25, removeOnCompletion: false, completion: { _ in
@@ -766,6 +1031,10 @@ final class GiftsListView: UIView {
         for id in removeIds {
             self.starsItems.removeValue(forKey: id)
         }
+
+        if let focusedItemId, let itemView = self.starsItems[focusedItemId]?.1.view, !isAccessibilitySubtreeFocused(in: itemView), let accessibilityView = firstAccessibilityElementView(in: itemView) {
+            UIAccessibility.post(notification: .layoutChanged, argument: accessibilityView)
+        }
         
         var contentHeight = ceil(CGFloat(starsProducts.count) / CGFloat(defaultItemsInRow)) * (starsOptionSize.height + optionSpacing) - optionSpacing + topInset + 16.0
         
@@ -776,8 +1045,9 @@ final class GiftsListView: UIView {
       
         self.theme = presentationData.theme
         
-        let textFont = Font.regular(13.0)
-        let boldTextFont = Font.semibold(13.0)
+        let fontSize = presentationData.listsFontSize.baseDisplaySize
+        let textFont = Font.regular(floor(fontSize * 13.0 / 17.0))
+        let boldTextFont = Font.semibold(floor(fontSize * 13.0 / 17.0))
         let textColor = presentationData.theme.list.itemSecondaryTextColor
         let linkColor = presentationData.theme.list.itemAccentColor
         let markdownAttributes = MarkdownAttributes(body: MarkdownAttributeSet(font: textFont, textColor: textColor), bold: MarkdownAttributeSet(font: boldTextFont, textColor: textColor), link: MarkdownAttributeSet(font: boldTextFont, textColor: linkColor), linkAttribute: { _ in
@@ -808,7 +1078,7 @@ final class GiftsListView: UIView {
                 transition: .immediate,
                 component: AnyComponent(
                     MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Title, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Title, font: Font.semibold(fontSize), textColor: presentationData.theme.list.itemPrimaryTextColor)),
                         horizontalAlignment: .center
                     )
                 ),
@@ -819,20 +1089,20 @@ final class GiftsListView: UIView {
                 transition: .immediate,
                 component: AnyComponent(
                     MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Text, font: Font.regular(15.0), textColor: presentationData.theme.list.itemSecondaryTextColor)),
+                        text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Text, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: presentationData.theme.list.itemSecondaryTextColor)),
                         horizontalAlignment: .center
                     )
                 ),
                 environment: {},
                 containerSize: CGSize(width: params.size.width - sideInset * 2.0, height: params.size.height)
             )
-            let buttonAttributedString = NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Action, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+            let buttonAttributedString = NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Action, font: Font.semibold(fontSize), textColor: presentationData.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
             let emptyResultsActionSize = self.emptyResultsAction.update(
                 transition: .immediate,
                 component: AnyComponent(
                     ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: presentationData.theme.list.itemCheckColors.fillColor,
                             foreground: presentationData.theme.list.itemCheckColors.foregroundColor,
                             pressedColor: presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
@@ -867,6 +1137,9 @@ final class GiftsListView: UIView {
                 }
                 view.bounds = CGRect(origin: .zero, size: emptyResultsTitleFrame.size)
                 panelTransition.setPosition(view: view, position: emptyResultsTitleFrame.center)
+                view.isAccessibilityElement = true
+                view.accessibilityLabel = presentationData.strings.PeerInfo_Gifts_EmptyCollection_Title
+                view.accessibilityTraits = [.header]
             }
             if let view = self.emptyResultsText.view {
                 if view.superview == nil {
@@ -876,6 +1149,9 @@ final class GiftsListView: UIView {
                 }
                 view.bounds = CGRect(origin: .zero, size: emptyResultsTextFrame.size)
                 panelTransition.setPosition(view: view, position: emptyResultsTextFrame.center)
+                view.isAccessibilityElement = true
+                view.accessibilityLabel = presentationData.strings.PeerInfo_Gifts_EmptyCollection_Text
+                view.accessibilityTraits = [.staticText]
             }
             if let view = self.emptyResultsAction.view {
                 if view.superview == nil {
@@ -885,6 +1161,12 @@ final class GiftsListView: UIView {
                 }
                 view.bounds = CGRect(origin: .zero, size: emptyResultsActionFrame.size)
                 panelTransition.setPosition(view: view, position: emptyResultsActionFrame.center)
+                view.isAccessibilityElement = true
+                view.accessibilityLabel = presentationData.strings.PeerInfo_Gifts_EmptyCollection_Action
+                view.accessibilityTraits = [.button]
+                for subview in view.subviews {
+                    subview.accessibilityElementsHidden = true
+                }
             }
         } else if self.filteredResultsAreEmpty {
             let sideInset: CGFloat = 44.0
@@ -903,7 +1185,7 @@ final class GiftsListView: UIView {
                 transition: .immediate,
                 component: AnyComponent(
                     MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_NoResults, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_NoResults, font: Font.semibold(fontSize), textColor: presentationData.theme.list.itemPrimaryTextColor)),
                         horizontalAlignment: .center
                     )
                 ),
@@ -916,7 +1198,7 @@ final class GiftsListView: UIView {
                     PlainButtonComponent(
                         content: AnyComponent(
                             MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_NoResults_ViewAll, font: Font.regular(17.0), textColor: presentationData.theme.list.itemAccentColor)),
+                                text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_NoResults_ViewAll, font: Font.regular(fontSize), textColor: presentationData.theme.list.itemAccentColor)),
                                 horizontalAlignment: .center,
                                 maximumNumberOfLines: 0
                             )
@@ -961,6 +1243,7 @@ final class GiftsListView: UIView {
                     self.emptyResultsClippingView.addSubview(view)
                     view.playOnce()
                 }
+                view.accessibilityElementsHidden = true
                 view.bounds = CGRect(origin: .zero, size: emptyResultsAnimationFrame.size)
                 panelTransition.setPosition(view: view, position: emptyResultsAnimationFrame.center)
             }
@@ -972,6 +1255,9 @@ final class GiftsListView: UIView {
                 }
                 view.bounds = CGRect(origin: .zero, size: emptyResultsTitleFrame.size)
                 panelTransition.setPosition(view: view, position: emptyResultsTitleFrame.center)
+                view.isAccessibilityElement = true
+                view.accessibilityLabel = presentationData.strings.PeerInfo_Gifts_NoResults
+                view.accessibilityTraits = [.header]
             }
             if let view = self.emptyResultsAction.view {
                 if view.superview == nil {
@@ -981,8 +1267,15 @@ final class GiftsListView: UIView {
                 }
                 view.bounds = CGRect(origin: .zero, size: emptyResultsActionFrame.size)
                 panelTransition.setPosition(view: view, position: emptyResultsActionFrame.center)
+                view.isAccessibilityElement = true
+                view.accessibilityLabel = presentationData.strings.PeerInfo_Gifts_NoResults_ViewAll
+                view.accessibilityTraits = [.button]
+                for subview in view.subviews {
+                    subview.accessibilityElementsHidden = true
+                }
             }
         } else {
+            self.emptyResultsClippingView.accessibilityElementsHidden = true
             if let view = self.emptyResultsAnimation.view {
                 fadeTransition.setAlpha(view: view, alpha: 0.0, completion: { _ in
                     view.removeFromSuperview()
@@ -1007,6 +1300,7 @@ final class GiftsListView: UIView {
         }
         
         fadeTransition.setAlpha(view: self.emptyResultsClippingView, alpha: emptyResultsMinY < contentTopInset ? 0.0 : 1.0)
+        self.emptyResultsClippingView.accessibilityElementsHidden = (!self.resultsAreEmpty && !self.filteredResultsAreEmpty) || self.emptyResultsClippingView.isHidden || emptyResultsMinY < contentTopInset
         
         if self.peerId == self.context.account.peerId, !self.canSelect && !self.filteredResultsAreEmpty && self.profileGifts.collectionId == nil && self.emptyResultsClippingView.isHidden {
             let footerText: ComponentView<Empty>

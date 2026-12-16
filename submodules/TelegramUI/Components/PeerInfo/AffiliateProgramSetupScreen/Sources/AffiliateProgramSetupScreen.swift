@@ -214,6 +214,8 @@ final class AffiliateProgramSetupScreenComponent: Component {
             } else {
                 durationTitle = environment.strings.AffiliateProgram_DurationLifetime
             }
+            
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                         
             var content: [AnyComponentWithIdentity<AlertComponentEnvironment>] = []
             content.append(AnyComponentWithIdentity(
@@ -231,10 +233,10 @@ final class AffiliateProgramSetupScreenComponent: Component {
             
             let tableItems: [TableComponent.Item] = [
                 TableComponent.Item(id: 0, title: environment.strings.AffiliateSetup_AlertApply_SectionCommission, component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: commissionTitle, font: Font.regular(15.0), textColor: environment.theme.actionSheet.primaryTextColor))
+                    text: .plain(NSAttributedString(string: commissionTitle, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.actionSheet.primaryTextColor))
                 ))),
                 TableComponent.Item(id: 1, title: environment.strings.AffiliateSetup_AlertApply_SectionDuration, component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: durationTitle, font: Font.regular(15.0), textColor: environment.theme.actionSheet.primaryTextColor))
+                    text: .plain(NSAttributedString(string: durationTitle, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.actionSheet.primaryTextColor))
                 )))
             ]
             content.append(AnyComponentWithIdentity(
@@ -538,6 +540,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
             self.environment = environment
             
             let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 })
+            let fontSize = presentationData.listsFontSize.baseDisplaySize
             
             if themeUpdated {
                 self.backgroundColor = environment.theme.list.blocksBackgroundColor
@@ -693,7 +696,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: titleValue, font: Font.bold(30.0), textColor: environment.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: titleValue, font: Font.bold(floor(fontSize * 30.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width + 140.0, height: 1000.0)
@@ -722,9 +725,9 @@ final class AffiliateProgramSetupScreenComponent: Component {
                 transition: .immediate,
                 component: AnyComponent(BalancedTextComponent(
                     text: .markdown(text: subtitleValue, attributes: MarkdownAttributes(
-                        body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.itemPrimaryTextColor),
-                        bold: MarkdownAttributeSet(font: Font.semibold(15.0), textColor: environment.theme.list.itemPrimaryTextColor),
-                        link: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.itemAccentColor),
+                        body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor),
+                        bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor),
+                        link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemAccentColor),
                         linkAttribute: { url in
                             return ("URL", url)
                         }
@@ -837,7 +840,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                 let titleSize = itemTitle.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: item.title, font: Font.semibold(15.0), textColor: environment.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: item.title, font: Font.semibold(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor)),
                         maximumNumberOfLines: 0
                     )),
                     environment: {},
@@ -846,7 +849,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                 let textSize = itemText.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: item.text, font: Font.regular(15.0), textColor: environment.theme.list.itemSecondaryTextColor)),
+                        text: .plain(NSAttributedString(string: item.text, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemSecondaryTextColor)),
                         maximumNumberOfLines: 0
                     )),
                     environment: {},
@@ -912,11 +915,11 @@ final class AffiliateProgramSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.AffiliateSetup_SectionCommission,
-                                font: Font.regular(13.0),
+                                font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                                 textColor: environment.theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -924,7 +927,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.AffiliateSetup_SectionCommissionFooter,
-                                font: Font.regular(13.0),
+                                font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                                 textColor: environment.theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -950,7 +953,8 @@ final class AffiliateProgramSetupScreenComponent: Component {
                                         self.state?.updated(transition: .immediate)
                                     }
                                 )),
-                                preferNative: true
+                                preferNative: true,
+                                fontSize: fontSize
                             )))
                         ],
                         displaySeparators: false
@@ -983,12 +987,12 @@ final class AffiliateProgramSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(HStack([
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: environment.strings.AffiliateSetup_SectionDuration,
-                                    font: Font.regular(13.0),
+                                    font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                                     textColor: environment.theme.list.freeTextColor
                                 )),
                                 maximumNumberOfLines: 0
@@ -996,7 +1000,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: textForDurationMonths(strings: environment.strings, value: Int(durationItems[selectedDurationIndex])).full,
-                                    font: Font.regular(13.0),
+                                    font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                                     textColor: environment.theme.list.freeTextColor
                                 )),
                                 maximumNumberOfLines: 0
@@ -1005,7 +1009,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.AffiliateSetup_SectionDurationFooter,
-                                font: Font.regular(13.0),
+                                font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                                 textColor: environment.theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -1029,7 +1033,8 @@ final class AffiliateProgramSetupScreenComponent: Component {
                                         self.state?.updated(transition: .immediate)
                                     }
                                 )),
-                                preferNative: true
+                                preferNative: true,
+                                fontSize: fontSize
                             )))
                         ],
                         displaySeparators: false
@@ -1052,12 +1057,12 @@ final class AffiliateProgramSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.AffiliateSetup_ExistingPrograms_Footer,
-                                font: Font.regular(13.0),
+                                font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                                 textColor: environment.theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -1065,7 +1070,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                         items: [
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -1104,13 +1109,13 @@ final class AffiliateProgramSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: [
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -1164,9 +1169,9 @@ final class AffiliateProgramSetupScreenComponent: Component {
                         text: .markdown(
                             text: environment.strings.AffiliateSetup_TermsFooter,
                             attributes: MarkdownAttributes(
-                                body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemSecondaryTextColor),
-                                bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.itemSecondaryTextColor),
-                                link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemAccentColor),
+                                body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemSecondaryTextColor),
+                                bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemSecondaryTextColor),
+                                link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemAccentColor),
                                 linkAttribute: { url in
                                     return ("URL", url)
                                 }
@@ -1195,12 +1200,12 @@ final class AffiliateProgramSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: environment.theme.list.itemCheckColors.fillColor,
                             foreground: environment.theme.list.itemCheckColors.foregroundColor,
                             pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
                         ),
-                        content: AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(Text(text: buttonText, font: Font.semibold(17.0), color: environment.theme.list.itemCheckColors.foregroundColor))),
+                        content: AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(Text(text: buttonText, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), color: environment.theme.list.itemCheckColors.foregroundColor))),
                         isEnabled: self.currentProgram?.endDate == nil,
                         allowActionWhenDisabled: false,
                         displaysProgress: false,
@@ -1370,6 +1375,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                                 subtitle: nil,
                                 subtitleComponent: AnyComponent(AffiliatePeerSubtitleComponent(
                                     theme: environment.theme,
+                                    fontSize: fontSize,
                                     percentText: commissionTitle,
                                     text: durationTitle
                                 )),
@@ -1407,11 +1413,11 @@ final class AffiliateProgramSetupScreenComponent: Component {
                             transition: transition,
                             component: AnyComponent(ListSectionComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 header: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
                                         string: environment.strings.AffiliateSetup_ConnectedSectionTitle,
-                                        font: Font.regular(13.0),
+                                        font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                                         textColor: environment.theme.list.freeTextColor
                                     )),
                                     maximumNumberOfLines: 0
@@ -1442,7 +1448,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                             suggestedSectionItems.append(AnyComponentWithIdentity(id: "empty", component: AnyComponent(ZStack([
                                 AnyComponentWithIdentity(id: 0, component: AnyComponent(Rectangle(color: .clear, width: nil, height: 100.0))),
                                 AnyComponentWithIdentity(id: 1, component: AnyComponent(MultilineTextComponent(
-                                    text: .plain(NSAttributedString(string: environment.strings.AffiliateSetup_SuggestedSectionEmpty, font: Font.regular(15.0), textColor: environment.theme.list.itemSecondaryTextColor)),
+                                    text: .plain(NSAttributedString(string: environment.strings.AffiliateSetup_SuggestedSectionEmpty, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemSecondaryTextColor)),
                                     horizontalAlignment: .center,
                                     maximumNumberOfLines: 0,
                                     lineSpacing: 0.2
@@ -1475,6 +1481,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                                 subtitle: nil,
                                 subtitleComponent: AnyComponent(AffiliatePeerSubtitleComponent(
                                     theme: environment.theme,
+                                    fontSize: fontSize,
                                     percentText: commissionTitle,
                                     text: durationTitle
                                 )),
@@ -1539,7 +1546,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                         suggestedHeaderItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.AffiliateSetup_SuggestedSectionTitle,
-                                font: Font.regular(13.0),
+                                font: Font.regular(floor(fontSize * 13.0 / 17.0)),
                                 textColor: environment.theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -1548,6 +1555,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                             suggestedHeaderItems.append(AnyComponentWithIdentity(id: 1, component: AnyComponent(BotSectionSortButtonComponent(
                                 theme: environment.theme,
                                 strings: environment.strings,
+                                fontSize: fontSize,
                                 sortMode: suggestedStarBots.sortMode,
                                 action: { [weak self] sourceView in
                                     guard let self else {
@@ -1562,7 +1570,7 @@ final class AffiliateProgramSetupScreenComponent: Component {
                             transition: transition,
                             component: AnyComponent(ListSectionComponent(
                                 theme: environment.theme,
-                                style: .glass,
+                                style: .legacy,
                                 header: AnyComponent(HStack(suggestedHeaderItems, spacing: 4.0, alignment: .alternatingLeftRight)),
                                 footer: nil,
                                 items: suggestedSectionItems,

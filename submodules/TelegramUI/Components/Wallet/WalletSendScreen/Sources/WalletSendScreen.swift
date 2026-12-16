@@ -1359,7 +1359,8 @@ private final class WalletSendScreenComponent: Component {
                                 alertController.dismiss(completion: { [weak self] in
                                     self?.copyRecipientAddress(recipientAddress)
                                 })
-                            }
+                            },
+                            fontSize: presentationData.listsFontSize.baseDisplaySize
                         ))
                     )
                 ],
@@ -2047,6 +2048,7 @@ private final class WalletSendScreenComponent: Component {
             }
 
             let environment = environment[EnvironmentType.self].value
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let peerChanged = self.component?.peer?.id != component.peer?.id
             let resolvedAddressChanged = self.component?.resolvedAddress != component.resolvedAddress
             self.component = component
@@ -2294,7 +2296,7 @@ private final class WalletSendScreenComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Wallet_Send_Title,
-                        font: Font.semibold(17.0),
+                        font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                         textColor: theme.list.itemPrimaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -2382,6 +2384,7 @@ private final class WalletSendScreenComponent: Component {
                     mode: .decimal(separator: environment.dateTimeFormat.decimalSeparator),
                     deleteTitle: environment.strings.Common_Delete,
                     isEnabled: isAmountInputEnabled && environment.isVisible && isKeyboardVisible,
+                    fontSize: fontSize,
                     action: { [weak self] action in
                         guard let self, self.isVisible,
                               !self.isPreparingTransfer, !self.isResolvingSigningAccess, !self.isSubmittingTransfer else {
@@ -2469,6 +2472,7 @@ private final class WalletSendScreenComponent: Component {
                 dateTimeFormat: environment.dateTimeFormat,
                 theme: theme,
                 isVisible: environment.isVisible || (!self.openingFinished && self.isRecipientScreenVisible && self.openingInForeground),
+                listsFontSizeBase: fontSize,
                 transition: transition
             )
 
@@ -2480,7 +2484,7 @@ private final class WalletSendScreenComponent: Component {
                     content: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: emptyHint,
-                            font: Font.regular(15.0),
+                            font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                             textColor: theme.list.itemSecondaryTextColor
                         )),
                         horizontalAlignment: .center,
@@ -2550,7 +2554,8 @@ private final class WalletSendScreenComponent: Component {
                 isVisible: environment.isVisible && showRate,
                 isEnabled: showRate && isAmountInputEnabled,
                 timing: (self.amountField as? WalletSendAnimatedAmountField)?.motionTiming,
-                maxWidth: centeringWidth - 64.0
+                maxWidth: centeringWidth - 64.0,
+                listsFontSizeBase: fontSize
             )
             let rateButtonFrame = CGRect(
                 x: centeringMinX + floorToScreenPixels((centeringWidth - rateButtonSize.width) / 2.0),
@@ -2580,7 +2585,7 @@ private final class WalletSendScreenComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Wallet_Send_InsufficientFunds,
-                        font: Font.regular(14.0),
+                        font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                         textColor: theme.list.itemDestructiveColor
                     )),
                     horizontalAlignment: .center,
@@ -2603,7 +2608,7 @@ private final class WalletSendScreenComponent: Component {
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.Wallet_Send_DepositFunds,
-                            font: Font.regular(14.0),
+                            font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                             textColor: theme.list.itemAccentColor
                         )),
                         maximumNumberOfLines: 1
@@ -2702,7 +2707,7 @@ private final class WalletSendScreenComponent: Component {
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: comment,
-                            font: Font.semibold(16.0),
+                            font: Font.semibold(floor(fontSize * 16.0 / 17.0)),
                             textColor: theme.list.itemSecondaryTextColor
                         )),
                         horizontalAlignment: .natural,
@@ -2776,7 +2781,7 @@ private final class WalletSendScreenComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Wallet_Send_Balance(formattedBalance).string,
-                        font: Font.regular(14.0),
+                        font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                         textColor: theme.list.itemSecondaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -2828,7 +2833,7 @@ private final class WalletSendScreenComponent: Component {
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: feeValue,
-                            font: Font.regular(14.0),
+                            font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                             textColor: feeValueColor
                         )),
                         maximumNumberOfLines: 1
@@ -2847,7 +2852,7 @@ private final class WalletSendScreenComponent: Component {
                             component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: environment.strings.Wallet_Send_NetworkFee,
-                                    font: Font.regular(14.0),
+                                    font: Font.regular(floor(fontSize * 14.0 / 17.0)),
                                     textColor: theme.list.itemSecondaryTextColor
                                 )),
                                 maximumNumberOfLines: 1
@@ -2974,7 +2979,7 @@ private final class WalletSendScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -2989,7 +2994,8 @@ private final class WalletSendScreenComponent: Component {
                             isVisible: environment.isVisible && showSendButton,
                             mode: self.inputMode,
                             dateTimeFormat: environment.dateTimeFormat,
-                            timing: (self.amountField as? WalletSendAnimatedAmountField)?.motionTiming
+                            timing: (self.amountField as? WalletSendAnimatedAmountField)?.motionTiming,
+                            titleFontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                         ))
                     ),
                     isEnabled: canSend,

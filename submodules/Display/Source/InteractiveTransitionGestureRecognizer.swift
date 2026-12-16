@@ -70,6 +70,7 @@ public class InteractiveTransitionGestureRecognizer: UIPanGestureRecognizer {
     /// The view whose restrictions (horizontal gestures, `disablesInteractiveTransitionGestureRecognizer…`) apply at a
     /// point, when it is not the one `view.hitTest` returns (a container that takes every touch during a transition).
     public var gestureRestrictionsHitTest: ((CGPoint, UIEvent?) -> UIView?)?
+    public var requiresHorizontalEdgeMovement = false
     
     public init(target: Any?, action: Selector?, allowedDirections: @escaping (CGPoint) -> InteractiveTransitionGestureRecognizerDirections, edgeWidth: InteractiveTransitionGestureRecognizerEdgeWidth = .constant(16.0)) {
         self.allowedDirections = allowedDirections
@@ -179,10 +180,19 @@ public class InteractiveTransitionGestureRecognizer: UIPanGestureRecognizer {
                     return
                 }
                 
-                if self.currentAllowedDirections.contains(.rightEdge) && self.firstLocation.x < edgeWidth {
-                    self.validatedGesture = true
-                } else if self.currentAllowedDirections.contains(.leftEdge) && self.firstLocation.x > size.width - edgeWidth {
-                    self.validatedGesture = true
+                let startsAtRightSwipeEdge = self.currentAllowedDirections.contains(.rightEdge) && self.firstLocation.x < edgeWidth
+                let startsAtLeftSwipeEdge = self.currentAllowedDirections.contains(.leftEdge) && self.firstLocation.x > size.width - edgeWidth
+                if startsAtRightSwipeEdge || startsAtLeftSwipeEdge {
+                    if !self.requiresHorizontalEdgeMovement {
+                        self.validatedGesture = true
+                    } else if max(absTranslationX, absTranslationY) > 6.0 {
+                        let movesInward = startsAtRightSwipeEdge ? translation.x > 0.0 : translation.x < 0.0
+                        if !movesInward || absTranslationX <= absTranslationY {
+                            self.state = .failed
+                            return
+                        }
+                        self.validatedGesture = true
+                    }
                 } else if !self.currentAllowedDirections.contains(.leftCenter) && translation.x < 0.0 {
                     self.state = .failed
                 } else if !self.currentAllowedDirections.contains(.rightCenter) && translation.x > 0.0 {

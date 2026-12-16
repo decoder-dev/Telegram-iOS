@@ -1327,6 +1327,8 @@ public final class MessageInputPanelComponent: Component {
                 accentColor = UIColor(rgb: 0xffffff)
             }
             
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            
             let textFieldSize = self.textField.update(
                 transition: .immediate,
                 component: AnyComponent(TextFieldComponent(
@@ -1334,7 +1336,7 @@ public final class MessageInputPanelComponent: Component {
                     theme: component.theme,
                     strings: component.strings,
                     externalState: self.textFieldExternalState,
-                    fontSize: 17.0,
+                    fontSize: fontSize,
                     textColor: textColor,
                     accentColor: accentColor,
                     insets: UIEdgeInsets(top: 9.0, left: 8.0, bottom: 10.0, right: component.style == .gift ? (component.displayGiftSendButton ? 32.0 + giftSendButtonContainerSize.width + giftSendButtonRightInset + 4.0 : 32.0) : 48.0),
@@ -1384,7 +1386,7 @@ public final class MessageInputPanelComponent: Component {
                 }
                 self.currentPlaceholderType = placeholderType
                                 
-                let attributedPlaceholder = NSMutableAttributedString(string: string, font:Font.regular(17.0), textColor: placeholderColor)
+                let attributedPlaceholder = NSMutableAttributedString(string: string, font:Font.regular(fontSize), textColor: placeholderColor)
                 if let range = attributedPlaceholder.string.range(of: "#") {
                     attributedPlaceholder.addAttribute(.attachment, value: PresentationResourcesChat.chatPlaceholderStarIcon(component.theme)!, range: NSRange(range, in: attributedPlaceholder.string))
                     attributedPlaceholder.addAttribute(.foregroundColor, value: placeholderColor, range: NSRange(range, in: attributedPlaceholder.string))
@@ -1398,7 +1400,7 @@ public final class MessageInputPanelComponent: Component {
                     containerSize: availableTextFieldSize
                 )
                 
-                let vibrancyAttributedPlaceholder = NSMutableAttributedString(string: string, font:Font.regular(17.0), textColor: UIColor.black)
+                let vibrancyAttributedPlaceholder = NSMutableAttributedString(string: string, font:Font.regular(fontSize), textColor: UIColor.black)
                 if let range = vibrancyAttributedPlaceholder.string.range(of: "#") {
                     vibrancyAttributedPlaceholder.addAttribute(.attachment, value: PresentationResourcesChat.chatPlaceholderStarIcon(component.theme)!, range: NSRange(range, in: vibrancyAttributedPlaceholder.string))
                     vibrancyAttributedPlaceholder.addAttribute(.foregroundColor, value: UIColor.black, range: NSRange(range, in: vibrancyAttributedPlaceholder.string))
@@ -1440,7 +1442,7 @@ public final class MessageInputPanelComponent: Component {
                 placeholderSize = self.placeholder.update(
                     transition: placeholderTransition,
                     component: AnyComponent(AnimatedTextComponent(
-                        font: Font.regular(17.0),
+                        font: Font.regular(fontSize),
                         color: placeholderColor,
                         items: placeholderItems
                     )),
@@ -1451,7 +1453,7 @@ public final class MessageInputPanelComponent: Component {
                 let _ = self.vibrancyPlaceholder.update(
                     transition: placeholderTransition,
                     component: AnyComponent(AnimatedTextComponent(
-                        font: Font.regular(17.0),
+                        font: Font.regular(fontSize),
                         color: .black,
                         items: placeholderItems
                     )),
@@ -1666,10 +1668,10 @@ public final class MessageInputPanelComponent: Component {
                 }
                 
                 var regularSegments: [AnimatedCountLabelView.Segment] = []
-                regularSegments.append(.number(viewCount, NSAttributedString(string: "\(viewCount)", font: Font.with(size: 15.0, traits: .monospacedNumbers), textColor: .white)))
+                regularSegments.append(.number(viewCount, NSAttributedString(string: "\(viewCount)", font: Font.with(size: floor(fontSize * 15.0 / 17.0), traits: .monospacedNumbers), textColor: .white)))
                 
                 var reactionSegments: [AnimatedCountLabelView.Segment] = []
-                reactionSegments.append(.number(reactionCount, NSAttributedString(string: "\(reactionCount)", font: Font.with(size: 15.0, traits: .monospacedNumbers), textColor: .white)))
+                reactionSegments.append(.number(reactionCount, NSAttributedString(string: "\(reactionCount)", font: Font.with(size: floor(fontSize * 15.0 / 17.0), traits: .monospacedNumbers), textColor: .white)))
                 
                 let viewStatsTextLayout = viewStatsCountText.update(size: CGSize(width: availableSize.width, height: size.height), segments: regularSegments, transition: viewsTransition.containedViewLayoutTransition)
                 let reactionStatsTextLayout = reactionStatsCountText.update(size: CGSize(width: availableSize.width, height: size.height), segments: reactionSegments, transition: viewsTransition.containedViewLayoutTransition)
@@ -1739,7 +1741,7 @@ public final class MessageInputPanelComponent: Component {
                 let _ = aiButtonMinTextLength
 
                 let showCorner = isTallPanel && hasText
-                let shouldShow = showCorner && component.aiCompose != nil
+                let shouldShow = showCorner && component.aiCompose != nil && !ForkExtrasHotFlags.current.hideAIButton
 
                 if shouldShow {
                     let aiButton: ComponentView<Empty>
@@ -1826,14 +1828,14 @@ public final class MessageInputPanelComponent: Component {
                 switch disabledPlaceholderValue {
                 case let .text(text):
                     contents = AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: text, font: Font.regular(17.0), textColor: UIColor(rgb: 0xffffff, alpha: 0.3)))
+                        text: .plain(NSAttributedString(string: text, font: Font.regular(fontSize), textColor: UIColor(rgb: 0xffffff, alpha: 0.3)))
                     ))
                 case let .premiumRequired(title, subtitle, action), let .boostRequired(title, subtitle, action):
                     leftAlignment = true
                     
                     let text = NSMutableAttributedString(attributedString: NSAttributedString())
-                    text.append(NSAttributedString(string: "\(title) ", font: Font.regular(13.0), textColor: UIColor(rgb: 0xffffff, alpha: 0.3)))
-                    text.append(NSAttributedString(string: subtitle, font: Font.regular(13.0), textColor: component.theme.list.itemAccentColor))
+                    text.append(NSAttributedString(string: "\(title) ", font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: UIColor(rgb: 0xffffff, alpha: 0.3)))
+                    text.append(NSAttributedString(string: subtitle, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemAccentColor))
                     
                     contents = AnyComponent(PlainButtonComponent(
                         content: AnyComponent(MultilineTextComponent(
@@ -1880,7 +1882,7 @@ public final class MessageInputPanelComponent: Component {
                     transition: .immediate,
                     component: AnyComponent(Text(
                         text: "\(remainingLength)",
-                        font: Font.with(size: 14.0, traits: .monospacedNumbers),
+                        font: Font.with(size: floor(fontSize * 14.0 / 17.0), traits: .monospacedNumbers),
                         color: self.textFieldExternalState.textLength > maxLength ? UIColor(rgb: 0xff3b30) : UIColor(rgb: 0xffffff, alpha: 0.25)
                     )),
                     environment: {},
@@ -2559,6 +2561,7 @@ public final class MessageInputPanelComponent: Component {
                         cancelFraction: self.mediaCancelFraction,
                         inputInsets: insets,
                         insets: mediaInsets,
+                        fontSize: fontSize,
                         cancelAction: { [weak self] in
                             guard let self, let component = self.component else {
                                 return

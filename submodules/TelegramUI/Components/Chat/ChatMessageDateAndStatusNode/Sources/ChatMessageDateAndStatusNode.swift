@@ -44,9 +44,6 @@ public enum ChatMessageDateAndStatusType: Equatable {
     case FreeOutgoing(ChatMessageDateAndStatusOutgoingType)
 }
 
-private let reactionCountFont = Font.semibold(11.0)
-private let reactionFont = Font.regular(12.0)
-
 private final class StatusReactionNode: ASDisplayNode {
     let iconView: ReactionIconView
     
@@ -132,7 +129,8 @@ private final class StatusReactionNode: ASDisplayNode {
                     alternativeTextView.insets = UIEdgeInsets(top: 1.0, left: 1.0, bottom: 1.0, right: 1.0)
                     self.view.addSubview(alternativeTextView)
                 }
-                alternativeTextView.attributedText = NSAttributedString(string: alternativeText, font: Font.regular(10.0), textColor: .black)
+                let fontSize = context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+                alternativeTextView.attributedText = NSAttributedString(string: alternativeText, font: Font.regular(floor(fontSize * 10.0 / 17.0)), textColor: .black)
                 let alternativeTextSize = alternativeTextView.updateLayout(CGSize(width: 100.0, height: 100.0))
                 alternativeTextView.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((boundingImageSize.width - alternativeTextSize.width) / 2.0), y: floorToScreenPixels((boundingImageSize.height - alternativeTextSize.height) / 2.0)), size: alternativeTextSize)
             }
@@ -248,6 +246,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
         var context: AccountContext
         var presentationData: ChatPresentationData
         var edited: Bool
+        var deleted: Bool
         var impressionCount: Int?
         var dateText: String
         var type: ChatMessageDateAndStatusType
@@ -269,11 +268,14 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
         var canViewReactionList: Bool
         var animationCache: AnimationCache
         var animationRenderer: MultiAnimationRenderer
+        /// Drops the sent/read checks of a delivered message (Extras "hide checks on stickers").
+        var hideSentStatus: Bool
         
         public init(
             context: AccountContext,
             presentationData: ChatPresentationData,
             edited: Bool,
+            deleted: Bool = false,
             impressionCount: Int?,
             dateText: String,
             type: ChatMessageDateAndStatusType,
@@ -294,11 +296,13 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             hasAutoremove: Bool,
             canViewReactionList: Bool,
             animationCache: AnimationCache,
-            animationRenderer: MultiAnimationRenderer
+            animationRenderer: MultiAnimationRenderer,
+            hideSentStatus: Bool = false
         ) {
             self.context = context
             self.presentationData = presentationData
             self.edited = edited
+            self.deleted = deleted
             self.impressionCount = impressionCount == 0 ? nil : impressionCount
             self.dateText = dateText
             self.type = type
@@ -306,11 +310,11 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             self.availableReactions = availableReactions
             self.savedMessageTags = savedMessageTags
             self.constrainedSize = constrainedSize
-            self.reactions = reactions
-            self.reactionPeers = reactionPeers
+            self.reactions = ForkMessageVisibility.hidePaidReactions ? reactions.filter { $0.value != .stars } : reactions
+            self.reactionPeers = ForkMessageVisibility.hidePaidReactions ? reactionPeers.filter { $0.0 != .stars } : reactionPeers
             self.displayAllReactionPeers = displayAllReactionPeers
             self.areReactionsTags = areReactionsTags
-            self.areStarReactionsEnabled = areStarReactionsEnabled
+            self.areStarReactionsEnabled = areStarReactionsEnabled && !ForkMessageVisibility.hidePaidReactions
             self.messageEffect = messageEffect
             self.replyCount = replyCount
             self.starsCount = starsCount
@@ -320,6 +324,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             self.canViewReactionList = canViewReactionList
             self.animationCache = animationCache
             self.animationRenderer = animationRenderer
+            self.hideSentStatus = hideSentStatus
         }
     }
     
@@ -604,10 +609,20 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             }
             
             var updatedDateText = arguments.dateText
-            if arguments.edited {
+            if arguments.deleted {
+                // AyuGram Android: customizable deleted mark (default 🧹) before the time.
+                updatedDateText = "\(MessageSavingBridge.deletedMark) \(updatedDateText)"
+            } else if arguments.edited {
                 if let useEditedTimestamp = arguments.context.getAppConfigValue("message_primary_edited_date") as? Bool, useEditedTimestamp {
                 } else {
-                    updatedDateText = "\(arguments.presentationData.strings.Conversation_MessageEditedLabel) \(updatedDateText)"
+                    // AyuGram-style: an optional customizable mark replaces the localized "edited"
+                    // label entirely; empty keeps Telegram's own indicator.
+                    let editedMark = MessageSavingBridge.editedMark
+                    if !editedMark.isEmpty {
+                        updatedDateText = "\(editedMark) \(updatedDateText)"
+                    } else {
+                        updatedDateText = "\(arguments.presentationData.strings.Conversation_MessageEditedLabel) \(updatedDateText)"
+                    }
                 }
             }
             if let impressionCount = arguments.impressionCount {
@@ -615,7 +630,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             }
             
             let dateFont = Font.regular(floor(arguments.presentationData.fontSize.baseDisplaySize * 11.0 / 17.0))
-            let (date, dateApply) = dateLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: updatedDateText, font: dateFont, textColor: dateColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: arguments.constrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            var (date, dateApply) = dateLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: updatedDateText, font: dateFont, textColor: dateColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: arguments.constrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             
             let checkOffset = floor(arguments.presentationData.fontSize.baseDisplaySize * 6.0 / 17.0)
             
@@ -714,7 +729,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
                         hideStatus = arguments.impressionCount != nil
                     }
                     
-                    if hideStatus {
+                    if hideStatus || arguments.hideSentStatus {
                         statusWidth = 0.0
                         
                         checkReadNode = nil
@@ -835,7 +850,30 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
             
             leftInset += reactionInset
             
-            let layoutSize = CGSize(width: leftInset + impressionWidth + date.size.width + statusWidth + backgroundInsets.left + backgroundInsets.right, height: date.size.height + backgroundInsets.top + backgroundInsets.bottom)
+            // Everything the status places either side of the date: the view counter, the reply /
+            // pin / stars badges, the delivery checkmarks and the background's own insets. The date
+            // is measured before any of it is known, against the full constrained width - so a long
+            // channel author signature, which `stringForMessageTimestampStatus` glues in front of the
+            // time, is truncated only at the width the *whole* status has to fit in, and the extras
+            // then push the status past that width. `ChatMessageBubbleItemNode` does not clamp a
+            // content node that reports more width than it allowed (under DEBUG it only prints a
+            // warning), so the bubble itself grows past its maximum and the status ends up outside
+            // the frame. Re-measure the date against what is actually left for it, and shift the
+            // three frames that were positioned from its old width by the difference. The 20pt floor
+            // keeps the date from collapsing to nothing if the badges alone nearly fill the bubble;
+            // that degenerate case stays slightly over budget rather than losing the time entirely.
+            let statusExtrasWidth = leftInset + impressionWidth + statusWidth + backgroundInsets.left + backgroundInsets.right
+            if statusExtrasWidth + date.size.width > arguments.constrainedSize.width {
+                let (updatedDate, updatedDateApply) = dateLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: updatedDateText, font: dateFont, textColor: dateColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: CGSize(width: max(20.0, arguments.constrainedSize.width - statusExtrasWidth), height: arguments.constrainedSize.height), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                let shift = updatedDate.size.width - date.size.width
+                clockPosition.x += shift
+                checkReadFrame = checkReadFrame?.offsetBy(dx: shift, dy: 0.0)
+                checkSentFrame = checkSentFrame?.offsetBy(dx: shift, dy: 0.0)
+                date = updatedDate
+                dateApply = updatedDateApply
+            }
+            
+            let layoutSize = CGSize(width: statusExtrasWidth + date.size.width, height: date.size.height + backgroundInsets.top + backgroundInsets.bottom)
             
             let resultingWidth: CGFloat
             /// Deferred to the continue closure, which is the first point that knows the width the

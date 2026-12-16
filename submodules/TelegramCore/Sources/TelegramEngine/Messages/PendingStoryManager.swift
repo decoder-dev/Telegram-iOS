@@ -316,6 +316,7 @@ final class PendingStoryManager {
         
         var progress: Float = 0.0
         var phase: PendingStoryUploadPhase = .uploading
+        var hasTerminalResult = false
         var disposable: Disposable?
         
         init(queue: Queue, item: Stories.PendingItem, updated: @escaping () -> Void) {
@@ -346,8 +347,8 @@ final class PendingStoryManager {
         
         var storyObserverContexts: [Int32: Bag<(Float) -> Void>] = [:]
         
-        private let allStoriesEventsPipe = ValuePipe<(Int32, Int32)>()
-        var allStoriesUploadEvents: Signal<(Int32, Int32), NoError> {
+        private let allStoriesEventsPipe = ValuePipe<StoryUploadEvent>()
+        var allStoriesUploadEvents: Signal<StoryUploadEvent, NoError> {
             return self.allStoriesEventsPipe.signal()
         }
         
@@ -490,6 +491,13 @@ final class PendingStoryManager {
                 }
                                 
                 let stableId = firstItem.stableId
+                let completed: () -> Void = { [weak self, weak pendingItemContext] in
+                    guard let self, let pendingItemContext, self.currentPendingItemContext === pendingItemContext, !pendingItemContext.hasTerminalResult else {
+                        return
+                    }
+                    Logger.shared.log("StoryUpload", "Story upload completed without a result")
+                    self.storyUploadFailed(stableId: stableId)
+                }
                 if isBotPreview {
                     pendingItemContext.disposable = (_internal_uploadBotPreviewImpl(
                         postbox: self.postbox,
@@ -526,13 +534,18 @@ final class PendingStoryManager {
                                 currentPendingItemContext.updated()
                             }
                         case let .completed(id):
+                            if self.currentPendingItemContext?.item.stableId == stableId {
+                                self.currentPendingItemContext?.hasTerminalResult = true
+                            }
                             if let id = id {
-                                self.allStoriesEventsPipe.putNext((stableId, id))
+                                self.allStoriesEventsPipe.putNext(.completed(stableId: stableId, id: id))
                             }
                             // wait for the local state to change via Postbox
                             break
+                        case .failed:
+                            self.storyUploadFailed(stableId: stableId)
                         }
-                    })
+                    }, completed: completed)
                 } else {
                     if let uploadInfo = pendingItemContext.item.uploadInfo {
                         let partTotalProgress = 1.0 / Float(uploadInfo.total)
@@ -561,19 +574,37 @@ final class PendingStoryManager {
                                 currentPendingItemContext.updated()
                             }
                         case let .completed(id):
+                            if self.currentPendingItemContext?.item.stableId == stableId {
+                                self.currentPendingItemContext?.hasTerminalResult = true
+                            }
                             if let id = id {
-                                self.allStoriesEventsPipe.putNext((stableId, id))
+                                self.allStoriesEventsPipe.putNext(.completed(stableId: stableId, id: id))
                             }
                             // wait for the local state to change via Postbox
                             break
+                        case .failed:
+                            self.storyUploadFailed(stableId: stableId)
                         }
-                    })
+                    }, completed: completed)
                 }
             }
             
             self.processContextsUpdated()
         }
         
+        private func storyUploadFailed(stableId: Int32) {
+            guard let context = self.currentPendingItemContext, context.item.stableId == stableId, !context.hasTerminalResult else {
+                return
+            }
+            context.hasTerminalResult = true
+            let _ = (removePendingStoryUpload(postbox: self.postbox, stableId: stableId)
+            |> deliverOn(self.queue)).start(next: { [weak self] removed in
+                if removed {
+                    self?.allStoriesEventsPipe.putNext(.failed)
+                }
+            })
+        }
+
         private func processContextsUpdated() {
             var currentProgress: [PeerId: Float] = [:]
             for peerId in self.queuedPendingItems {
@@ -669,7 +700,7 @@ final class PendingStoryManager {
         }
     }
     
-    public func allStoriesUploadEvents() -> Signal<(Int32, Int32), NoError> {
+    public func allStoriesUploadEvents() -> Signal<StoryUploadEvent, NoError> {
         return self.impl.signalWith { impl, subscriber in
             return impl.allStoriesUploadEvents.start(next: subscriber.putNext)
         }

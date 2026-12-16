@@ -434,6 +434,20 @@ func fetchMessageHistoryHole(accountPeerId: PeerId, source: FetchMessageHistoryH
     |> take(1)
     |> mapToSignal { _ -> Signal<FetchMessageHistoryHoleResult?, NoError> in
         return postbox.transaction { transaction -> (Peer?, Int64, Peer?) in
+            let archivedPeerId: PeerId
+            let archivedThreadId: Int64?
+            switch peerInput {
+            case let .direct(peerId, threadId):
+                archivedPeerId = peerId
+                archivedThreadId = threadId
+            case let .threadFromChannel(messageId):
+                archivedPeerId = messageId.peerId
+                archivedThreadId = Int64(messageId.id)
+            }
+            if bananaIsPreservedBannedChat(transaction: transaction, peerId: archivedPeerId) {
+                transaction.removeHole(peerId: archivedPeerId, threadId: archivedThreadId, namespace: namespace, space: space, range: 1 ... (Int32.max - 1))
+                return (nil, 0, nil)
+            }
             switch peerInput {
             case let .direct(peerId, _):
                 let peer = transaction.getPeer(peerId)
@@ -1303,6 +1317,7 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
             }
             |> ignoreValues
         }
+        Logger.shared.log("ChatListSync", "Fetched page group=\(groupId.rawValue) dialogs=\(fetchedChats.chatPeerIds.count) messages=\(fetchedChats.storeMessages.count) hasMore=\(fetchedChats.lowerNonPinnedIndex != nil)")
         return withResolvedAssociatedMessages(postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Void in
             updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: fetchedChats.peers.union(with: additionalPeers))
             _internal_applyFetchedChatInputStates(transaction: transaction, accountPeerId: accountPeerId, inputStates: fetchedChats.inputStates)
@@ -1319,7 +1334,7 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
             transaction.updateCurrentPeerNotificationSettings(fetchedChats.notificationSettings)
             let _ = transaction.addMessages(fetchedChats.storeMessages, location: .UpperHistoryBlock)
             let _ = transaction.addMessages(additionalMessages, location: .Random)
-            transaction.resetIncomingReadStates(fetchedChats.readStates)
+            bananaResetIncomingReadStates(transaction: transaction, accountPeerId: accountPeerId, fetchedChats.readStates)
             
             for (peerId, autoremoveValue) in fetchedChats.ttlPeriods {
                 transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
@@ -1377,7 +1392,7 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
             }
             
             if let replacePinnedItemIds = fetchedChats.pinnedItemIds {
-                transaction.setPinnedItemIds(groupId: groupId, itemIds: replacePinnedItemIds.map(PinnedItemId.peer))
+                transaction.setPinnedItemIds(groupId: groupId, itemIds: bananaKeepingPinnedBannedChats(transaction: transaction, currentItemIds: transaction.getPinnedItemIds(groupId: groupId), itemIds: replacePinnedItemIds.map(PinnedItemId.peer)))
             }
             
             for (peerId, summary) in fetchedChats.mentionTagSummaries {

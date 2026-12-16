@@ -86,7 +86,7 @@ private func optionsRateImage(rate: String, color: UIColor = .white) -> UIImage?
 }
 
 private let digitsSet = CharacterSet(charactersIn: "0123456789")
-private func timestampLabelWidthForDuration(_ timestamp: Double) -> CGFloat {
+private func timestampLabelWidthForDuration(_ timestamp: Double, fontSize: CGFloat) -> CGFloat {
     let text: String
     if timestamp > 0 {
         let timestamp = Int32(timestamp)
@@ -103,13 +103,10 @@ private func timestampLabelWidthForDuration(_ timestamp: Double) -> CGFloat {
     }
     
     let convertedString = text.components(separatedBy: digitsSet).joined(separator: "8")
-    let string = NSAttributedString(string: convertedString, font: Font.regular(13.0), textColor: .black)
+    let string = NSAttributedString(string: convertedString, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: .black)
     let size = string.boundingRect(with: CGSize(width: 200.0, height: 100.0), options: NSStringDrawingOptions.usesLineFragmentOrigin, context: nil).size
     return size.width
 }
-
-private let titleFont = Font.semibold(17.0)
-private let descriptionFont = Font.regular(15.0)
 
 private func stringsForDisplayData(_ data: SharedMediaPlaybackDisplayData?, presentationData: PresentationData) -> (NSAttributedString?, NSAttributedString?, Bool, NSAttributedString?) {
     var titleString: NSAttributedString?
@@ -131,7 +128,8 @@ private func stringsForDisplayData(_ data: SharedMediaPlaybackDisplayData?, pres
                 subtitleText = ""
         }
         
-        titleString = NSAttributedString(string: titleText, font: titleFont, textColor: presentationData.theme.list.itemPrimaryTextColor)
+        let descriptionFont = Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 15.0 / 17.0))
+        titleString = NSAttributedString(string: titleText, font: Font.regular(presentationData.listsFontSize.baseDisplaySize), textColor: presentationData.theme.list.itemPrimaryTextColor)
         descriptionString = NSAttributedString(string: subtitleText, font: descriptionFont, textColor: presentationData.theme.list.itemSecondaryTextColor)
     }
     
@@ -264,10 +262,11 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         self.shareNode.setImage(generateTintedImage(image: UIImage(bundleImageName: "GlobalMusicPlayer/Share"), color: presentationData.theme.list.itemPrimaryTextColor), for: [])
         
         self.scrubberNode = MediaPlayerScrubbingNode(content: .standard(lineHeight: 7.0, lineCap: .round, scrubberHandle: .none, backgroundColor: presentationData.theme.list.controlSecondaryColor.withMultipliedAlpha(0.5), foregroundColor: presentationData.theme.list.itemPrimaryTextColor, bufferingColor: presentationData.theme.list.itemPrimaryTextColor.withAlphaComponent(0.4), chapters: []))
-        self.leftDurationLabel = MediaPlayerTimeTextNode(textColor: presentationData.theme.list.itemSecondaryTextColor, textFont: Font.medium(12.0))
+        let durationFont = Font.medium(floor(presentationData.listsFontSize.baseDisplaySize * 12.0 / 17.0))
+        self.leftDurationLabel = MediaPlayerTimeTextNode(textColor: presentationData.theme.list.itemSecondaryTextColor, textFont: durationFont)
         self.leftDurationLabel.displaysAsynchronously = false
         self.leftDurationLabel.keepPreviousValueOnEmptyState = true
-        self.rightDurationLabel = MediaPlayerTimeTextNode(textColor: presentationData.theme.list.itemSecondaryTextColor, textFont: Font.medium(12.0))
+        self.rightDurationLabel = MediaPlayerTimeTextNode(textColor: presentationData.theme.list.itemSecondaryTextColor, textFont: durationFont)
         self.rightDurationLabel.displaysAsynchronously = false
         self.rightDurationLabel.mode = .reversed
         self.rightDurationLabel.alignment = .right
@@ -279,7 +278,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         self.infoNode.displaysAsynchronously = false
         
         self.rateButton = AudioRateButton()
-        self.rateButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -4.0, bottom: -8.0, right: -4.0)
+        self.rateButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -10.0, bottom: -8.0, right: -10.0)
         self.rateButton.displaysAsynchronously = false
         
         self.backwardButton = IconButtonNode()
@@ -471,7 +470,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
             if let (_, valueOrLoading, _) = value, case let .state(value) = valueOrLoading, let source = value.item.playbackData?.source {
                 switch source {
                 case let .telegramFile(_, isCopyProtected, _):
-                    strongSelf.shareNode.isHidden = isCopyProtected || forceCopyProtected
+                    strongSelf.shareNode.isHidden = (isCopyProtected || forceCopyProtected) && !ForkBypassDownloadRestrictionsSettings.enabled
                 }
             }
             
@@ -523,7 +522,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                             strongSelf.infoNode.layer.animatePosition(from: nodeStartPosition, to: CGPoint(), duration: 0.2, additive: true)
                         }
                     }
-                    strongSelf.infoNode.attributedText = NSAttributedString(string: chapter.title, font: Font.regular(13.0), textColor: strongSelf.presentationData.theme.list.itemSecondaryTextColor)
+                    strongSelf.infoNode.attributedText = NSAttributedString(string: chapter.title, font: Font.regular(floor(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)), textColor: strongSelf.presentationData.theme.list.itemSecondaryTextColor)
                     strongSelf.requestLayout(transition: .immediate)
                 }
             }
@@ -879,7 +878,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         transition.updatePosition(node: self.infoNode, position: CGPoint(x: leftInset + (width - leftInset - rightInset) / 2.0, y: scrubberVerticalOrigin + 14.0 + infoLabelVerticalOffset + infoSize.height / 2.0))
         
         
-        let rateRightOffset = timestampLabelWidthForDuration(self.currentDuration)
+        let rateRightOffset = timestampLabelWidthForDuration(self.currentDuration, fontSize: self.presentationData.listsFontSize.baseDisplaySize)
         transition.updateFrame(node: self.rateButton, frame: CGRect(origin: CGPoint(x: width - sideInset - rightInset - rateRightOffset - 38.0, y: scrubberVerticalOrigin + 10.0 + rightLabelVerticalOffset - 6.0 + UIScreenPixel), size: CGSize(width: 24.0, height: 44.0)))
         
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: -8.0), size: CGSize(width: width, height: finalPanelHeight + 8.0)))
@@ -913,7 +912,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
             var buttonBackgroundColor = self.presentationData.theme.list.itemCheckColors.fillColor
             if savedMusic {
                 profileAudioButtonContent =  AnyComponentWithIdentity(id: "removeFromProfile", component: AnyComponent(
-                    MultilineTextComponent(text: .plain(NSAttributedString(string: self.presentationData.strings.MediaPlayer_SavedMusic_RemoveFromProfileShort, font: Font.semibold(17.0), textColor: self.presentationData.theme.list.itemPrimaryTextColor)))
+                    MultilineTextComponent(text: .plain(NSAttributedString(string: self.presentationData.strings.MediaPlayer_SavedMusic_RemoveFromProfileShort, font: Font.semibold(self.presentationData.listsFontSize.baseDisplaySize), textColor: self.presentationData.theme.list.itemPrimaryTextColor)))
                 ))
                 buttonBackgroundColor = self.presentationData.theme.list.controlSecondaryColor.withMultipliedAlpha(0.5)
             } else {
@@ -923,7 +922,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                             BundleIconComponent(name: "Peer Info/SaveMusic", tintColor: self.presentationData.theme.list.itemCheckColors.foregroundColor)
                         )),
                         AnyComponentWithIdentity(id: "label", component: AnyComponent(
-                            MultilineTextComponent(text: .plain(NSAttributedString(string: self.presentationData.strings.MediaPlayer_SavedMusic_AddToProfile, font: Font.semibold(17.0), textColor: self.presentationData.theme.list.itemCheckColors.foregroundColor)))
+                            MultilineTextComponent(text: .plain(NSAttributedString(string: self.presentationData.strings.MediaPlayer_SavedMusic_AddToProfile, font: Font.semibold(self.presentationData.listsFontSize.baseDisplaySize), textColor: self.presentationData.theme.list.itemCheckColors.foregroundColor)))
                         ))
                     ], spacing: 8.0)
                 ))
@@ -934,7 +933,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                 transition: ComponentTransition(profileAudioTransition),
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: buttonBackgroundColor,
                         foreground: self.presentationData.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: buttonBackgroundColor
@@ -1094,7 +1093,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
         let previousRate = self.currentRate
         let previousValue = self.currentRate?.doubleValue ?? 1.0
         let sliderValuePromise = ValuePromise<Double?>(nil)
-        let sliderItem: ContextMenuItem = .custom(SliderContextItem(minValue: 0.2, maxValue: 2.5, value: previousValue, valueChanged: { [weak self] newValue, finished in
+        let sliderItem: ContextMenuItem = .custom(SliderContextItem(minValue: 0.2, maxValue: 4.0, value: previousValue, valueChanged: { [weak self] newValue, finished in
             let newValue = normalizeValue(newValue)
             self?.control?(.setBaseRate(AudioPlaybackRate(newValue)))
             sliderValuePromise.set(newValue)

@@ -154,7 +154,7 @@ private final class PollStatsSheetContent: CombinedComponent {
                 component: MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: strings.PollStats_Title,
-                        font: Font.semibold(17.0),
+                        font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                         textColor: theme.actionSheet.primaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -169,7 +169,7 @@ private final class PollStatsSheetContent: CombinedComponent {
             let section = section.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.PollStats_GraphHeader.uppercased(),
@@ -183,7 +183,7 @@ private final class PollStatsSheetContent: CombinedComponent {
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListItemComponentAdaptor(
                             itemGenerator: StatsGraphItem(
                                 presentationData: ItemListPresentationData(presentationData),
-                                systemStyle: .glass,
+                                systemStyle: .legacy,
                                 graph: graph,
                                 type: .lines5Min,
                                 getDetailsData: { date, completion in
@@ -275,7 +275,7 @@ private final class PollStatsSheetComponent: CombinedComponent {
                         animateOut: animateOut,
                         getController: controller
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

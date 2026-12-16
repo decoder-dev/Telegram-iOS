@@ -42,6 +42,8 @@ public enum Camera {
         public let preferLowerFramerate: Bool
         public let reportAudioLevel: Bool
         public let isRoundVideo: Bool
+        public let roundVideoProfile: RoundVideoRecordingProfile
+        public let roundVideoVoiceEffect: RoundVideoVoiceEffectConfiguration?
 
         public init(
             preset: Preset,
@@ -53,7 +55,8 @@ public enum Camera {
             preferWide: Bool = false,
             preferLowerFramerate: Bool = false,
             reportAudioLevel: Bool = false,
-            isRoundVideo: Bool = false
+            isRoundVideo: Bool = false,
+            roundVideoProfile: RoundVideoRecordingProfile = RoundVideoRecordingProfile()
         ) {
             self.preset = preset
             self.position = position
@@ -65,6 +68,8 @@ public enum Camera {
             self.preferLowerFramerate = preferLowerFramerate
             self.reportAudioLevel = reportAudioLevel
             self.isRoundVideo = isRoundVideo
+            self.roundVideoProfile = roundVideoProfile
+            self.roundVideoVoiceEffect = isRoundVideo && audio ? RoundVideoVoiceEffectConfiguration.current() : nil
         }
     }
 
@@ -93,6 +98,9 @@ public protocol CameraProtocol: AnyObject {
     func focus(at point: CGPoint, autoFocus: Bool)
     func setFps(_ fps: Double)
     func setFlashMode(_ flashMode: Camera.FlashMode)
+    var zoomFactorRange: Signal<ClosedRange<CGFloat>, NoError> { get }
+    var nativeZoomFactors: Signal<[CGFloat], NoError> { get }
+    func setZoomFactor(_ zoomFactor: CGFloat, rampRate: CGFloat?)
     func setZoomLevel(_ zoomLevel: CGFloat)
     func setZoomDelta(_ zoomDelta: CGFloat)
     func rampZoom(_ zoomLevel: CGFloat, rate: CGFloat)
@@ -113,6 +121,10 @@ public protocol CameraProtocol: AnyObject {
 }
 
 public extension CameraProtocol {
+    func setZoomFactor(_ zoomFactor: CGFloat) {
+        self.setZoomFactor(zoomFactor, rampRate: nil)
+    }
+
     func stopCapture() {
         self.stopCapture(invalidate: false)
     }
@@ -182,6 +194,9 @@ public struct CameraRecordingData {
 public enum CameraRecordingError: Error {
     case videoRecorderInitializationError
     case audioInitializationError
+    /// Recording was aborted mid-way because the audio track stopped receiving samples
+    /// (e.g. the audio session died after a phone call interruption) — upstream #2113.
+    case audioInterrupted
 }
 
 public final class CameraVideoOutput {

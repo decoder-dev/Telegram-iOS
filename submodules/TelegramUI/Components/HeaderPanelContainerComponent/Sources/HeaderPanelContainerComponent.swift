@@ -35,19 +35,28 @@ public final class HeaderPanelContainerComponent: Component {
         }
     }
     
+    public enum Style: Equatable {
+        case floating
+        case chat
+        case list
+    }
+
     public let theme: PresentationTheme
     public let preferClearGlass: Bool
+    public let style: Style
     public let tabs: AnyComponent<Empty>?
     public let panels: [Panel]
     
     public init(
         theme: PresentationTheme,
         preferClearGlass: Bool = false,
+        style: Style = .floating,
         tabs: AnyComponent<Empty>?,
         panels: [Panel]
     ) {
         self.theme = theme
         self.preferClearGlass = preferClearGlass
+        self.style = style
         self.tabs = tabs
         self.panels = panels
     }
@@ -57,6 +66,9 @@ public final class HeaderPanelContainerComponent: Component {
             return false
         }
         if lhs.preferClearGlass != rhs.preferClearGlass {
+            return false
+        }
+        if lhs.style != rhs.style {
             return false
         }
         if lhs.tabs != rhs.tabs {
@@ -127,7 +139,12 @@ public final class HeaderPanelContainerComponent: Component {
             self.component = component
             self.state = state
             
-            let sideInset: CGFloat = 16.0
+            let sideInset: CGFloat
+            switch component.style {
+            case .floating: sideInset = 16.0
+            case .chat: sideInset = 12.0
+            case .list: sideInset = 0.0
+            }
             
             var size = CGSize(width: availableSize.width, height: 0.0)
             
@@ -258,14 +275,24 @@ public final class HeaderPanelContainerComponent: Component {
             }
             panelCount += component.panels.count
             var cornerRadius: CGFloat = 0.0
-            if panelCount == 1 && backgroundFrame.height <= 50.0 {
+            if component.style == .list {
+                cornerRadius = 0.0
+            } else if component.style == .chat {
+                cornerRadius = 12.0
+            } else if panelCount == 1 && backgroundFrame.height <= 50.0 {
                 cornerRadius = backgroundFrame.height * 0.5
             } else {
                 cornerRadius = 20.0
             }
             
             transition.setFrame(view: self.backgroundView, frame: backgroundFrame)
-            self.backgroundView.update(size: backgroundFrame.size, cornerRadius: cornerRadius, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: component.preferClearGlass ? .clear : .panel), isInteractive: true, transition: transition)
+            let tint: GlassBackgroundView.TintColor.Kind
+            if component.style != .floating {
+                tint = .custom(style: .default, color: component.theme.rootController.navigationBar.opaqueBackgroundColor)
+            } else {
+                tint = component.preferClearGlass ? .clear : .panel
+            }
+            self.backgroundView.update(size: backgroundFrame.size, cornerRadius: cornerRadius, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: tint), isInteractive: component.style == .floating, transition: transition)
             
             transition.setAlpha(view: self.backgroundContainer, alpha: (component.tabs != nil || !component.panels.isEmpty) ? 1.0 : 0.0)
             

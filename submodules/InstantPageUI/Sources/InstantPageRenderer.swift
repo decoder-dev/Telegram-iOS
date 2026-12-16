@@ -18,6 +18,7 @@ import InvisibleInkDustNode
 import ShimmeringMask
 import WallpaperBackgroundNode
 import UnsupportedContentPill
+import Pasteboard
 
 // MARK: - Stable item identity (for view reuse on re-layouts)
 
@@ -59,6 +60,7 @@ public final class InstantPageV2RenderContext {
     public private(set) var fileReference: (TelegramMediaFile) -> FileMediaReference
     public let present: (ViewController, Any?) -> Void
     public let push: (ViewController) -> Void
+    public var canShareDocuments: Bool
     public let openUrl: (InstantPageUrlItem) -> Void
     public let baseNavigationController: () -> NavigationController?
     /// A reference to the message hosting this page, when rendered inside a chat bubble. Used to
@@ -109,7 +111,8 @@ public final class InstantPageV2RenderContext {
         shouldAutoplayVideo: @escaping (TelegramMediaFile) -> Bool = { _ in false },
         wallpaperBackgroundNode: @escaping () -> WallpaperBackgroundNode? = { nil },
         captureProtected: Bool = false,
-        message: MessageReference?
+        message: MessageReference?,
+        canShareDocuments: Bool = false
     ) {
         self.context = context
         self.webpage = webpage
@@ -120,6 +123,7 @@ public final class InstantPageV2RenderContext {
         self.push = push
         self.openUrl = openUrl
         self.baseNavigationController = baseNavigationController
+        self.canShareDocuments = canShareDocuments
         self.message = message
         self.shouldAutoDownloadImage = shouldAutoDownloadImage
         self.shouldAutoDownloadFile = shouldAutoDownloadFile
@@ -936,7 +940,7 @@ public final class InstantPageV2View: UIView {
             return v
         case let .codeBlock(block):
             guard let v = existingView as? InstantPageV2CodeBlockView else { return nil }
-            v.update(item: block, theme: theme)
+            v.update(item: block, theme: theme, captureProtected: self.renderContext?.captureProtected ?? false)
             return v
         case let .divider(divider):
             guard let v = existingView as? InstantPageV2DividerView else { return nil }
@@ -1015,7 +1019,7 @@ public final class InstantPageV2View: UIView {
             v.update(item: media, theme: theme, renderContext: rc)
             return v
         case let .mediaAudio(media):
-            guard let v = existingView as? InstantPageV2MediaAudioView, let rc = self.renderContext else { return nil }
+            guard let v = existingView as? InstantPageV2MediaAudioView, v.item.media == media.media, let rc = self.renderContext else { return nil }
             v.update(item: media, theme: theme, renderContext: rc)
             return v
         case let .document(document):
@@ -1126,7 +1130,7 @@ public final class InstantPageV2View: UIView {
             view.update(item: marker, theme: theme, interactive: self.checkboxTapped != nil)
             return view
         case let .codeBlock(block):
-            return InstantPageV2CodeBlockView(item: block, theme: theme)
+            return InstantPageV2CodeBlockView(item: block, theme: theme, captureProtected: self.renderContext?.captureProtected ?? false)
         case let .blockQuoteBar(bar):
             return InstantPageV2BlockQuoteBarView(item: bar, theme: theme)
         case let .quoteFrame(frame):
@@ -2476,8 +2480,12 @@ final class InstantPageV2CodeBlockView: UIView, InstantPageItemView {
 
     private var languageView: InstantPageV2TextView?
     let textView: InstantPageV2TextView
+    private let copyButton = UIButton(type: .custom)
+    private var captureProtected = false
+    private var copyFeedbackToken = 0
+    private var copySymbolPointSize: CGFloat = 0.0
 
-    init(item: InstantPageV2CodeBlockItem, theme: InstantPageTheme) {
+    init(item: InstantPageV2CodeBlockItem, theme: InstantPageTheme, captureProtected: Bool = false) {
         self.item = item
 
         // item.textItem.frame is already in block-local coordinates.
@@ -2489,14 +2497,19 @@ final class InstantPageV2CodeBlockView: UIView, InstantPageItemView {
 
         super.init(frame: item.frame)
         self.addSubview(self.textView)
-        self.update(item: item, theme: theme)
+        self.addSubview(self.copyButton)
+        self.copyButton.addTarget(self, action: #selector(self.copyPressed), for: .touchUpInside)
+        self.copyButton.accessibilityLabel = "Copy"
+        self.copyButton.accessibilityIdentifier = "InstantPage.CodeBlock.Copy"
+        self.update(item: item, theme: theme, captureProtected: captureProtected)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(item: InstantPageV2CodeBlockItem, theme: InstantPageTheme) {
+    func update(item: InstantPageV2CodeBlockItem, theme: InstantPageTheme, captureProtected: Bool = false) {
         self.item = item
+        self.captureProtected = captureProtected
 
         // A plain band. No fill image, no bar, no corner radius: a code block reads as a highlighted
         // table row. Corners at a bubble edge are clipped by the rounded container the page sits in,
@@ -2525,6 +2538,25 @@ final class InstantPageV2CodeBlockView: UIView, InstantPageItemView {
         )
         self.textView.update(item: innerV2TextItem, theme: theme)
         self.textView.frame = self.textViewFrame(for: item.textItem)
+
+        let captionColor = theme.textCategories.caption.color
+        self.copyButton.tintColor = captionColor.withMultipliedAlpha(0.72)
+        let symbolPointSize = theme.textCategories.paragraph.font.size * instantPageV2CodeCopySymbolFontScale
+        if self.copySymbolPointSize != symbolPointSize {
+            self.copySymbolPointSize = symbolPointSize
+            self.copyButton.setImage(self.copyImage(named: "doc.on.doc", pointSize: symbolPointSize), for: .normal)
+            self.copyButton.setImage(self.copyImage(named: "checkmark", pointSize: symbolPointSize), for: .selected)
+        }
+        self.copyButton.isHidden = captureProtected
+        let buttonSize = instantPageV2CodeCopyButtonSize
+        let trailingInset = max(2.0, item.inset.right)
+        let headerItem = item.languageItem ?? item.textItem
+        let headerMidY = headerItem.frame.minY + (headerItem.lines.first?.frame.midY ?? headerItem.frame.height / 2.0)
+        self.copyButton.bounds = CGRect(origin: .zero, size: buttonSize)
+        self.copyButton.center = CGPoint(
+            x: max(buttonSize.width / 2.0, item.frame.width - trailingInset - buttonSize.width / 2.0),
+            y: max(buttonSize.height / 2.0, headerMidY)
+        )
     }
 
     /// `InstantPageV2TextView` sizes itself from its item's frame ONLY in `init` (and lays its inner
@@ -2533,6 +2565,31 @@ final class InstantPageV2CodeBlockView: UIView, InstantPageItemView {
     /// are re-framed here rather than relying on their construction-time size.
     private func textViewFrame(for textItem: InstantPageTextItem) -> CGRect {
         return textItem.frame.insetBy(dx: -v2TextViewClippingInset, dy: -v2TextViewClippingInset)
+    }
+
+    private func copyImage(named name: String, pointSize: CGFloat) -> UIImage? {
+        return UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium))
+    }
+
+    @objc private func copyPressed() {
+        guard !self.captureProtected else {
+            return
+        }
+        let text = self.item.textItem.attributedString.string
+        guard !text.isEmpty else {
+            return
+        }
+        storeMessageTextInPasteboard(text, entities: nil)
+
+        self.copyFeedbackToken += 1
+        let token = self.copyFeedbackToken
+        self.copyButton.isSelected = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, self.copyFeedbackToken == token else {
+                return
+            }
+            self.copyButton.isSelected = false
+        }
     }
 }
 
@@ -2910,8 +2967,12 @@ private func findTextItem(
                 }
             }
         case let .table(table):
+            // The renderer shifts the grid down by the caption (title) height — the hit-test
+            // mapping must apply the same offset, or a captioned table's bottom rows become
+            // untappable with a dead band exactly as tall as the caption (upstream #2323).
+            let gridOffsetY = table.titleFrame?.height ?? 0.0
             for cell in table.cells {
-                let cellAbs = cell.frame.offsetBy(dx: f.minX + table.contentInset, dy: f.minY)
+                let cellAbs = cell.frame.offsetBy(dx: f.minX + table.contentInset, dy: f.minY + gridOffsetY)
                 if !cellAbs.contains(point) { continue }
                 if let sub = cell.subLayout {
                     if let hit = findTextItem(in: sub, point: point,
@@ -2987,9 +3048,10 @@ private func findAnchorFrame(
                 }
             }
         case let .table(table):
+            let gridOffsetY = table.titleFrame?.height ?? 0.0
             for cell in table.cells {
                 if let sub = cell.subLayout {
-                    let cellOffset = CGPoint(x: f.minX + table.contentInset + cell.frame.minX, y: f.minY + cell.frame.minY)
+                    let cellOffset = CGPoint(x: f.minX + table.contentInset + cell.frame.minX, y: f.minY + gridOffsetY + cell.frame.minY)
                     if let hit = findAnchorFrame(in: sub, name: name, accumulatedOffset: cellOffset) {
                         return hit
                     }
@@ -3051,11 +3113,12 @@ private func collectSelectableTextItems(
                 )
                 collectSelectableTextItems(in: titleLayout, accumulatedOffset: titleOffset, into: &result)
             }
+            let gridOffsetY = table.titleFrame?.height ?? 0.0
             for cell in table.cells {
                 if let sub = cell.subLayout {
                     let cellOffset = CGPoint(
                         x: accumulatedOffset.x + table.frame.minX + table.contentInset + cell.frame.minX,
-                        y: accumulatedOffset.y + table.frame.minY + cell.frame.minY
+                        y: accumulatedOffset.y + table.frame.minY + gridOffsetY + cell.frame.minY
                     )
                     collectSelectableTextItems(in: sub, accumulatedOffset: cellOffset, into: &result)
                 }

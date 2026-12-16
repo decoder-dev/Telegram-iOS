@@ -21,6 +21,7 @@ import EdgeEffect
 import SaveToCameraRoll
 import PeerMessagesMediaPlaylist
 import ContextUI
+import OverlayStatusController
 
 private final class AttachmentFileControllerArguments {
     let context: AccountContext
@@ -220,15 +221,15 @@ private enum AttachmentFileEntry: ItemListNodeEntry {
         let arguments = arguments as! AttachmentFileControllerArguments
         switch self {
         case let .selectFromGallery(_, text):
-            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesItemList.imageIcon(presentationData.theme), title: text, alwaysPlain: false, sectionId: self.section, height: .generic, editing: false, action: {
+            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesItemList.imageIcon(presentationData.theme), title: text, alwaysPlain: false, sectionId: self.section, height: .generic, editing: false, action: {
                 arguments.openGallery()
             })
         case let .selectFromFiles(_, text):
-            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesItemList.cloudIcon(presentationData.theme), title: text, alwaysPlain: false, sectionId: self.section, height: .generic, editing: false, action: {
+            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesItemList.cloudIcon(presentationData.theme), title: text, alwaysPlain: false, sectionId: self.section, height: .generic, editing: false, action: {
                 arguments.openFiles()
             })
         case let .scanDocument(_, text):
-            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesItemList.scanIcon(presentationData.theme), title: text, alwaysPlain: false, sectionId: self.section, height: .generic, editing: false, action: {
+            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesItemList.scanIcon(presentationData.theme), title: text, alwaysPlain: false, sectionId: self.section, height: .generic, editing: false, action: {
                 arguments.scanDocument()
             })
         case let .savedHeader(_, text):
@@ -251,9 +252,9 @@ private enum AttachmentFileEntry: ItemListNodeEntry {
 
             let dateTimeFormat = arguments.context.sharedContext.currentPresentationData.with({$0}).dateTimeFormat
             let chatPresentationData = ChatPresentationData(theme: ChatPresentationThemeData(theme: presentationData.theme, wallpaper: .color(0)), fontSize: presentationData.fontSize, strings: presentationData.strings, dateTimeFormat: dateTimeFormat, nameDisplayOrder: .firstLast, disableAnimations: false, largeEmoji: false, chatBubbleCorners: PresentationChatBubbleCorners(mainRadius: 0, auxiliaryRadius: 0, mergeBubbleCorners: false))
-            return ListMessageItem(presentationData: chatPresentationData, systemStyle: .glass, context: arguments.context, chatLocation: .peer(id: arguments.context.account.peerId), interaction: interaction, message: message, selection: selection, displayHeader: false, isDownloadList: arguments.isAudio, isStoryMusic: true, isAttachMusic: arguments.isAttach, displayFileInfo: true, displayBackground: true, style: .blocks, sectionId: self.section)
+            return ListMessageItem(presentationData: chatPresentationData, systemStyle: .legacy, context: arguments.context, chatLocation: .peer(id: arguments.context.account.peerId), interaction: interaction, message: message, selection: selection, displayHeader: false, isDownloadList: arguments.isAudio, isStoryMusic: true, isAttachMusic: arguments.isAttach, displayFileInfo: true, displayBackground: true, style: .blocks, sectionId: self.section)
         case let .savedShowMore(theme, text):
-            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesItemList.downArrowImage(theme), title: text, sectionId: self.section, editing: false, action: {
+            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesItemList.downArrowImage(theme), title: text, sectionId: self.section, editing: false, action: {
                 arguments.expandSavedMusic()
             })
         case let .recentHeader(_, text):
@@ -276,9 +277,9 @@ private enum AttachmentFileEntry: ItemListNodeEntry {
 
             let dateTimeFormat = arguments.context.sharedContext.currentPresentationData.with({$0}).dateTimeFormat
             let chatPresentationData = ChatPresentationData(theme: ChatPresentationThemeData(theme: presentationData.theme, wallpaper: .color(0)), fontSize: presentationData.fontSize, strings: presentationData.strings, dateTimeFormat: dateTimeFormat, nameDisplayOrder: .firstLast, disableAnimations: false, largeEmoji: false, chatBubbleCorners: PresentationChatBubbleCorners(mainRadius: 0, auxiliaryRadius: 0, mergeBubbleCorners: false))
-            return ListMessageItem(presentationData: chatPresentationData, systemStyle: .glass, context: arguments.context, chatLocation: .peer(id: EnginePeer.Id(0)), interaction: interaction, message: message, selection: selection, displayHeader: false, isDownloadList: arguments.isAudio, isStoryMusic: true, isAttachMusic: arguments.isAttach, displayFileInfo: true, displayBackground: true, style: .blocks, sectionId: self.section)
+            return ListMessageItem(presentationData: chatPresentationData, systemStyle: .legacy, context: arguments.context, chatLocation: .peer(id: EnginePeer.Id(0)), interaction: interaction, message: message, selection: selection, displayHeader: false, isDownloadList: arguments.isAudio, isStoryMusic: true, isAttachMusic: arguments.isAttach, displayFileInfo: true, displayBackground: true, style: .blocks, sectionId: self.section)
         case let .recentShowMore(theme, text):
-            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesItemList.downArrowImage(theme), title: text, sectionId: self.section, editing: false, action: {
+            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesItemList.downArrowImage(theme), title: text, sectionId: self.section, editing: false, action: {
                 arguments.expandRecentMusic()
             })
         case let .globalHeader(_, text):
@@ -301,9 +302,9 @@ private enum AttachmentFileEntry: ItemListNodeEntry {
 
             let dateTimeFormat = arguments.context.sharedContext.currentPresentationData.with({$0}).dateTimeFormat
             let chatPresentationData = ChatPresentationData(theme: ChatPresentationThemeData(theme: presentationData.theme, wallpaper: .color(0)), fontSize: presentationData.fontSize, strings: presentationData.strings, dateTimeFormat: dateTimeFormat, nameDisplayOrder: .firstLast, disableAnimations: false, largeEmoji: false, chatBubbleCorners: PresentationChatBubbleCorners(mainRadius: 0, auxiliaryRadius: 0, mergeBubbleCorners: false))
-            return ListMessageItem(presentationData: chatPresentationData, systemStyle: .glass, context: arguments.context, chatLocation: .peer(id: EnginePeer.Id(0)), interaction: interaction, message: message, selection: selection, displayHeader: false, isDownloadList: arguments.isAudio, isStoryMusic: true, isAttachMusic: arguments.isAttach, displayFileInfo: true, displayBackground: true, style: .blocks, sectionId: self.section)
+            return ListMessageItem(presentationData: chatPresentationData, systemStyle: .legacy, context: arguments.context, chatLocation: .peer(id: EnginePeer.Id(0)), interaction: interaction, message: message, selection: selection, displayHeader: false, isDownloadList: arguments.isAudio, isStoryMusic: true, isAttachMusic: arguments.isAttach, displayFileInfo: true, displayBackground: true, style: .blocks, sectionId: self.section)
         case let .globalShowMore(theme, text):
-            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesItemList.downArrowImage(theme), title: text, sectionId: self.section, editing: false, action: {
+            return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .legacy, icon: PresentationResourcesItemList.downArrowImage(theme), title: text, sectionId: self.section, editing: false, action: {
 
             })
         }
@@ -426,6 +427,7 @@ final class AttachmentFileContext: AttachmentMediaPickerContext {
 
 
 public class AttachmentFileControllerImpl: ItemListController, AttachmentFileController, AttachmentContainable {
+    public var canSendAsVoice: () -> Bool = { true }
     public var requestAttachmentMenuExpansion: () -> Void = {}
     public var updateNavigationStack: (@escaping ([AttachmentContainable]) -> ([AttachmentContainable], AttachmentMediaPickerContext?)) -> Void = { _ in }
     public var parentController: () -> ViewController? = {
@@ -595,6 +597,11 @@ public func makeAttachmentFileControllerImpl(
     }
     
     var didPreviewAudio = false
+    var convertingAudio = false
+    weak var voiceProgress: ViewController?
+    var canSendAsVoiceImpl: () -> Bool = { false }
+    let voiceConversionDisposable = MetaDisposable()
+    actionsDisposable.add(voiceConversionDisposable)
     let arguments = AttachmentFileControllerArguments(
         context: context,
         isAudio: isAudio,
@@ -713,11 +720,59 @@ public func makeAttachmentFileControllerImpl(
 
             var items: [ContextMenuItem] = []
             if case .audio = mode {
-                items.append(.action(ContextMenuActionItem(text: "Play", icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Play"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
+                items.append(.action(ContextMenuActionItem(text: presentationData.strings.VoiceOver_Media_PlaybackPlay, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Play"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
                     c?.dismiss(completion: {})
                     
                     let playlistLocation: PeerMessagesPlaylistLocation = .custom(messages: .single(([message._asMessage()], 0, false)), canReorder: false, at: message.id, loadMore: nil, hidePanel: true)
                     context.sharedContext.mediaManager.setPlaylist((context, PeerMessagesMediaPlaylist(context: context, location: playlistLocation, chatLocationContextHolder: nil)), type: .music, control: .playback(.togglePlayPause))
+                })))
+            }
+
+            if case .audio(.chat) = mode, bannedSendMedia == nil, canSendAsVoiceImpl(), !convertingAudio, message.media.contains(where: { ($0 as? TelegramMediaFile)?.isMusic == true }) {
+                let prefersRussian = ForkPresentationLanguage.prefersRussianStrings
+                items.append(.action(ContextMenuActionItem(text: prefersRussian ? "Отправить как голосовое" : "Send as Voice Message", icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/VoiceChat"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
+                    c?.dismiss(completion: {})
+                    guard !convertingAudio, canSendAsVoiceImpl(), let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile else {
+                        return
+                    }
+                    convertingAudio = true
+                    let progress = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: {
+                        voiceConversionDisposable.set(nil)
+                        convertingAudio = false
+                        voiceProgress = nil
+                    }))
+                    voiceProgress = progress
+                    presentInGlobalOverlayImpl?(progress)
+                    let reference: Signal<AnyMediaReference?, NoError>
+                    if message.id.namespace == Namespaces.Message.Local {
+                        reference = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+                        |> map { peer -> AnyMediaReference? in
+                            guard let peer, let peerReference = PeerReference(peer) else {
+                                return nil
+                            }
+                            return .savedMusic(peer: peerReference, media: file)
+                        }
+                    } else {
+                        reference = .single(.message(message: MessageReference(message._asMessage()), media: file))
+                    }
+                    voiceConversionDisposable.set((reference
+                    |> mapToSignal { reference -> Signal<TelegramMediaFile?, NoError> in
+                        guard let reference else {
+                            return .single(nil)
+                        }
+                        return forkAudioToVoice(context: context, reference: reference)
+                    }
+                    |> deliverOnMainQueue).start(next: { converted in
+                        progress.dismiss()
+                        voiceProgress = nil
+                        convertingAudio = false
+                        if let converted, canSendAsVoiceImpl() {
+                            send([.standalone(media: converted)], false, nil, nil)
+                            dismissImpl?()
+                        } else {
+                            presentInGlobalOverlayImpl?(textAlertController(context: context, title: nil, text: prefersRussian ? "Не удалось преобразовать музыку в голосовое сообщение." : "Couldn't convert this audio to a voice message.", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
+                        }
+                    }))
                 })))
             }
 
@@ -957,6 +1012,9 @@ public func makeAttachmentFileControllerImpl(
     }
 
     let controller = AttachmentFileControllerImpl(context: context, state: signal, hideNavigationBarBackground: true)
+    canSendAsVoiceImpl = { [weak controller] in
+        return controller?.canSendAsVoice() ?? false
+    }
     controller.mulitpleCompletion = { sendMode, _, _, caption in
         let _ = stateValue.with({ state in
             if let selectedMessageIds = state.selectedMessageIds {
@@ -1031,6 +1089,10 @@ public func makeAttachmentFileControllerImpl(
         }
     }
     controller.resetForReuseImpl = {
+        voiceConversionDisposable.set(nil)
+        voiceProgress?.dismiss()
+        voiceProgress = nil
+        convertingAudio = false
         updateState { state in
             var updatedState = state
             updatedState.searching = false
@@ -1043,6 +1105,10 @@ public func makeAttachmentFileControllerImpl(
         }
     }
     controller.onDismissImpl = {
+        voiceConversionDisposable.set(nil)
+        voiceProgress?.dismiss()
+        voiceProgress = nil
+        convertingAudio = false
         if didPreviewAudio {
             context.sharedContext.mediaManager.setPlaylist(nil, type: .music, control: .playback(.pause))
         }
@@ -1092,7 +1158,7 @@ public func storyAudioPickerController(
     var dismissImpl: (() -> Void)?
     let presentationData = context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: defaultDarkColorPresentationTheme)
     let updatedPresentationData: (PresentationData, Signal<PresentationData, NoError>) = (presentationData, .single(presentationData))
-    let controller = AttachmentController(context: context, updatedPresentationData: updatedPresentationData, style: .glass, chatLocation: nil, buttons: [.audio], initialButton: .audio, fromMenu: false, hasTextInput: false)
+    let controller = AttachmentController(context: context, updatedPresentationData: updatedPresentationData, style: .legacy, chatLocation: nil, buttons: [.audio], initialButton: .audio, fromMenu: false, hasTextInput: false)
     controller.requestController = { _, present in
         let filePickerController = makeAttachmentFileControllerImpl(context: context, updatedPresentationData: updatedPresentationData, mode: .audio(.story), bannedSendMedia: nil, presentGallery: {}, presentFiles: {
             selectFromFiles()

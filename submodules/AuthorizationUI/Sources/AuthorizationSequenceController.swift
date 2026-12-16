@@ -536,7 +536,8 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
                                             }
                                             var dismissImpl: (() -> Void)?
                                             let alertTheme = AlertControllerTheme(presentationData: strongSelf.presentationData)
-                                            let attributedText = stringWithAppliedEntities(termsOfService.text, entities: termsOfService.entities, baseColor: alertTheme.primaryColor, linkColor: alertTheme.accentColor, baseFont: Font.regular(13.0), linkFont: Font.regular(13.0), boldFont: Font.semibold(13.0), italicFont: Font.italic(13.0), boldItalicFont: Font.semiboldItalic(13.0), fixedFont: Font.regular(13.0), blockQuoteFont: Font.regular(13.0), message: nil)
+                                            let termsBodyFont = Font.regular(floor(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0))
+                                            let attributedText = stringWithAppliedEntities(termsOfService.text, entities: termsOfService.entities, baseColor: alertTheme.primaryColor, linkColor: alertTheme.accentColor, baseFont: termsBodyFont, linkFont: termsBodyFont, boldFont: Font.semibold(floor(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)), italicFont: Font.italic(floor(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)), boldItalicFont: Font.semiboldItalic(floor(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)), fixedFont: termsBodyFont, blockQuoteFont: termsBodyFont, message: nil)
                                             let contentNode = TextAlertContentNode(theme: alertTheme, title: NSAttributedString(string: strongSelf.presentationData.strings.Login_TermsOfServiceHeader, font: Font.medium(17.0), textColor: alertTheme.primaryColor, paragraphAlignment: .center), text: attributedText, actions: [
                                                 TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Login_TermsOfServiceAgree, action: {
                                                     dismissImpl?()
@@ -1072,7 +1073,7 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
         if let currentController = currentController {
             controller = currentController
         } else {
-            controller = AuthorizationSequenceAwaitingAccountResetController(strings: self.presentationData.strings, theme: self.presentationData.theme, back: { [weak self] in
+            controller = AuthorizationSequenceAwaitingAccountResetController(strings: self.presentationData.strings, theme: self.presentationData.theme, listFontSize: self.presentationData.listsFontSize.baseDisplaySize, back: { [weak self] in
                 guard let strongSelf = self else {
                     return
                 }
@@ -1249,16 +1250,10 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
         case let .state(state):
             switch state {
                 case .empty:
-                    if let _ = self.viewControllers.last as? AuthorizationSequenceSplashController {
-                    } else {
-                        var controllers: [ViewController] = []
-                        if self.otherAccountPhoneNumbers.1.isEmpty {
-                            controllers.append(self.splashController())
-                        } else {
-                            controllers.append(self.phoneEntryController(countryCode: AuthorizationSequenceCountrySelectionController.defaultCountryCode(), number: "", splashController: nil))
-                        }
-                        self.setViewControllers(controllers, animated: !self.viewControllers.isEmpty)
-                    }
+                    let controllers: [ViewController] = [
+                        self.phoneEntryController(countryCode: AuthorizationSequenceCountrySelectionController.defaultCountryCode(), number: "", splashController: nil)
+                    ]
+                    self.setViewControllers(controllers, animated: !self.viewControllers.isEmpty)
                 case let .phoneEntry(countryCode, number):
                     var controllers: [ViewController] = []
                     if !self.otherAccountPhoneNumbers.1.isEmpty {
@@ -1466,7 +1461,7 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
         let systemVersion = UIDevice.current.systemVersion
         let locale = Locale.current.identifier
-        emailBody.append("Telegram: \(appVersion)\n")
+        emailBody.append("Anva Chat: \(appVersion)\n")
         emailBody.append("OS: \(systemVersion)\n")
         emailBody.append("Locale: \(locale)\n")
         emailBody.append("MNC: \(mnc)")

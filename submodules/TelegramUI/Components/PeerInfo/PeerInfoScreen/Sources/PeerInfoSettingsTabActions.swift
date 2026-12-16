@@ -12,7 +12,9 @@ import AsyncDisplayKit
 import ComponentFlow
 import ComponentDisplayAdapters
 import EmojiStatusComponent
+import TelegramUIPreferences
 import SettingsUI
+import ChatListUI
 
 extension PeerInfoScreenNode {
     func accountContextMenuItems(context: AccountContext, logout: @escaping () -> Void) -> Signal<[ContextMenuItem], NoError> {
@@ -40,6 +42,12 @@ extension PeerInfoScreenNode {
     }
     
     func accountContextMenu(id: AccountRecordId, node: ASDisplayNode, gesture: ContextGesture?) {
+        // The preview is that account's chat list: a hidden account listed by Settings × 10 shows nothing before its
+        // password.
+        if HiddenAccountsSession.shared.state.isLocked(accountId: id.int64) {
+            gesture?.cancel()
+            return
+        }
         var selectedAccount: Account?
         let _ = (self.accountsAndPeers.get()
         |> take(1)
@@ -65,16 +73,42 @@ extension PeerInfoScreenNode {
     }
 
     func switchToAccount(id: AccountRecordId) {
+        // A locked hidden account asks for its password first and may stay closed, so the account list keeps updating
+        // until the switch really happens.
+        if HiddenAccountsSession.shared.state.isLocked(accountId: id.int64) {
+            self.context.sharedContext.switchToAccount(id: id, fromSettingsController: nil, withChatListController: nil)
+            return
+        }
         self.accountsAndPeers.set(.never())
         self.context.sharedContext.switchToAccount(id: id, fromSettingsController: nil, withChatListController: nil)
     }
     
     func logoutAccount(id: AccountRecordId) {
+        // Logging out a locked hidden account (the swipe on its row after Settings × 10) needs its owner's password, like
+        // opening it: anyone holding the phone could otherwise sign it out.
+        let hiddenState = HiddenAccountsSession.shared.state
+        if hiddenState.isLocked(accountId: id.int64), let ownerId = hiddenState.owners[id.int64] {
+            let _ = (self.context.sharedContext.activeAccountContexts
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { [weak self] _, accounts, _ in
+                guard let self, let owner = accounts.first(where: { $0.0.int64 == ownerId })?.1 else {
+                    return
+                }
+                ensureHiddenAccountUnlocked(context: self.context, owner: owner, completion: { [weak self] success in
+                    guard let self, success else {
+                        return
+                    }
+                    HiddenAccountsSession.shared.unlock(accountId: id.int64)
+                    self.logoutAccount(id: id)
+                })
+            })
+            return
+        }
         let presentationData = self.presentationData
         self.logoutConfirmationDisposable.set(nil)
         self.logoutConfirmationDisposable.set((self.context.sharedContext.activeAccountContexts
         |> take(1)
-        |> mapToSignal { primary, accounts, _ -> Signal<String, NoError> in
+        |> mapToSignal { primary, accounts, _ -> Signal<(String, EnginePeer.Id), NoError> in
             let accountContext: AccountContext?
             if let primary, primary.account.id == id {
                 accountContext = primary
@@ -83,8 +117,9 @@ extension PeerInfoScreenNode {
             }
             guard let accountContext else { return .complete() }
             return logoutConfirmationText(context: accountContext, presentationData: presentationData)
+            |> map { ($0, accountContext.account.peerId) }
         }
-        |> deliverOnMainQueue).start(next: { [weak self] text in
+        |> deliverOnMainQueue).start(next: { [weak self] text, logoutPeerId in
             guard let self else { return }
             let controller = textAlertController(
                 context: self.context,
@@ -96,6 +131,7 @@ extension PeerInfoScreenNode {
                     }),
                     TextAlertAction(type: .defaultDestructiveAction, title: presentationData.strings.Settings_Logout, action: { [weak self] in
                         if let strongSelf = self {
+                            ArchivePasswordKeychain.clear(peerId: logoutPeerId)
                             let _ = logoutFromAccount(id: id, accountManager: strongSelf.context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).startStandalone()
                         }
                     })

@@ -52,10 +52,11 @@ private func newsPostThumbnail(_ messages: [EngineMessage]) -> (EngineMessage, N
     return nil
 }
 
-private func newsPostText(component: NewsFeedPostComponent, maxLength: Int) -> NSAttributedString {
+private func newsPostText(component: NewsFeedPostComponent, fontSize: CGFloat, maxLength: Int) -> NSAttributedString {
     let theme = component.theme
-    let font = Font.regular(15.0)
-    if let message = component.messages.first(where: { !$0.text.isEmpty }) {
+    let font = Font.regular(floor(fontSize * 15.0 / 17.0))
+    let matchingCaption = component.searchWords.isEmpty ? nil : component.messages.first { !newsSearchMatchRanges(in: $0.text, queryWords: component.searchWords).isEmpty }
+    if let message = matchingCaption ?? component.messages.first(where: { !$0.text.isEmpty }) {
         // The chat list's preview rule (which also keeps quotes and code blocks out, whose block layout breaks the
         // line limit), with italic drawn upright too.
         var entities: [MessageTextEntity] = []
@@ -64,10 +65,24 @@ private func newsPostText(component: NewsFeedPostComponent, maxLength: Int) -> N
                 entities = chatListPreviewTextEntities(attribute.entities)
             }
         }
-        let prefix = newsPreviewTextPrefix(message.text, entities: entities, maxLength: maxLength)
+        let firstMatch = newsSearchMatchRanges(in: message.text, queryWords: component.searchWords).first
+        let start = firstMatch.map { newsSearchSnippetStart(message.text, firstMatchOffset: $0.location) } ?? 0
+        let suffix = newsPreviewTextSuffix(message.text, entities: entities, from: start)
+        let prefix = newsPreviewTextPrefix(suffix.text, entities: suffix.entities, maxLength: maxLength)
         // One character for one, so the entity ranges stay valid.
         let text = prefix.text.replacingOccurrences(of: "\n", with: " ")
-        return chatListPreviewAttributedString(text, entities: prefix.entities, strings: component.strings, dateTimeFormat: component.dateTimeFormat, font: font, italicFont: font, textColor: theme.list.itemPrimaryTextColor, message: message._asMessage())
+        let preview = chatListPreviewAttributedString(text, entities: prefix.entities, strings: component.strings, dateTimeFormat: component.dateTimeFormat, font: font, italicFont: font, textColor: theme.list.itemPrimaryTextColor, message: message._asMessage())
+        guard !component.searchWords.isEmpty else {
+            return preview
+        }
+        let highlighted = NSMutableAttributedString(attributedString: preview)
+        if start > 0 {
+            highlighted.insert(NSAttributedString(string: "…", font: font, textColor: theme.list.itemPrimaryTextColor), at: 0)
+        }
+        for range in newsSearchMatchRanges(in: highlighted.string, queryWords: component.searchWords) {
+            highlighted.addAttribute(.foregroundColor, value: theme.list.itemAccentColor, range: range)
+        }
+        return highlighted
     }
     guard let message = component.messages.first else {
         return NSAttributedString()
@@ -105,9 +120,10 @@ public final class NewsFeedPostComponent: Component {
     public let appearTime: Double?
     /// The row's swipe actions; nil for rows that do not swipe (search results).
     public let swipe: NewsPostSwipe?
+    public let searchWords: [String]
     public let action: () -> Void
 
-    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, action: @escaping () -> Void) {
+    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, searchWords: [String] = [], action: @escaping () -> Void) {
         self.context = context
         self.theme = theme
         self.strings = strings
@@ -122,6 +138,7 @@ public final class NewsFeedPostComponent: Component {
         self.fading = fading
         self.appearTime = appearTime
         self.swipe = swipe
+        self.searchWords = searchWords
         self.action = action
     }
 
@@ -163,6 +180,9 @@ public final class NewsFeedPostComponent: Component {
             return false
         }
         if lhs.appearTime != rhs.appearTime {
+            return false
+        }
+        if lhs.searchWords != rhs.searchWords {
             return false
         }
         // The closures are per post and the list's; only whether the row swipes changes how it looks.
@@ -437,6 +457,7 @@ public final class NewsFeedPostComponent: Component {
             self.component = component
             self.state = state
             let theme = component.theme
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let timeText = newsPostTimeText(component: component)
             self.renderedTimeText = timeText
             defer {
@@ -448,7 +469,7 @@ public final class NewsFeedPostComponent: Component {
 
             let timeSize = self.time.update(
                 transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.regular(13.0), textColor: theme.list.itemSecondaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: theme.list.itemSecondaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: 100.0, height: 100.0)
             )
@@ -473,7 +494,7 @@ public final class NewsFeedPostComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(15.0), textColor: theme.list.itemPrimaryTextColor)),
+                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(floor(fontSize * 15.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor)),
                     maximumNumberOfLines: 1
                 )),
                 environment: {},
@@ -482,7 +503,7 @@ public final class NewsFeedPostComponent: Component {
 
             // Three lines hold under one character per point of width (the narrowest glyphs are 3.5 pt wide); twice
             // the width leaves room for characters of several UTF-16 units.
-            let postText = newsPostText(component: component, maxLength: Int(textWidth * 2.0))
+            let postText = newsPostText(component: component, fontSize: fontSize, maxLength: Int(textWidth * 2.0))
             let textSize = self.text.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextWithEntitiesComponent(
@@ -582,13 +603,14 @@ public final class NewsFeedPostComponent: Component {
                     shadow.shadowBlurRadius = 3.0
                     shadow.shadowOffset = CGSize()
                     let string = NSMutableAttributedString()
-                    if let playImage = UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(font: Font.semibold(11.0)))?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+                    let videoLabelFont = Font.semibold(floor(fontSize * 11.0 / 17.0))
+                    if let playImage = UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(font: videoLabelFont))?.withTintColor(.white, renderingMode: .alwaysOriginal) {
                         let attachment = NSTextAttachment()
                         attachment.image = playImage
                         string.append(NSAttributedString(attachment: attachment))
                         string.append(NSAttributedString(string: " "))
                     }
-                    string.append(NSAttributedString(string: stringForDuration(Int32(videoDuration)), font: Font.semibold(11.0), textColor: .white))
+                    string.append(NSAttributedString(string: stringForDuration(Int32(videoDuration)), font: videoLabelFont, textColor: .white))
                     string.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: string.length))
                     self.videoLabel.attributedText = string
                     let labelSize = self.videoLabel.sizeThatFits(CGSize(width: thumbnailFrame.width, height: 100.0))

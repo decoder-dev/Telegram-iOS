@@ -50,36 +50,22 @@ final class InstantPageBlockQuoteCollapsedWireTests: XCTestCase {
         XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), false)
     }
 
-    // MARK: The gap
-
-    /// **Everything else loses the flag.** `apiInputBlock` can only reach for
-    /// `pageBlockBlockquoteBlocks` once a quote holds more than a lone paragraph, and that
-    /// constructor has no `flags` field at all — so a collapsed quote the reader can actually
-    /// collapse (four lines and up is usually four Returns, not one wrapped sentence) arrives
-    /// expanded and un-collapsible.
-    ///
-    /// Pinned as a test rather than left as a comment because the symptom — "it was collapsed in the
-    /// composer and is not collapsed in the chat" — reads as a rendering bug and sends you looking in
-    /// the wrong module. Closing it needs `pageBlockBlockquoteBlocks flags:# collapsed:flags.0?true`,
-    /// which is a coordinated schema change; when that lands, this assertion is the one that fails.
-    func test_multiParagraphQuoteLosesCollapsedAcrossTheWire() {
+    func test_multiParagraphQuotePreservesCollapsedAcrossTheWire() {
         let sent = self.quote(paragraphs: ["first line", "second line", "third line", "fourth line"], collapsed: true)
-        XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), false, "known gap: pageBlockBlockquoteBlocks has no flags")
+        XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), true)
     }
 
-    /// Not about paragraph COUNT — about the shape. A quote holding one heading takes the same
-    /// flagless constructor as a four-paragraph one.
-    func test_singleNonParagraphQuoteAlsoLosesCollapsed() {
+    func test_singleNonParagraphQuotePreservesCollapsed() {
         let sent = InstantPageBlock.blockQuote(
             blocks: [.heading(text: .plain("a heading"), level: 2)],
             caption: .empty,
             collapsed: true)
-        XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), false)
+        XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), true)
     }
 
     /// The encoder's fork, asserted directly, so a future edit that changes WHICH constructor is
     /// chosen shows up here rather than only as a lost flag three tests down.
-    func test_encoderPicksTheFlaglessConstructorForAnythingButALoneParagraph() {
+    func test_encoderPicksTheBlockListConstructorForMultipleParagraphs() {
         guard case .pageBlockBlockquote = self.quote(paragraphs: ["only"], collapsed: true).apiInputBlock() else {
             return XCTFail("a lone paragraph must take the constructor that has flags")
         }

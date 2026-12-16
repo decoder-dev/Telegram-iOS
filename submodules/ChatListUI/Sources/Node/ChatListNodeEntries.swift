@@ -1,4 +1,4 @@
-import Foundation
+﻿import Foundation
 import UIKit
 import TelegramCore
 import TelegramPresentationData
@@ -350,6 +350,7 @@ enum ChatListNodeEntry: Comparable, Identifiable {
         var hiddenByDefault: Bool
         var appearsPinned: Bool
         var storyState: ChatListNodeState.StoryState?
+        var contentsHidden: Bool
         
         init(
             index: EngineChatList.Item.Index,
@@ -362,7 +363,8 @@ enum ChatListNodeEntry: Comparable, Identifiable {
             revealed: Bool,
             hiddenByDefault: Bool,
             appearsPinned: Bool,
-            storyState: ChatListNodeState.StoryState?
+            storyState: ChatListNodeState.StoryState?,
+            contentsHidden: Bool = false
         ) {
             self.index = index
             self.presentationData = presentationData
@@ -375,6 +377,7 @@ enum ChatListNodeEntry: Comparable, Identifiable {
             self.hiddenByDefault = hiddenByDefault
             self.appearsPinned = appearsPinned
             self.storyState = storyState
+            self.contentsHidden = contentsHidden
         }
         
         static func ==(lhs: GroupReferenceEntryData, rhs: GroupReferenceEntryData) -> Bool {
@@ -409,6 +412,9 @@ enum ChatListNodeEntry: Comparable, Identifiable {
                 return false
             }
             if lhs.storyState != rhs.storyState {
+                return false
+            }
+            if lhs.contentsHidden != rhs.contentsHidden {
                 return false
             }
             
@@ -604,9 +610,24 @@ struct ChatListContactPeer {
     }
 }
 
-func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool) -> (entries: [ChatListNodeEntry], loading: Bool) {
+/// The chat list's draft line for a chat: none for a bare reply while "Hide empty reply drafts" is on, so the row shows
+/// its last message; the reply itself stays chosen in the chat.
+private func forkChatListDraftState(_ draft: EngineChatList.Draft?, hideEmptyReplies: Bool) -> ChatListItemContent.DraftState? {
+    guard let draft, !(hideEmptyReplies && draft.isEmptyReply) else {
+        return nil
+    }
+    return ChatListItemContent.DraftState(draft: draft)
+}
+
+func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool, omitArchiveFolder: Bool = false, forceArchiveCollapsed: Bool = false, redactArchiveFolderContents: Bool = false, hideSavedMessages: Bool? = nil, hideProxySponsor: Bool = false, hideEmptyReplyDrafts: Bool = false) -> (entries: [ChatListNodeEntry], loading: Bool) {
+    let hideSavedMessages = hideSavedMessages ?? redactArchiveFolderContents
+    let savedMessagesPeer = hideSavedMessages ? nil : savedMessagesPeer
+    let foundPeers = hideSavedMessages ? foundPeers.filter { $0.0.id != accountPeerId } : foundPeers
     var groupItems = view.groupItems
-    if isMainTab && state.archiveStoryState != nil && groupItems.isEmpty {
+    // Secret archive: until Settings is tapped 10× (or while fully omitted after close), the folder does not exist.
+    if omitArchiveFolder {
+        groupItems = []
+    } else if isMainTab && state.archiveStoryState != nil && groupItems.isEmpty {
         groupItems.append(EngineChatList.GroupItem(
             id: .archive,
             topMessage: nil,
@@ -651,6 +672,9 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
     }
     
     let filteredAdditionalItemEntries = view.additionalItems.filter { item -> Bool in
+        if hideProxySponsor, case .proxy = item.promoInfo.content {
+            return false
+        }
         return item.item.renderedPeer.peerId != state.hiddenPsaPeerId
     }
     
@@ -668,6 +692,9 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
     var hasPinned = false
     
     loop: for entry in view.items {
+        if hideSavedMessages && entry.renderedPeer.peerId == accountPeerId {
+            continue loop
+        }
         var peerId: EnginePeer.Id?
         var threadId: Int64?
         var activityItemId: ChatListNodePeerInputActivities.ItemId?
@@ -693,10 +720,7 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
             updatedCombinedReadState = nil
         }
 
-        var draftState: ChatListItemContent.DraftState?
-        if let draft = entry.draft {
-            draftState = ChatListItemContent.DraftState(draft: draft)
-        }
+        let draftState = forkChatListDraftState(entry.draft, hideEmptyReplies: hideEmptyReplyDrafts)
                 
         var hasActiveRevealControls = false
         if let peerId {
@@ -868,7 +892,7 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
                     case let .psa(type, message):
                         promoInfo = .psa(type: type, message: message)
                     }
-                    let draftState = item.item.draft.flatMap(ChatListItemContent.DraftState.init)
+                    let draftState = forkChatListDraftState(item.item.draft, hideEmptyReplies: hideEmptyReplyDrafts)
                     
                     let peerId = index.messageIndex.id.peerId
                     let isSelected = state.selectedPeerIds.contains(peerId)
@@ -930,14 +954,16 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
                     index: .chatList(EngineChatList.Item.Index.ChatList(pinningIndex: pinningIndex, messageIndex: messageIndex)),
                     presentationData: state.presentationData,
                     groupId: groupReference.id,
-                    peers: groupReference.items,
-                    message: groupReference.topMessage,
+
+                    peers: redactArchiveFolderContents ? [] : groupReference.items,
+                    message: redactArchiveFolderContents ? nil : groupReference.topMessage.flatMap { TelegramShadowBan.isHidden($0) ? nil : $0 },
                     editing: state.editing,
-                    unreadCount: groupReference.unreadCount,
-                    revealed: state.hiddenItemShouldBeTemporaryRevealed,
-                    hiddenByDefault: hideArchivedFolderByDefault,
+                    unreadCount: redactArchiveFolderContents ? 0 : groupReference.unreadCount,
+                    revealed: forceArchiveCollapsed ? false : state.hiddenItemShouldBeTemporaryRevealed,
+                    hiddenByDefault: hideArchivedFolderByDefault || forceArchiveCollapsed,
                     appearsPinned: hasPinned,
-                    storyState: mappedStoryState
+                    storyState: redactArchiveFolderContents ? nil : mappedStoryState,
+                    contentsHidden: redactArchiveFolderContents
                 )))
                 if pinningIndex != 0 {
                     pinningIndex -= 1

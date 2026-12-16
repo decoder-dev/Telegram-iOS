@@ -53,11 +53,27 @@ public final class MessageMediaPlaylistItem: SharedMediaPlaylistItem {
     public let id: SharedMediaPlaylistItemId
     public let message: EngineRawMessage
     public let isSavedMusic: Bool
+    public let fontSize: CGFloat
 
-    public init(message: EngineRawMessage, isSavedMusic: Bool) {
+    public init(message: EngineRawMessage, isSavedMusic: Bool, fontSize: CGFloat = 17.0) {
         self.id = PeerMessagesMediaPlaylistItemId(messageId: message.id, messageIndex: message.index)
         self.message = message
         self.isSavedMusic = isSavedMusic
+        self.fontSize = fontSize
+
+        // Force both lazy properties here, while this object is still private to the constructing
+        // thread. A Swift instance `lazy var` has no synchronisation, and these two are read from
+        // two queues: `arePlaylistItemsEqual` reaches them from the `distinctUntilChanged` at
+        // MediaManager.swift:217, which runs on the producing queue *before* the pipeline's
+        // `deliverOnMainQueue`, while the UI readers — MediaNavigationAccessoryHeaderNode,
+        // OverlayAudioPlayerControlsNode — reach them on main. Two threads racing the first access
+        // can both run the initialiser, or one can observe a half-written value.
+        //
+        // Costs nothing: exactly three items exist per state update (current, previous, next) and
+        // `arePlaylistItemsEqual` reads both properties on all three anyway. The work is the same,
+        // it just happens somewhere single-threaded.
+        _ = self.playbackData
+        _ = self.displayData
     }
     
     public var stableId: AnyHashable {
@@ -112,7 +128,7 @@ public final class MessageMediaPlaylistItem: SharedMediaPlaylistItem {
                 entities = result
             }
               
-            let textFont = Font.regular(14.0)
+            let textFont = Font.regular(floor(self.fontSize * 14.0 / 17.0))
             let caption = stringWithAppliedEntities(text, entities: entities, baseColor: .white, linkColor: .white, baseFont: textFont, linkFont: textFont, boldFont: textFont, italicFont: textFont, boldItalicFont: textFont, fixedFont: textFont, blockQuoteFont: textFont, underlineLinks: false, message: self.message)
                         
             for attribute in file.attributes {
@@ -527,12 +543,12 @@ public final class PeerMessagesMediaPlaylist: SharedMediaPlaylist {
         var nextItem: MessageMediaPlaylistItem?
         var previousItem: MessageMediaPlaylistItem?
         if let (message, aroundMessages) = self.currentItem {
-            item = MessageMediaPlaylistItem(message: message, isSavedMusic: isSavedMusic)
+            item = MessageMediaPlaylistItem(message: message, isSavedMusic: isSavedMusic, fontSize: self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
             for around in aroundMessages {
                 if around.index < message.index {
-                    previousItem = MessageMediaPlaylistItem(message: around, isSavedMusic: isSavedMusic)
+                    previousItem = MessageMediaPlaylistItem(message: around, isSavedMusic: isSavedMusic, fontSize: self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
                 } else {
-                    nextItem = MessageMediaPlaylistItem(message: around, isSavedMusic: isSavedMusic)
+                    nextItem = MessageMediaPlaylistItem(message: around, isSavedMusic: isSavedMusic, fontSize: self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
                 }
             }
         }

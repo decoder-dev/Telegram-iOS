@@ -39,8 +39,8 @@ union InstantPageBlock_Value {
     InstantPageBlock_Heading,
     InstantPageBlock_Formula,
     InstantPageBlock_Thinking,
-    InstantPageBlock_ButtonRow,
-    InstantPageBlock_Document
+    InstantPageBlock_Document,
+    InstantPageBlock_ButtonRow
 }
 
 table InstantPageBlock {
@@ -275,3 +275,4 @@ table InstantPageRelatedArticle {
     author:string (id: 5);
     date:int32 (id: 6);
 }
+

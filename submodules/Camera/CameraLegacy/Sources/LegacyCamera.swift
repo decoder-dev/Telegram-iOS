@@ -53,12 +53,12 @@ final class CameraDeviceContext {
     let input = CameraInput()
     let output: CameraOutput
         
-    init(session: CameraSession, exclusive: Bool, additional: Bool, ciContext: CIContext, colorSpace: CGColorSpace, isRoundVideo: Bool = false) {
+    init(session: CameraSession, recordingQueue: Queue, exclusive: Bool, additional: Bool, ciContext: CIContext, colorSpace: CGColorSpace, isRoundVideo: Bool = false) {
         self.session = session
         self.exclusive = exclusive
         self.additional = additional
         self.isRoundVideo = isRoundVideo
-        self.output = CameraOutput(exclusive: exclusive, ciContext: ciContext, colorSpace: colorSpace, use32BGRA: isRoundVideo)
+        self.output = CameraOutput(recordingQueue: recordingQueue, exclusive: exclusive, ciContext: ciContext, colorSpace: colorSpace, use32BGRA: isRoundVideo)
     }
     
     func configure(position: Camera.Position, previewView: LegacyCameraSimplePreviewView?, audio: Bool, photo: Bool, metadata: Bool, preferWide: Bool = false, preferLowerFramerate: Bool = false, switchAudio: Bool = true) {
@@ -186,6 +186,26 @@ private final class CameraContext {
             name: .AVCaptureSessionRuntimeError,
             object: self.session.session
         )
+
+        // Only the runtime-error notification was ever observed: `sessionInterruptionEnded`
+        // existed but was never registered, and the interruption notification was not observed
+        // at all. So when something else on the device took the camera or the microphone, the
+        // session stopped and nothing ever started it again — a tester's log has forty-five
+        // minutes of the camera opening and closing on itself, every attempt ending in
+        // AVError -11800 carrying '!pri' (another process holds priority), with no recovery
+        // and nothing on screen to explain it.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(self.sessionWasInterrupted),
+            name: .AVCaptureSessionWasInterrupted,
+            object: self.session.session
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(self.sessionInterruptionEnded),
+            name: .AVCaptureSessionInterruptionEnded,
+            object: self.session.session
+        )
     }
     
     deinit {
@@ -193,19 +213,38 @@ private final class CameraContext {
         NotificationCenter.default.removeObserver(self)
     }
         
-    private var isSessionRunning = false
+    private var wantsCapture = false
+    private var captureGeneration: UInt64 = 0
+    private var didScheduleRuntimeRecovery = false
+
     func startCapture() {
+        guard !self.invalidated else {
+            return
+        }
+        self.wantsCapture = true
         guard !self.session.session.isRunning else {
             return
         }
         Logger.shared.log("CameraContext", "startCapture")
-        self.session.session.startRunning()
-        self.isSessionRunning = self.session.session.isRunning
+        self.startSession()
     }
     
     func stopCapture(invalidate: Bool = false) {
-        Logger.shared.log("CameraContext", "stopCapture(invalidate: \(invalidate))")
+        self.wantsCapture = false
+        self.captureGeneration &+= 1
+        self.didScheduleRuntimeRecovery = false
+        // Mirrors startCapture's guard. AVCaptureSession.stopRunning() is a synchronous, expensive
+        // call, and callers driven by layout/scroll can reach here on every frame — MediaPicker's
+        // visibleItemsUpdated did exactly that, logging ~120 no-op stops per second while the
+        // camera cell was scrolled out of view. An invalidate still has to run its teardown.
+        guard !self.invalidated, self.session.session.isRunning || invalidate else {
+            return
+        }
+        if ForkInstrumentation.isEnabled {
+            Logger.shared.log("CameraContext", "stopCapture(invalidate: \(invalidate))")
+        }
         if invalidate {
+            self.invalidated = true
             self.mainDeviceContext?.device.resetZoom()
             
             self.configure {
@@ -214,7 +253,6 @@ private final class CameraContext {
         }
         
         self.session.session.stopRunning()
-        self.isSessionRunning = false
     }
     
     func focus(at point: CGPoint, autoFocus: Bool) {
@@ -248,6 +286,10 @@ private final class CameraContext {
     }
     
     private var positionValue: Camera.Position = .back
+    
+    private var isSwitchingPosition = false
+    private var pendingTargetPosition: Camera.Position?
+    
     func togglePosition() {
         guard let mainDeviceContext = self.mainDeviceContext else {
             return
@@ -264,35 +306,59 @@ private final class CameraContext {
             
             mainDeviceContext.output.markPositionChange(position: targetPosition)
         } else {
-            self.session.session.stopRunning()
-            self.configure {
-                let isRoundVideo = self.initialConfiguration.isRoundVideo
-                self.mainDeviceContext?.invalidate(switchAudio: !isRoundVideo)
-                
-                let targetPosition: Camera.Position
-                if case .back = mainDeviceContext.device.position {
-                    targetPosition = .front
-                } else {
-                    targetPosition = .back
-                }
-                self.positionValue = targetPosition
-                self._positionPromise.set(targetPosition)
-                self.modeChange = .position
-                
-                let preferWide = self.initialConfiguration.preferWide || isRoundVideo
-                let preferLowerFramerate = self.initialConfiguration.preferLowerFramerate || isRoundVideo
-                
-                mainDeviceContext.configure(position: targetPosition, previewView: self.simplePreviewView, audio: self.initialConfiguration.audio, photo: self.initialConfiguration.photo, metadata: self.initialConfiguration.metadata, preferWide: preferWide, preferLowerFramerate: preferLowerFramerate, switchAudio: !isRoundVideo)
-                if isRoundVideo {
-                    mainDeviceContext.output.markPositionChange(position: targetPosition)
-                }
-                
-                self.queue.after(0.5) {
-                    self.modeChange = .none
+            let targetPosition: Camera.Position
+            if case .back = self.positionValue {
+                targetPosition = .front
+            } else {
+                targetPosition = .back
+            }
+            
+            if self.isSwitchingPosition {
+                // A full switch cycle (stopRunning -> reconfigure -> startRunning) is a
+                // blocking, expensive operation on this serial queue. Rapid front/back
+                // toggles used to queue N full cycles behind each other, freezing the
+                // preview for seconds (upstream issue #1396). Coalesce instead: while a
+                // switch is settling, only remember the last requested target and run at
+                // most one more switch for it afterwards.
+                self.pendingTargetPosition = targetPosition
+                return
+            }
+            self.isSwitchingPosition = true
+            self.performPositionSwitch(mainDeviceContext: mainDeviceContext, targetPosition: targetPosition)
+        }
+    }
+    
+    private func performPositionSwitch(mainDeviceContext: CameraDeviceContext, targetPosition: Camera.Position) {
+        self.session.session.stopRunning()
+        self.configure {
+            let isRoundVideo = self.initialConfiguration.isRoundVideo
+            self.mainDeviceContext?.invalidate(switchAudio: !isRoundVideo)
+            
+            self.positionValue = targetPosition
+            self._positionPromise.set(targetPosition)
+            self.modeChange = .position
+            
+            let preferWide = self.initialConfiguration.preferWide || isRoundVideo
+            let preferLowerFramerate = self.initialConfiguration.preferLowerFramerate || isRoundVideo
+            
+            mainDeviceContext.configure(position: targetPosition, previewView: self.simplePreviewView, audio: self.initialConfiguration.audio, photo: self.initialConfiguration.photo, metadata: self.initialConfiguration.metadata, preferWide: preferWide, preferLowerFramerate: preferLowerFramerate, switchAudio: !isRoundVideo)
+            if isRoundVideo {
+                mainDeviceContext.output.markPositionChange(position: targetPosition)
+            }
+            
+            self.queue.after(0.5) {
+                self.modeChange = .none
+                self.isSwitchingPosition = false
+                if let pendingTargetPosition = self.pendingTargetPosition {
+                    self.pendingTargetPosition = nil
+                    if pendingTargetPosition != self.positionValue, let mainDeviceContext = self.mainDeviceContext {
+                        self.isSwitchingPosition = true
+                        self.performPositionSwitch(mainDeviceContext: mainDeviceContext, targetPosition: pendingTargetPosition)
+                    }
                 }
             }
-            self.session.session.startRunning()
         }
+        self.session.session.startRunning()
     }
     
     func setPosition(_ position: Camera.Position) {
@@ -332,10 +398,10 @@ private final class CameraContext {
         if enabled {
             self.configure {
                 self.mainDeviceContext?.invalidate()
-                self.mainDeviceContext = CameraDeviceContext(session: self.session, exclusive: false, additional: false, ciContext: self.ciContext, colorSpace: self.colorSpace, isRoundVideo: self.initialConfiguration.isRoundVideo)
+                self.mainDeviceContext = CameraDeviceContext(session: self.session, recordingQueue: self.queue, exclusive: false, additional: false, ciContext: self.ciContext, colorSpace: self.colorSpace, isRoundVideo: self.initialConfiguration.isRoundVideo)
                 self.mainDeviceContext?.configure(position: .back, previewView: self.simplePreviewView, audio: self.initialConfiguration.audio, photo: self.initialConfiguration.photo, metadata: self.initialConfiguration.metadata)
             
-                self.additionalDeviceContext = CameraDeviceContext(session: self.session, exclusive: false, additional: true, ciContext: self.ciContext, colorSpace: self.colorSpace, isRoundVideo: self.initialConfiguration.isRoundVideo)
+                self.additionalDeviceContext = CameraDeviceContext(session: self.session, recordingQueue: self.queue, exclusive: false, additional: true, ciContext: self.ciContext, colorSpace: self.colorSpace, isRoundVideo: self.initialConfiguration.isRoundVideo)
                 self.additionalDeviceContext?.configure(position: .front, previewView: self.secondaryPreviewView, audio: false, photo: true, metadata: false)
             }
             self.mainDeviceContext?.output.processSampleBuffer = { [weak self] sampleBuffer, pixelBuffer, connection in
@@ -383,7 +449,7 @@ private final class CameraContext {
                 let preferWide = self.initialConfiguration.preferWide || self.initialConfiguration.isRoundVideo
                 let preferLowerFramerate = self.initialConfiguration.preferLowerFramerate || self.initialConfiguration.isRoundVideo
                 
-                self.mainDeviceContext = CameraDeviceContext(session: self.session, exclusive: true, additional: false, ciContext: self.ciContext, colorSpace: self.colorSpace, isRoundVideo: self.initialConfiguration.isRoundVideo)
+                self.mainDeviceContext = CameraDeviceContext(session: self.session, recordingQueue: self.queue, exclusive: true, additional: false, ciContext: self.ciContext, colorSpace: self.colorSpace, isRoundVideo: self.initialConfiguration.isRoundVideo)
                 self.mainDeviceContext?.configure(position: self.positionValue, previewView: self.simplePreviewView, audio: self.initialConfiguration.audio, photo: self.initialConfiguration.photo, metadata: self.initialConfiguration.metadata, preferWide: preferWide, preferLowerFramerate: preferLowerFramerate)
             }
             self.mainDeviceContext?.output.processSampleBuffer = { [weak self] sampleBuffer, pixelBuffer, connection in
@@ -485,6 +551,15 @@ private final class CameraContext {
         self.session.session.beginConfiguration()
         f()
         self.session.session.commitConfiguration()
+        // A configuration can make the previews' connections anew (the first input, and every camera or mode change
+        // on a multi-cam session), and a new connection starts in portrait, which is not the body's orientation on
+        // iPhone Duo's inner screen.
+        let previewViews = [self.simplePreviewView, self.secondaryPreviewView]
+        Queue.mainQueue().async {
+            for previewView in previewViews {
+                previewView?.updateOrientation()
+            }
+        }
     }
     
     var hasTorch: Signal<Bool, NoError> {
@@ -535,6 +610,26 @@ private final class CameraContext {
         } else {
             self.mainDeviceContext?.device.setZoomDelta(zoomDelta)
         }
+    }
+
+    private var visibleCameraDevice: CameraDevice? {
+        if self.initialConfiguration.isRoundVideo && self.positionValue == .front {
+            return self.additionalDeviceContext?.device ?? self.mainDeviceContext?.device
+        } else {
+            return self.mainDeviceContext?.device
+        }
+    }
+
+    var zoomFactorRange: ClosedRange<CGFloat> {
+        return self.visibleCameraDevice?.zoomFactorRange ?? (1.0 ... 1.0)
+    }
+
+    var nativeZoomFactors: [CGFloat] {
+        return self.visibleCameraDevice?.nativeZoomFactors ?? [1.0]
+    }
+
+    func setZoomFactor(_ zoomFactor: CGFloat, rampRate: CGFloat?) {
+        self.visibleCameraDevice?.setZoomFactor(zoomFactor, rampRate: rampRate)
     }
     
     func rampZoom(_ zoomLevel: CGFloat, rate: CGFloat) {
@@ -596,7 +691,7 @@ private final class CameraContext {
         
         let orientation = self.simplePreviewView?.videoPreviewLayer.connection?.videoOrientation ?? .portrait
         if self.initialConfiguration.isRoundVideo {
-            return mainDeviceContext.output.startRecording(mode: .roundVideo, orientation: DeviceModel.current.isIpad ? orientation : .portrait, additionalOutput: self.additionalDeviceContext?.output)
+            return mainDeviceContext.output.startRecording(mode: .roundVideo, orientation: DeviceModel.current.isIpad ? orientation : .portrait, additionalOutput: self.additionalDeviceContext?.output, roundVideoVoiceEffect: self.initialConfiguration.roundVideoVoiceEffect)
         } else {
             if let additionalDeviceContext = self.additionalDeviceContext {
                 return combineLatest(
@@ -691,7 +786,35 @@ private final class CameraContext {
         return .single(self.mainDeviceContext?.output.transitionImage)
     }
     
+    @objc private func sessionWasInterrupted(notification: NSNotification) {
+        let reason = (notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)
+            .flatMap({ AVCaptureSession.InterruptionReason(rawValue: $0.intValue) })
+        Logger.shared.log("Camera", "Session interrupted: \(CameraContext.describe(reason))")
+    }
+
     @objc private func sessionInterruptionEnded(notification: NSNotification) {
+        Logger.shared.log("Camera", "Session interruption ended")
+
+        self.queue.justDispatch { [weak self] in
+            guard let self, self.canRecoverCapture else {
+                return
+            }
+            // The capture session uses the application audio session
+            // (`usesApplicationAudioSession == true`). During a phone call iOS
+            // deactivates it; when the call ends the capture session restarts and
+            // video keeps being delivered, but the audio input only comes back once
+            // the app reactivates its AVAudioSession. Nothing did that, so a round
+            // video message recorded across a call kept a live video track with a
+            // permanently silent audio track (upstream issue #2113).
+            if self.mainDeviceContext?.output.isRecording == true {
+                do {
+                    try AVAudioSession.sharedInstance().setActive(true, options: [.notifyOthersOnDeactivation])
+                } catch {
+                    Logger.shared.log("Camera", "Failed to reactivate audio session after interruption: \(error)")
+                }
+            }
+            self.restartSessionIfNeeded()
+        }
     }
     
     @objc private func sessionRuntimeError(notification: NSNotification) {
@@ -702,13 +825,64 @@ private final class CameraContext {
         let error = AVError(_nsError: errorValue)
         Logger.shared.log("Camera", "Runtime error: \(error)")
     
-        if error.code == .mediaServicesWereReset {
-            self.queue.async {
-                if self.isSessionRunning {
-                    self.session.session.startRunning()
-                    self.isSessionRunning = self.session.session.isRunning
-                }
+        self.queue.async { [weak self] in
+            guard let self, self.wantsCapture, !self.didScheduleRuntimeRecovery else {
+                return
             }
+            // A runtime error can arrive inside startRunning(), including on the first start.
+            // Wait for it to return and retry once until the session starts or capture stops.
+            self.didScheduleRuntimeRecovery = true
+            let generation = self.captureGeneration
+            self.queue.after(0.5, { [weak self] in
+                guard let self, self.captureGeneration == generation else {
+                    return
+                }
+                self.restartSessionIfNeeded()
+            })
+        }
+    }
+
+    private var canRecoverCapture: Bool {
+        return self.wantsCapture && !self.session.session.isInterrupted && AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+    }
+
+    private func startSession() {
+        self.session.session.startRunning()
+        if self.session.session.isRunning {
+            self.didScheduleRuntimeRecovery = false
+        }
+    }
+
+    private func restartSessionIfNeeded() {
+        guard self.canRecoverCapture, !self.session.session.isRunning else {
+            return
+        }
+        Logger.shared.log("CameraContext", "restarting capture session")
+        self.startSession()
+        if !self.session.session.isRunning {
+            Logger.shared.log("CameraContext", "session did not restart")
+        }
+    }
+
+    private static func describe(_ reason: AVCaptureSession.InterruptionReason?) -> String {
+        guard let reason else {
+            return "unknown"
+        }
+        switch reason {
+        case .videoDeviceNotAvailableInBackground:
+            return "videoDeviceNotAvailableInBackground"
+        case .audioDeviceInUseByAnotherClient:
+            return "audioDeviceInUseByAnotherClient"
+        case .videoDeviceInUseByAnotherClient:
+            return "videoDeviceInUseByAnotherClient"
+        case .videoDeviceNotAvailableWithMultipleForegroundApps:
+            return "videoDeviceNotAvailableWithMultipleForegroundApps"
+        case .videoDeviceNotAvailableDueToSystemPressure:
+            return "videoDeviceNotAvailableDueToSystemPressure"
+        case .sensitiveContentMitigationActivated:
+            return "sensitiveContentMitigationActivated"
+        @unknown default:
+            return "reason \(reason.rawValue)"
         }
     }
 }
@@ -856,6 +1030,8 @@ final class LegacyCamera: CameraProtocol {
                 if let context = self.contextRef?.takeUnretainedValue() {
                     disposable.set(context.startRecording().start(next: { value in
                         subscriber.putNext(value)
+                    }, error: { error in
+                        subscriber.putError(error)
                     }, completed: {
                         subscriber.putCompletion()
                     }))
@@ -918,6 +1094,42 @@ final class LegacyCamera: CameraProtocol {
         self.queue.async {
             if let context = self.contextRef?.takeUnretainedValue() {
                 context.setZoomDelta(zoomDelta)
+            }
+        }
+    }
+
+    public var zoomFactorRange: Signal<ClosedRange<CGFloat>, NoError> {
+        return Signal { subscriber in
+            self.queue.async {
+                if let context = self.contextRef?.takeUnretainedValue() {
+                    subscriber.putNext(context.zoomFactorRange)
+                } else {
+                    subscriber.putNext(1.0 ... 1.0)
+                }
+                subscriber.putCompletion()
+            }
+            return EmptyDisposable
+        }
+    }
+
+    public var nativeZoomFactors: Signal<[CGFloat], NoError> {
+        return Signal { subscriber in
+            self.queue.async {
+                if let context = self.contextRef?.takeUnretainedValue() {
+                    subscriber.putNext(context.nativeZoomFactors)
+                } else {
+                    subscriber.putNext([1.0])
+                }
+                subscriber.putCompletion()
+            }
+            return EmptyDisposable
+        }
+    }
+
+    public func setZoomFactor(_ zoomFactor: CGFloat, rampRate: CGFloat? = nil) {
+        self.queue.async {
+            if let context = self.contextRef?.takeUnretainedValue() {
+                context.setZoomFactor(zoomFactor, rampRate: rampRate)
             }
         }
     }

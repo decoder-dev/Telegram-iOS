@@ -9,9 +9,11 @@ swift_library(
         "Sources/**/*.swift",
     ]),
     copts = [
+        "-DTELEGRAM_NEWS_FEED_API",
         "-warnings-as-errors",
     ],
     deps = [
+        "//submodules/TelegramVLESS",
         "//submodules/TelegramApi:TelegramApi",
         "//submodules/MtProtoKit:MtProtoKit",
         "//submodules/MediaPreuploadRegistry:MediaPreuploadRegistry",
@@ -30,6 +32,7 @@ swift_library(
         "//submodules/TelegramCore/FlatBuffers",
         "//submodules/TelegramCore/FlatSerialization",
         "//submodules/MurMurHash32",
+        "//submodules/MTWebSocketTransport",
     ],
     visibility = [
         "//visibility:public",
@@ -39,6 +42,9 @@ swift_library(
 swift_library(
     name = "TelegramCoreTestsLib",
     testonly = True,
+    copts = [
+        "-DTELEGRAM_NEWS_FEED_API",
+    ],
     srcs = glob([
         "Tests/**/*.swift",
     ]),

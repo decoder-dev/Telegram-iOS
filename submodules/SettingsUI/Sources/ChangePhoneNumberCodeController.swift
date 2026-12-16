@@ -90,7 +90,7 @@ private enum ChangePhoneNumberCodeEntry: ItemListNodeEntry {
         let arguments = arguments as! ChangePhoneNumberCodeControllerArguments
         switch self {
             case let .codeEntry(theme, _, title, text):
-                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: title, textColor: theme.list.itemPrimaryTextColor), text: text, placeholder: "", type: .number, spacing: 10.0, tag: ChangePhoneNumberCodeTag.input, sectionId: self.section, textUpdated: { updatedText in
+                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(string: title, textColor: theme.list.itemPrimaryTextColor), text: text, placeholder: "", type: .number, spacing: 10.0, tag: ChangePhoneNumberCodeTag.input, sectionId: self.section, textUpdated: { updatedText in
                     arguments.updateEntryText(updatedText)
                 }, action: {
                     arguments.next()
@@ -239,7 +239,17 @@ func changePhoneNumberCodeController(context: AccountContext, phoneNumber: Strin
                             ).start(next: { next in
                                 currentDataPromise?.set(.single(next))
                             }, error: { error in
-                                
+                                subscriber.putCompletion()
+                                if case .paymentRequired = error {
+                                    Queue.mainQueue().async {
+                                        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+                                        presentControllerImpl?(textAlertController(context: context, title: strings.Login_Fee_Title, text: changePhonePaymentRequiredText(strings: strings), actions: [
+                                            TextAlertAction(type: .defaultAction, title: strings.Common_Cancel, action: { dismissImpl?() })
+                                        ]), nil)
+                                    }
+                                }
+                            }, completed: {
+                                subscriber.putCompletion()
                             })
                         }
                     }

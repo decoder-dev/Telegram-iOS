@@ -14,6 +14,15 @@ import BundleIconComponent
 import PlainButtonComponent
 import AccountContext
 
+private final class PeerInfoBusinessHoursAccessibilityAction: UIAccessibilityCustomAction {
+    let perform: () -> Void
+
+    init(name: String, target: Any?, selector: Selector, perform: @escaping () -> Void) {
+        self.perform = perform
+        super.init(name: name, target: target, selector: selector)
+    }
+}
+
 func businessHoursTextToCopy(businessHours: TelegramBusinessHours, presentationData: PresentationData, displayLocalTimezone: Bool) -> String {
     var text = ""
     
@@ -297,6 +306,16 @@ private final class PeerInfoScreenBusinessHoursItemNode: PeerInfoScreenItemNode 
         self.item = item
         self.presentationData = presentationData
         self.theme = presentationData.theme
+        let fontSize = presentationData.listsFontSize.baseDisplaySize
+        self.activateArea.accessibilityTraits = [.button]
+        self.activateArea.activate = { [weak self] in
+            guard let self else {
+                return false
+            }
+            self.isExpanded = !self.isExpanded
+            self.item?.requestLayout(true)
+            return true
+        }
         
         self.containerNode.isGestureEnabled = item.contextAction != nil
                 
@@ -305,7 +324,7 @@ private final class PeerInfoScreenBusinessHoursItemNode: PeerInfoScreenItemNode 
         
         self.bottomSeparatorNode.backgroundColor = presentationData.theme.list.itemBlocksSeparatorColor
         
-        self.labelNode.attributedText = NSAttributedString(string: item.label, font: Font.regular(14.0), textColor: presentationData.theme.list.itemPrimaryTextColor)
+        self.labelNode.attributedText = NSAttributedString(string: item.label, font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: presentationData.theme.list.itemPrimaryTextColor)
         
         let labelSize = self.labelNode.updateLayout(CGSize(width: width - sideInset - sideInsetRight, height: .greatestFiniteMagnitude))
         
@@ -400,7 +419,7 @@ private final class PeerInfoScreenBusinessHoursItemNode: PeerInfoScreenItemNode 
         let currentStatusTextSize = self.currentStatusText.update(
             transition: .immediate,
             component: AnyComponent(MultilineTextComponent(
-                text: .plain(NSAttributedString(string: openStatusText, font: Font.regular(15.0), textColor: isOpen ? presentationData.theme.list.freeTextSuccessColor : presentationData.theme.list.itemDestructiveColor))
+                text: .plain(NSAttributedString(string: openStatusText, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: isOpen ? presentationData.theme.list.freeTextSuccessColor : presentationData.theme.list.itemDestructiveColor))
             )),
             environment: {},
             containerSize: CGSize(width: width - sideInset - sideInsetRight, height: 100.0)
@@ -420,7 +439,7 @@ private final class PeerInfoScreenBusinessHoursItemNode: PeerInfoScreenItemNode 
         let currentDayTextSize = self.currentDayText.update(
             transition: .immediate,
             component: AnyComponent(MultilineTextComponent(
-                text: .plain(NSAttributedString(string: currentDayStatusText, font: Font.regular(15.0), textColor: presentationData.theme.list.itemSecondaryTextColor)),
+                text: .plain(NSAttributedString(string: currentDayStatusText, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: presentationData.theme.list.itemSecondaryTextColor)),
                 horizontalAlignment: .right,
                 maximumNumberOfLines: 0
             )),
@@ -446,6 +465,7 @@ private final class PeerInfoScreenBusinessHoursItemNode: PeerInfoScreenItemNode 
         }
         
         var timezoneSwitchButtonSize: CGSize?
+        var accessibilityTimezoneSwitchTitle: String?
         if hasTimezoneDependentEntries {
             let timezoneSwitchButton: ComponentView<Empty>
             if let current = self.timezoneSwitchButton {
@@ -460,11 +480,12 @@ private final class PeerInfoScreenBusinessHoursItemNode: PeerInfoScreenItemNode 
             } else {
                 timezoneSwitchTitle = presentationData.strings.PeerInfo_BusinessHours_TimezoneSwitchBusiness
             }
+            accessibilityTimezoneSwitchTitle = timezoneSwitchTitle
             timezoneSwitchButtonSize = timezoneSwitchButton.update(
                 transition: .immediate,
                 component: AnyComponent(PlainButtonComponent(
                     content: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: timezoneSwitchTitle, font: Font.regular(12.0), textColor: presentationData.theme.list.itemAccentColor))
+                        text: .plain(NSAttributedString(string: timezoneSwitchTitle, font: Font.regular(floor(fontSize * 12.0 / 17.0)), textColor: presentationData.theme.list.itemAccentColor))
                     )),
                     background: AnyComponent(RoundedRectangle(
                         color: presentationData.theme.list.itemAccentColor.withMultipliedAlpha(0.1),
@@ -585,7 +606,7 @@ private final class PeerInfoScreenBusinessHoursItemNode: PeerInfoScreenItemNode 
             let dayTitleSize = dayTitle.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: dayTitleValue, font: Font.regular(15.0), textColor: presentationData.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: dayTitleValue, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: presentationData.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: width - sideInset - sideInsetRight, height: 100.0)
@@ -606,7 +627,7 @@ private final class PeerInfoScreenBusinessHoursItemNode: PeerInfoScreenItemNode 
             let dayValueSize = dayValue.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: businessHoursText, font: Font.regular(15.0), textColor: presentationData.theme.list.itemSecondaryTextColor, paragraphAlignment: .right)),
+                    text: .plain(NSAttributedString(string: businessHoursText, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: presentationData.theme.list.itemSecondaryTextColor, paragraphAlignment: .right)),
                     horizontalAlignment: .right,
                     maximumNumberOfLines: 0
                 )),
@@ -652,6 +673,23 @@ private final class PeerInfoScreenBusinessHoursItemNode: PeerInfoScreenItemNode 
         
         self.activateArea.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: height))
         self.activateArea.accessibilityLabel = item.label
+        self.activateArea.accessibilityValue = businessHoursTextToCopy(businessHours: item.businessHours, presentationData: presentationData, displayLocalTimezone: self.displayLocalTimezone)
+        if let accessibilityTimezoneSwitchTitle {
+            self.activateArea.accessibilityCustomActions = [
+                PeerInfoBusinessHoursAccessibilityAction(name: accessibilityTimezoneSwitchTitle, target: self, selector: #selector(self.performAccessibilityAction(_:)), perform: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.displayLocalTimezone = !self.displayLocalTimezone
+                    if !self.isExpanded {
+                        self.isExpanded = true
+                    }
+                    self.item?.requestLayout(true)
+                })
+            ]
+        } else {
+            self.activateArea.accessibilityCustomActions = nil
+        }
         
         let contentSize = CGSize(width: width, height: height)
         self.containerNode.frame = CGRect(origin: CGPoint(), size: contentSize)
@@ -671,6 +709,14 @@ private final class PeerInfoScreenBusinessHoursItemNode: PeerInfoScreenItemNode 
         self.contextSourceNode.contentRect = extractedRect
         
         return height
+    }
+
+    @objc private func performAccessibilityAction(_ action: UIAccessibilityCustomAction) -> Bool {
+        guard let action = action as? PeerInfoBusinessHoursAccessibilityAction else {
+            return false
+        }
+        action.perform()
+        return true
     }
     
     private func updateTouchesAtPoint(_ point: CGPoint?) {

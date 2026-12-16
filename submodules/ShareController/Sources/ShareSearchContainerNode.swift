@@ -7,8 +7,8 @@ import Display
 import TelegramPresentationData
 import MergeLists
 import AccountContext
+import TelegramUIPreferences
 
-private let cancelFont = Font.regular(17.0)
 private let subtitleFont = Font.regular(12.0)
 
 private enum ShareSearchRecentEntryStableId: Hashable {
@@ -190,6 +190,7 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
     private var theme: PresentationTheme
     private let themePromise: Promise<PresentationTheme>
     private let strings: PresentationStrings
+    private let listFontSize: CGFloat
     private let controllerInteraction: ShareControllerInteraction
     
     private var entries: [ShareSearchPeerEntry] = []
@@ -234,17 +235,21 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
         self.themePromise = Promise<PresentationTheme>()
         self.themePromise.set(.single(theme))
         self.strings = strings
+        self.listFontSize = environment.presentationData.listsFontSize.baseDisplaySize
         self.controllerInteraction = controllerInteraction
         
         self.recentGridNode = GridNode()
         self.contentGridNode = GridNode()
         self.contentGridNode.isHidden = true
+        self.contentGridNode.accessibilityElementsHidden = true
         
-        self.searchNode = ShareSearchBarNode(theme: theme, placeholder: strings.Common_Search)
+        self.searchNode = ShareSearchBarNode(theme: theme, strings: strings, placeholder: strings.Common_Search)
         
         self.cancelButtonNode = HighlightableButtonNode()
-        self.cancelButtonNode.setTitle(strings.Common_Cancel, with: cancelFont, with: theme.actionSheet.controlAccentColor, for: [])
+        self.cancelButtonNode.setTitle(strings.Common_Cancel, with: Font.regular(self.listFontSize), with: theme.actionSheet.controlAccentColor, for: [])
         self.cancelButtonNode.hitTestSlop = UIEdgeInsets(top: -8.0, left: -8.0, bottom: -8.0, right: -8.0)
+        self.cancelButtonNode.accessibilityLabel = strings.Common_Cancel
+        self.cancelButtonNode.accessibilityTraits = [.button]
         
         self.contentSeparatorNode = ASDisplayNode()
         self.contentSeparatorNode.isLayerBacked = true
@@ -311,6 +316,7 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
                 struct FoundPeers {
                     var foundLocalPeers: [EngineRenderedPeer]
                     var foundRemotePeers: ([FoundPeer], [FoundPeer], Bool)
+                    var hideSavedMessages: Bool
                 }
                 
                 let foundPeers = Promise<FoundPeers>()
@@ -318,11 +324,18 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
                     foundLocalPeers,
                     foundRemotePeers
                 )
-               |> map { foundLocalPeers, foundRemotePeers -> FoundPeers in
-                    return FoundPeers(
-                        foundLocalPeers: foundLocalPeers,
-                        foundRemotePeers: foundRemotePeers
-                    )
+               |> mapToSignal { foundLocalPeers, foundRemotePeers -> Signal<FoundPeers, NoError> in
+                    return context.stateManager.postbox.transaction { transaction -> FoundPeers in
+                        return FoundPeers(
+                            foundLocalPeers: foundLocalPeers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.peerId) },
+                            foundRemotePeers: (
+                                foundRemotePeers.0.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.peer.id) },
+                                foundRemotePeers.1.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.peer.id) },
+                                foundRemotePeers.2
+                            ),
+                            hideSavedMessages: archiveSearchShouldHide(transaction: transaction, peerId: context.accountPeerId)
+                        )
+                    }
                 })
                 
                 let peerRequiresPremiumForMessaging: Signal<[EnginePeer.Id: Bool], NoError>
@@ -374,7 +387,7 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
                     
                     let lowercasedQuery = query.lowercased()
                     if strings.DialogList_SavedMessages.lowercased().hasPrefix(lowercasedQuery) || "saved messages".hasPrefix(lowercasedQuery) {
-                        if !existingPeerIds.contains(accountPeer.id) {
+                        if !foundPeers.hideSavedMessages && !existingPeerIds.contains(accountPeer.id) {
                             existingPeerIds.insert(accountPeer.id)
                             entries.append(ShareSearchPeerEntry(index: index, peer: EngineRenderedPeer(peer: EnginePeer(accountPeer)), presence: nil, requiresPremiumForMessaging: false, requiresStars: nil, theme: theme, strings: strings, isGlobal: false))
                             index += 1
@@ -442,11 +455,15 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
                 if (previousEntries.0 == nil) != (entries == nil) {
                     if previousEntries.0 == nil {
                         strongSelf.recentGridNode.isHidden = true
+                        strongSelf.recentGridNode.accessibilityElementsHidden = true
                         strongSelf.contentGridNode.isHidden = false
+                        strongSelf.contentGridNode.accessibilityElementsHidden = false
                         strongSelf.transitionToContentGridLayout()
                     } else {
                         strongSelf.recentGridNode.isHidden = false
+                        strongSelf.recentGridNode.accessibilityElementsHidden = false
                         strongSelf.contentGridNode.isHidden = true
+                        strongSelf.contentGridNode.accessibilityElementsHidden = true
                         strongSelf.transitionToRecentGridLayout()
                     }
                 }
@@ -469,19 +486,24 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
         |> distinctUntilChanged
         
         let recentItems: Signal<[ShareSearchRecentEntry], NoError> = combineLatest(hasRecentPeers, self.themePromise.get())
-        |> map { hasRecentPeers, theme -> [ShareSearchRecentEntry] in
-            var recentItemList: [ShareSearchRecentEntry] = []
-            if hasRecentPeers {
-                recentItemList.append(.topPeers(theme, strings))
-            }
-            var index = 0
-            for (peer, requiresPremiumForMessaging) in recentPeerList {
-                if let mainPeer = peer.peers[peer.peerId], canSendMessagesToPeer(mainPeer) {
-                    recentItemList.append(.peer(index: index, theme: theme, peer: mainPeer, associatedPeer: mainPeer.associatedPeerId.flatMap { peer.peers[$0] }, presence: nil, requiresPremiumForMessaging: requiresPremiumForMessaging, requiresStars: nil, strings: strings))
-                    index += 1
+        |> mapToSignal { hasRecentPeers, theme -> Signal<[ShareSearchRecentEntry], NoError> in
+            return context.stateManager.postbox.transaction { transaction -> [ShareSearchRecentEntry] in
+                var recentItemList: [ShareSearchRecentEntry] = []
+                if hasRecentPeers {
+                    recentItemList.append(.topPeers(theme, strings))
                 }
+                var index = 0
+                for (peer, requiresPremiumForMessaging) in recentPeerList {
+                    if archiveSearchShouldHide(transaction: transaction, peerId: peer.peerId) {
+                        continue
+                    }
+                    if let mainPeer = peer.peers[peer.peerId], canSendMessagesToPeer(mainPeer) {
+                        recentItemList.append(.peer(index: index, theme: theme, peer: mainPeer, associatedPeer: mainPeer.associatedPeerId.flatMap { peer.peers[$0] }, presence: nil, requiresPremiumForMessaging: requiresPremiumForMessaging, requiresStars: nil, strings: strings))
+                        index += 1
+                    }
+                }
+                return recentItemList
             }
-            return recentItemList
         }
         let previousRecentItems = Atomic<[ShareSearchRecentEntry]?>(value: nil)
         self.recentDisposable.set((recentItems
@@ -505,6 +527,20 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
     func setEnsurePeerVisibleOnLayout(_ peerId: EnginePeer.Id?) {
         self.ensurePeerVisibleOnLayout = peerId
     }
+
+    var accessibilityInitialFocusTarget: Any {
+        return self.searchNode.accessibilityFocusTarget
+    }
+
+    func accessibilityFocusTarget(peerId: EnginePeer.Id) -> Any? {
+        var result: Any?
+        self.effectiveGridNode.forEachItemNode { itemNode in
+            if let itemNode = itemNode as? ShareControllerPeerGridItemNode, itemNode.peerId == peerId {
+                result = itemNode.view
+            }
+        }
+        return result
+    }
     
     func setDidBeginDragging(_ f: (() -> Void)?) {
         self.contentDidBeginDragging = f
@@ -527,7 +563,7 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
         self.themePromise.set(.single(theme))
         self.searchNode.updateTheme(theme)
         self.contentSeparatorNode.backgroundColor = theme.actionSheet.opaqueItemSeparatorColor
-        self.cancelButtonNode.setTitle(self.strings.Common_Cancel, with: cancelFont, with: self.theme.actionSheet.controlAccentColor, for: [])
+        self.cancelButtonNode.setTitle(self.strings.Common_Cancel, with: Font.regular(self.listFontSize), with: self.theme.actionSheet.controlAccentColor, for: [])
     }
     
     private func calculateMetrics(size: CGSize) -> (topInset: CGFloat, itemWidth: CGFloat) {
@@ -716,6 +752,13 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
     private func dequeueTransition() {
         if let (transition, _) = self.enqueuedTransitions.first {
             self.enqueuedTransitions.remove(at: 0)
+
+            var focusedPeerId: EnginePeer.Id?
+            self.contentGridNode.forEachItemNode { itemNode in
+                if let itemNode = itemNode as? ShareControllerPeerGridItemNode, itemNode.view.accessibilityElementIsFocused() {
+                    focusedPeerId = itemNode.peerId
+                }
+            }
                         
             var itemTransition: ContainedViewLayoutTransition = .immediate
             if transition.animated {
@@ -733,7 +776,17 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
                 }
             }
             
-            self.contentGridNode.transaction(GridNodeTransaction(deleteItems: transition.deletions, insertItems: transition.insertions, updateItems: transition.updates, scrollToItem: nil, updateLayout: nil, itemTransition: itemTransition, stationaryItems: .none, updateFirstIndexInSectionOffset: nil, synchronousLoads: true), completion: { _ in })
+            self.contentGridNode.transaction(GridNodeTransaction(deleteItems: transition.deletions, insertItems: transition.insertions, updateItems: transition.updates, scrollToItem: nil, updateLayout: nil, itemTransition: itemTransition, stationaryItems: .none, updateFirstIndexInSectionOffset: nil, synchronousLoads: true), completion: { [weak self] _ in
+                guard let self, let focusedPeerId else {
+                    return
+                }
+                if let target = self.accessibilityFocusTarget(peerId: focusedPeerId) {
+                    if let targetView = target as? UIView, targetView.accessibilityElementIsFocused() {
+                        return
+                    }
+                    UIAccessibility.post(notification: .layoutChanged, argument: target)
+                }
+            })
         }
     }
     
@@ -750,12 +803,29 @@ final class ShareSearchContainerNode: ASDisplayNode, ShareContentContainerNode {
     private func dequeueRecentTransition() {
         if let (transition, _) = self.enqueuedRecentTransitions.first {
             self.enqueuedRecentTransitions.remove(at: 0)
+
+            var focusedPeerId: EnginePeer.Id?
+            self.recentGridNode.forEachItemNode { itemNode in
+                if let itemNode = itemNode as? ShareControllerPeerGridItemNode, itemNode.view.accessibilityElementIsFocused() {
+                    focusedPeerId = itemNode.peerId
+                }
+            }
             
             var itemTransition: ContainedViewLayoutTransition = .immediate
             if transition.animated {
                 itemTransition = .animated(duration: 0.3, curve: .spring)
             }
-            self.recentGridNode.transaction(GridNodeTransaction(deleteItems: transition.deletions, insertItems: transition.insertions, updateItems: transition.updates, scrollToItem: nil, updateLayout: nil, itemTransition: itemTransition, stationaryItems: .none, updateFirstIndexInSectionOffset: nil), completion: { _ in })
+            self.recentGridNode.transaction(GridNodeTransaction(deleteItems: transition.deletions, insertItems: transition.insertions, updateItems: transition.updates, scrollToItem: nil, updateLayout: nil, itemTransition: itemTransition, stationaryItems: .none, updateFirstIndexInSectionOffset: nil), completion: { [weak self] _ in
+                guard let self, let focusedPeerId else {
+                    return
+                }
+                if let target = self.accessibilityFocusTarget(peerId: focusedPeerId) {
+                    if let targetView = target as? UIView, targetView.accessibilityElementIsFocused() {
+                        return
+                    }
+                    UIAccessibility.post(notification: .layoutChanged, argument: target)
+                }
+            })
         }
     }
     

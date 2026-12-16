@@ -172,10 +172,25 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
     if let scrollPosition = scrollPosition {
         switch scrollPosition {
             case let .unread(unreadIndex):
+                var unreadScrollSelection = "none"
                 var index = toView.filteredEntries.count - 1
                 for entry in toView.filteredEntries {
                     if case .UnreadEntry = entry {
+                        // Anchor the divider itself, not the message after it.
+                        //
+                        // The chat list is rotated by π, so ListView's own bottom is the top of
+                        // the screen: `.bottom(0.0)` puts the anchored item's `maxY` at
+                        // `visibleSize.height - insets.bottom` (ListView.swift), which lands it
+                        // just under the navigation bar. `filteredEntries` is oldest-first while
+                        // list indices count down, so the divider — inserted immediately before
+                        // the first unread message — carries the *higher* list index and sits
+                        // above it on screen.
+                        //
+                        // Anchoring the first unread message here therefore does not bring it
+                        // into view (it is already in view, right below the divider); it pushes
+                        // the "Unread messages" separator off the top edge instead.
                         scrollToItem = ListViewScrollToItem(index: index, position: .bottom(0.0), animated: false, curve: curve, directionHint: .Down)
+                        unreadScrollSelection = "unread-divider"
                         break
                     }
                     index -= 1
@@ -186,6 +201,7 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
                     for entry in toView.filteredEntries {
                         if entry.index >= unreadIndex {
                             scrollToItem = ListViewScrollToItem(index: index, position: .bottom(0.0), animated: false, curve: curve,  directionHint: .Down)
+                            unreadScrollSelection = "first-entry-at-or-after-read"
                             break
                         }
                         index -= 1
@@ -199,6 +215,7 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
                                     break
                                 } else if case .ChatInfoEntry = entry {
                                     scrollToItem = ListViewScrollToItem(index: index, position: .bottom(0.0), animated: false, curve: curve,  directionHint: .Down)
+                                    unreadScrollSelection = "chat-info-fallback"
                                     break
                                 }
                             }
@@ -212,10 +229,23 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
                     for entry in toView.filteredEntries.reversed() {
                         if entry.index < unreadIndex {
                             scrollToItem = ListViewScrollToItem(index: index, position: .bottom(0.0), animated: false, curve: curve, directionHint: .Down)
+                            unreadScrollSelection = "last-entry-before-read"
                             break
                         }
                         index += 1
                     }
+                }
+
+                let selectedEntryIndex: String
+                if let scrollToItem, scrollToItem.index >= 0, scrollToItem.index < toView.filteredEntries.count {
+                    let sourceIndex = toView.filteredEntries.count - 1 - scrollToItem.index
+                    selectedEntryIndex = String(describing: toView.filteredEntries[sourceIndex].index)
+                } else {
+                    selectedEntryIndex = "none"
+                }
+                let selectedListIndex = scrollToItem.map { String($0.index) } ?? "none"
+                if ForkInstrumentation.isEnabled {
+                    Logger.shared.log("ChatUnreadPosition", "list-transition peer=\(String(describing: chatLocation.peerId)) requestedUnread=\(unreadIndex) selection=\(unreadScrollSelection) listIndex=\(selectedListIndex) entryIndex=\(selectedEntryIndex) entries=\(toView.filteredEntries.count) reason=\(reason)")
                 }
             case let .positionRestoration(scrollIndex, relativeOffset):
                 var index = toView.filteredEntries.count - 1

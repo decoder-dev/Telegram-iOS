@@ -13,6 +13,7 @@ import CallListUI
 import ChatListUI
 import NotificationSoundSelectionUI
 import PresentationDataUtils
+import TelegramPresentationData
 import PhoneNumberFormat
 import AccountUtils
 import InstantPageCache
@@ -525,6 +526,12 @@ private func devicesSearchableItems(context: AccountContext, activeSessionsConte
                 icon: icon,
                 breadcrumbs: [strings.Settings_Devices],
                 present: { context, _, present in
+                    if context.sharedContext.immediateForkExtrasSettings.securityBlockQrLogin {
+                        present(.immediate, bananaSecurityBlockedController(context: context, text: BananaSecurityStrings.qrLoginBlocked, openSettings: {
+                            present(.push, bananaSecurityController(context: context))
+                        }))
+                        return
+                    }
                     present(.push, QrCodeScanScreen(context: context, subject: .authTransfer(activeSessionsContext: activeSessionsContext)))
                 }
             )
@@ -2065,6 +2072,46 @@ private func notificationSearchableItems(context: AccountContext, settings: Glob
     ]
 }
 
+/// A screen that needs the account's privacy settings opens at once when they are cached. Otherwise the server is
+/// asked, and the tap must not look ignored (Apple HIG: give feedback): a loading overlay appears after 0.3 s, and when
+/// no answer comes within 15 s an alert says so instead of nothing happening. Tapping the overlay cancels.
+private func withAccountPrivacySettings(context: AccountContext, cached: AccountPrivacySettings?, present: @escaping (SettingsSearchableItemPresentation, ViewController?) -> Void, completion: @escaping (AccountPrivacySettings) -> Void) {
+    if let cached {
+        completion(cached)
+        return
+    }
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let disposable = MetaDisposable()
+    var finished = false
+    var overlay: ViewController?
+    let loading = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: {
+        finished = true
+        disposable.dispose()
+    }))
+    Queue.mainQueue().after(0.3, {
+        if !finished {
+            overlay = loading
+            present(.immediate, loading)
+        }
+    })
+    disposable.set((context.engine.privacy.requestAccountPrivacySettings()
+    |> map(Optional.init)
+    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .single(nil))
+    |> deliverOnMainQueue).start(next: { settings in
+        if finished {
+            return
+        }
+        finished = true
+        overlay?.dismiss()
+        if let settings {
+            completion(settings)
+        } else {
+            let text = ForkPresentationLanguage.prefersRussianStrings ? "Не удалось загрузить настройки. Проверьте подключение и попробуйте ещё раз." : "Could not load the settings. Check your connection and try again."
+            present(.immediate, textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
+        }
+    }))
+}
+
 private func privacySearchableItems(context: AccountContext, privacySettings: AccountPrivacySettings?, activeSessionsContext: ActiveSessionsContext?, webSessionsContext: WebSessionsContext?) -> [SettingsSearchableItem] {
     let icon: SettingsSearchableItemIcon = .privacy
     let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
@@ -2074,12 +2121,6 @@ private func privacySearchableItems(context: AccountContext, privacySettings: Ac
     }
     
     let presentSelectivePrivacySettings: (AccountContext, SelectivePrivacySettingsKind, SelectivePrivacyEntryTag?, @escaping (SettingsSearchableItemPresentation, ViewController?) -> Void) -> Void = { context, kind, focusOnItemTag, present in
-        let privacySignal: Signal<AccountPrivacySettings, NoError>
-        if let privacySettings = privacySettings {
-            privacySignal = .single(privacySettings)
-        } else {
-            privacySignal = context.engine.privacy.requestAccountPrivacySettings()
-        }
         let callsSignal: Signal<(VoiceCallSettings, VoipConfiguration)?, NoError>
         if case .voiceCalls = kind {
             callsSignal = combineLatest(context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.voiceCallSettings]), context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.voipConfiguration)))
@@ -2093,8 +2134,9 @@ private func privacySearchableItems(context: AccountContext, privacySettings: Ac
             callsSignal = .single(nil)
         }
 
-        let _ = (combineLatest(privacySignal, callsSignal)
-        |> deliverOnMainQueue).start(next: { info, callSettings in
+        withAccountPrivacySettings(context: context, cached: privacySettings, present: present, completion: { info in
+        let _ = (callsSignal
+        |> deliverOnMainQueue).start(next: { callSettings in
             let current: SelectivePrivacySettings
             switch kind {
             case .presence:
@@ -2129,18 +2171,11 @@ private func privacySearchableItems(context: AccountContext, privacySettings: Ac
                     }
                 }))
         })
+        })
     }
     
     let presentMessagesPrivacySettings: (AccountContext, @escaping (SettingsSearchableItemPresentation, ViewController?) -> Void, IncomingMessagePrivacyEntryTag?) -> Void = { context, present, itemTag in
-        let privacySignal: Signal<AccountPrivacySettings, NoError>
-        if let privacySettings = privacySettings {
-            privacySignal = .single(privacySettings)
-        } else {
-            privacySignal = context.engine.privacy.requestAccountPrivacySettings()
-        }
-        
-        let _ = (privacySignal
-        |> deliverOnMainQueue).start(next: { privacySettings in
+        withAccountPrivacySettings(context: context, cached: privacySettings, present: present, completion: { privacySettings in
             let controller = incomingMessagePrivacyScreen(context: context, value: privacySettings.globalSettings.nonContactChatsPrivacy, exceptions: privacySettings.noPaidMessages, update: { settingValue in
                 let _ = (context.engine.privacy.updateNonContactChatsPrivacy(value: settingValue)
                 |> mapToSignal { _ -> Signal<Void, NoError> in }
@@ -2152,14 +2187,7 @@ private func privacySearchableItems(context: AccountContext, privacySettings: Ac
     }
     
     let presentMessageAutoRemove: (AccountContext, @escaping (SettingsSearchableItemPresentation, ViewController?) -> Void, GlobalAutoremoveEntryTag?) -> Void = { context, present, itemTag in
-        let privacySignal: Signal<AccountPrivacySettings, NoError>
-        if let privacySettings = privacySettings {
-            privacySignal = .single(privacySettings)
-        } else {
-            privacySignal = context.engine.privacy.requestAccountPrivacySettings()
-        }
-        let _ = (privacySignal
-        |> deliverOnMainQueue).start(next: { info in
+        withAccountPrivacySettings(context: context, cached: privacySettings, present: present, completion: { info in
             let controller = globalAutoremoveScreen(context: context, initialValue: info.messageAutoremoveTimeout ?? 0, updated: { _ in }, focusOnItemTag: itemTag)
             present(.push, controller)
         })
@@ -3609,10 +3637,22 @@ private func dataSearchableItems(context: AccountContext) -> [SettingsSearchable
             title: strings.Settings_PauseMusicOnRecording,
             alternate: [],
             icon: icon,
-            breadcrumbs: [strings.Settings_ChatSettings],
+            breadcrumbs: [forkExtrasSettingsTitle(strings)],
             present: { context, _, present in
-                presentDataSettings(context, present, .pauseMusicOnRecording)
+                present(.push, forkExtrasController(context: context, focus: .media, focusItemId: 2001))
             }
+        ),
+        SettingsSearchableItem(
+            id: "data/pause-music-voice-recording",
+            title: String(strings.primaryComponent.languageCode.prefix(2)).lowercased() == "ru" ? "Пауза музыки при записи голосового" : "Pause music when recording voice messages",
+            alternate: [], icon: icon, breadcrumbs: [forkExtrasSettingsTitle(strings)],
+            present: { context, _, present in present(.push, forkExtrasController(context: context, focus: .media, focusItemId: 2002)) }
+        ),
+        SettingsSearchableItem(
+            id: "data/pause-music-voice-playback",
+            title: String(strings.primaryComponent.languageCode.prefix(2)).lowercased() == "ru" ? "Пауза музыки при прослушивании голосового" : "Pause music when playing voice messages",
+            alternate: [], icon: icon, breadcrumbs: [forkExtrasSettingsTitle(strings)],
+            present: { context, _, present in present(.push, forkExtrasController(context: context, focus: .media, focusItemId: 2003)) }
         ),
         SettingsSearchableItem(
             id: "data/raise-to-listen",
@@ -3629,10 +3669,10 @@ private func dataSearchableItems(context: AccountContext) -> [SettingsSearchable
             title: strings.Settings_SensitiveContent,
             alternate: [],
             icon: icon,
-            breadcrumbs: [strings.Settings_ChatSettings],
-            isVisible: false,
+            breadcrumbs: [forkExtrasSettingsTitle(strings)],
+            isVisible: true,
             present: { context, _, present in
-                presentDataSettings(context, present, .sensitiveContent)
+                present(.push, forkExtrasController(context: context, focus: .messageFilters, focusItemId: 147))
             }
         ),
         SettingsSearchableItem(
@@ -3688,9 +3728,9 @@ private func proxySearchableItems(context: AccountContext, servers: [ProxyServer
         SettingsSearchableItem(
             id: "data/proxy",
             title: strings.Settings_Proxy,
-            alternate: synonyms(strings.SettingsSearch_Synonyms_Proxy_Title),
+            alternate: synonyms(strings.SettingsSearch_Synonyms_Proxy_Title) + [ForkWebProxyStrings.proxyType],
             icon: icon,
-            breadcrumbs: [],
+            breadcrumbs: [forkExtrasSettingsTitle(strings)],
             present: { context, _, present in
                 presentProxySettings(context, present, nil)
             }
@@ -3739,14 +3779,16 @@ private func proxySearchableItems(context: AccountContext, servers: [ProxyServer
         )
     )
 
-    var hasSocksServers = false
+    var hasCallProxyServers = false
     for server in servers {
-        if case .socks5 = server.connection {
-            hasSocksServers = true
-            break
+        switch server.connection {
+            case .socks5, .web, .vless:
+                hasCallProxyServers = true
+            case .mtp:
+                break
         }
     }
-    if hasSocksServers {
+    if hasCallProxyServers {
         items.append(
             SettingsSearchableItem(
                 id: "data/proxy/use-for-calls",
@@ -3845,6 +3887,7 @@ private func energySavingSearchableItems(context: AccountContext) -> [SettingsSe
 private func appearanceSearchableItems(context: AccountContext) -> [SettingsSearchableItem] {
     let icon: SettingsSearchableItemIcon = .appearance
     let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+    let customizationTitle = forkCustomizationSettingsTitle(strings)
     
     let presentAppearanceSettings: (AccountContext, (SettingsSearchableItemPresentation, ViewController?) -> Void, ThemeSettingsEntryTag?) -> Void = { context, present, itemTag in
         present(.push, themeSettingsController(context: context, focusOnItemTag: itemTag))
@@ -3853,10 +3896,10 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
     var items: [SettingsSearchableItem] = [
         SettingsSearchableItem(
             id: "appearance",
-            title: strings.Settings_Appearance,
+            title: customizationTitle,
             alternate: synonyms(strings.SettingsSearch_Synonyms_Appearance_Title),
             icon: icon,
-            breadcrumbs: [],
+            breadcrumbs: [forkExtrasSettingsTitle(strings)],
             present: { context, _, present in
                 presentAppearanceSettings(context, present, nil)
             }
@@ -3866,7 +3909,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             title: strings.Settings_ChatBackground,
             alternate: synonyms(strings.SettingsSearch_Synonyms_Appearance_ChatBackground),
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
+            breadcrumbs: [customizationTitle],
             present: { context, _, present in
                 present(.push, ThemeGridController(context: context))
             }
@@ -3874,7 +3917,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
         SettingsSearchableItem(
             id: "appearance/wallpapers/edit",
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance, strings.Settings_ChatBackground],
+            breadcrumbs: [customizationTitle, strings.Settings_ChatBackground],
             isVisible: false,
             present: { context, _, present in
                 present(.push, ThemeGridController(context: context, forceEdit: true))
@@ -3885,7 +3928,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             title: strings.Wallpaper_SetColor,
             alternate: synonyms(strings.SettingsSearch_Synonyms_Appearance_ChatBackground_SetColor),
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance, strings.Settings_ChatBackground],
+            breadcrumbs: [customizationTitle, strings.Settings_ChatBackground],
             present: { context, _, present in
                 
                 present(.push, ThemeColorsGridController(context: context))
@@ -3896,7 +3939,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             title: strings.Wallpaper_SetCustomBackground,
             alternate: synonyms(strings.SettingsSearch_Synonyms_Appearance_ChatBackground_Custom),
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance, strings.Settings_ChatBackground],
+            breadcrumbs: [customizationTitle, strings.Settings_ChatBackground],
             present: { context, _, present in
                 presentCustomWallpaperPicker(context: context, present: { controller in
                     present(.immediate, controller)
@@ -3906,30 +3949,11 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             }
         ),
         SettingsSearchableItem(
-            id: "appearance/night-mode",
-            icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
-            isVisible: false,
-            present: { context, _, present in
-                presentAppearanceSettings(context, present, .nightMode)
-            }
-        ),
-        SettingsSearchableItem(
-            id: "appearance/auto-night-mode",
-            title: strings.Appearance_AutoNightTheme,
-            alternate: synonyms(strings.SettingsSearch_Synonyms_Appearance_AutoNightTheme),
-            icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
-            present: { context, _, present in
-                present(.push, themeAutoNightSettingsController(context: context))
-            }
-        ),
-        SettingsSearchableItem(
             id: "appearance/themes",
             title: strings.Themes_Title,
             alternate: synonyms(strings.SettingsSearch_Synonyms_Appearance_ColorTheme),
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
+            breadcrumbs: [customizationTitle],
             present: { context, _, present in
                 let controller = themePickerController(context: context)
                 present(.push, controller)
@@ -3940,7 +3964,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             title: strings.Themes_EditCurrentTheme,
             alternate: [],
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance, strings.Themes_Title],
+            breadcrumbs: [customizationTitle, strings.Themes_Title],
             present: { context, _, present in
                 let controller = themePickerController(context: context, focusOnItemTag: .edit)
                 present(.push, controller)
@@ -3951,7 +3975,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             title: strings.Themes_CreateNewTheme,
             alternate: [],
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance, strings.Themes_Title],
+            breadcrumbs: [customizationTitle, strings.Themes_Title],
             present: { context, navigationController, present in
                 let _ = (context.sharedContext.accountManager.transaction { transaction -> PresentationThemeReference in
                     let settings = transaction.getSharedData(ApplicationSpecificSharedDataKeys.presentationThemeSettings)?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings
@@ -3987,7 +4011,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             title: strings.Appearance_TextSizeSetting,
             alternate: synonyms(strings.SettingsSearch_Synonyms_Appearance_TextSize),
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
+            breadcrumbs: [customizationTitle],
             present: { context, _, present in
                 let _ = (context.sharedContext.accountManager.sharedData(keys: Set([ApplicationSpecificSharedDataKeys.presentationThemeSettings]))
                 |> take(1)
@@ -4000,7 +4024,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
         SettingsSearchableItem(
             id: "appearance/text-size/use-system",
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
+            breadcrumbs: [customizationTitle],
             isVisible: false,
             present: { context, _, present in
                 let _ = (context.sharedContext.accountManager.sharedData(keys: Set([ApplicationSpecificSharedDataKeys.presentationThemeSettings]))
@@ -4016,7 +4040,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             title: strings.Appearance_BubbleCornersSetting,
             alternate: [],
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
+            breadcrumbs: [customizationTitle],
             present: { context, _, present in
                 let _ = (context.sharedContext.accountManager.sharedData(keys: Set([ApplicationSpecificSharedDataKeys.presentationThemeSettings]))
                 |> take(1)
@@ -4031,7 +4055,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             title: strings.Appearance_AppIcon.capitalized,
             alternate: [],
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
+            breadcrumbs: [customizationTitle],
             present: { context, _, present in
                 presentAppearanceSettings(context, present, .icon)
             }
@@ -4041,7 +4065,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             title: strings.Appearance_Animations.capitalized,
             alternate: [],
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
+            breadcrumbs: [customizationTitle],
             present: { context, _, present in
                 let controller = energySavingSettingsScreen(context: context)
                 present(.push, controller)
@@ -4051,10 +4075,18 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             id: "appearance/tap-for-next-media",
             title: strings.Appearance_ShowNextMediaOnTap,
             icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
-            isVisible: false,
+            breadcrumbs: [customizationTitle],
             present: { context, _, present in
                 presentAppearanceSettings(context, present, .tapForNextMedia)
+            }
+        ),
+        SettingsSearchableItem(
+            id: "appearance/recent-emoji-in-reactions",
+            title: forkUseRecentEmojiInReactionsTitle(strings),
+            icon: icon,
+            breadcrumbs: [forkExtrasSettingsTitle(strings)],
+            present: { context, _, present in
+                present(.push, forkExtrasController(context: context, focus: .messages, focusItemId: 1521))
             }
         )
     ]
@@ -4065,8 +4097,7 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
                 id: "appearance/send-with-cmd-enter",
                 title: strings.Appearance_SendWithCmdEnter,
                 icon: icon,
-                breadcrumbs: [strings.Settings_Appearance],
-                isVisible: false,
+                breadcrumbs: [customizationTitle],
                 present: { context, _, present in
                     presentAppearanceSettings(context, present, .sendWithCmdEnter)
                 }
@@ -4166,72 +4197,8 @@ private func helpSearchableItems(context: AccountContext) -> [SettingsSearchable
     
     var items: [SettingsSearchableItem] = []
     
-    items.append(
-        SettingsSearchableItem(
-            id: "ask-question",
-            title: strings.Settings_Support,
-            alternate: synonyms(strings.SettingsSearch_Synonyms_Support),
-            icon: .support,
-            breadcrumbs: [],
-            present: { context, _, present in
-                let _ = (context.engine.peers.supportPeerId()
-                |> deliverOnMainQueue).start(next: { peerId in
-                    if let peerId = peerId {
-                        present(.push, context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peerId), subject: nil, botStart: nil, mode: .standard(.default), params: nil))
-                    }
-                })
-            }
-        )
-    )
-    
-    items.append(
-        SettingsSearchableItem(
-            id: "faq",
-            title: strings.Settings_FAQ,
-            alternate: synonyms(strings.SettingsSearch_Synonyms_FAQ),
-            icon: .faq,
-            breadcrumbs: [],
-            present: { context, navigationController, present in
-                let _ = (cachedFaqInstantPage(context: context)
-                |> take(1)
-                |> deliverOnMainQueue).start(next: { resolvedUrl in
-                    context.sharedContext.openResolvedUrl(resolvedUrl, context: context, urlContext: .generic, navigationController: navigationController, forceExternal: false, forceUpdate: false, openPeer: { peer, navigation in
-                    }, sendFile: nil, sendSticker: nil, sendEmoji: nil, requestMessageActionUrlAuth: nil, joinVoiceChat: nil, present: { controller, arguments in
-                        present(.push, controller)
-                    }, dismissInput: {}, contentContext: nil, progress: nil, completion: nil)
-                })
-            }
-        )
-    )
-    
-    items.append(
-        SettingsSearchableItem(
-            id: "features",
-            title: strings.Settings_Tips,
-            alternate: [],
-            icon: .tips,
-            breadcrumbs: [],
-            present: { context, navigationController, present in
-                let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
-                present(.immediate, controller)
-                
-                let _ = (context.engine.peers.resolvePeerByName(name: strings.Settings_TipsUsername, referrer: nil)
-                |> mapToSignal { result -> Signal<EnginePeer?, NoError> in
-                    guard case let .result(result) = result else {
-                        return .complete()
-                    }
-                    return .single(result)
-                }
-                |> deliverOnMainQueue).startStandalone(next: { [weak controller] peer in
-                    controller?.dismiss()
-                    if let peer, let navigationController {
-                        context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
-                    }
-                })
-            }
-        )
-    )
-    
+    // Ask a Question, Telegram FAQ and Telegram Features are not offered in this client (see the Settings list).
+
     items.append(
         SettingsSearchableItem(
             id: "privacy-policy",
@@ -4398,10 +4365,15 @@ func settingsSearchableItems(
             icon: .savedMessages,
             breadcrumbs: [],
             present: { context, _, present in
-                present(.push, context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: context.account.peerId), subject: nil, botStart: nil, mode: .standard(.default), params: nil))
+                ensureArchiveUnlocked(context: context, forSavedMessages: true, present: { present(.modal, $0) }, completion: { result in
+                    if case .cancelled = result { return }
+                    present(.push, context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: context.account.peerId), subject: nil, botStart: nil, mode: .standard(.default), params: nil))
+                })
             }
         )
-        allItems.append(savedMessages)
+        if ArchiveLockSession.shared.isSavedMessagesListed {
+            allItems.append(savedMessages)
+        }
         
         let devicesItems = devicesSearchableItems(context: context, activeSessionsContext: activeSessionsContext, webSessionsContext: activeWebSessionsContext)
         allItems.append(contentsOf: devicesItems)
@@ -4421,6 +4393,42 @@ func settingsSearchableItems(
         let privacyItems = privacySearchableItems(context: context, privacySettings: privacySettings, activeSessionsContext: activeSessionsContext, webSessionsContext: activeWebSessionsContext)
         allItems.append(contentsOf: privacyItems)
         
+        // Each page is offered under the title its screen shows; the names it had before stay findable as alternates.
+        let russian = ForkPresentationLanguage.prefersRussianStrings
+        let extraCategories: [(String, String, [String], ForkExtrasControllerFocus)] = [
+            ("bananagram", forkExtrasSettingsTitle(strings), [], .top),
+            ("bananagram/saving", ForkExtrasControllerFocus.ninja.title, [russian ? "Сохранение сообщений" : "Message saving"], .ninja),
+            ("bananagram/ghost", ForkExtrasControllerFocus.ghost.title, [russian ? "Режим призрака" : "Ghost mode"], .ghost),
+            ("bananagram/privacy", ForkExtrasControllerFocus.privacy.title, [], .privacy),
+            ("bananagram/island", ForkExtrasControllerFocus.appearance.title, [russian ? "Оформление и бананчик" : "Appearance and banana island"], .appearance),
+            ("bananagram/chatlist", ForkExtrasControllerFocus.chatList.title, [], .chatList),
+            ("bananagram/tabbar", ForkExtrasControllerFocus.tabBar.title, [], .tabBar),
+            ("bananagram/messages", ForkExtrasControllerFocus.messages.title, [], .messages),
+            ("bananagram/sending", ForkExtrasControllerFocus.messageSending.title, [], .messageSending),
+            ("bananagram/actions", ForkExtrasControllerFocus.messageActions.title, [], .messageActions),
+            ("bananagram/messages-more", ForkExtrasControllerFocus.messagesMore.title, [], .messagesMore),
+            ("bananagram/media", ForkExtrasControllerFocus.media.title, [], .media),
+            ("bananagram/voice", ForkExtrasControllerFocus.voiceAndRound.title, [], .voiceAndRound),
+            ("bananagram/profile", ForkExtrasControllerFocus.profile.title, [], .profile),
+            ("bananagram/profile-more", ForkExtrasControllerFocus.profileMore.title, [], .profileMore),
+            ("bananagram/network", ForkExtrasControllerFocus.network.title, [russian ? "Сеть и загрузки" : "Network and downloads"], .network)
+        ]
+        // Rows that have their own search entry elsewhere (Data and Storage, Appearance) are not offered twice.
+        let rowsWithOwnSearchItem: Set<Int32> = [2001, 2002, 2003, 147, 1521]
+        for row in forkExtrasSearchableRows(strings: strings) where !rowsWithOwnSearchItem.contains(row.id) {
+            allItems.append(SettingsSearchableItem(id: "bananagram/\(bananaSettingsPage(row.focus))/\(row.id)", title: row.title, alternate: [], icon: .appearance, breadcrumbs: [forkExtrasSettingsTitle(strings), row.focus.title], present: { context, _, present in
+                present(.push, forkExtrasController(context: context, focus: row.focus, focusItemId: row.id))
+            }))
+        }
+        for (id, title, alternate, focus) in extraCategories {
+            allItems.append(SettingsSearchableItem(id: id, title: title, alternate: alternate, icon: .appearance, breadcrumbs: focus == .top ? [] : [forkExtrasSettingsTitle(strings)], present: { context, _, present in
+                present(.push, forkExtrasController(context: context, focus: focus))
+            }))
+        }
+        allItems.append(SettingsSearchableItem(id: "bananagram/developer", title: forkDeveloperModeSettingsTitle(strings), alternate: [], icon: .appearance, breadcrumbs: [], present: { context, _, present in
+            present(.push, context.sharedContext.makeDebugSettingsController(context: context))
+        }))
+
         let dataItems = dataSearchableItems(context: context)
         allItems.append(contentsOf: dataItems)
         
@@ -4570,6 +4578,36 @@ func searchSettingsItems(items: [SettingsSearchableItem], query: String) -> [Set
 }
 
 public func handleSettingsPathUrl(context: AccountContext, path: String, navigationController: NavigationController) {
+    if let (focus, itemId) = bananaSettingsLinkTarget(path) {
+        navigationController.pushViewController(forkExtrasController(context: context, focus: focus, focusItemId: itemId))
+        return
+    }
+    let forkExtrasFocus: ForkExtrasControllerFocus?
+    switch path {
+    case "ayu":
+        forkExtrasFocus = .top
+    case "ayu/saving", "ayu/ninja":
+        forkExtrasFocus = .messageSaving
+    case "ayu/filters":
+        forkExtrasFocus = .messageFilters
+    case "ayu/ghost":
+        forkExtrasFocus = .ghost
+    case "ayu/privacy":
+        forkExtrasFocus = .privacy
+    case "ayu/interface":
+        forkExtrasFocus = .chatList
+    case "ayu/chat":
+        forkExtrasFocus = .messages
+    case "ayu/network":
+        forkExtrasFocus = .network
+    default:
+        forkExtrasFocus = nil
+    }
+    if let forkExtrasFocus {
+        navigationController.pushViewController(forkExtrasController(context: context, focus: forkExtrasFocus))
+        return
+    }
+
     var notificationExceptionsList: Signal<NotificationExceptionsList?, NoError> = .single(nil)
     var activeSessionsContext: Signal<ActiveSessionsContext?, NoError> = .single(nil)
     var webSessionsContext: Signal<WebSessionsContext?, NoError> = .single(nil)

@@ -79,6 +79,9 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
     /// ONLY on a genuine text edit — see the gating in `didLoad`. The legacy backend reports this via the
     /// `chatInputTextNode(shouldChangeTextIn:)` delegate, which this engine never calls; this is its replacement.
     public var onTypingActivity: (() -> Void)?
+    
+    /// On-screen Return: false when the panel sent the message ("Send with Return"), true to insert a paragraph break.
+    public var onSoftwareReturn: (() -> Bool)? { didSet { self.editorView.onSoftwareReturn = self.onSoftwareReturn } }
 
     /// fileId → the file-bearing custom-emoji attribute, harvested from each `attributedText` /
     /// `setInputContent` push. The editor hosts inline emoji by their `EmojiRef` fileId STRING only
@@ -1059,6 +1062,10 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
     public func resetInitialPrimaryLanguage() { self.editorView.resetInputPrimaryLanguage() }
     public var keyboardAppearance: UIKeyboardAppearance = .default
     public var autocorrectionType: UITextAutocorrectionType = .default
+    public var returnKeyType: UIReturnKeyType {
+        get { self.editorView.composerReturnKeyType }
+        set { self.editorView.composerReturnKeyType = newValue }
+    }
     /// The theme accent the panel passes (`theme.list.itemAccentColor`), applied the way the legacy node
     /// applies it: as this node's own `tintColor`, which the editor view and the engine text view inside it
     /// inherit. UIKit draws the caret, the selection highlight and the handles with the text view's

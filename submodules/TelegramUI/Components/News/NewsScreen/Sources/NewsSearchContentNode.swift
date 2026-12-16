@@ -81,12 +81,12 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
             // `newsSearchResults` finds each post once; still never hand CoreList a repeated identity.
             var usedIdentities = Set<AnyHashable>()
             for document in newsSearchResults(queryWords: self.queryWords, documents: corpus.documents) {
-                if let item = newsPostItem(entry: document.entry, messages: corpus.messages, environment: environment), usedIdentities.insert(item.identity).inserted {
+                if let item = newsPostItem(entry: document.entry, messages: corpus.messages, environment: environment, searchWords: self.queryWords), usedIdentities.insert(item.identity).inserted {
                     items.append(item)
                 }
             }
             if items.isEmpty {
-                items.append(newsStatusItem(theme: self.presentationData.theme, text: self.presentationData.strings.ChatList_Search_NoResults, actionTitle: nil, action: nil))
+                items.append(newsStatusItem(theme: self.presentationData.theme, text: self.presentationData.strings.ChatList_Search_NoResults, actionTitle: nil, action: nil, fontSize: self.presentationData.listsFontSize.baseDisplaySize))
             }
         }
         let scrollTo = scrollToTop && !items.isEmpty ? CoreListScrollTarget(index: 0, pointOffset: 0.0) : nil

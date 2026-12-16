@@ -569,6 +569,7 @@ final class TextProcessingContentComponent: Component {
             
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
             let theme = environment.theme.withModalBlocksBackground()
+            let fontSize = component.context.sharedContext.currentPresentationData.with({ $0 }).listsFontSize.baseDisplaySize
             
             let isFirstTime = self.component == nil
 
@@ -658,7 +659,7 @@ final class TextProcessingContentComponent: Component {
                 let titleSize = previewTitle.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: style.title, font: Font.bold(30.0), textColor: theme.list.itemPrimaryTextColor))
+                        text: .plain(NSAttributedString(string: style.title, font: Font.bold(floor(fontSize * 30.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor))
                     )),
                     environment: {},
                     containerSize: CGSize(width: availableSize.width, height: 100.0)
@@ -677,7 +678,7 @@ final class TextProcessingContentComponent: Component {
                 let descriptionSize = previewDescription.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: environment.strings.TextProcessing_StylePreview_Subtitle, font: Font.regular(15.0), textColor: theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: environment.strings.TextProcessing_StylePreview_Subtitle, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor)),
                         horizontalAlignment: .center,
                         maximumNumberOfLines: 0,
                         lineSpacing: 0.12
@@ -788,6 +789,7 @@ final class TextProcessingContentComponent: Component {
                         tintSelectedItem: false,
                         isLiftedStateEnabled: false,
                         strings: environment.strings,
+                        contentFontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                         items: tabs,
                         search: nil,
                         selectedId: currentModeId,
@@ -1191,12 +1193,12 @@ final class TextProcessingContentComponent: Component {
                 if let copyTranslation = component.copyCurrentResult {
                     actionsSectionItems.append(AnyComponentWithIdentity(id: "copy", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(
                             MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: environment.strings.Translate_CopyTranslation,
-                                    font: Font.regular(17.0),
+                                    font: Font.regular(fontSize),
                                     textColor: theme.list.itemAccentColor
                                 )),
                                 maximumNumberOfLines: 1
@@ -1211,12 +1213,12 @@ final class TextProcessingContentComponent: Component {
                 if let translateChat = component.translateChat {
                     actionsSectionItems.append(AnyComponentWithIdentity(id: "translate", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(
                             MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: environment.strings.Localization_TranslateEntireChat,
-                                    font: Font.regular(17.0),
+                                    font: Font.regular(fontSize),
                                     textColor: theme.list.itemAccentColor
                                 )),
                                 maximumNumberOfLines: 1
@@ -1239,7 +1241,7 @@ final class TextProcessingContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: actionsSectionItems
@@ -1528,26 +1530,25 @@ private final class TextProcessingSheetComponent: Component {
                 self.styles = component.initialStyles
             }
             
-            self.component = component
             self.state = state
 
             let environmentValue = environment[ViewControllerComponentContainer.Environment.self].value
             self.environment = environmentValue
             let controller = environmentValue.controller
             let theme = environmentValue.theme.withModalBlocksBackground()
+            let fontSize = component.context.sharedContext.currentPresentationData.with({ $0 }).listsFontSize.baseDisplaySize
 
-            let dismiss: (Bool) -> Void = { [weak self] animated in
+            let dismissWithCompletion: (Bool, (() -> Void)?) -> Void = { [weak self] animated, completion in
                 if animated {
                     self?.animateOut.invoke(Action { _ in
-                        if let controller = controller() {
-                            controller.dismiss(completion: nil)
-                        }
+                        controller()?.dismiss(completion: completion)
                     })
                 } else {
-                    if let controller = controller() {
-                        controller.dismiss(completion: nil)
-                    }
+                    controller()?.dismiss(completion: completion)
                 }
+            }
+            let dismiss: (Bool) -> Void = { animated in
+                dismissWithCompletion(animated, nil)
             }
 
             var performMainAction: () -> Void = {}
@@ -1610,8 +1611,9 @@ private final class TextProcessingSheetComponent: Component {
                             guard let self, let result = self.contentExternalState.result else {
                                 return
                             }
-                            applyResult(result)
-                            dismiss(true)
+                            dismissWithCompletion(true, {
+                                applyResult(result)
+                            })
                         }
                     } else {
                         actionButtonTitle = environmentValue.strings.TextProcessing_ActionClose
@@ -1854,6 +1856,7 @@ private final class TextProcessingSheetComponent: Component {
                     )),
                     titleItem: titleString.isEmpty ? nil : AnyComponent(TitleComponent(
                         theme: theme,
+                        fontSize: fontSize,
                         title: titleString,
                         isProcessing: self.contentExternalState.isProcessing,
                         lottieSettings: component.context.lottieRenderingSettings
@@ -1900,6 +1903,7 @@ private final class TextProcessingSheetComponent: Component {
                         ActionButtonsComponent(
                             theme: theme,
                             strings: environmentValue.strings,
+                            fontSize: fontSize,
                             actionTitle: actionButtonTitle,
                             actionButtonShowsIncreaseLimit: actionButtonShowsIncreaseLimit,
                             action: isMainActionEnabled ? performMainAction : nil,
@@ -1967,8 +1971,8 @@ private final class TextProcessingSheetComponent: Component {
                     toast = ComponentView()
                     self.toast = toast
                 }
-                let body = MarkdownAttributeSet(font: Font.regular(14.0), textColor: .white)
-                let bold = MarkdownAttributeSet(font: Font.semibold(14.0), textColor: .white)
+                let body = MarkdownAttributeSet(font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: .white)
+                let bold = MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 14.0 / 17.0)), textColor: .white)
                 let playOnce = ActionSlot<Void>()
                 let toastSize = toast.update(
                     transition: toastTransition,
@@ -1982,7 +1986,7 @@ private final class TextProcessingSheetComponent: Component {
                         )),
                         content: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: environmentValue.strings.TextProcessing_LimitToast_Title, font: Font.semibold(14.0), textColor: .white)),
+                                text: .plain(NSAttributedString(string: environmentValue.strings.TextProcessing_LimitToast_Title, font: Font.semibold(floor(fontSize * 14.0 / 17.0)), textColor: .white)),
                             ))),
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(MultilineTextComponent(
                                 text: .markdown(text: environmentValue.strings.TextProcessing_LimitToast_Text, attributes: MarkdownAttributes(body: body, bold: bold, link: body, linkAttribute: { _ in nil })),
@@ -2031,8 +2035,8 @@ private final class TextProcessingSheetComponent: Component {
                     styleCreatedToast = ComponentView()
                     self.styleCreatedToast = styleCreatedToast
                 }
-                let body = MarkdownAttributeSet(font: Font.regular(14.0), textColor: .white)
-                let bold = MarkdownAttributeSet(font: Font.semibold(14.0), textColor: .white)
+                let body = MarkdownAttributeSet(font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: .white)
+                let bold = MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 14.0 / 17.0)), textColor: .white)
                 let styleCreatedToastSize = styleCreatedToast.update(
                     transition: styleCreatedToastTransition,
                     component: AnyComponent(ToastContentComponent(
@@ -2053,7 +2057,7 @@ private final class TextProcessingSheetComponent: Component {
                         )),
                         content: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: environmentValue.strings.TextProcessing_ToastStyleCreated_Title(styleCreatedToastData.style.title).string, font: Font.semibold(14.0), textColor: .white)),
+                                text: .plain(NSAttributedString(string: environmentValue.strings.TextProcessing_ToastStyleCreated_Title(styleCreatedToastData.style.title).string, font: Font.semibold(floor(fontSize * 14.0 / 17.0)), textColor: .white)),
                             ))),
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(MultilineTextComponent(
                                 text: .markdown(text: environmentValue.strings.TextProcessing_ToastStyleCreated_Text, attributes: MarkdownAttributes(body: body, bold: bold, link: body, linkAttribute: { _ in nil })),
@@ -2098,8 +2102,8 @@ private final class TextProcessingSheetComponent: Component {
                     customToast = ComponentView()
                     self.customToast = customToast
                 }
-                let body = MarkdownAttributeSet(font: Font.regular(14.0), textColor: .white)
-                let bold = MarkdownAttributeSet(font: Font.semibold(14.0), textColor: .white)
+                let body = MarkdownAttributeSet(font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: .white)
+                let bold = MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 14.0 / 17.0)), textColor: .white)
                 let playOnce = ActionSlot<Void>()
                 let customToastSize = customToast.update(
                     transition: customToastTransition,
@@ -2407,17 +2411,20 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
 
 private final class TitleComponent: Component {
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let title: String
     let isProcessing: Bool
     let lottieSettings: LottieRenderingSettings
     
     init(
         theme: PresentationTheme,
+        fontSize: CGFloat = 17.0,
         title: String,
         isProcessing: Bool,
         lottieSettings: LottieRenderingSettings
     ) {
         self.theme = theme
+        self.fontSize = fontSize
         self.title = title
         self.isProcessing = isProcessing
         self.lottieSettings = lottieSettings
@@ -2425,6 +2432,9 @@ private final class TitleComponent: Component {
     
     static func ==(lhs: TitleComponent, rhs: TitleComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.title != rhs.title {
@@ -2452,13 +2462,12 @@ private final class TitleComponent: Component {
         }
         
         func update(component: TitleComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            self.component = component
             self.state = state
             
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.semibold(17.0), textColor: component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: component.title, font: Font.semibold(component.fontSize), textColor: component.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width, height: 100.0)
@@ -2539,6 +2548,7 @@ private final class ActionButtonsComponent: Component {
     
     let theme: PresentationTheme
     let strings: PresentationStrings
+    let fontSize: CGFloat
     let actionTitle: String
     let actionButtonShowsIncreaseLimit: Bool
     let action: (() -> Void)?
@@ -2549,6 +2559,7 @@ private final class ActionButtonsComponent: Component {
     init(
         theme: PresentationTheme,
         strings: PresentationStrings,
+        fontSize: CGFloat = 17.0,
         actionTitle: String,
         actionButtonShowsIncreaseLimit: Bool,
         action: (() -> Void)?,
@@ -2558,6 +2569,7 @@ private final class ActionButtonsComponent: Component {
     ) {
         self.theme = theme
         self.strings = strings
+        self.fontSize = fontSize
         self.actionTitle = actionTitle
         self.actionButtonShowsIncreaseLimit = actionButtonShowsIncreaseLimit
         self.action = action
@@ -2571,6 +2583,9 @@ private final class ActionButtonsComponent: Component {
             return false
         }
         if lhs.strings !== rhs.strings {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.actionTitle != rhs.actionTitle {
@@ -2613,7 +2628,6 @@ private final class ActionButtonsComponent: Component {
         }
         
         func update(component: ActionButtonsComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            self.component = component
             self.state = state
             
             let spacing: CGFloat = 10.0
@@ -2624,13 +2638,14 @@ private final class ActionButtonsComponent: Component {
             
             var actionButtonContents: [AnyComponentWithIdentity<Empty>] = []
             actionButtonContents.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(MultilineTextComponent(
-                text: .plain(NSAttributedString(string: component.actionTitle, font: Font.semibold(17.0), textColor: component.theme.list.itemCheckColors.foregroundColor))
+                text: .plain(NSAttributedString(string: component.actionTitle, font: Font.semibold(component.fontSize), textColor: component.theme.list.itemCheckColors.foregroundColor))
             ))))
             if component.actionButtonShowsIncreaseLimit {
                 actionButtonContents.append(AnyComponentWithIdentity(id: 1, component: AnyComponent(IncreaseLimitBadgeComponent(
                     title: component.strings.TextProcessing_ActionValueNonPremium,
                     fillColor: component.theme.list.itemCheckColors.foregroundColor,
-                    foregroundColor: .clear
+                    foregroundColor: .clear,
+                    listsFontSizeBase: component.fontSize
                 ))))
             }
             
@@ -2638,7 +2653,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -2675,7 +2690,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -2739,15 +2754,18 @@ private final class IncreaseLimitBadgeComponent: Component {
     let title: String
     let fillColor: UIColor
     let foregroundColor: UIColor
+    let listsFontSizeBase: CGFloat
     
     init(
         title: String,
         fillColor: UIColor,
-        foregroundColor: UIColor
+        foregroundColor: UIColor,
+        listsFontSizeBase: CGFloat
     ) {
         self.title = title
         self.fillColor = fillColor
         self.foregroundColor = foregroundColor
+        self.listsFontSizeBase = listsFontSizeBase
     }
     
     static func ==(lhs: IncreaseLimitBadgeComponent, rhs: IncreaseLimitBadgeComponent) -> Bool {
@@ -2758,6 +2776,9 @@ private final class IncreaseLimitBadgeComponent: Component {
             return false
         }
         if lhs.foregroundColor != rhs.foregroundColor {
+            return false
+        }
+        if lhs.listsFontSizeBase != rhs.listsFontSizeBase {
             return false
         }
         return true
@@ -2782,7 +2803,6 @@ private final class IncreaseLimitBadgeComponent: Component {
         }
         
         func update(component: IncreaseLimitBadgeComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            self.component = component
             self.state = state
             
             let leftInset: CGFloat = 4.0
@@ -2790,7 +2810,7 @@ private final class IncreaseLimitBadgeComponent: Component {
             let topInset: CGFloat = 1.0
             let bottomInset: CGFloat = 0.0
             
-            let text = NSAttributedString(string: component.title, font: Font.with(size: 14.0, design: .round, weight: .semibold), textColor: .clear)
+            let text = NSAttributedString(string: component.title, font: Font.with(size: floor(component.listsFontSizeBase * 14.0 / 17.0), design: .round, weight: .semibold), textColor: .clear)
             let rawTextSize = text.boundingRect(with: CGSize(width: 100.0, height: 100.0), options: [.usesLineFragmentOrigin], context: nil)
             let textSize = CGSize(width: ceil(rawTextSize.width), height: ceil(rawTextSize.height))
             let backgroundSize = CGSize(width: leftInset + rightInset + textSize.width, height: topInset + bottomInset + textSize.height)

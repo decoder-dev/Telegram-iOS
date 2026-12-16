@@ -834,7 +834,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                     }
                                 }
                             }
-                        case let .starGiftUnique(gift, isUpgrade, _, _, _, _, isRefunded, _, _, senderId, _, _, _, _, _, _, fromOffer, _, isCrafted, giftText, giftEntities, _):
+                        case let .starGiftUnique(gift, isUpgrade, _, _, _, _, isRefunded, _, _, senderId, _, _, _, _, _, _, fromOffer, _, isCrafted, giftText, giftEntities, nameHidden):
                             if case let .unique(uniqueGiftValue) = gift {
                                 isStarGift = true
                                 giftMessageText = giftText
@@ -874,7 +874,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                     } else {
                                         title = item.presentationData.strings.Notification_StarGift_Purchased_Title
                                     }
-                                } else if item.message.id.peerId.isTelegramNotifications {
+                                } else if nameHidden || item.message.id.peerId.isTelegramNotifications {
                                     title = item.presentationData.strings.Notification_StarGift_TitleShort
                                 } else if let giftMessagePeer {
                                     title = item.presentationData.strings.Notification_StarGift_Title(giftMessagePeer.compactDisplayTitle).string
@@ -922,7 +922,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                             } else if isRefunded, case let .generic(gift) = gift {
                                 isStarGift = true
                                 let authorName = item.message.author.flatMap { EnginePeer($0) }?.compactDisplayTitle ?? ""
-                                title = item.presentationData.strings.Notification_StarGift_Title(authorName).string
+                                title = nameHidden ? item.presentationData.strings.Notification_StarGift_TitleShort : item.presentationData.strings.Notification_StarGift_Title(authorName).string
                                 text = item.presentationData.strings.Notification_StarGift_Subtitle_Refunded
                                 animationFile = gift.file
                             }

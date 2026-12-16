@@ -263,8 +263,8 @@ final class LiveStreamSettingsScreenComponent: Component {
                 self.backgroundColor = theme.list.blocksBackgroundColor
             }
             
-            let footerTextFont = Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize)
-            let footerBoldTextFont = Font.semibold(presentationData.listsFontSize.itemListBaseHeaderFontSize)
+            let footerTextFont = Font.regular(13.0)
+            let footerBoldTextFont = Font.semibold(13.0)
             let footerTextColor = theme.list.freeTextColor
             
             var contentHeight: CGFloat = 0.0
@@ -323,7 +323,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                 let streamAsSectionHeader = AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: strings.LiveStreamSettings_StartLiveAs,
-                        font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                        font: Font.regular(13.0),
                         textColor: theme.list.freeTextColor
                     )),
                     maximumNumberOfLines: 0
@@ -333,7 +333,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: streamAsSectionHeader,
                         footer: nil,
                         items: streamAsSectionItems
@@ -512,6 +512,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                             subtitle: item.actionTitle,
                             selectionState: .editing(isSelected:isSelected, isTinted: false),
                             hasNext: i != categoryItems.count - 1,
+                            fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                             action: { [weak self] in
                                 guard let self, let component = self.component, let environment = self.environment, let controller = environment.controller() as? LiveStreamSettingsScreen else {
                                     return
@@ -592,7 +593,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                 let privacySectionHeader = AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: strings.LiveStreamSettings_WhoCanView,
-                        font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                        font: Font.regular(13.0),
                         textColor: theme.list.freeTextColor
                     )),
                     maximumNumberOfLines: 0
@@ -643,7 +644,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                     transition: privacySectionTransition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: privacySectionHeader,
                         footer: privacySectionFooter,
                         items: privacySectionItems
@@ -674,7 +675,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                 let externalStreamSectionItems = [AnyComponentWithIdentity(id: 0, component: AnyComponent(
                     ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.LiveStreamSettings_ConnectStream, font: Font.regular(presentationData.listsFontSize.baseDisplaySize), textColor: theme.list.itemPrimaryTextColor)))),
                         action: { [weak self] _ in
                             guard let self else {
@@ -693,7 +694,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: externalStreamFooterComponent,
                         items: externalStreamSectionItems
@@ -716,7 +717,7 @@ final class LiveStreamSettingsScreenComponent: Component {
             var settingsSectionItems: [AnyComponentWithIdentity<Empty>] = []
             settingsSectionItems.append(AnyComponentWithIdentity(id: "comments", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .glass,
+                style: .legacy,
                 title: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: strings.LiveStreamSettings_AllowComments,
@@ -738,7 +739,7 @@ final class LiveStreamSettingsScreenComponent: Component {
             if !(screenState.call != nil && screenState.isEdit) {
                 settingsSectionItems.append(AnyComponentWithIdentity(id: "screenshots", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.LiveStreamSettings_AllowScreenshots,
@@ -762,7 +763,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: nil,
                     footer: nil,
                     items: settingsSectionItems
@@ -798,7 +799,8 @@ final class LiveStreamSettingsScreenComponent: Component {
                             self.state?.updated(transition: .immediate)
                         }
                     )),
-                    preferNative: true
+                    preferNative: true,
+                    fontSize: presentationData.listsFontSize.baseDisplaySize
                 )
             ))]
             
@@ -806,7 +808,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                 let paidMessageSectionHeader = AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: strings.LiveStreamSettings_PricePerComment,
-                        font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                        font: Font.regular(13.0),
                         textColor: theme.list.freeTextColor
                     )),
                     maximumNumberOfLines: 0
@@ -821,7 +823,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: paidMessageSectionHeader,
                         footer: paidMessageSectionFooterComponent,
                         items: paidMessageSectionItems
@@ -864,7 +866,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                         text: .plain(
                             NSAttributedString(
                                 string: title,
-                                font: Font.semibold(17.0),
+                                font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                                 textColor: environment.theme.rootController.navigationBar.primaryTextColor
                             )
                         )
@@ -965,7 +967,7 @@ final class LiveStreamSettingsScreenComponent: Component {
                     component: AnyComponent(
                         ButtonComponent(
                             background: ButtonComponent.Background(
-                                style: .glass,
+                                style: .legacy,
                                 color: theme.list.itemCheckColors.fillColor,
                                 foreground: theme.list.itemCheckColors.foregroundColor,
                                 pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

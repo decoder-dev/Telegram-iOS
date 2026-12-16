@@ -1,6 +1,7 @@
 import Foundation
 import SwiftSignalKit
 import TelegramCore
+import TelegramVLESS
 import Network
 import TelegramUIPreferences
 import CoreMedia
@@ -103,6 +104,28 @@ private func callConnectionDescriptionsWebrtc(_ connection: CallSessionConnectio
             result.append(OngoingCallConnectionDescriptionWebrtc(reflectorId: 0, hasStun: reflector.hasStun, hasTurn: reflector.hasTurn, hasTcp: false, ip: reflector.ipv6, port: reflector.port, username: reflector.username, password: reflector.password))
         }
         return result
+    }
+}
+
+private struct CallSignalingRelay {
+    let hosts: [String]
+    let port: UInt16
+    let peerTag: Data
+
+    init?(_ reflector: CallSessionConnection.Reflector) {
+        guard reflector.isTcp, let port = UInt16(exactly: reflector.port), port != 0, reflector.peerTag.count == 16 else {
+            return nil
+        }
+        var hosts: [String] = []
+        for host in [reflector.ip, reflector.ipv6] where !host.isEmpty && !hosts.contains(host) {
+            hosts.append(host)
+        }
+        guard !hosts.isEmpty else {
+            return nil
+        }
+        self.hosts = hosts
+        self.port = port
+        self.peerTag = reflector.peerTag
     }
 }
 
@@ -294,6 +317,7 @@ private protocol OngoingCallThreadLocalContextProtocol: AnyObject {
     func nativeVersion() -> String
     func nativeGetDerivedState() -> Data
     func addExternalAudioData(data: Data)
+    func nativeSetJokerAudioRecordingHandler(_ handler: ((UnsafePointer<Int16>, Int, UInt32, UInt32, Bool) -> Void)?)
     func nativeSetIsAudioSessionActive(isActive: Bool)
     func nativeDeactivateIncomingAudio()
 }
@@ -701,6 +725,10 @@ extension OngoingCallThreadLocalContextWebrtc: OngoingCallThreadLocalContextProt
     func addExternalAudioData(data: Data) {
         self.addExternalAudioData(data)
     }
+
+    func nativeSetJokerAudioRecordingHandler(_ handler: ((UnsafePointer<Int16>, Int, UInt32, UInt32, Bool) -> Void)?) {
+        self.setJokerAudioRecordingHandler(handler)
+    }
     
     func nativeDeactivateIncomingAudio() {
         self.deactivateIncomingAudio()
@@ -835,6 +863,10 @@ public final class OngoingCallContext {
         public static func create(enableSystemMute: Bool, enableMicrophone: Bool) -> AudioDevice? {
             return AudioDevice(impl: SharedCallAudioDevice(disableRecording: !enableMicrophone, enableSystemMute: enableSystemMute))
         }
+
+        public func canReuseCompletedVoiceCapture(enableMicrophone: Bool) -> Bool {
+            return self.impl.canReuseCompletedVoiceCapture(disableRecording: !enableMicrophone)
+        }
         
         /// Server killswitch `ios_killswitch_disable_call_audio_device_fixes`: devices created after
         /// this call run the pre-2026-09-05 code paths (one-shot start without result checks or
@@ -941,6 +973,43 @@ public final class OngoingCallContext {
         return result
     }
 
+    /// Resolves the tgcalls proxy a call (1-1 or group) should actually dial. An authenticated
+    /// SOCKS5 server on the loopback interface is, by construction, an on-device bridge (an
+    /// embedded VLESS client or a WEB-proxy sidecar exposing a local proxy). tgcalls' managed
+    /// route treats it as the sole egress: media flows through authenticated SOCKS5 UDP/TCP
+    /// transports and direct P2P/STUN candidates are suppressed, so call traffic cannot leak
+    /// around the proxy. Remote SOCKS5 proxies keep the regular (TCP-only) routing behavior.
+    static func resolvedVoipProxyServer(for proxyServer: ProxyServerSettings?) -> VoipProxyServerWebrtc? {
+        guard let proxyServer = proxyServer else {
+            return nil
+        }
+        switch proxyServer.connection {
+        case let .socks5(username, password):
+            let server = VoipProxyServerWebrtc(host: proxyServer.host, port: proxyServer.port, username: username, password: password)
+            if proxyServer.host == "127.0.0.1", let username, let password, !username.isEmpty, !password.isEmpty {
+                server.managed = true
+            }
+            return server
+        case .vless:
+            // The embedded VLESS runtime exposes an authenticated loopback SOCKS5; calls go
+            // through it in managed mode (sole egress, no P2P/STUN leak).
+            if let url = proxyServer.vlessProxyURL {
+                VlessManager.shared.configure(activeProfileURL: url)
+                if let endpoint = VlessManager.shared.activeLoopbackEndpoint {
+                    let server = VoipProxyServerWebrtc(host: endpoint.host, port: Int32(clamping: endpoint.port), username: endpoint.user, password: endpoint.password)
+                    server.managed = true
+                    return server
+                }
+            }
+            // Fail closed if the proxy is dead or URL is invalid, to prevent IP leaks via direct connection.
+            let server = VoipProxyServerWebrtc(host: "127.0.0.1", port: 1, username: "dead", password: "dead")
+            server.managed = true
+            return server
+        case .mtp, .web:
+            return nil
+        }
+    }
+    
     public init(account: Account, callSessionManager: CallSessionManager, callId: CallId, internalId: CallSessionInternalId, proxyServer: ProxyServerSettings?, initialNetworkType: NetworkType, updatedNetworkType: Signal<NetworkType, NoError>, serializedData: String?, dataSaving: VoiceCallDataSaving, key: Data, isOutgoing: Bool, video: OngoingCallVideoCapturer?, connections: CallSessionConnectionSet, maxLayer: Int32, version: String, customParameters: String?, allowP2P: Bool, enableTCP: Bool, enableStunMarking: Bool, audioSessionActive: Signal<Bool, NoError>, logName: String, preferredVideoCodec: String?, audioDevice: AudioDevice?) {
         let _ = setupLogs
         
@@ -969,20 +1038,7 @@ public final class OngoingCallContext {
             if let strongSelf = self {
                 var allowP2P = allowP2P
                 
-                var voipProxyServer: VoipProxyServerWebrtc?
-                if let proxyServer = proxyServer {
-                    switch proxyServer.connection {
-                    case let .socks5(username, password):
-                        voipProxyServer = VoipProxyServerWebrtc(host: proxyServer.host, port: proxyServer.port, username: username, password: password)
-                    case .mtp:
-                        break
-                    case .web:
-                        // Calls are SOCKS5-only by design. A web proxy is secret-based (see
-                        // ProxySettings.mtProxySettings) and cannot back a VoipProxyServerWebrtc,
-                        // which needs host/port/user/pass — same as .mtp.
-                        break
-                    }
-                }
+                let voipProxyServer = OngoingCallContext.resolvedVoipProxyServer(for: proxyServer)
                 
                 let unfilteredConnections: [CallSessionConnection]
                 unfilteredConnections = [connections.primary] + connections.alternatives
@@ -1004,7 +1060,7 @@ public final class OngoingCallContext {
                     reflectorIdMapping[reflectorIdList[i]] = UInt8(i + 1)
                 }
                 
-                var signalingReflector: OngoingCallConnectionDescriptionWebrtc?
+                var signalingRelay: CallSignalingRelay?
                 
                 var processedConnections: [CallSessionConnection] = []
                 var filteredConnections: [OngoingCallConnectionDescriptionWebrtc] = []
@@ -1017,8 +1073,8 @@ public final class OngoingCallContext {
                     switch connection {
                     case let .reflector(reflector):
                         if reflector.isTcp {
-                            if signalingReflector == nil {
-                                signalingReflector = OngoingCallConnectionDescriptionWebrtc(reflectorId: 0, hasStun: false, hasTurn: true, hasTcp: true, ip: reflector.ip, port: reflector.port, username: "reflector", password: hexString(reflector.peerTag))
+                            if signalingRelay == nil {
+                                signalingRelay = CallSignalingRelay(reflector)
                             }
 
                             continue connectionsLoop
@@ -1035,23 +1091,21 @@ public final class OngoingCallContext {
                     filteredConnections.append(contentsOf: webrtcConnections)
                 }
                 
-                if let signalingReflector = signalingReflector {
-                    if #available(iOS 12.0, *) {
-                        let peerTag = dataWithHexString(signalingReflector.password)
-                        
-                        strongSelf.signalingConnectionManager = QueueLocalObject(queue: queue, generate: {
-                            return CallSignalingConnectionManager(queue: queue, peerTag: peerTag, servers: [signalingReflector], dataReceived: { data in
-                                guard let strongSelf = self else {
-                                    return
+                // With a call proxy, signaling already travels through the account's MTProto transport.
+                // The optional TCP relay uses the system route and must stay off in that case.
+                if #available(iOS 12.0, *), let signalingRelay, voipProxyServer == nil {
+                    strongSelf.signalingConnectionManager = QueueLocalObject(queue: queue, generate: {
+                        return CallSignalingConnectionManager(queue: queue, relay: signalingRelay, dataReceived: { data in
+                            guard let strongSelf = self else {
+                                return
+                            }
+                            strongSelf.withContext { context in
+                                if let context = context as? OngoingCallThreadLocalContextWebrtc {
+                                    context.addSignaling(data)
                                 }
-                                strongSelf.withContext { context in
-                                    if let context = context as? OngoingCallThreadLocalContextWebrtc {
-                                        context.addSignaling(data)
-                                    }
-                                }
-                            })
+                            }
                         })
-                    }
+                    })
                 }
                 
                 var directConnection: OngoingCallDirectConnection?
@@ -1328,6 +1382,12 @@ public final class OngoingCallContext {
     public func setIsMuted(_ value: Bool) {
         self.withContext { context in
             context.nativeSetIsMuted(value)
+        }
+    }
+
+    public func setJokerAudioRecordingHandler(_ handler: ((UnsafePointer<Int16>, Int, UInt32, UInt32, Bool) -> Void)?) {
+        self.withContext { context in
+            context.nativeSetJokerAudioRecordingHandler(handler)
         }
     }
     
@@ -1846,15 +1906,13 @@ private final class CallSignalingConnectionManager {
     private var nextConnectionId: Int = 0
     private var connections: [Int: ConnectionContext] = [:]
     
-    init(queue: Queue, peerTag: Data, servers: [OngoingCallConnectionDescriptionWebrtc], dataReceived: @escaping (Data) -> Void) {
+    init(queue: Queue, relay: CallSignalingRelay, dataReceived: @escaping (Data) -> Void) {
         self.queue = queue
-        self.peerTag = peerTag
+        self.peerTag = relay.peerTag
         self.dataReceived = dataReceived
         
-        for server in servers {
-            if server.hasTcp {
-                self.spawnConnection(host: server.ip, port: UInt16(server.port))
-            }
+        for host in relay.hosts {
+            self.spawnConnection(host: host, port: relay.port)
         }
     }
     

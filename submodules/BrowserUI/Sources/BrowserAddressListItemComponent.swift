@@ -171,7 +171,7 @@ final class BrowserAddressListItemComponent: Component {
             let leftInset: CGFloat = component.insets.left + 11.0 + iconSize.width + 11.0
             // Beside iPhone Duo's side strip (the side insets differ) the text stops at the strip; equal insets keep
             // the old full-width text.
-            let rightInset: CGFloat = 16.0 + (component.insets.left != component.insets.right ? component.insets.right : 0.0)
+            let rightInset: CGFloat = PresentationLayoutMetrics.listHorizontalInset + (component.insets.left != component.insets.right ? component.insets.right : 0.0)
             let titleSpacing: CGFloat = 2.0
             let contextInset: CGFloat = self.isExtractedToContextMenu ? 12.0 : 0.0
                 
@@ -229,7 +229,7 @@ final class BrowserAddressListItemComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: title, font: Font.semibold(17.0), textColor: component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: title, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: component.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - leftInset - rightInset, height: 100.0)

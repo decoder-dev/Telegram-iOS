@@ -14,6 +14,7 @@ import LocalMediaResources
 import LegacyUI
 import TextFormat
 import Photos
+import MediaEditor
 
 public func guessMimeTypeByFileExtension(_ ext: String) -> String {
     return TGMimeTypeMap.mimeType(forExtension: ext) ?? "application/binary"
@@ -319,6 +320,59 @@ public func legacyAssetPickerItemGenerator() -> ((Any?, NSAttributedString?, Str
     }
 }
 
+public enum LegacyCameraCapturedMedia {
+    case photo(image: UIImage, caption: NSAttributedString?, price: Int64?)
+    case video(path: String, previewImage: UIImage, coverImage: UIImage?, duration: Double, caption: NSAttributedString?, price: Int64?)
+    case asset(PHAsset, caption: NSAttributedString?, price: Int64?)
+}
+
+public func legacyCameraCapturedMediaSignals(_ media: [LegacyCameraCapturedMedia], timer: Int32? = nil) -> [Any] {
+    let generator = legacyAssetPickerItemGenerator()
+    return media.compactMap { item -> Any? in
+        let description = NSMutableDictionary()
+        let caption: NSAttributedString?
+
+        switch item {
+        case let .photo(image, itemCaption, price):
+            description["type"] = "capturedPhoto"
+            description["image"] = image
+            if let price {
+                description["price"] = price
+            }
+            caption = itemCaption
+        case let .video(path, previewImage, coverImage, duration, itemCaption, price):
+            description["type"] = "cameraVideo"
+            description["url"] = path
+            description["previewImage"] = previewImage
+            description["duration"] = duration as NSNumber
+            if let coverImage {
+                description["coverImage"] = coverImage
+            }
+            if let price {
+                description["price"] = price
+            }
+            caption = itemCaption
+        case let .asset(asset, itemCaption, price):
+            if asset.mediaType == .video {
+                description["type"] = "video"
+            } else {
+                description["type"] = "cloudPhoto"
+            }
+            description["asset"] = TGMediaAsset(phAsset: asset)
+            if let price {
+                description["price"] = price
+            }
+            caption = itemCaption
+        }
+
+        if let timer { description["timer"] = NSNumber(value: timer) }
+        guard let item = generator(description, caption, nil, nil) else {
+            return nil
+        }
+        return SSignal.single(item)
+    }
+}
+
 public func legacyEnqueueGifMessage(account: Account, data: Data, correlationId: Int64? = nil) -> Signal<EnqueueMessage, Void> {
     return Signal { subscriber in
         if let previewImage = UIImage(data: data) {
@@ -326,8 +380,7 @@ public func legacyEnqueueGifMessage(account: Account, data: Data, correlationId:
             var previewRepresentations: [TelegramMediaImageRepresentation] = []
             
             let thumbnailSize = dimensions.aspectFitted(CGSize(width: 320.0, height: 320.0))
-            let thumbnailImage = TGScaleImageToPixelSize(previewImage, thumbnailSize)!
-            if let thumbnailData = thumbnailImage.jpegData(compressionQuality: 0.4) {
+            if let thumbnailImage = TGScaleImageToPixelSize(previewImage, thumbnailSize), let thumbnailData = thumbnailImage.jpegData(compressionQuality: 0.4) {
                 let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max))
                 TelegramEngine(account: account).resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: thumbnailData)
                 previewRepresentations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(thumbnailSize), resource: resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
@@ -386,7 +439,11 @@ public func legacyAssetPickerEnqueueMessages(
             
             var paidMessage: EnqueuePaidMessage?
             
-            outer: for item in (anyValues as! NSArray) {
+            guard let values = anyValues as? NSArray else {
+                subscriber.putError(Void())
+                return
+            }
+            outer: for item in values {
                 if let item = (item as? NSDictionary)?.object(forKey: "item") as? LegacyAssetItemWrapper {
                     switch item.item {
                         case let .image(data, thumbnail, caption, stickers, video, adjustments):
@@ -394,8 +451,7 @@ public func legacyAssetPickerEnqueueMessages(
                             if let thumbnail = thumbnail {
                                 let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max))
                                 let thumbnailSize = thumbnail.size.aspectFitted(CGSize(width: 320.0, height: 320.0))
-                                let thumbnailImage = TGScaleImageToPixelSize(thumbnail, thumbnailSize)!
-                                if let thumbnailData = thumbnailImage.jpegData(compressionQuality: 0.4) {
+                                if let thumbnailImage = TGScaleImageToPixelSize(thumbnail, thumbnailSize), let thumbnailData = thumbnailImage.jpegData(compressionQuality: 0.4) {
                                     TelegramEngine(account: account).resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: thumbnailData)
                                     representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(thumbnailSize), resource: resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
                                 }
@@ -405,7 +461,35 @@ public func legacyAssetPickerEnqueueMessages(
                                     var randomId: Int64 = 0
                                     arc4random_buf(&randomId, 8)
                                     let tempFilePath = NSTemporaryDirectory() + "\(randomId).jpeg"
-                                    let maxSize = item.forceHd ? CGSize(width: 2560.0, height: 2560.0) : CGSize(width: 1280.0, height: 1280.0)
+                                    let maxSize: CGSize
+                                    let jpegQuality: Float
+                                    let extrasQuality = ForkExtrasHotFlags.outgoingPhotoQuality
+                                    let thermallyStressed: Bool = {
+                                        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+                                            return true
+                                        }
+                                        switch ProcessInfo.processInfo.thermalState {
+                                        case .serious, .critical:
+                                            return true
+                                        default:
+                                            return false
+                                        }
+                                    }()
+                                    // Match FetchPhotoLibraryImageResource: Max capped at 1920;
+                                    // under thermal stress fall back to the default 1280 encode.
+                                    if thermallyStressed {
+                                        maxSize = CGSize(width: 1280.0, height: 1280.0)
+                                        jpegQuality = 0.6
+                                    } else if item.forceHd || extrasQuality >= 2 {
+                                        maxSize = CGSize(width: 1920.0, height: 1920.0)
+                                        jpegQuality = extrasQuality >= 2 || item.forceHd ? 0.85 : 0.75
+                                    } else if extrasQuality >= 1 {
+                                        maxSize = CGSize(width: 1920.0, height: 1920.0)
+                                        jpegQuality = 0.75
+                                    } else {
+                                        maxSize = CGSize(width: 1280.0, height: 1280.0)
+                                        jpegQuality = 0.6
+                                    }
                                     let scaledSize = image.size.aspectFittedOrSmaller(maxSize)
                                 
                                     if let scaledImage = TGScaleImageToPixelSize(image, scaledSize) {
@@ -413,7 +497,7 @@ public func legacyAssetPickerEnqueueMessages(
                                         defer {
                                             EngineTempBox.shared.dispose(tempFile)
                                         }
-                                        if let scaledImageData = compressImageToJPEG(scaledImage, quality: 0.6, tempFilePath: tempFile.path) {
+                                        if let scaledImageData = compressImageToJPEG(scaledImage, quality: jpegQuality, tempFilePath: tempFile.path) {
                                             let _ = try? scaledImageData.write(to: URL(fileURLWithPath: tempFilePath))
 
                                             let resource = LocalFileReferenceMediaResource(localFilePath: tempFilePath, randomId: randomId)
@@ -537,7 +621,10 @@ public func legacyAssetPickerEnqueueMessages(
                                         ]
                                         for sizeSide in sizes {
                                             for format in formats {
-                                                for quality in qualities[format.rawValue]! {
+                                                guard let formatQualities = qualities[format.rawValue] else {
+                                                    continue
+                                                }
+                                                for quality in formatQualities {
                                                     var randomId: Int64 = 0
                                                     arc4random_buf(&randomId, 8)
                                                     let resource = PhotoLibraryMediaResource(
@@ -691,8 +778,7 @@ public func legacyAssetPickerEnqueueMessages(
                                     if let thumbnail = thumbnail {
                                         let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max))
                                         let thumbnailSize = thumbnail.size.aspectFitted(CGSize(width: 320.0, height: 320.0))
-                                        let thumbnailImage = TGScaleImageToPixelSize(thumbnail, thumbnailSize)!
-                                        if let thumbnailData = thumbnailImage.jpegData(compressionQuality: 0.4) {
+                                        if let thumbnailImage = TGScaleImageToPixelSize(thumbnail, thumbnailSize), let thumbnailData = thumbnailImage.jpegData(compressionQuality: 0.4) {
                                             TelegramEngine(account: account).resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: thumbnailData)
                                             previewRepresentations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(thumbnailSize), resource: resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
                                         }
@@ -807,6 +893,10 @@ public func legacyAssetPickerEnqueueMessages(
                                     break
                             }
                         case let .video(data, thumbnail, cover, adjustments, caption, asFile, asAnimation, stickers):
+                            let isRoundVideo = !asFile && !asAnimation && adjustments?.preset == TGMediaVideoConversionPresetVideoMessage
+                            if isRoundVideo {
+                                Logger.shared.log("RoundVideo", "enqueue: round video message, crop=\(String(describing: adjustments?.cropRect))")
+                            }
                             var finalDimensions: CGSize
                             var finalDuration: Double
                             switch data {
@@ -842,8 +932,7 @@ public func legacyAssetPickerEnqueueMessages(
                             if let thumbnail = thumbnail {
                                 let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max))
                                 let thumbnailSize = finalDimensions.aspectFitted(CGSize(width: 320.0, height: 320.0))
-                                let thumbnailImage = TGScaleImageToPixelSize(thumbnail, thumbnailSize)!
-                                if let thumbnailData = thumbnailImage.jpegData(compressionQuality: 0.4) {
+                                if let thumbnailImage = TGScaleImageToPixelSize(thumbnail, thumbnailSize), let thumbnailData = thumbnailImage.jpegData(compressionQuality: 0.4) {
                                     TelegramEngine(account: account).resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: thumbnailData)
                                     previewRepresentations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(thumbnailSize), resource: resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
                                 }
@@ -854,8 +943,7 @@ public func legacyAssetPickerEnqueueMessages(
                                 let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max))
                                 let maxSide: CGFloat = 1280.0
                                 let coverSize = cover.size.aspectFitted(CGSize(width: maxSide, height: maxSide))
-                                let coverImage = TGScaleImageToPixelSize(cover, coverSize)!
-                                if let coverData = coverImage.jpegData(compressionQuality: 0.87) {
+                                if let coverImage = TGScaleImageToPixelSize(cover, coverSize), let coverData = coverImage.jpegData(compressionQuality: 0.87) {
                                     TelegramEngine(account: account).resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: coverData)
                                     videoCover = TelegramMediaImage(
                                         imageId: EngineMedia.Id(namespace: 0, id: 0),
@@ -880,7 +968,9 @@ public func legacyAssetPickerEnqueueMessages(
                             if asAnimation {
                                 preset = TGMediaVideoConversionPresetAnimation
                             }
-                            if !asAnimation {
+                            if isRoundVideo, let adjustments {
+                                finalDimensions = videoMessageDimensions(for: adjustments.cropRect.size)
+                            } else if !asAnimation {
                                 finalDimensions = TGMediaVideoConverter.dimensions(for: finalDimensions, adjustments: adjustments, preset: TGMediaVideoConversionPresetCompressedMedium)
                             }
                             
@@ -903,6 +993,11 @@ public func legacyAssetPickerEnqueueMessages(
                                 case let .asset(asset):
                                     if let assetFileName = asset.fileName, !assetFileName.isEmpty {
                                         fileName = (assetFileName as NSString).lastPathComponent
+                                        // Compressed videos are encoded as MP4. The server checks the extension for expiring videos.
+                                        if !asFile {
+                                            let stem = (fileName as NSString).deletingPathExtension
+                                            fileName = stem.isEmpty ? "video.mp4" : stem + ".mp4"
+                                        }
                                     }
                                     resource = VideoLibraryMediaResource(localIdentifier: asset.backingAsset.localIdentifier, conversion: asFile ? .passthrough : .compress(resourceAdjustments))
                                 case let .tempFile(path, _, _):
@@ -926,7 +1021,7 @@ public func legacyAssetPickerEnqueueMessages(
                                 fileAttributes.append(.Animated)
                             }
                             if !asFile {
-                                let flags: TelegramMediaVideoFlags = [.supportsStreaming]
+                                let flags: TelegramMediaVideoFlags = isRoundVideo ? [.instantRoundVideo] : [.supportsStreaming]
                                 fileAttributes.append(.Video(duration: finalDuration, size: PixelDimensions(finalDimensions), flags: flags, preloadSize: nil, coverTime: nil, videoCodec: nil))
                                 if let adjustments = adjustments {
                                     if adjustments.sendAsGif {
@@ -962,11 +1057,11 @@ public func legacyAssetPickerEnqueueMessages(
                             
                             let media: EngineRawMedia
                             let mediaReference: AnyMediaReference
-                            if let adjustments, adjustments.isDefaultValuesForGif(), let originalMediaReference {
+                            if !isRoundVideo, let adjustments, adjustments.isDefaultValuesForGif(), let originalMediaReference {
                                 media = originalMediaReference.media
                                 mediaReference = originalMediaReference
                             } else {
-                                media = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: Int64.min ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: previewRepresentations, videoThumbnails: [], videoCover: videoCover, immediateThumbnailData: nil, mimeType: "video/mp4", size: nil, attributes: fileAttributes, alternativeRepresentations: [])
+                                media = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: Int64.min ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: previewRepresentations, videoThumbnails: [], videoCover: isRoundVideo ? nil : videoCover, immediateThumbnailData: nil, mimeType: "video/mp4", size: nil, attributes: fileAttributes, alternativeRepresentations: [])
                                 mediaReference = .standalone(media: media)
                             }
                             
@@ -1021,7 +1116,7 @@ public func legacyAssetPickerEnqueueMessages(
                                     )
                                 }
                             } else {
-                                messages.append(LegacyAssetPickerEnqueueMessage(message: .message(text: text.string, attributes: attributes, inlineStickers: [:], mediaReference: mediaReference, threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: item.groupedId, correlationId: nil, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets), uniqueId: item.uniqueId, isFile: asFile))
+                                messages.append(LegacyAssetPickerEnqueueMessage(message: .message(text: text.string, attributes: attributes, inlineStickers: [:], mediaReference: mediaReference, threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: isRoundVideo ? nil : item.groupedId, correlationId: nil, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets), uniqueId: item.uniqueId, isFile: asFile))
                             }
                     }
                 }

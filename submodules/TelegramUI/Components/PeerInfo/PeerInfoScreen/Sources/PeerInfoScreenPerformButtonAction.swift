@@ -15,6 +15,10 @@ import AlertComponent
 import WalletContext
 import WalletSendScreen
 
+import SettingsUI
+import TelegramUIPreferences
+import PromptUI
+
 extension PeerInfoScreenNode {
     func performButtonAction(key: PeerInfoHeaderButtonKey, buttonNode: PeerInfoHeaderButtonNode?, gesture: ContextGesture?) {
         guard let controller = self.controller else {
@@ -443,6 +447,46 @@ extension PeerInfoScreenNode {
                     }
                 }
                 
+                if strongSelf.context.sharedContext.immediateForkExtrasSettings.localGroupAlias {
+                    var aliasPeerId: EnginePeer.Id?
+                    var serverTitle = ""
+                    switch chatPeer {
+                    case let .channel(channel):
+                        aliasPeerId = channel.id
+                        serverTitle = channel.title
+                    case let .legacyGroup(group):
+                        aliasPeerId = group.id
+                        serverTitle = group.title
+                    default:
+                        break
+                    }
+                    if let aliasPeerId {
+                        let russian = ForkPresentationLanguage.prefersRussianStrings
+                        items.append(.action(ContextMenuActionItem(text: russian ? "Локальное имя" : "Local name", icon: { theme in
+                            generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] _, f in
+                            f(.dismissWithoutContent)
+                            guard let self else {
+                                return
+                            }
+                            let controller = promptController(
+                                context: self.context,
+                                text: russian ? "Локальное имя" : "Local name",
+                                subtitle: russian ? "Видно только вам. Пустое имя возвращает настоящее название." : "Only you see it. An empty name restores the real title.",
+                                value: ForkLocalGroupAlias.storedAlias(for: aliasPeerId) ?? serverTitle,
+                                placeholder: serverTitle,
+                                apply: { value in
+                                    guard let value else {
+                                        return
+                                    }
+                                    ForkLocalGroupAlias.setAlias(value, for: aliasPeerId)
+                                }
+                            )
+                            self.controller?.present(controller, in: .window(.root))
+                        })))
+                    }
+                }
+
                 if filteredButtons.contains(.call) {
                     items.append(.action(ContextMenuActionItem(text: presentationData.strings.PeerInfo_ButtonCall, icon: { theme in
                         generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Call"), color: theme.contextMenu.primaryColor)
@@ -565,12 +609,25 @@ extension PeerInfoScreenNode {
                         }
                     }
                     
+                    if strongSelf.context.sharedContext.immediateForkExtrasSettings.saveDeletedMessages {
+                        items.append(.action(ContextMenuActionItem(text: ForkMessageSavingStrings.viewDeleted, icon: { theme in
+                            generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Archive"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] _, f in
+                            f(.dismissWithoutContent)
+
+                            if let strongSelf = self {
+                                let historyController = messageSavingDeletedController(context: strongSelf.context, peerId: strongSelf.peerId)
+                                strongSelf.controller?.push(historyController)
+                            }
+                        })))
+                    }
+
                     if user.botInfo == nil && data.isContact, case let .user(peer) = strongSelf.data?.peer, let phone = peer.phone {
                         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Profile_ShareContactButton, icon: { theme in
                             generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor)
                         }, action: { [weak self] _, f in
                             f(.dismissWithoutContent)
-                            
+
                             if let strongSelf = self {
                                 let contact = TelegramMediaContact(firstName: peer.firstName ?? "", lastName: peer.lastName ?? "", phoneNumber: phone, peerId: peer.id, vCardData: nil)
                                 let shareController = strongSelf.context.sharedContext.makeShareScreen(context: strongSelf.context, params: ShareControllerParams(subject: .media(.standalone(media: contact), nil), updatedPresentationData: strongSelf.controller?.updatedPresentationData, completed: { [weak self] peerIds in
@@ -715,9 +772,10 @@ extension PeerInfoScreenNode {
                                         
                     if canSetupAutoremoveTimeout {
                         let strings = strongSelf.presentationData.strings
+                        let fontSize = strongSelf.presentationData.listsFontSize.baseDisplaySize
                         items.append(.action(ContextMenuActionItem(text: currentAutoremoveTimeout == nil ? strongSelf.presentationData.strings.PeerInfo_EnableAutoDelete : strongSelf.presentationData.strings.PeerInfo_AdjustAutoDelete, icon: { theme in
                             if let currentAutoremoveTimeout = currentAutoremoveTimeout {
-                                let text = NSAttributedString(string: shortTimeIntervalString(strings: strings, value: currentAutoremoveTimeout), font: Font.regular(14.0), textColor: theme.contextMenu.primaryColor)
+                                let text = NSAttributedString(string: shortTimeIntervalString(strings: strings, value: currentAutoremoveTimeout), font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: theme.contextMenu.primaryColor)
                                 let bounds = text.boundingRect(with: CGSize(width: 100.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil)
                                 return generateImage(bounds.size.integralFloor, rotatedContext: { size, context in
                                     context.clear(CGRect(origin: CGPoint(), size: size))
@@ -1001,9 +1059,10 @@ extension PeerInfoScreenNode {
                     
                     if canSetupAutoremoveTimeout {
                         let strings = strongSelf.presentationData.strings
+                        let fontSize = strongSelf.presentationData.listsFontSize.baseDisplaySize
                         items.append(.action(ContextMenuActionItem(text: currentAutoremoveTimeout == nil ? strongSelf.presentationData.strings.PeerInfo_EnableAutoDelete : strongSelf.presentationData.strings.PeerInfo_AdjustAutoDelete, icon: { theme in
                             if let currentAutoremoveTimeout = currentAutoremoveTimeout {
-                                let text = NSAttributedString(string: shortTimeIntervalString(strings: strings, value: currentAutoremoveTimeout), font: Font.regular(14.0), textColor: theme.contextMenu.primaryColor)
+                                let text = NSAttributedString(string: shortTimeIntervalString(strings: strings, value: currentAutoremoveTimeout), font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: theme.contextMenu.primaryColor)
                                 let bounds = text.boundingRect(with: CGSize(width: 100.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil)
                                 return generateImage(bounds.size.integralFloor, rotatedContext: { size, context in
                                     context.clear(CGRect(origin: CGPoint(), size: size))
@@ -1138,9 +1197,10 @@ extension PeerInfoScreenNode {
                 } else if case let .legacyGroup(group) = peer {
                     if canSetupAutoremoveTimeout {
                         let strings = strongSelf.presentationData.strings
+                        let fontSize = strongSelf.presentationData.listsFontSize.baseDisplaySize
                         items.append(.action(ContextMenuActionItem(text: currentAutoremoveTimeout == nil ? strongSelf.presentationData.strings.PeerInfo_EnableAutoDelete : strongSelf.presentationData.strings.PeerInfo_AdjustAutoDelete, icon: { theme in
                             if let currentAutoremoveTimeout = currentAutoremoveTimeout {
-                                let text = NSAttributedString(string: shortTimeIntervalString(strings: strings, value: currentAutoremoveTimeout), font: Font.regular(14.0), textColor: theme.contextMenu.primaryColor)
+                                let text = NSAttributedString(string: shortTimeIntervalString(strings: strings, value: currentAutoremoveTimeout), font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: theme.contextMenu.primaryColor)
                                 let bounds = text.boundingRect(with: CGSize(width: 100.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil)
                                 return generateImage(bounds.size.integralFloor, rotatedContext: { size, context in
                                     context.clear(CGRect(origin: CGPoint(), size: size))
@@ -1288,7 +1348,39 @@ extension PeerInfoScreenNode {
                         }
                     }
                 }
-                
+
+                // Arena: «Теневой бан» for people, bots and channels, «Показать скрытые» for chats that hide messages.
+                var shadowBanItems: [ContextMenuItem] = []
+                if TelegramShadowBan.canBan(peer, accountPeerId: strongSelf.context.account.peerId) {
+                    let isBanned = ArenaSettings.shared.isShadowBanned(peer.id.toInt64())
+                    shadowBanItems.append(.action(ContextMenuActionItem(text: arenaShadowBanString(isBanned ? "Убрать из теневого бана" : "Теневой бан", strings: strongSelf.presentationData.strings), icon: { theme in
+                        generateTintedImage(image: UIImage(systemName: isBanned ? "eye" : "eye.slash", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18.0, weight: .regular)), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak self] _, f in
+                        f(.dismissWithoutContent)
+                        guard let self, let controller = self.controller else {
+                            return
+                        }
+                        arenaToggleShadowBan(context: self.context, peer: peer, present: { [weak controller] toast in
+                            controller?.present(toast, in: .current)
+                        })
+                    })))
+                }
+                if ArenaSettings.shared.hasShadowBans && TelegramShadowBan.appliesToChat(peer) {
+                    let isRevealed = ArenaSettings.shared.isShadowBanRevealed(chatPeerId: peer.id.toInt64())
+                    shadowBanItems.append(.action(ContextMenuActionItem(text: arenaShadowBanString(isRevealed ? "Спрятать скрытые сообщения" : "Показать скрытые сообщения", strings: strongSelf.presentationData.strings), icon: { theme in
+                        generateTintedImage(image: UIImage(systemName: isRevealed ? "eye.slash" : "eye", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18.0, weight: .regular)), color: theme.contextMenu.primaryColor)
+                    }, action: { _, f in
+                        f(.dismissWithoutContent)
+                        ArenaSettings.shared.setShadowBanRevealed(!isRevealed, chatPeerId: peer.id.toInt64())
+                    })))
+                }
+                if !shadowBanItems.isEmpty {
+                    if !items.isEmpty {
+                        items.append(.separator)
+                    }
+                    items.append(contentsOf: shadowBanItems)
+                }
+
                 return .single(items)
             }
             
@@ -1324,3 +1416,30 @@ extension PeerInfoScreenNode {
         }
     }
 }
+
+private func arenaToggleShadowBan(context: AccountContext, peer: EnginePeer, present: @escaping (ViewController) -> Void) {
+    let peerId = peer.id.toInt64()
+    let isBanned = ArenaSettings.shared.isShadowBanned(peerId)
+    ArenaSettings.shared.setShadowBanned(!isBanned, peerId: peerId)
+    
+    let text = arenaShadowBanString(!isBanned ? "Добавлен в теневой бан" : "Удален из теневого бана", strings: context.sharedContext.currentPresentationData.with { $0 }.strings)
+    
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let controller = UndoOverlayController(
+        presentationData: presentationData,
+        content: .universal(
+            animation: !isBanned ? "anim_block" : "anim_unblock",
+            scale: 0.075,
+            colors: [:],
+            title: nil,
+            text: text,
+            customUndoText: nil,
+            timeout: nil
+        ),
+        elevatedLayout: false,
+        animateInAsReplacement: false,
+        action: { _ in return false }
+    )
+    present(controller)
+}
+

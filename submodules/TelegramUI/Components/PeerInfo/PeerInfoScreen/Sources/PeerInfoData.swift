@@ -1210,7 +1210,13 @@ func peerInfoScreenData(
             let profileGiftsCollectionsContext: ProfileGiftsCollectionsContext?
             if case .user = kind {
                 if isMyProfile || userPeerId != context.account.peerId {
-                    profileGiftsContext = existingProfileGiftsContext ?? ProfileGiftsContext(account: context.account, peerId: userPeerId)
+                    let tracksDisappearedGifts = BananaSpyStorage.trackDisappearedGifts
+                    if let existingProfileGiftsContext {
+                        existingProfileGiftsContext.updateTracksDisappearedGifts(tracksDisappearedGifts)
+                        profileGiftsContext = existingProfileGiftsContext
+                    } else {
+                        profileGiftsContext = ProfileGiftsContext(account: context.account, peerId: userPeerId, tracksDisappearedGifts: tracksDisappearedGifts)
+                    }
                     profileGiftsCollectionsContext = existingProfileGiftsCollectionsContext ?? ProfileGiftsCollectionsContext(account: context.account, peerId: userPeerId, allGiftsContext: profileGiftsContext)
                     
                     if switchToUpgradableGifts {
@@ -1241,9 +1247,9 @@ func peerInfoScreenData(
                     var currentValue: TelegramUserPresence? = nil
                     var updateManager: QueueLocalObject<PeerPresenceStatusManager>? = nil
                 }
-                let manager = Atomic<Manager>(value: Manager())
+                let statusManager = Atomic<Manager>(value: Manager())
                 let notify: () -> Void = {
-                    let data = manager.with { manager -> PeerInfoStatusData? in
+                    let data = statusManager.with { manager -> PeerInfoStatusData? in
                         if let presence = manager.currentValue {
                             let timestamp = CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970
                             let (text, isActivity) = stringAndActivityForUserPresence(strings: strings, dateTimeFormat: dateTimeFormat, presence: EnginePeer.Presence(presence), relativeTo: Int32(timestamp), expanded: true)
@@ -1261,13 +1267,34 @@ func peerInfoScreenData(
                     }
                     subscriber.putNext(data)
                 }
-                let disposable = (context.account.viewTracker.peerView(userPeerId, updateData: false)
-                |> map { view -> StatusInputData in
+                let ownPresenceUpdates = Signal<Void, NoError> { subscriber in
+                    let observers = [BananaPresenceSettings.lastOnlineDidChangeNotification, ForkGhostModeSettings.didChangeNotification].map { name in
+                        NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in subscriber.putNext(()) }
+                    }
+                    subscriber.putNext(())
+                    return ActionDisposable { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
+                }
+                let disposable = (combineLatest(context.account.viewTracker.peerView(userPeerId, updateData: false), ownPresenceUpdates)
+                |> deliverOnMainQueue
+                |> map { view, _ -> StatusInputData in
                     guard let user = view.peers[userPeerId] as? TelegramUser else {
                         return .none
                     }
                     if user.id == context.account.peerId {
-                        return .none
+                        guard BananaPresenceSettings.shared.ghostHidesOnline else { return .none }
+                        // Self presence in Postbox is permanently online. Use what the server
+                        // last reported or acknowledged instead, from any client of the account.
+                        let now = Int32(context.account.network.globalTime)
+                        let serverOnlineUntil = BananaPresenceSettings.shared.serverOnlineUntil(accountId: context.account.id.int64)
+                        if let serverOnlineUntil, serverOnlineUntil > now {
+                            return .presence(TelegramUserPresence(status: .present(until: serverOnlineUntil), lastActivity: 0))
+                        }
+                        // An online the server reported and nothing ended lasted until it expired.
+                        let lastSeen = max(BananaPresenceSettings.shared.lastOnlineTimestamp(accountId: context.account.id.int64) ?? 0, serverOnlineUntil ?? 0)
+                        if lastSeen > 0 {
+                            return .presence(TelegramUserPresence(status: .present(until: min(lastSeen, now - 1)), lastActivity: 0))
+                        }
+                        return .presence(TelegramUserPresence(status: .recently(isHidden: false), lastActivity: 0))
                     }
                     if user.isDeleted {
                         return .none
@@ -1298,7 +1325,7 @@ func peerInfoScreenData(
                         if case let .presence(value) = inputData {
                             presence = value
                         }
-                        let _ = manager.with { manager -> Void in
+                        let _ = statusManager.with { manager -> Void in
                             manager.currentValue = presence
                             if let presence = presence {
                                 let updateManager: QueueLocalObject<PeerPresenceStatusManager>
@@ -1308,8 +1335,18 @@ func peerInfoScreenData(
                                     updateManager = QueueLocalObject<PeerPresenceStatusManager>(queue: .mainQueue(), generate: {
                                         return PeerPresenceStatusManager(update: {
                                             notify()
+                                            // The refresh timer fires once: schedule the next tick so the text keeps moving on.
+                                            statusManager.with { manager in
+                                                if let presence = manager.currentValue {
+                                                    manager.updateManager?.with { updateManager in
+                                                        updateManager.reset(presence: EnginePeer.Presence(presence))
+                                                    }
+                                                }
+                                            }
                                         })
                                     })
+                                    // Keep the manager alive: otherwise it is released at once and its timer never fires.
+                                    manager.updateManager = updateManager
                                 }
                                 updateManager.with { updateManager in
                                     updateManager.reset(presence: EnginePeer.Presence(presence))
@@ -1321,7 +1358,12 @@ func peerInfoScreenData(
                         notify()
                     }
                 })
-                return disposable
+                return ActionDisposable {
+                    disposable.dispose()
+                    statusManager.with { manager in
+                        manager.updateManager = nil
+                    }
+                }
             }
             |> distinctUntilChanged
             
@@ -1549,6 +1591,22 @@ func peerInfoScreenData(
                 sharedMediaPeer = .single(nil)
             }
             
+            // A profile whose gifts have all disappeared still has the gifts
+            // tab, once the remembered ones are loaded.
+            let hasDisappearedGifts: Signal<Bool, NoError>
+            if let profileGiftsContext, userPeerId != context.account.peerId {
+                hasDisappearedGifts = .single(false)
+                |> then(
+                    profileGiftsContext.state
+                    |> map { state -> Bool in
+                        return !state.disappearedGifts.isEmpty
+                    }
+                )
+                |> distinctUntilChanged
+            } else {
+                hasDisappearedGifts = .single(false)
+            }
+            
             let walletBalance: Signal<Int64?, NoError>
             if isMyProfile, peerId == context.account.peerId, let walletContext = context.walletContext {
                 walletBalance = walletContext.state
@@ -1588,9 +1646,10 @@ func peerInfoScreenData(
                 premiumGiftOptions,
                 webAppPermissions,
                 savedMusicContext.state,
-                combineLatest(businessConnectedBot, walletBalance)
+                combineLatest(businessConnectedBot, walletBalance),
+                hasDisappearedGifts
             )
-            |> mapToSignal { peerView, availablePanes, globalNotificationSettings, encryptionKeyFingerprint, status, hasStories, hasStoryArchive, recommendedBots, accountIsPremium, savedMessagesPeer, hasSavedMessagesChats, hasSavedMessages, hasSavedMessageTags, hasBotPreviewItems, personalChannel, privacySettings, starsRevenueContextAndState, revenueContextAndState, premiumGiftOptions, webAppPermissions, savedMusicState, businessConnectedBotAndWalletBalance -> Signal<PeerInfoScreenData, NoError> in
+            |> mapToSignal { peerView, availablePanes, globalNotificationSettings, encryptionKeyFingerprint, status, hasStories, hasStoryArchive, recommendedBots, accountIsPremium, savedMessagesPeer, hasSavedMessagesChats, hasSavedMessages, hasSavedMessageTags, hasBotPreviewItems, personalChannel, privacySettings, starsRevenueContextAndState, revenueContextAndState, premiumGiftOptions, webAppPermissions, savedMusicState, businessConnectedBotAndWalletBalance, hasDisappearedGifts -> Signal<PeerInfoScreenData, NoError> in
                 let (businessConnectedBot, walletBalance) = businessConnectedBotAndWalletBalance
                 var availablePanes = availablePanes
                 if isMyProfile {
@@ -1609,7 +1668,7 @@ func peerInfoScreenData(
                     }
                     
                     if availablePanes != nil, profileGiftsContext != nil, let cachedData = peerView.cachedData as? CachedUserData, peerView.peerId != context.account.peerId {
-                        if let starGiftsCount = cachedData.starGiftsCount, starGiftsCount > 0 {
+                        if (cachedData.starGiftsCount ?? 0) > 0 || hasDisappearedGifts {
                             availablePanes?.insert(.gifts, at: hasStories ? 1 : 0)
                         }
                     }
@@ -1883,7 +1942,7 @@ func peerInfoScreenData(
                 }
             }
             
-            let profileGiftsContext = ProfileGiftsContext(account: context.account, peerId: peerId)
+            let profileGiftsContext = ProfileGiftsContext(account: context.account, peerId: peerId, tracksDisappearedGifts: BananaSpyStorage.trackDisappearedGifts)
             let profileGiftsCollectionsContext = ProfileGiftsCollectionsContext(account: context.account, peerId: peerId, allGiftsContext: profileGiftsContext)
             
             let personalChannel = peerInfoPersonalOrLinkedChannel(context: context, peerId: peerId, isSettings: false)
@@ -1949,7 +2008,7 @@ func peerInfoScreenData(
                     }
                     
                     if availablePanes != nil, let cachedData = peerView.cachedData as? CachedChannelData {
-                        if (cachedData.starGiftsCount ?? 0) > 0 || (profileGiftsState.count ?? 0) > 0 || forceHasGifts {
+                        if (cachedData.starGiftsCount ?? 0) > 0 || (profileGiftsState.count ?? 0) > 0 || !profileGiftsState.disappearedGifts.isEmpty || forceHasGifts {
                             availablePanes?.insert(.gifts, at: hasStories ? 1 : 0)
                         }
                     }

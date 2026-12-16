@@ -56,17 +56,20 @@ private final class GiftsTabItemComponent: Component {
     let icons: [ProfileGiftsContext.State.StarGift]
     let title: String
     let theme: PresentationTheme
+    let fontSize: CGFloat
     
     init(
         context: AccountContext,
         icons: [ProfileGiftsContext.State.StarGift],
         title: String,
-        theme: PresentationTheme
+        theme: PresentationTheme,
+        fontSize: CGFloat
     ) {
         self.context = context
         self.icons = icons
         self.title = title
         self.theme = theme
+        self.fontSize = fontSize
     }
     
     static func ==(lhs: GiftsTabItemComponent, rhs: GiftsTabItemComponent) -> Bool {
@@ -77,6 +80,9 @@ private final class GiftsTabItemComponent: Component {
             return false
         }
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -101,7 +107,7 @@ private final class GiftsTabItemComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.medium(15.0), textColor: effectiveColor))
+                    text: .plain(NSAttributedString(string: component.title, font: Font.medium(floor(component.fontSize * 15.0 / 17.0)), textColor: effectiveColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width, height: 100.0)
@@ -249,7 +255,7 @@ final class PeerInfoPaneTabsContainerPaneNode: ASDisplayNode {
     
     func updateText(context: AccountContext, title: String, icons: [ProfileGiftsContext.State.StarGift] = [], isSelected: Bool, presentationData: PresentationData) {
         self.isSelected = isSelected
-        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.medium(14.0), textColor: isSelected ? presentationData.theme.list.itemAccentColor : presentationData.theme.list.itemSecondaryTextColor)
+        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.medium(floor(presentationData.listsFontSize.baseDisplaySize * 14.0 / 17.0)), textColor: isSelected ? presentationData.theme.list.itemAccentColor : presentationData.theme.list.itemSecondaryTextColor)
         self.icons = icons
         
         if !icons.isEmpty {
@@ -445,7 +451,7 @@ private final class PeerInfoPendingPane {
     ) {
         let (chatLocationPeerId, chatLocation, chatLocationContextHolder) = peerInfoSharedMediaChatLocation(peerId: peerId, chatLocation: chatLocation, chatLocationContextHolder: chatLocationContextHolder, sharedMediaFromForumTopic: sharedMediaFromForumTopic)
         
-        var captureProtected = peerInfoIsCopyProtected(data: data, sharedMediaFromForumTopic: sharedMediaFromForumTopic)
+        var captureProtected = peerInfoIsCopyProtected(data: data, sharedMediaFromForumTopic: sharedMediaFromForumTopic) && !ForkProtectedScreenshotSettings.allow
         let paneNode: PeerInfoPaneNode
         switch key {
         case .gifts:
@@ -986,7 +992,7 @@ final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizerDelegat
             }
         }
         
-        self.backgroundColor = backgroundColor
+        self.backgroundColor = (GhostSettings.profileV2 && self.currentPaneKey == .gifts) ? .clear : backgroundColor
 
         let isScrollingLockedAtTop = expansionFraction < 1.0 - CGFloat.ulpOfOne
 
@@ -1271,7 +1277,7 @@ final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizerDelegat
             }
         }
         
-        let tabsSideInset: CGFloat = sideInset + 16.0
+        let tabsSideInset: CGFloat = sideInset + (self.isMediaOnly ? 8.0 : 16.0)
         
         let tabsContainerSize = CGSize(width: size.width - self.stripInsets.left - self.stripInsets.right - tabsSideInset * 2.0, height: tabsHeight)
         let tabsContainerEffectiveSize = self.tabsContainer.update(
@@ -1326,7 +1332,7 @@ final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizerDelegat
                             icons = Array(gifts)
                         }
                         content = .custom(AnyComponent(
-                            GiftsTabItemComponent(context: self.context, icons: icons, title: presentationData.strings.PeerInfo_PaneGifts, theme: presentationData.theme)
+                            GiftsTabItemComponent(context: self.context, icons: icons, title: presentationData.strings.PeerInfo_PaneGifts, theme: presentationData.theme, fontSize: presentationData.listsFontSize.baseDisplaySize)
                         ))
                         canReorder = true
                     case .polls:
@@ -1381,7 +1387,8 @@ final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizerDelegat
                 selectedTab: self.currentPaneKey.flatMap { HorizontalTabsComponent.Tab.Id($0) },
                 isEditing: false,
                 layout: .fit,
-                liftWhileSwitching: deviceMetrics.type != .tablet
+                liftWhileSwitching: !self.isMediaOnly && deviceMetrics.type != .tablet,
+                listsFontSizeBase: presentationData.listsFontSize.baseDisplaySize
             )),
             environment: {},
             containerSize: tabsContainerSize
@@ -1394,7 +1401,7 @@ final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizerDelegat
         self.tabsBackgroundContainer.update(size: tabContainerFrame.size, isDark: presentationData.theme.overallDarkAppearance, transition: ComponentTransition(transition))
         
         transition.updateFrame(view: self.tabsBackgroundView, frame: CGRect(origin: CGPoint(), size: tabContainerFrame.size))
-        self.tabsBackgroundView.update(size: tabContainerFrame.size, cornerRadius: tabContainerFrame.height * 0.5, isDark: presentationData.theme.overallDarkAppearance, tintColor: .init(kind: .panel), transition: ComponentTransition(transition))
+        self.tabsBackgroundView.update(size: tabContainerFrame.size, cornerRadius: tabContainerFrame.height * 0.5, isDark: presentationData.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isVisible: !self.isMediaOnly, transition: ComponentTransition(transition))
         
         ComponentTransition(transition).setAlpha(view: self.tabsBackgroundContainer, alpha: tabsAlpha)
         
@@ -1454,6 +1461,11 @@ final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizerDelegat
         }
         if updateCurrentPaneStatus {
             self.currentPaneStatusPromise.set(self.currentPane?.node.status ?? .single(nil))
+        }
+        for (key, pane) in self.currentPanes {
+            if let paneNode = pane.node as? PeerInfoGiftsPaneNode {
+                paneNode.isCurrentPane = key == self.currentPaneKey
+            }
         }
     }
 }

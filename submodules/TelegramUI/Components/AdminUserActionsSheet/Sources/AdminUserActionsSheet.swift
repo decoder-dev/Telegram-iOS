@@ -471,6 +471,7 @@ private final class AdminUserActionsContentComponent: Component {
                         component: AnyComponentWithIdentity(id: 0, component: AnyComponent(PlainButtonComponent(
                             content: AnyComponent(OptionSectionExpandIndicatorComponent(
                                 theme: component.theme,
+                                fontSize: component.presentationData.listsFontSize.baseDisplaySize,
                                 count: selectedCount == 0 ? component.peers.count : selectedCount,
                                 isExpanded: isExpanded
                             )),
@@ -494,6 +495,7 @@ private final class AdminUserActionsContentComponent: Component {
                     titleItems.append(
                         AnyComponentWithIdentity(id: 1, component: AnyComponent(MediaSectionExpandIndicatorComponent(
                             theme: component.theme,
+                            fontSize: component.presentationData.listsFontSize.baseDisplaySize,
                             title: "\(count)/2",
                             isExpanded: isExpanded
                         )))
@@ -503,7 +505,7 @@ private final class AdminUserActionsContentComponent: Component {
                 
                 return AnyComponentWithIdentity(id: sectionId, component: AnyComponent(ListActionItemComponent(
                     theme: component.theme,
-                    style: .glass,
+                    style: .legacy,
                     title: AnyComponent(HStack(titleItems, spacing: 7.0)),
                     leftIcon: .check(ListActionItemComponent.LeftIcon.Check(
                         isSelected: !selectedPeers.isEmpty || !additionalSelectedPeers.isEmpty,
@@ -562,7 +564,7 @@ private final class AdminUserActionsContentComponent: Component {
                     subItems.append(
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                             theme: component.theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: component.strings.Chat_AdminActionSheet_DeleteAllMessages,
@@ -588,7 +590,7 @@ private final class AdminUserActionsContentComponent: Component {
                     subItems.append(
                         AnyComponentWithIdentity(id: 1, component: AnyComponent(ListActionItemComponent(
                             theme: component.theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: component.strings.Chat_AdminActionSheet_DeleteAllReactions,
@@ -643,11 +645,11 @@ private final class AdminUserActionsContentComponent: Component {
                 transition: optionsSectionTransition,
                 component: AnyComponent(ListSectionComponent(
                     theme: component.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: component.strings.Chat_AdminActionSheet_RestrictSectionHeader,
-                            font: Font.regular(component.presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                            font: Font.regular(13.0),
                             textColor: component.theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -685,7 +687,7 @@ private final class AdminUserActionsContentComponent: Component {
                     content: AnyComponent(OptionsSectionFooterComponent(
                         theme: component.theme,
                         text: component.sheetState.isConfigurationExpanded ? fullyBanTitle : partiallyRestrictTitle,
-                        fontSize: component.presentationData.listsFontSize.itemListBaseHeaderFontSize,
+                        fontSize: 13.0,
                         isExpanded: component.sheetState.isConfigurationExpanded
                     )),
                     effectAlignment: .left,
@@ -753,6 +755,7 @@ private final class AdminUserActionsContentComponent: Component {
                                 ))),
                                 AnyComponentWithIdentity(id: 1, component: AnyComponent(MediaSectionExpandIndicatorComponent(
                                     theme: component.theme,
+                                    fontSize: component.presentationData.listsFontSize.baseDisplaySize,
                                     title: "\(component.sheetState.mediaRights.count)/\(component.sheetState.allowedMediaRights.count)",
                                     isExpanded: component.sheetState.isMediaSectionExpanded
                                 )))
@@ -802,7 +805,7 @@ private final class AdminUserActionsContentComponent: Component {
                     
                     configSectionItems.append(AnyComponentWithIdentity(id: configItem, component: AnyComponent(ListActionItemComponent(
                         theme: component.theme,
-                        style: .glass,
+                        style: .legacy,
                         title: itemTitle,
                         accessory: .toggle(ListActionItemComponent.Toggle(
                             style: isEnabled ? .icons : .lock,
@@ -865,7 +868,7 @@ private final class AdminUserActionsContentComponent: Component {
                             
                             mediaItems.append(AnyComponentWithIdentity(id: possibleMediaItem, component: AnyComponent(ListActionItemComponent(
                                 theme: component.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -903,11 +906,11 @@ private final class AdminUserActionsContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: component.theme,
-                    style: .glass,
+                    style: .legacy,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: component.peers.count == 1 ? component.strings.Chat_AdminActionSheet_PermissionsSectionHeader : component.strings.Chat_AdminActionSheet_PermissionsSectionHeaderMultiple,
-                            font: Font.regular(component.presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                            font: Font.regular(13.0),
                             textColor: component.theme.list.freeTextColor
                         )),
                         maximumNumberOfLines: 0
@@ -983,9 +986,9 @@ private final class AdminUserActionsContentComponent: Component {
 
                 let linkAttributeKey = NSAttributedString.Key(rawValue: "URL")
                 let footerAttributes = MarkdownAttributes(
-                    body: MarkdownAttributeSet(font: Font.regular(component.presentationData.listsFontSize.itemListBaseHeaderFontSize), textColor: component.theme.list.freeTextColor),
-                    bold: MarkdownAttributeSet(font: Font.semibold(component.presentationData.listsFontSize.itemListBaseHeaderFontSize), textColor: component.theme.list.freeTextColor),
-                    link: MarkdownAttributeSet(font: Font.regular(component.presentationData.listsFontSize.itemListBaseHeaderFontSize), textColor: component.theme.list.itemAccentColor),
+                    body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.freeTextColor),
+                    bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: component.theme.list.freeTextColor),
+                    link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.itemAccentColor),
                     linkAttribute: { link in
                         return ("URL", link)
                     }
@@ -1000,7 +1003,7 @@ private final class AdminUserActionsContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: component.theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(footerText),
@@ -1024,7 +1027,7 @@ private final class AdminUserActionsContentComponent: Component {
                         items: [
                             AnyComponentWithIdentity(id: "ban", component: AnyComponent(ListActionItemComponent(
                                 theme: component.theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
                                         string: component.strings.Community_AdminActions_BanFromCommunity,
@@ -1769,7 +1772,7 @@ private final class AdminUserActionsSheetComponent: Component {
                     ),
                     bottomItem: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .glass,
+                            style: .legacy,
                             color: theme.list.itemCheckColors.fillColor,
                             foreground: theme.list.itemCheckColors.foregroundColor,
                             pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -1963,21 +1966,27 @@ private let optionExpandUsersIcon: UIImage? = {
 
 private final class OptionSectionExpandIndicatorComponent: Component {
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let count: Int
     let isExpanded: Bool
     
     init(
         theme: PresentationTheme,
+        fontSize: CGFloat,
         count: Int,
         isExpanded: Bool
     ) {
         self.theme = theme
+        self.fontSize = fontSize
         self.count = count
         self.isExpanded = isExpanded
     }
     
     static func ==(lhs: OptionSectionExpandIndicatorComponent, rhs: OptionSectionExpandIndicatorComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.count != rhs.count {
@@ -2027,7 +2036,7 @@ private final class OptionSectionExpandIndicatorComponent: Component {
             let countSize = self.count.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: "\(component.count)", font: Font.semibold(13.0), textColor: component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: "\(component.count)", font: Font.semibold(floor(component.fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: 100.0, height: 100.0)
@@ -2069,21 +2078,27 @@ private final class OptionSectionExpandIndicatorComponent: Component {
 
 private final class MediaSectionExpandIndicatorComponent: Component {
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let title: String
     let isExpanded: Bool
     
     init(
         theme: PresentationTheme,
+        fontSize: CGFloat,
         title: String,
         isExpanded: Bool
     ) {
         self.theme = theme
+        self.fontSize = fontSize
         self.title = title
         self.isExpanded = isExpanded
     }
     
     static func ==(lhs: MediaSectionExpandIndicatorComponent, rhs: MediaSectionExpandIndicatorComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.title != rhs.title {
@@ -2123,7 +2138,7 @@ private final class MediaSectionExpandIndicatorComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.semibold(13.0), textColor: component.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: component.title, font: Font.semibold(floor(component.fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: 100.0, height: 100.0)

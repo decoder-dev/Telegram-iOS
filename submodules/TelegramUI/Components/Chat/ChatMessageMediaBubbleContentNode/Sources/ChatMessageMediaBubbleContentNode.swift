@@ -153,7 +153,7 @@ public class ChatMessageMediaBubbleContentNode: ChatMessageBubbleContentNode {
                                     automaticDownload = .prefetch
                                 }
                                 
-                                if !item.message.containsSecretMedia {
+                                if !item.message.shouldDrawSecretMediaBlur {
                                     if telegramFile.isAnimated && item.context.sharedContext.energyUsageSettings.autoplayGif {
                                         if case .full = automaticDownload {
                                             automaticPlayback = true
@@ -179,7 +179,7 @@ public class ChatMessageMediaBubbleContentNode: ChatMessageBubbleContentNode {
                             automaticDownload = .prefetch
                         }
                         
-                        if !item.message.containsSecretMedia {
+                        if !item.message.shouldDrawSecretMediaBlur {
                             if telegramFile.isAnimated && item.context.sharedContext.energyUsageSettings.autoplayGif {
                                 if case .full = automaticDownload {
                                     automaticPlayback = true
@@ -260,7 +260,7 @@ public class ChatMessageMediaBubbleContentNode: ChatMessageBubbleContentNode {
                         automaticDownload = .prefetch
                     }
                     
-                    if !item.message.containsSecretMedia {
+                    if !item.message.shouldDrawSecretMediaBlur {
                         if telegramFile.isAnimated && item.context.sharedContext.energyUsageSettings.autoplayGif {
                             if case .full = automaticDownload {
                                 automaticPlayback = true
@@ -432,7 +432,7 @@ public class ChatMessageMediaBubbleContentNode: ChatMessageBubbleContentNode {
             let (unboundSize, initialWidth, refineLayout) = interactiveImageLayout(item.context, item.presentationData, item.presentationData.dateTimeFormat, EngineMessage(item.message), item.associatedData, item.attributes, EngineMedia(selectedMedia!), selectedMediaIndex, dateAndStatus, automaticDownload, item.associatedData.automaticDownloadPeerType, item.associatedData.automaticDownloadPeerId, sizeCalculation, layoutConstants, contentMode, item.controllerInteraction.presentationContext)
             
             let forceFullCorners = false
-            let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 7.0, hidesBackground: .emptyWallpaper, forceFullCorners: forceFullCorners, forceAlignment: .none)
+            let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 7.0, hidesBackground: .whenNoHeader, forceFullCorners: forceFullCorners, forceAlignment: .none)
             
             return (contentProperties, unboundSize, initialWidth + bubbleInsets.left + bubbleInsets.right, { constrainedSize, position in
                 var wideLayout = true

@@ -165,7 +165,8 @@ public class ItemListMultilineInputItemNode: ListViewItemNode, ASEditableTextNod
         var textColor: UIColor = .black
         if let item = self.item {
             textColor = item.presentationData.theme.list.itemPrimaryTextColor
-            self.textNode.typingAttributes = [NSAttributedString.Key.font.rawValue: Font.regular(item.presentationData.fontSize.itemListBaseFontSize), NSAttributedString.Key.foregroundColor.rawValue: textColor]
+            self.textNode.tintColor = item.presentationData.theme.list.itemAccentColor
+            self.textNode.typingAttributes = [NSAttributedString.Key.font.rawValue: Font.regular(17.0), NSAttributedString.Key.foregroundColor.rawValue: textColor]
         } else {
             self.textNode.typingAttributes = [NSAttributedString.Key.font.rawValue: Font.regular(17.0), NSAttributedString.Key.foregroundColor.rawValue: textColor]
         }
@@ -189,7 +190,7 @@ public class ItemListMultilineInputItemNode: ListViewItemNode, ASEditableTextNod
             let itemBackgroundColor: UIColor
             let itemSeparatorColor: UIColor
             
-            let leftInset = 16.0 + params.leftInset
+            let leftInset = PresentationLayoutMetrics.listHorizontalInset + params.leftInset
             switch item.style {
                 case .plain:
                     itemBackgroundColor = item.presentationData.theme.list.plainBackgroundColor
@@ -237,10 +238,10 @@ public class ItemListMultilineInputItemNode: ListViewItemNode, ASEditableTextNod
             }
             let attributedMeasureText = NSAttributedString(string: measureText, font: Font.regular(item.presentationData.fontSize.itemListBaseFontSize), textColor: .black)
             let attributedText = NSAttributedString(string: item.text, font: Font.regular(item.presentationData.fontSize.itemListBaseFontSize), textColor: item.presentationData.theme.list.itemPrimaryTextColor)
-            let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: attributedMeasureText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: params.width - 16.0 - leftInset - rightInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, lineSpacing: 0.0, cutout: nil, insets: UIEdgeInsets()))
+            let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: attributedMeasureText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: params.width - PresentationLayoutMetrics.listHorizontalInset - leftInset - rightInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, lineSpacing: 0.0, cutout: nil, insets: UIEdgeInsets()))
             
             let separatorHeight = UIScreenPixel
-            let separatorRightInset: CGFloat = item.systemStyle == .glass ? 16.0 : 0.0
+            let separatorRightInset: CGFloat = item.systemStyle == .glass ? PresentationLayoutMetrics.listHorizontalInset : 0.0
             
             let textTopInset: CGFloat
             let textBottomInset: CGFloat
@@ -257,6 +258,7 @@ public class ItemListMultilineInputItemNode: ListViewItemNode, ASEditableTextNod
             if let minimalHeight = item.minimalHeight {
                 contentHeight = max(minimalHeight, contentHeight)
             }
+            contentHeight = max(PresentationLayoutMetrics.minimumInteractiveSize, contentHeight)
             
             let contentSize = CGSize(width: params.width, height: contentHeight)
             let insets = item.noInsets ? UIEdgeInsets() : itemListNeighborsGroupedInsets(neighbors, params)
@@ -277,16 +279,15 @@ public class ItemListMultilineInputItemNode: ListViewItemNode, ASEditableTextNod
                         strongSelf.bottomStripeNode.backgroundColor = itemSeparatorColor
                         strongSelf.backgroundNode.backgroundColor = itemBackgroundColor
                         
-                        if strongSelf.isNodeLoaded {
-                            strongSelf.textNode.typingAttributes = [NSAttributedString.Key.font.rawValue: Font.regular(item.presentationData.fontSize.itemListBaseFontSize), NSAttributedString.Key.foregroundColor.rawValue: item.presentationData.theme.list.itemPrimaryTextColor]
-                            strongSelf.textNode.tintColor = item.presentationData.theme.list.itemAccentColor
-                        }
-                        
                         if let inlineAction = item.inlineAction {
                             strongSelf.inlineActionButtonNode?.setImage(generateTintedImage(image: inlineAction.icon, color: item.presentationData.theme.list.itemAccentColor), for: .normal)
                         }
                     }
                     
+                    // Font size can change without replacing the theme object.
+                    strongSelf.textNode.typingAttributes = [NSAttributedString.Key.font.rawValue: Font.regular(item.presentationData.fontSize.itemListBaseFontSize), NSAttributedString.Key.foregroundColor.rawValue: item.presentationData.theme.list.itemPrimaryTextColor]
+                    strongSelf.textNode.tintColor = item.presentationData.theme.list.itemAccentColor
+
                     let capitalizationType: UITextAutocapitalizationType = item.capitalization ? .sentences : .none
                     let autocorrectionType: UITextAutocorrectionType = item.autocorrection ? .default : .no
 
@@ -302,7 +303,7 @@ public class ItemListMultilineInputItemNode: ListViewItemNode, ASEditableTextNod
                     
                     let _ = textApply()
                     if let currentText = strongSelf.textNode.attributedText {
-                        if currentText.string != attributedText.string || updatedTheme != nil {
+                        if currentText.string != attributedText.string || updatedTheme != nil || currentItem?.presentationData.fontSize != item.presentationData.fontSize {
                             strongSelf.textNode.attributedText = attributedText
                         }
                     } else {
@@ -361,10 +362,10 @@ public class ItemListMultilineInputItemNode: ListViewItemNode, ASEditableTextNod
                         strongSelf.maskNode.frame = strongSelf.backgroundNode.frame.inset(by: UIEdgeInsets(top: 0.0, left: params.leftInset, bottom: 0.0, right: params.rightInset))
                         strongSelf.textClippingNode.frame = CGRect(origin: CGPoint(x: leftInset, y: textTopInset), size: CGSize(width: params.width - leftInset - params.rightInset, height: textLayout.size.height))
                     }
-                    strongSelf.textNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: params.width - leftInset - 16.0 - rightInset, height: textLayout.size.height + 1.0))
+                    strongSelf.textNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: params.width - leftInset - PresentationLayoutMetrics.listHorizontalInset - rightInset, height: textLayout.size.height + 1.0))
                     
                     let _ = limitTextApply()
-                    strongSelf.limitTextNode.frame = CGRect(origin: CGPoint(x: params.width - params.rightInset - 16.0 - limitTextLayout.size.width, y: layout.contentSize.height - 15.0 - limitTextLayout.size.height), size: limitTextLayout.size)
+                    strongSelf.limitTextNode.frame = CGRect(origin: CGPoint(x: params.width - params.rightInset - PresentationLayoutMetrics.listHorizontalInset - limitTextLayout.size.width, y: layout.contentSize.height - 15.0 - limitTextLayout.size.height), size: limitTextLayout.size)
                     if limitTextString != nil {
                         if strongSelf.limitTextNode.supernode == nil {
                             strongSelf.addSubnode(strongSelf.limitTextNode)
@@ -413,7 +414,7 @@ public class ItemListMultilineInputItemNode: ListViewItemNode, ASEditableTextNod
         let insets = self.insets
         let contentSize = CGSize(width: params.width, height: max(1.0, currentValue - insets.top - insets.bottom))
         
-        let leftInset = 16.0 + params.leftInset
+        let leftInset = PresentationLayoutMetrics.listHorizontalInset + params.leftInset
         let textTopInset: CGFloat = 11.0
         let textBottomInset: CGFloat = 11.0
         

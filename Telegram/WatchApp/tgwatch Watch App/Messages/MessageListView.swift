@@ -64,7 +64,6 @@ struct MessageListView: View {
                     onCancelDownload:  { fileId in store.cancelFileDownload(fileId: fileId) },
                     size: 36
                 )
-                .glassEffect(in: Circle())
             }
         }
         .sheet(item: $presentedPhoto) { photo in

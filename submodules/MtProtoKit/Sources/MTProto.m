@@ -759,6 +759,27 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
     }];
 }
 
+- (void)transportConnectionTlsHashMismatch:(MTTransport *)transport scheme:(MTTransportScheme *)scheme {
+    [[MTProto managerQueue] dispatchOnQueue:^{
+        if (transport != _transport) {
+            return;
+        }
+        if (_useUnauthorizedMode) {
+            return;
+        }
+        if (transport.proxySettings == nil) {
+            return;
+        }
+        if (MTLogEnabled()) {
+            MTLogWithPrefix(_getLogPrefix, @"[MTProto#%p@%p FakeTLS HMAC mismatch via proxy — fetching alternate DC addresses]", self, _context);
+        }
+        [_context reportTransportSchemeFailureForDatacenterId:_datacenterId transportScheme:scheme];
+        [_context invalidateTransportSchemeForDatacenterId:_datacenterId transportScheme:scheme isProbablyHttp:false media:_media];
+        [_context beginExplicitBackupAddressDiscovery];
+    }];
+}
+
+
 - (void)transportConnectionStateChanged:(MTTransport *)transport isConnected:(bool)isConnected proxySettings:(MTSocksProxySettings *)proxySettings
 {
     [[MTProto managerQueue] dispatchOnQueue:^
@@ -887,7 +908,7 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
 
 - (NSString *)incomingMessageDescription:(MTIncomingMessage *)message
 {
-    return [[NSString alloc] initWithFormat:@"%@ (%" PRId64", %" PRId64"/%" PRId64")", message.body, message.messageId, message.authKeyId, message.sessionId];
+    return [[NSString alloc] initWithFormat:@"%@ (%" PRId64", %" PRId64"/%" PRId64")", MTLogTruncatedDescription(message.body), message.messageId, message.authKeyId, message.sessionId];
 }
 
 - (MTDatacenterAuthKey *)getAuthKeyForCurrentScheme:(MTTransportScheme *)scheme createIfNeeded:(bool)createIfNeeded authInfoSelector:(MTDatacenterAuthInfoSelector *)authInfoSelector {
@@ -2235,7 +2256,7 @@ static bool isBytesEqualConstTime(uint8_t const *bytes1, uint8_t const *bytes2, 
     memcpy(&messageDataLength, ((uint8_t const *)decryptedData.bytes) + 28, 4);
 
     int32_t availableForBodyAndPadding = ((int32_t)decryptedData.length) - 32;
-    if (messageDataLength < 0 || messageDataLength > availableForBodyAndPadding) {
+    if (messageDataLength < 4 || messageDataLength % 4 != 0 || messageDataLength > availableForBodyAndPadding) {
         return nil;
     }
 
@@ -2275,8 +2296,8 @@ static bool isBytesEqualConstTime(uint8_t const *bytes1, uint8_t const *bytes2, 
         *topMessageSize = declaredSize;
     } else {
         // salt ‖ session_id ‖ message_id ‖ seq_no ‖ message_data_length. The length
-        // and padding were validated when the frame was decrypted; the body handed
-        // on still carries the trailing padding, as it always has.
+        // and padding were validated when the frame was decrypted. Bound the body
+        // again here so the parser never receives transport padding.
         headerLength = 8 + 8 + 8 + 4 + 4;
         if (data.length < headerLength) {
             return false;
@@ -2285,10 +2306,13 @@ static bool isBytesEqualConstTime(uint8_t const *bytes1, uint8_t const *bytes2, 
         memcpy(sessionId, bytes + 8, 8);
         memcpy(messageId, bytes + 16, 8);
         memcpy(seqNo, bytes + 24, 4);
-        *topMessageSize = 0;
+        memcpy(topMessageSize, bytes + 28, 4);
     }
 
-    *body = [data subdataWithRange:NSMakeRange(headerLength, data.length - headerLength)];
+    if (*topMessageSize < 4 || *topMessageSize % 4 != 0 || (NSUInteger)*topMessageSize > data.length - headerLength) {
+        return false;
+    }
+    *body = [data subdataWithRange:NSMakeRange(headerLength, (NSUInteger)*topMessageSize)];
     return true;
 }
 
@@ -2428,17 +2452,20 @@ static bool isBytesEqualConstTime(uint8_t const *bytes1, uint8_t const *bytes2, 
         
         if ([badMsgNotification isKindOfClass:[MTBadServerSaltNotificationMessage class]])
         {
+            // The server delivers a valid salt (nextServerSalt) inside the authenticated AES-IGE
+            // envelope, so it is equally trustworthy whether it rejects an ordinary request or the
+            // dedicated time-fix ping. Apply it directly. Previously a salt that rejected a normal
+            // request was discarded and the session entered MTProtoStateAwaitingTimeFixAndSalts
+            // (which gates every outgoing transaction); if the follow-up time-fix ping was then
+            // lost, nothing re-applied the salt or re-armed a transaction, so the session wedged
+            // until the DC closed the socket (~90-120s, surfaced to the user as a stuck "Updating").
             if (_timeFixContext != nil && badMessageId == _timeFixContext.messageId)
-            {
                 _timeFixContext = nil;
-                
-                int64_t validSalt = ((MTBadServerSaltNotificationMessage *)badMsgNotification).nextServerSalt;
-                NSTimeInterval timeDifference = incomingMessage.messageId / 4294967296.0 - [[NSDate date] timeIntervalSince1970];
-                [self completeTimeSync];
-                [self timeSyncInfoChanged:timeDifference saltList:@[[[MTDatacenterSaltInfo alloc] initWithSalt:validSalt firstValidMessageId:incomingMessage.messageId lastValidMessageId:incomingMessage.messageId + (4294967296 * 30 * 60)]] authInfoSelector:authInfoSelector];
-            }
-            else
-                [self initiateTimeSync];
+
+            int64_t validSalt = ((MTBadServerSaltNotificationMessage *)badMsgNotification).nextServerSalt;
+            NSTimeInterval timeDifference = incomingMessage.messageId / 4294967296.0 - [[NSDate date] timeIntervalSince1970];
+            [self completeTimeSync];
+            [self timeSyncInfoChanged:timeDifference saltList:@[[[MTDatacenterSaltInfo alloc] initWithSalt:validSalt firstValidMessageId:incomingMessage.messageId lastValidMessageId:incomingMessage.messageId + (4294967296 * 30 * 60)]] authInfoSelector:authInfoSelector];
         }
         else
         {

@@ -408,6 +408,8 @@ public final class ButtonComponent: Component {
     public let restrictContentAnimations: Bool
     public let contentInsets: UIEdgeInsets?
     public let fitToContentWidth: Bool
+    public let fitToContentHeight: Bool
+    public let accessibilityLabel: String?
     public let isEnabled: Bool
     public let tintWhenDisabled: Bool
     public let allowActionWhenDisabled: Bool
@@ -421,6 +423,8 @@ public final class ButtonComponent: Component {
         restrictContentAnimations: Bool = false,
         contentInsets: UIEdgeInsets? = nil,
         fitToContentWidth: Bool = false,
+        fitToContentHeight: Bool = false,
+        accessibilityLabel: String? = nil,
         isEnabled: Bool = true,
         tintWhenDisabled: Bool = true,
         allowActionWhenDisabled: Bool = false,
@@ -433,6 +437,8 @@ public final class ButtonComponent: Component {
         self.restrictContentAnimations = restrictContentAnimations
         self.contentInsets = contentInsets
         self.fitToContentWidth = fitToContentWidth
+        self.fitToContentHeight = fitToContentHeight
+        self.accessibilityLabel = accessibilityLabel
         self.isEnabled = isEnabled
         self.tintWhenDisabled = tintWhenDisabled
         self.allowActionWhenDisabled = allowActionWhenDisabled
@@ -441,8 +447,15 @@ public final class ButtonComponent: Component {
         self.longPressAction = longPressAction
     }
 
+    private var canActivate: Bool {
+        return (self.isEnabled || self.allowActionWhenDisabled) && !self.displaysProgress
+    }
+
     public static func ==(lhs: ButtonComponent, rhs: ButtonComponent) -> Bool {
         if lhs.background != rhs.background {
+            return false
+        }
+        if lhs.accessibilityLabel != rhs.accessibilityLabel {
             return false
         }
         if lhs.content != rhs.content {
@@ -455,6 +468,9 @@ public final class ButtonComponent: Component {
             return false
         }
         if lhs.fitToContentWidth != rhs.fitToContentWidth {
+            return false
+        }
+        if lhs.fitToContentHeight != rhs.fitToContentHeight {
             return false
         }
         if lhs.isEnabled != rhs.isEnabled {
@@ -538,17 +554,10 @@ public final class ButtonComponent: Component {
 
         private var containerView: UIView
         private var glassContainerView: GlassBackgroundView?
-        private var glassShadowView: UIImageView?
-        private var glassShadowCornerRadius: CGFloat?
-        private var glassHighlightContainerView: UIView?
         private let button: HighlightTrackingButton
-        private let glassHighlightRecognizer: GlassHighlightGestureRecognizer
         
         private var shimmeringView: ButtonShimmeringView?
         private var gradientBackgroundView: AnimatedGradientBackgroundView?
-        private var chromeView: UIImageView?
-        private var chromeTintView: UIImageView?
-        private var chromeImageKey: ButtonRimImageKey?
         private var contentItem: ContentItem?
         
         private var activityIndicator: ActivityIndicator?
@@ -560,7 +569,6 @@ public final class ButtonComponent: Component {
             self.containerView.isUserInteractionEnabled = false
             
             self.button = HighlightTrackingButton()
-            self.glassHighlightRecognizer = GlassHighlightGestureRecognizer(target: nil, action: nil)
             
             super.init(frame: frame)
             
@@ -569,9 +577,6 @@ public final class ButtonComponent: Component {
             
             self.addSubview(self.containerView)
             self.addSubview(self.button)
-            self.addGestureRecognizer(self.glassHighlightRecognizer)
-            self.glassHighlightRecognizer.isEnabled = false
-            self.glassHighlightRecognizer.pressedScale = 1.05
             
             self.button.addTarget(self, action: #selector(self.pressed), for: .touchUpInside)
 
@@ -602,74 +607,6 @@ public final class ButtonComponent: Component {
             preconditionFailure()
         }
         
-        private func removeGlassEffect(transition: ComponentTransition) {
-            self.glassHighlightRecognizer.isEnabled = false
-            self.glassHighlightRecognizer.highlightContainerView = nil
-            
-            if let glassShadowView = self.glassShadowView, glassShadowView.superview != nil {
-                if transition.animation.isImmediate {
-                    glassShadowView.removeFromSuperview()
-                } else {
-                    transition.setAlpha(view: glassShadowView, alpha: 0.0, completion: { _ in
-                        glassShadowView.removeFromSuperview()
-                    })
-                }
-            }
-            if let glassHighlightContainerView = self.glassHighlightContainerView, glassHighlightContainerView.superview != nil {
-                glassHighlightContainerView.removeFromSuperview()
-            }
-            self.glassShadowCornerRadius = nil
-            
-            self.layer.removeAnimation(forKey: "sublayerTransform")
-            self.layer.sublayerTransform = CATransform3DIdentity
-        }
-        
-        private func updateGlassEffect(component: ButtonComponent, size: CGSize, cornerRadius: CGFloat, transition: ComponentTransition) {
-            let shadowInset: CGFloat = 48.0
-            
-            let glassShadowView: UIImageView
-            if let current = self.glassShadowView {
-                glassShadowView = current
-            } else {
-                glassShadowView = UIImageView()
-                glassShadowView.isUserInteractionEnabled = false
-                self.glassShadowView = glassShadowView
-            }
-            if glassShadowView.superview == nil {
-                self.insertSubview(glassShadowView, at: 0)
-            } else {
-                self.sendSubviewToBack(glassShadowView)
-            }
-            if self.glassShadowCornerRadius != cornerRadius || glassShadowView.image == nil {
-                glassShadowView.image = GlassBackgroundView.generateLegacyShadowImage(cornerRadius: cornerRadius, shadowInset: shadowInset, shadowIntensity: 0.18, shadowBlur: 64.0)
-                self.glassShadowCornerRadius = cornerRadius
-            }
-            transition.setFrame(view: glassShadowView, frame: CGRect(origin: .zero, size: size).insetBy(dx: -shadowInset, dy: -shadowInset))
-            transition.setAlpha(view: glassShadowView, alpha: 1.0)
-            
-            let glassHighlightContainerView: UIView
-            if let current = self.glassHighlightContainerView {
-                glassHighlightContainerView = current
-            } else {
-                glassHighlightContainerView = UIView()
-                glassHighlightContainerView.isUserInteractionEnabled = false
-                glassHighlightContainerView.clipsToBounds = true
-                self.glassHighlightContainerView = glassHighlightContainerView
-            }            
-            if glassHighlightContainerView.superview == nil {
-                self.insertSubview(glassHighlightContainerView, aboveSubview: self.containerView)
-            } else if self.button.superview === self {
-                self.insertSubview(glassHighlightContainerView, belowSubview: self.button)
-            } else {
-                self.bringSubviewToFront(glassHighlightContainerView)
-            }
-            transition.setFrame(view: glassHighlightContainerView, frame: CGRect(origin: .zero, size: size))
-            transition.setCornerRadius(layer: glassHighlightContainerView.layer, cornerRadius: cornerRadius)
-
-            self.glassHighlightRecognizer.highlightContainerView = glassHighlightContainerView
-            self.glassHighlightRecognizer.isEnabled = component.isEnabled && !component.displaysProgress
-        }
-
         private func updateGradientBackground(component: ButtonComponent, contentContainerView: UIView, size: CGSize, cornerRadius: CGFloat, transition: ComponentTransition) {
             guard component.background.style != .actualGlass, let gradient = component.background.gradient, gradient.colors.count > 1 else {
                 if let gradientBackgroundView = self.gradientBackgroundView {
@@ -709,14 +646,14 @@ public final class ButtonComponent: Component {
         }
 
         @objc private func pressed() {
-            guard let component = self.component else {
+            guard let component = self.component, component.canActivate else {
                 return
             }
             component.action()
         }
 
         @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
-            guard gesture.state == .began, let component = self.component else {
+            guard gesture.state == .began, let component = self.component, component.canActivate else {
                 return
             }
             component.longPressAction?()
@@ -730,9 +667,10 @@ public final class ButtonComponent: Component {
             self.component = component
             self.componentState = state
 
-            self.longPressGesture?.isEnabled = component.longPressAction != nil
+            self.longPressGesture?.isEnabled = component.longPressAction != nil && component.canActivate
             
-            self.button.isEnabled = (component.isEnabled || component.allowActionWhenDisabled) && !component.displaysProgress
+            self.button.isEnabled = component.canActivate
+            self.button.accessibilityLabel = component.accessibilityLabel
                         
             var contentAlpha: CGFloat = 1.0
             if component.displaysProgress {
@@ -769,10 +707,14 @@ public final class ButtonComponent: Component {
                 transition: contentItemTransition,
                 component: component.content.component,
                 environment: {},
-                containerSize: CGSize(width: maxContentWidth, height: availableSize.height)
+                containerSize: CGSize(width: max(1.0, maxContentWidth), height: component.fitToContentHeight ? .greatestFiniteMagnitude : availableSize.height)
             )
             
             var size = availableSize
+            if component.fitToContentHeight {
+                let verticalInset = component.contentInsets.map { $0.top + $0.bottom } ?? 24.0
+                size.height = max(size.height, ceil(contentSize.height) + verticalInset)
+            }
             if component.fitToContentWidth {
                 size.width = floor(contentSize.width + cornerRadius * 1.5)
             }
@@ -817,11 +759,6 @@ public final class ButtonComponent: Component {
             
             self.updateGradientBackground(component: component, contentContainerView: contentContainerView, size: size, cornerRadius: cornerRadius, transition: transition)
 
-            if component.background.style == .glass, component.background.color.alpha > 1.0 - .ulpOfOne {
-                self.updateGlassEffect(component: component, size: size, cornerRadius: cornerRadius, transition: transition)
-            } else {
-                self.removeGlassEffect(transition: transition)
-            }
             
             if let contentView = contentItem.view.view {
                 var animateIn = false
@@ -911,62 +848,6 @@ public final class ButtonComponent: Component {
                 })
             }
             
-            if component.background.style == .glass, component.background.color.alpha > 0.9 {
-                let chromeView: UIImageView
-                var chromeTransition = transition
-                if let current = self.chromeView {
-                    chromeView = current
-                } else {
-                    chromeTransition = .immediate
-                    chromeView = UIImageView()
-                    self.chromeView = chromeView
-                    if let shimmeringView = self.shimmeringView {
-                        contentContainerView.insertSubview(chromeView, aboveSubview: shimmeringView)
-                    } else if let gradientBackgroundView = self.gradientBackgroundView, gradientBackgroundView.superview === contentContainerView {
-                        contentContainerView.insertSubview(chromeView, aboveSubview: gradientBackgroundView)
-                    } else {
-                        contentContainerView.insertSubview(chromeView, at: 0)
-                    }
-                    
-                    chromeView.layer.compositingFilter = "overlayBlendMode"
-                    chromeView.alpha = 0.75
-                }
-                let chromeTintView: UIImageView
-                if let current = self.chromeTintView {
-                    chromeTintView = current
-                } else {
-                    chromeTintView = UIImageView()
-                    chromeTintView.alpha = 0.17
-                    self.chromeTintView = chromeTintView
-                    contentContainerView.insertSubview(chromeTintView, aboveSubview: chromeView)
-                }
-                let chromeIsDark = component.background.color.lightness < 0.36
-                let chromeImageKey = ButtonRimImageKey(size: size, cornerRadius: cornerRadius, isDark: chromeIsDark)
-                if self.chromeImageKey != chromeImageKey {
-                    self.chromeImageKey = chromeImageKey
-                    let rimImage = buttonRimImage(key: chromeImageKey)
-                    chromeView.image = rimImage
-                    chromeTintView.image = rimImage
-                }
-                chromeTransition.setFrame(view: chromeView, frame: CGRect(origin: .zero, size: size))
-                chromeTransition.setFrame(view: chromeTintView, frame: CGRect(origin: .zero, size: size))
-                
-                self.containerView.layer.borderWidth = UIScreenPixel
-                self.containerView.layer.borderColor = UIColor(white: 0.0, alpha: chromeIsDark ? 0.2 : 0.1).cgColor
-            } else if let chromeView = self.chromeView {
-                self.chromeView = nil
-                self.chromeImageKey = nil
-                self.containerView.layer.borderWidth = 0.0
-                if let chromeTintView = self.chromeTintView {
-                    self.chromeTintView = nil
-                    chromeTintView.layer.animateAlpha(from: chromeTintView.alpha, to: 0.0, duration: 0.15, removeOnCompletion: false, completion: { _ in
-                        chromeTintView.removeFromSuperview()
-                    })
-                }
-                chromeView.layer.animateAlpha(from: chromeView.alpha, to: 0.0, duration: 0.15, removeOnCompletion: false, completion: { _ in
-                    chromeView.removeFromSuperview()
-                })
-            }
             
             transition.setPosition(view: self.containerView, position: CGPoint(x: size.width / 2.0, y: size.height / 2.0))
             transition.setBoundsSize(view: self.containerView, size: size)
@@ -988,110 +869,6 @@ public final class ButtonComponent: Component {
     public func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
-}
-
-private struct ButtonRimImageKey: Hashable {
-    let width: CGFloat
-    let height: CGFloat
-    let cornerRadius: CGFloat
-    let isDark: Bool
-    let stretchesHorizontally: Bool
-    let stretchesVertically: Bool
-    
-    init(size: CGSize, cornerRadius: CGFloat, isDark: Bool) {
-        let stretchableSize = ButtonRimImageKey.capSize(cornerRadius: cornerRadius) * 2.0 + 1.0
-        self.stretchesHorizontally = size.width > stretchableSize
-        self.stretchesVertically = size.height > stretchableSize
-        self.width = self.stretchesHorizontally ? stretchableSize : size.width
-        self.height = self.stretchesVertically ? stretchableSize : size.height
-        self.cornerRadius = cornerRadius
-        self.isDark = isDark
-    }
-    
-    static func capSize(cornerRadius: CGFloat) -> CGFloat {
-        return ceil(cornerRadius * 1.6)
-    }
-}
-
-private var buttonRimImageCache: [ButtonRimImageKey: UIImage] = [:]
-
-private func buttonRimImage(key: ButtonRimImageKey) -> UIImage? {
-    if let image = buttonRimImageCache[key] {
-        return image
-    }
-    let image = generateButtonRimImage(key: key)
-    buttonRimImageCache[key] = image
-    return image
-}
-
-private let buttonRimBands: [(depth: CGFloat, intensity: CGFloat)] = [
-    (0.5, 0.5),
-    (0.83, 0.38),
-    (1.17, 0.255),
-    (1.5, 0.14),
-    (2.0, 0.06),
-    (3.0, 0.041),
-    (4.5, 0.023),
-    (6.0, 0.008)
-]
-
-private func generateButtonRimImage(key: ButtonRimImageKey) -> UIImage? {
-    let imageSize = CGSize(width: key.width, height: key.height)
-    if imageSize.width <= 0.0 || imageSize.height <= 0.0 {
-        return nil
-    }
-    let bounds = CGRect(origin: .zero, size: imageSize)
-    
-    let rootLayer = CALayer()
-    rootLayer.frame = bounds
-    let intensityScale: CGFloat = key.isDark ? 0.5 : 1.0
-    var innerIntensity: CGFloat = 0.0
-    for band in buttonRimBands.reversed() {
-        let target = band.intensity * intensityScale
-        let alpha = 1.0 - (1.0 - target) / (1.0 - innerIntensity)
-        innerIntensity = target
-        
-        let layer = CALayer()
-        layer.frame = bounds
-        layer.cornerRadius = key.cornerRadius
-        layer.cornerCurve = .continuous
-        layer.borderWidth = band.depth
-        layer.borderColor = UIColor(white: 1.0, alpha: max(0.0, alpha)).cgColor
-        rootLayer.insertSublayer(layer, at: 0)
-    }
-    
-    let image = generateImage(imageSize, rotatedContext: { size, context in
-        context.clear(bounds)
-        rootLayer.render(in: context)
-        
-        let capWidth = min(key.cornerRadius, size.width * 0.5)
-        let steps = 16
-        var locations: [CGFloat] = []
-        var colors: [CGColor] = []
-        for i in 0 ... steps {
-            let x = capWidth * CGFloat(i) / CGFloat(steps)
-            let distance = (capWidth - x) / max(1.0, capWidth)
-            let verticalFacing = sqrt(max(0.0, 1.0 - distance * distance))
-            locations.append(x / size.width)
-            colors.append(UIColor(white: 1.0, alpha: pow(verticalFacing, 3.0)).cgColor)
-        }
-        for i in (0 ... steps).reversed() {
-            locations.append(1.0 - locations[i])
-            colors.append(colors[i])
-        }
-        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: &locations) {
-            context.setBlendMode(.destinationIn)
-            context.drawLinearGradient(gradient, start: CGPoint(), end: CGPoint(x: size.width, y: 0.0), options: [])
-        }
-    })
-    
-    let capSize = Int(ButtonRimImageKey.capSize(cornerRadius: key.cornerRadius))
-    let capWidth = key.stretchesHorizontally ? capSize : 0
-    let capHeight = key.stretchesVertically ? capSize : 0
-    if capWidth == 0 && capHeight == 0 {
-        return image
-    }
-    return image?.stretchableImage(withLeftCapWidth: capWidth, topCapHeight: capHeight)
 }
 
 private final class AnimatedGradientBackgroundView: UIView {

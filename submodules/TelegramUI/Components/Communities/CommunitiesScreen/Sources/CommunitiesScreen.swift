@@ -366,7 +366,7 @@ private final class CommunitiesScreenComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: environment.strings.Community_List_Title,
-                        font: Font.bold(24.0),
+                        font: Font.bold(floor(presentationData.listsFontSize.baseDisplaySize * 24.0 / 17.0)),
                         textColor: theme.rootController.navigationBar.primaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -428,7 +428,7 @@ private final class CommunitiesScreenComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: subtitleText,
-                        font: Font.regular(15.0),
+                        font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 15.0 / 17.0)),
                         textColor: theme.list.itemPrimaryTextColor
                     )),
                     horizontalAlignment: .center,
@@ -456,7 +456,7 @@ private final class CommunitiesScreenComponent: Component {
                 let createItems: [AnyComponentWithIdentity<Empty>] = [
                     AnyComponentWithIdentity(id: "create", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.Community_List_CreateCommunity,
@@ -483,7 +483,7 @@ private final class CommunitiesScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: nil,
                         items: createItems
@@ -551,11 +551,11 @@ private final class CommunitiesScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.Community_List_AddToExistingHeader,
-                                font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                                font: Font.regular(13.0),
                                 textColor: theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0

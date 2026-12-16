@@ -44,6 +44,7 @@ import ProxyServerPreviewScreen
 import AuthConfirmationScreen
 import OpenInExternalAppUI
 import CreateBotScreen
+import ChatListUI
 import WalletSendScreen
 
 private func defaultNavigationForPeerId(_ peerId: EnginePeer.Id?, navigation: ChatControllerInteractionNavigateToPeer) -> ChatControllerInteractionNavigateToPeer {
@@ -626,15 +627,13 @@ func openResolvedUrlImpl(
 
             dismissInput()
         
-            let controller = ProxyServerPreviewScreen(context: context, server: server)
-            navigationController?.pushViewController(controller)
+            ProxyServerPreviewScreen.pushIfNotPresented(context: context, server: server, navigationController: navigationController)
         case let .webProxy(host, path, secret):
             let server = ProxyServerSettings(host: host, port: 443, connection: .web(secret: secret, path: path))
 
             dismissInput()
 
-            let controller = ProxyServerPreviewScreen(context: context, server: server)
-            navigationController?.pushViewController(controller)
+            ProxyServerPreviewScreen.pushIfNotPresented(context: context, server: server, navigationController: navigationController)
         case let .confirmationCode(code):
             if let topController = navigationController?.topViewController as? AuthorizationSequenceCodeEntryController {
                 topController.applyConfirmationCode(code)
@@ -673,6 +672,19 @@ func openResolvedUrlImpl(
             })
             dismissInput()
         case let .share(url, text, to):
+            // Extras "Confirm share links" (on by default): show the message a link wants to open before it opens.
+            let shareKey = ForkShareLinkGuard.key(url: url, text: text, to: to)
+            if context.sharedContext.immediateForkExtrasSettings.confirmShareLinks, !ForkShareLinkGuard.consumeApproval(shareKey) {
+                let russian = ForkPresentationLanguage.prefersRussianStrings
+                present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: russian ? "Открыть сообщение из ссылки?" : "Open the message from this link?", text: ForkShareLinkGuard.message(url: url, text: text, to: to, russian: russian), actions: [
+                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                    TextAlertAction(type: .defaultAction, title: russian ? "Открыть" : "Open", action: {
+                        ForkShareLinkGuard.approve(shareKey)
+                        openResolvedUrlImpl(resolvedUrl, context: context, urlContext: urlContext, navigationController: navigationController, forceExternal: forceExternal, forceUpdate: forceUpdate, openPeer: openPeer, sendFile: sendFile, sendSticker: sendSticker, sendEmoji: sendEmoji, requestMessageActionUrlAuth: requestMessageActionUrlAuth, joinVoiceChat: joinVoiceChat, present: present, dismissInput: dismissInput, contentContext: contentContext, progress: progress, completion: completion)
+                    })
+                ]), nil)
+                return
+            }
             let continueWithPeer: (EnginePeer.Id, Int64?) -> Void = { [navigationController] peerId, threadId in
                 let textInputState: ChatTextInputState?
                 if let text = text, !text.isEmpty {
@@ -718,7 +730,20 @@ func openResolvedUrlImpl(
                     })
                 }
 
-                updateControllers()
+                // A share-target peer resolved from a `tg://msg_url` link (or the in-app
+                // contact/forward picker) can be a peer sitting in a password-locked archive —
+                // gate it the same way the chat-list navigation funnel does, so a share intent
+                // can't be used to peek into a locked archived chat's history without the password.
+                ensureArchivedPeerAccessible(context: context, peerId: peerId, present: { controller in
+                    present(controller, nil)
+                }, completion: { result in
+                    switch result {
+                    case .cancelled:
+                        break
+                    case .unlocked, .notProtected:
+                        updateControllers()
+                    }
+                })
             }
             
             if let to = to {
@@ -1627,7 +1652,9 @@ func openResolvedUrlImpl(
                                 return transitionOut
                             }
                         )
-                        navigationController?.pushViewController(storyContainerScreen)
+                        StoryContainerScreen.confirmGhostStoryOpenIfNeeded(context: context, controller: navigationController?.topViewController as? ViewController, proceed: {
+                            navigationController?.pushViewController(storyContainerScreen)
+                        })
                         completion?()
                     })
                 } else {
@@ -1918,18 +1945,28 @@ func openResolvedUrlImpl(
                     return
                 }
                 
-                guard let controller = context.sharedContext.makePeerInfoController(
-                    context: context,
-                    updatedPresentationData: updatedPresentationData,
-                    peer: peer,
-                    mode: .storyAlbum(id: id),
-                    avatarInitiallyExpanded: false,
-                    fromChat: false,
-                    requestsContext: nil
-                ) else {
-                    return
-                }
-                navigationController?.pushViewController(controller)
+                ensureArchivedPeerAccessible(context: context, peerId: peerId, present: { controller in
+                    present(controller, nil)
+                }, completion: { result in
+                    switch result {
+                    case .cancelled:
+                        return
+                    case .unlocked, .notProtected:
+                        break
+                    }
+                    guard let controller = context.sharedContext.makePeerInfoController(
+                        context: context,
+                        updatedPresentationData: updatedPresentationData,
+                        peer: peer,
+                        mode: .storyAlbum(id: id),
+                        avatarInitiallyExpanded: false,
+                        fromChat: false,
+                        requestsContext: nil
+                    ) else {
+                        return
+                    }
+                    navigationController?.pushViewController(controller)
+                })
             }
         case let .giftCollection(peerId, id):
             Task { @MainActor [weak navigationController] in
@@ -1939,18 +1976,28 @@ func openResolvedUrlImpl(
                     return
                 }
                 
-                guard let controller = context.sharedContext.makePeerInfoController(
-                    context: context,
-                    updatedPresentationData: updatedPresentationData,
-                    peer: peer,
-                    mode: .giftCollection(id: id),
-                    avatarInitiallyExpanded: false,
-                    fromChat: false,
-                    requestsContext: nil
-                ) else {
-                    return
-                }
-                navigationController?.pushViewController(controller)
+                ensureArchivedPeerAccessible(context: context, peerId: peerId, present: { controller in
+                    present(controller, nil)
+                }, completion: { result in
+                    switch result {
+                    case .cancelled:
+                        return
+                    case .unlocked, .notProtected:
+                        break
+                    }
+                    guard let controller = context.sharedContext.makePeerInfoController(
+                        context: context,
+                        updatedPresentationData: updatedPresentationData,
+                        peer: peer,
+                        mode: .giftCollection(id: id),
+                        avatarInitiallyExpanded: false,
+                        fromChat: false,
+                        requestsContext: nil
+                    ) else {
+                        return
+                    }
+                    navigationController?.pushViewController(controller)
+                })
             }
         case let .sendGift(peerId):
             Task { @MainActor [weak navigationController] in

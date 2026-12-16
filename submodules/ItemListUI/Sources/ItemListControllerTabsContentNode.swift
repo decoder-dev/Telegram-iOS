@@ -7,7 +7,6 @@ import ComponentFlow
 import ComponentDisplayAdapters
 import TabSelectorComponent
 
-private let searchBarFont = Font.regular(17.0)
 
 final class ItemListControllerTabsContentNode: NavigationBarContentNode {
     private let tabSelector = ComponentView<Empty>()
@@ -15,6 +14,13 @@ final class ItemListControllerTabsContentNode: NavigationBarContentNode {
     var theme: PresentationTheme {
         didSet {
             if self.theme !== oldValue {
+                self.update()
+            }
+        }
+    }
+    var listsFontSizeBase: CGFloat {
+        didSet {
+            if self.listsFontSizeBase != oldValue {
                 self.update()
             }
         }
@@ -47,8 +53,9 @@ final class ItemListControllerTabsContentNode: NavigationBarContentNode {
     
     private var validLayout: (CGSize, CGFloat, CGFloat)?
     
-    init(theme: PresentationTheme, segments: [String], selectedIndex: Int) {
+    init(theme: PresentationTheme, listsFontSizeBase: CGFloat, segments: [String], selectedIndex: Int) {
         self.theme = theme
+        self.listsFontSizeBase = listsFontSizeBase
         self.segments = segments
         self.index = selectedIndex
         
@@ -86,12 +93,13 @@ final class ItemListControllerTabsContentNode: NavigationBarContentNode {
                 ),
                 theme: self.theme,
                 customLayout: TabSelectorComponent.CustomLayout(
-                    font: Font.medium(14.0),
+                    font: Font.medium(floor(self.listsFontSizeBase * 14.0 / 17.0)),
                     spacing: 48.0,
                     innerSpacing: 0.0,
                     lineSelection: true,
                     allowScroll: false
                 ),
+                fontSize: self.listsFontSizeBase,
                 items: mappedItems,
                 selectedId: AnyHashable(self.index),
                 setSelectedId: { [weak self] id in
@@ -103,7 +111,7 @@ final class ItemListControllerTabsContentNode: NavigationBarContentNode {
                 transitionFraction: self.transitionFraction
             )),
             environment: {},
-            containerSize: CGSize(width: size.width, height: 44.0)
+            containerSize: CGSize(width: size.width, height: PresentationLayoutMetrics.minimumInteractiveSize)
         )
         let tabSelectorFrame = CGRect(origin: CGPoint(x: leftInset + floor((size.width - leftInset - rightInset - tabSelectorSize.width) / 2.0), y: floor((size.height - tabSelectorSize.height) / 2.0) + 3.0), size: tabSelectorSize)
         if let tabSelectorView = self.tabSelector.view {

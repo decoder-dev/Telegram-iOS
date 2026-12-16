@@ -422,6 +422,7 @@ final class FaceScanScreenComponent: Component {
             
             let theme = environment.theme
             let strings = environment.strings
+            let listFontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             
             self.overlayView.frame = CGRect(origin: .zero, size: availableSize)
             self.cutoutLayer.frame = CGRect(origin: .zero, size: availableSize)
@@ -484,7 +485,7 @@ final class FaceScanScreenComponent: Component {
                 transition: .immediate,
                 component: AnyComponent(
                     MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: instructionString, font: Font.semibold(20.0), textColor: .white)),
+                        text: .plain(NSAttributedString(string: instructionString, font: Font.semibold(floor(listFontSize * 20.0 / 17.0)), textColor: .white)),
                         horizontalAlignment: .center,
                         maximumNumberOfLines: 3,
                         lineSpacing: 0.1
@@ -507,7 +508,7 @@ final class FaceScanScreenComponent: Component {
                     PlainButtonComponent(
                         content: AnyComponent(
                             MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: strings.Common_Cancel, font: Font.regular(17.0), textColor: theme.list.itemAccentColor))
+                                text: .plain(NSAttributedString(string: strings.Common_Cancel, font: Font.regular(listFontSize), textColor: theme.list.itemAccentColor))
                             )
                         ),
                         action: { [weak self] in

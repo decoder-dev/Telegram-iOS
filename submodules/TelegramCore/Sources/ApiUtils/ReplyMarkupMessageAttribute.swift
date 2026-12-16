@@ -160,6 +160,13 @@ extension ReplyMarkupButton {
 }
 
 extension ReplyMarkupRow {
+    init(apiRow: Api.KeyboardInlineButtonRow) {
+        switch apiRow {
+        case let .keyboardInlineButtonRow(value):
+            self.init(buttons: value.buttons.map { ReplyMarkupButton(apiInlineButton: $0) })
+        }
+    }
+
     init(apiRow: Api.KeyboardButtonRow) {
         switch apiRow {
             case let .keyboardButtonRow(keyboardButtonRowData):
@@ -210,6 +217,7 @@ extension ReplyMarkupMessageAttribute {
                     flags.insert(.setupReply)
                 }
                 flags.insert(.inline)
+                if (replyInlineMarkupData.flags & (1 << 5)) != 0 { flags.insert(.setupReply) }
             case let .replyKeyboardForceReply(replyKeyboardForceReplyData):
                 let (forceReplyFlags, apiPlaceholder) = (replyKeyboardForceReplyData.flags, replyKeyboardForceReplyData.placeholder)
                 if (forceReplyFlags & (1 << 1)) != 0 {

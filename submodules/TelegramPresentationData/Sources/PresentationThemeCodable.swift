@@ -2045,6 +2045,12 @@ extension PresentationBuiltinThemeReference: @retroactive Codable {
                     self = .nightAccent
                 case "night":
                     self = .night
+                case "bananagramcream":
+                    self = .bananaGramCream
+                case "bananagramgraphite":
+                    self = .bananaGramGraphite
+                case "bananagramhalloween":
+                    self = .bananaGramHalloween
                 default:
                     self = .dayClassic
             }
@@ -2064,6 +2070,12 @@ extension PresentationBuiltinThemeReference: @retroactive Codable {
                 try container.encode("nighttinted")
             case .night:
                 try container.encode("night")
+            case .bananaGramCream:
+                try container.encode("bananagramcream")
+            case .bananaGramGraphite:
+                try container.encode("bananagramgraphite")
+            case .bananaGramHalloween:
+                try container.encode("bananagramhalloween")
         }
     }
 }
@@ -2097,7 +2109,7 @@ extension PresentationTheme: Codable {
         let index: Int64
         if let decoder = decoder as? PresentationThemeDecoding {
             let serviceBackgroundColor = decoder.serviceBackgroundColor ?? defaultServiceBackgroundColor
-            decoder.referenceTheme = makeDefaultPresentationTheme(reference: referenceTheme, serviceBackgroundColor: serviceBackgroundColor)
+            decoder.referenceTheme = makeBasePresentationTheme(reference: referenceTheme, serviceBackgroundColor: serviceBackgroundColor)
             index = decoder.reference?.index ?? Int64.random(in: Int64.min ... Int64.max)
         } else {
             index = Int64.random(in: Int64.min ... Int64.max)

@@ -19,11 +19,15 @@ private extension CGRect {
     }
 }
 
-private let titleFont = Font.regular(20.0)
-private let subtitleFont = Font.regular(15.0)
-private let buttonFont = Font.regular(17.0)
-
 final class PasscodeEntryControllerNode: ASDisplayNode {
+    private var titleFont: UIFont {
+        Font.regular(floor(self.presentationData.listsFontSize.baseDisplaySize * 20.0 / 17.0))
+    }
+    
+    private var subtitleFont: UIFont {
+        Font.regular(floor(self.presentationData.listsFontSize.baseDisplaySize * 15.0 / 17.0))
+    }
+    
     private let accountManager: AccountManager<TelegramAccountManagerTypes>
     private var presentationData: PresentationData
     private var theme: PresentationTheme
@@ -137,20 +141,30 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
             }
         }
         
-        self.cancelButtonNode.setTitle(strings.Common_Cancel, with: buttonFont, with: .white, for: .normal)
+        self.cancelButtonNode.setTitle(strings.Common_Cancel, with: Font.regular(self.presentationData.listsFontSize.baseDisplaySize), with: .white, for: .normal)
         self.cancelButtonNode.accessibilityLabel = strings.Common_Cancel
         self.cancelButtonNode.accessibilityTraits = [.button]
-        self.deleteButtonNode.setTitle(strings.Common_Delete, with: buttonFont, with: .white, for: .normal)
+        self.deleteButtonNode.setTitle(strings.Common_Delete, with: Font.regular(self.presentationData.listsFontSize.baseDisplaySize), with: .white, for: .normal)
         self.deleteButtonNode.accessibilityLabel = strings.Common_Delete
         self.deleteButtonNode.accessibilityTraits = [.button]
         
         if let biometricsType = self.biometricsType {
+            let symbolConfiguration = UIImage.SymbolConfiguration(pointSize: 36.0, weight: .regular)
+            let biometricImage: UIImage?
             switch biometricsType {
                 case .touchId:
-                    self.biometricButtonNode.setImage(generateTintedImage(image: UIImage(bundleImageName: "Settings/PasscodeTouchId"), color: .white), for: .normal)
+                    biometricImage = UIImage(systemName: "touchid", withConfiguration: symbolConfiguration) ?? UIImage(bundleImageName: "Settings/PasscodeTouchId")
                 case .faceId:
-                    self.biometricButtonNode.setImage(generateTintedImage(image: UIImage(bundleImageName: "Settings/PasscodeFaceId"), color: .white), for: .normal)
+                    biometricImage = UIImage(systemName: "faceid", withConfiguration: symbolConfiguration) ?? UIImage(bundleImageName: "Settings/PasscodeFaceId")
             }
+            self.biometricButtonNode.setImage(generateTintedImage(image: biometricImage, color: .white), for: .normal)
+            switch biometricsType {
+                case .touchId:
+                    self.biometricButtonNode.accessibilityLabel = strings.PasscodeSettings_UnlockWithTouchId
+                case .faceId:
+                    self.biometricButtonNode.accessibilityLabel = strings.PasscodeSettings_UnlockWithFaceId
+            }
+            self.biometricButtonNode.accessibilityTraits = [.button]
         }
         
         self.addSubnode(self.coverNode)
@@ -159,7 +173,7 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
         if self.arguments.displayAppLock {
             self.addSubnode(self.iconNode)
         } else {
-            self.titleNode.setAttributedText(NSAttributedString(string: self.strings.EnterPasscode_EnterPasscode, font: titleFont, textColor: .white), animation: .none)
+            self.titleNode.setAttributedText(NSAttributedString(string: self.strings.EnterPasscode_EnterPasscode, font: self.titleFont, textColor: .white), animation: .none)
         }
         self.addSubnode(self.titleNode)
         self.addSubnode(self.inputFieldNode)
@@ -234,9 +248,9 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
         self.strings = presentationData.strings
         self.wallpaper = presentationData.chatWallpaper
         
-        self.deleteButtonNode.setTitle(self.strings.Common_Delete, with: buttonFont, with: .white, for: .normal)
+        self.deleteButtonNode.setTitle(self.strings.Common_Delete, with: Font.regular(self.presentationData.listsFontSize.baseDisplaySize), with: .white, for: .normal)
         if !self.arguments.displayAppLock {
-            self.titleNode.setAttributedText(NSAttributedString(string: self.strings.EnterPasscode_EnterPasscode, font: titleFont, textColor: .white), animation: .none)
+            self.titleNode.setAttributedText(NSAttributedString(string: self.strings.EnterPasscode_EnterPasscode, font: self.titleFont, textColor: .white), animation: .none)
         }
         self.updateSubtitle()
         if let validLayout = self.validLayout {
@@ -325,15 +339,25 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
         }
     }
     
-    private let waitInterval: Int32 = 60
+    // 2 minutes after 6 failures. The subtitle still uses PasscodeSettings_TryAgainIn1Minute
+    // (no duration-parameterized localization); the wait itself is what matters for brute-force.
+    private let waitInterval: Int32 = 120
     private func shouldWaitBeforeNextAttempt() -> Bool {
         if let attempts = self.invalidAttempts {
             if attempts.count >= 6 {
                 var bootTimestamp: Int32 = 0
                 let uptime = getDeviceUptimeSeconds(&bootTimestamp)
                 
+                // A different boot session makes the persisted uptime incomparable, so the
+                // cooldown deadline cannot be recomputed. This branch used to return `true`,
+                // which made the lock permanent: the persisted boot timestamp can never match
+                // the new session again, so even the correct passcode was rejected forever
+                // ("Try again in 1 minute" surviving restart and offload — the known upstream
+                // bug report). Policy instead: a boot-session change expires the wait. The
+                // failure COUNT stays persisted, so the next wrong attempt immediately re-arms
+                // the full interval, and a reboot itself costs far more time than the wait.
                 if attempts.bootTimestamp != bootTimestamp {
-                    return true
+                    return false
                 }
                 
                 if uptime - attempts.uptime < waitInterval {
@@ -408,7 +432,7 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
                 }
             }
         }
-        self.titleNode.setAttributedText(NSAttributedString(string: self.strings.EnterPasscode_EnterPasscode, font: titleFont, textColor: .white), animation: .none)
+        self.titleNode.setAttributedText(NSAttributedString(string: self.strings.EnterPasscode_EnterPasscode, font: self.titleFont, textColor: .white), animation: .none)
     }
     
     func animateIn(iconFrame: CGRect, completion: @escaping () -> Void = {}) {
@@ -455,7 +479,7 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
         let title = self.arguments.displayAppLock
             ? self.strings.Passcode_AppLockedAlert.replacingOccurrences(of: "\n", with: " ")
             : self.strings.EnterPasscode_EnterPasscode
-        self.titleNode.setAttributedText(NSAttributedString(string: title, font: titleFont, textColor: .white), animation: self.arguments.displayAppLock ? .slideIn : .none, completion: {
+        self.titleNode.setAttributedText(NSAttributedString(string: title, font: self.titleFont, textColor: .white), animation: self.arguments.displayAppLock ? .slideIn : .none, completion: {
             self.subtitleNode.isHidden = false
             self.inputFieldNode.isHidden = false
             self.keyboardNode.isHidden = false
@@ -483,7 +507,7 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
             
             if self.arguments.displayAppLock {
                 Queue.mainQueue().after(1.5, {
-                    self.titleNode.setAttributedText(NSAttributedString(string: self.strings.EnterPasscode_EnterPasscode, font: titleFont, textColor: .white), animation: .crossFade)
+                    self.titleNode.setAttributedText(NSAttributedString(string: self.strings.EnterPasscode_EnterPasscode, font: self.titleFont, textColor: .white), animation: .crossFade)
                     if let validLayout = self.validLayout {
                         self.containerLayoutUpdated(validLayout, navigationBarHeight: 0.0, transition: .animated(duration: 0.5, curve: .easeInOut))
                     }
@@ -633,7 +657,8 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
                 
         let bottomInset = layout.inputHeight ?? 0.0
         
-        let cancelSize = self.cancelButtonNode.measure(layout.size)
+        let cancelLabelSize = self.cancelButtonNode.measure(layout.size)
+        let cancelSize = CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, cancelLabelSize.width), height: max(PresentationLayoutMetrics.minimumInteractiveSize, cancelLabelSize.height))
         var bottomButtonY = layout.size.height - layout.intrinsicInsets.bottom - cancelSize.height - passcodeLayout.keyboard.deleteOffset
         var cancelX = floor(keyboardFrame.minX + keyboardButtonSize.width / 2.0 - cancelSize.width / 2.0)
         var cancelY = bottomButtonY
@@ -648,25 +673,27 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
         
         transition.updateFrame(node: self.cancelButtonNode, frame: CGRect(origin: CGPoint(x: cancelX, y: cancelY), size: cancelSize))
         
-        let deleteSize = self.deleteButtonNode.measure(layout.size)
+        let deleteLabelSize = self.deleteButtonNode.measure(layout.size)
+        let deleteSize = CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, deleteLabelSize.width), height: max(PresentationLayoutMetrics.minimumInteractiveSize, deleteLabelSize.height))
         transition.updateFrame(node: self.deleteButtonNode, frame: CGRect(origin: CGPoint(x: floor(keyboardFrame.maxX - keyboardButtonSize.width / 2.0 - deleteSize.width / 2.0), y: bottomButtonY), size: deleteSize))
         
         if let biometricIcon = self.biometricButtonNode.image(for: .normal) {
-            var biometricX = layout.safeInsets.left + floor((layoutSize.width - biometricIcon.size.width) / 2.0)
+            let biometricSize = CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, biometricIcon.size.width), height: max(PresentationLayoutMetrics.minimumInteractiveSize, biometricIcon.size.height))
+            var biometricX = layout.safeInsets.left + floor((layoutSize.width - biometricSize.width) / 2.0)
             var biometricY: CGFloat = 0.0
             if isLandscape {
                 if bottomInset > 0 && keyboardHidden {
                     biometricX = cancelX + cancelSize.width + 64.0
                 }
-                biometricY = cancelY + floor((cancelSize.height - biometricIcon.size.height) / 2.0)
+                biometricY = cancelY + floor((cancelSize.height - biometricSize.height) / 2.0)
             } else {
                 if bottomInset > 0 && keyboardHidden {
-                    biometricY = inputFieldFrame.maxY + floor((layout.size.height - bottomInset - inputFieldFrame.maxY - biometricIcon.size.height) / 2.0)
+                    biometricY = inputFieldFrame.maxY + floor((layout.size.height - bottomInset - inputFieldFrame.maxY - biometricSize.height) / 2.0)
                 } else {
                     biometricY = keyboardFrame.maxY + passcodeLayout.keyboard.biometricsOffset
                 }
             }
-            transition.updateFrame(node: self.biometricButtonNode, frame: CGRect(origin: CGPoint(x: biometricX, y: biometricY), size: biometricIcon.size))
+            transition.updateFrame(node: self.biometricButtonNode, frame: CGRect(origin: CGPoint(x: biometricX, y: biometricY), size: biometricSize))
         }
     }
 }

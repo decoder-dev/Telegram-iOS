@@ -229,7 +229,9 @@ private struct Month: Equatable {
     }
 }
 
-private let durationFont = Font.semibold(11.0)
+private func durationFont(fontSize: CGFloat) -> UIFont {
+    Font.semibold(floor(fontSize * 11.0 / 17.0))
+}
 private let minDurationImage: UIImage = {
     let image = generateImage(CGSize(width: 20.0, height: 20.0), rotatedContext: { size, context in
         context.clear(CGRect(origin: CGPoint(), size: size))
@@ -272,11 +274,11 @@ private final class DurationLayer: CALayer {
         return nullAction
     }
 
-    func update(duration: Int32, isMin: Bool) {
+    func update(duration: Int32, isMin: Bool, fontSize: CGFloat) {
         if isMin {
             self.contents = minDurationImage.cgImage
         } else {
-            let string = NSAttributedString(string: stringForDuration(duration), font: durationFont, textColor: .white)
+            let string = NSAttributedString(string: stringForDuration(duration), font: durationFont(fontSize: fontSize), textColor: .white)
             let bounds = string.boundingRect(with: CGSize(width: 100.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil)
             let textSize = CGSize(width: ceil(bounds.width), height: ceil(bounds.height))
             let sideInset: CGFloat = 6.0
@@ -307,7 +309,7 @@ private protocol ItemLayer: SparseItemGridLayer {
     var hasContents: Bool { get set }
     func setSpoilerContents(_ contents: Any?)
     
-    func updateDuration(duration: Int32?, isLivePhoto: Bool, isMin: Bool, minFactor: CGFloat)
+    func updateDuration(duration: Int32?, isLivePhoto: Bool, isMin: Bool, minFactor: CGFloat, fontSize: CGFloat)
     func updateSelection(theme: CheckNodeTheme, isSelected: Bool?, animated: Bool)
     func updateHasSpoiler(hasSpoiler: Bool)
     
@@ -369,7 +371,7 @@ private final class GenericItemLayer: CALayer, ItemLayer {
         self.item = item
     }
 
-    func updateDuration(duration: Int32?, isLivePhoto: Bool, isMin: Bool, minFactor: CGFloat) {
+    func updateDuration(duration: Int32?, isLivePhoto: Bool, isMin: Bool, minFactor: CGFloat, fontSize: CGFloat) {
         self.minFactor = minFactor
 
         if isLivePhoto && !isMin {
@@ -392,10 +394,10 @@ private final class GenericItemLayer: CALayer, ItemLayer {
         
         if let duration {
             if let durationLayer = self.durationLayer {
-                durationLayer.update(duration: duration, isMin: isMin)
+                durationLayer.update(duration: duration, isMin: isMin, fontSize: fontSize)
             } else {
                 let durationLayer = DurationLayer()
-                durationLayer.update(duration: duration, isMin: isMin)
+                durationLayer.update(duration: duration, isMin: isMin, fontSize: fontSize)
                 self.addSublayer(durationLayer)
                 durationLayer.frame = CGRect(origin: CGPoint(x: self.bounds.width - 3.0, y: self.bounds.height - 3.0), size: CGSize())
                 durationLayer.transform = CATransform3DMakeScale(minFactor, minFactor, 1.0)
@@ -673,6 +675,7 @@ private final class SparseItemGridBindingImpl: SparseItemGridBinding, ListShimme
     let chatControllerInteraction: ChatControllerInteraction
     var chatPresentationData: ChatPresentationData
     var checkNodeTheme: CheckNodeTheme
+    var listsFontSizeBase: CGFloat
 
     var loadHoleImpl: ((SparseItemGrid.HoleAnchor, SparseItemGrid.HoleLocation) -> Signal<Never, NoError>)?
     var onTapImpl: ((VisualMediaItem) -> Void)?
@@ -700,6 +703,7 @@ private final class SparseItemGridBindingImpl: SparseItemGridBinding, ListShimme
 
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
         self.strings = presentationData.strings
+        self.listsFontSizeBase = presentationData.listsFontSize.baseDisplaySize
 
         let themeData = ChatPresentationThemeData(theme: presentationData.theme, wallpaper: presentationData.chatWallpaper)
         self.chatPresentationData = ChatPresentationData(theme: themeData, fontSize: presentationData.chatFontSize, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, nameDisplayOrder: presentationData.nameDisplayOrder, disableAnimations: true, largeEmoji: presentationData.largeEmoji, chatBubbleCorners: presentationData.chatBubbleCorners, animatedEmojiScale: 1.0)
@@ -709,6 +713,7 @@ private final class SparseItemGridBindingImpl: SparseItemGridBinding, ListShimme
 
     func updatePresentationData(presentationData: PresentationData) {
         self.strings = presentationData.strings
+        self.listsFontSizeBase = presentationData.listsFontSize.baseDisplaySize
 
         let themeData = ChatPresentationThemeData(theme: presentationData.theme, wallpaper: presentationData.chatWallpaper)
         self.chatPresentationData = ChatPresentationData(theme: themeData, fontSize: presentationData.chatFontSize, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, nameDisplayOrder: presentationData.nameDisplayOrder, disableAnimations: true, largeEmoji: presentationData.largeEmoji, chatBubbleCorners: presentationData.chatBubbleCorners, animatedEmojiScale: 1.0)
@@ -997,7 +1002,7 @@ private final class SparseItemGridBindingImpl: SparseItemGridBinding, ListShimme
                         duration = file.duration.flatMap { Int32(floor($0)) }
                         isMin = layer.bounds.width < 80.0
                     }
-                    layer.updateDuration(duration: duration, isLivePhoto: isLivePhoto, isMin: isMin, minFactor: min(1.0, layer.bounds.height / 74.0))
+                    layer.updateDuration(duration: duration, isLivePhoto: isLivePhoto, isMin: isMin, minFactor: min(1.0, layer.bounds.height / 74.0), fontSize: self.listsFontSizeBase)
                 }
 
                 if let selectionState = self.chatControllerInteraction.selectionState {
@@ -1093,6 +1098,27 @@ public protocol PeerInfoScreenNodeProtocol: AnyObject {
     func displaySharedMediaFastScrollingTooltip()
 }
 
+private final class VisualMediaGridAccessibilityElement: UIAccessibilityElement {
+    var activate: () -> Bool = {
+        return false
+    }
+    var openContextMenu: () -> Bool = {
+        return false
+    }
+
+    override init(accessibilityContainer container: Any) {
+        super.init(accessibilityContainer: container)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        return self.activate()
+    }
+
+    @objc func accessibilityOpenContextMenu(_ action: UIAccessibilityCustomAction) -> Bool {
+        return self.openContextMenu()
+    }
+}
+
 public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScrollViewDelegate, ASGestureRecognizerDelegate {
     public enum ContentType {
         case photoOrVideo
@@ -1133,6 +1159,7 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
     private let contextGestureContainerNode: ContextControllerSourceNode
     private let itemGrid: SparseItemGrid
     private let itemGridBinding: SparseItemGridBindingImpl
+    private var gridAccessibilityElements: [EngineMessage.Id: VisualMediaGridAccessibilityElement] = [:]
     private let listBackgroundView: UIImageView
     private let listMaskView: UIImageView
     private let directMediaImageCache: DirectMediaImageCache
@@ -1351,6 +1378,7 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
             strongSelf.paneDidScroll?()
 
             strongSelf.cancelPreviewGestures()
+            strongSelf.updateGridAccessibilityElements()
         }
 
         self.itemGridBinding.coveringInsetOffsetUpdatedImpl = { [weak self] transition in
@@ -1898,6 +1926,83 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         }
         return nil
     }
+
+    private func updateGridAccessibilityElements() {
+        switch self.contentType {
+        case .files, .voiceAndVideoMessages, .music:
+            self.gridAccessibilityElements.removeAll()
+            self.itemGrid.view.accessibilityElements = nil
+            return
+        case .photo, .video, .photoOrVideo, .gifs:
+            break
+        }
+
+        var accessibilityElements: [UIAccessibilityElement] = []
+        var validMessageIds: Set<EngineMessage.Id> = []
+        self.itemGrid.forEachVisibleItem { [weak self] displayItem in
+            guard let self, let itemLayer = displayItem.layer as? GenericItemLayer, let item = itemLayer.item, !itemLayer.isHidden else {
+                return
+            }
+            validMessageIds.insert(item.message.id)
+
+            let accessibilityElement: VisualMediaGridAccessibilityElement
+            if let current = self.gridAccessibilityElements[item.message.id] {
+                accessibilityElement = current
+            } else {
+                accessibilityElement = VisualMediaGridAccessibilityElement(accessibilityContainer: self.itemGrid.view)
+                self.gridAccessibilityElements[item.message.id] = accessibilityElement
+            }
+            accessibilityElement.activate = { [weak self, weak itemLayer] in
+                guard let self, let itemLayer else {
+                    return false
+                }
+                self.itemGridBinding.onTap(item: item, itemLayer: itemLayer, point: CGPoint(x: itemLayer.bounds.midX, y: itemLayer.bounds.midY))
+                return true
+            }
+            accessibilityElement.openContextMenu = { [weak self, weak itemLayer] in
+                guard let self, let itemLayer else {
+                    return false
+                }
+                let rect = self.itemGrid.frameForItem(layer: itemLayer)
+                self.chatControllerInteraction.openMessageContextActions(item.message._asMessage(), self, rect, nil)
+                return true
+            }
+
+            var isVideo = false
+            for media in item.message.effectiveMedia {
+                if let image = media as? TelegramMediaImage, image.video != nil {
+                    isVideo = true
+                    break
+                } else if let file = media as? TelegramMediaFile, file.isVideo || file.isAnimated {
+                    isVideo = true
+                    break
+                }
+            }
+            accessibilityElement.accessibilityLabel = isVideo ? self.presentationData.strings.VoiceOver_Chat_Video : self.presentationData.strings.VoiceOver_Chat_Photo
+            accessibilityElement.accessibilityValue = item.message.text.isEmpty ? nil : item.message.text
+            accessibilityElement.accessibilityTraits = [.button, .image]
+            accessibilityElement.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: self.presentationData.strings.VoiceOver_MessageContextOpenMessageMenu, target: accessibilityElement, selector: #selector(VisualMediaGridAccessibilityElement.accessibilityOpenContextMenu(_:)))
+            ]
+            if self.chatControllerInteraction.selectionState?.selectedIds.contains(item.message.id) == true {
+                accessibilityElement.accessibilityTraits.insert(.selected)
+            }
+            accessibilityElement.accessibilityFrameInContainerSpace = self.itemGrid.frameForItem(layer: itemLayer)
+            accessibilityElements.append(accessibilityElement)
+        }
+        accessibilityElements.sort { lhs, rhs in
+            let lhsFrame = lhs.accessibilityFrameInContainerSpace
+            let rhsFrame = rhs.accessibilityFrameInContainerSpace
+            if abs(lhsFrame.minY - rhsFrame.minY) > UIScreenPixel {
+                return lhsFrame.minY < rhsFrame.minY
+            } else {
+                return lhsFrame.minX < rhsFrame.minX
+            }
+        }
+        self.gridAccessibilityElements = self.gridAccessibilityElements.filter { validMessageIds.contains($0.key) }
+        self.itemGrid.view.isAccessibilityElement = false
+        self.itemGrid.view.accessibilityElements = accessibilityElements
+    }
     
     public func updateHiddenMedia() {
         self.itemGrid.forEachVisibleItem { item in
@@ -1916,6 +2021,7 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
                 itemLayer.isHidden = false
             }
         }
+        self.updateGridAccessibilityElements()
     }
     
     public func transferVelocity(_ velocity: CGFloat) {
@@ -2177,6 +2283,7 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
                 }
                 itemLayer.updateSelection(theme: self.itemGridBinding.checkNodeTheme, isSelected: self.chatControllerInteraction.selectionState?.selectedIds.contains(item.message.id), animated: animated)
             }
+            self.updateGridAccessibilityElements()
 
             let isSelecting = self.chatControllerInteraction.selectionState != nil
             self.itemGrid.pinchEnabled = !isSelecting
@@ -2289,6 +2396,9 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
          
             let listSideInset = isList ? sideInset + 16.0 : sideInset
             self.itemGrid.update(size: size, insets: UIEdgeInsets(top: topInset, left: listSideInset, bottom: bottomInset, right: listSideInset), useSideInsets: !isList, scrollIndicatorInsets: UIEdgeInsets(top: 0.0, left: sideInset, bottom: bottomInset, right: sideInset), lockScrollingAtTop: isScrollingLockedAtTop, fixedItemHeight: fixedItemHeight, fixedItemAspect: nil, items: items, theme: self.itemGridBinding.chatPresentationData.theme.theme, synchronous: wasFirstTime ? .full : .none)
+            DispatchQueue.main.async { [weak self] in
+                self?.updateGridAccessibilityElements()
+            }
             if let initialMessageIndexValue = self.initialMessageIndex, items.items.contains(where: { item in
                 if let _ = item as? VisualMediaItem {
                     return true

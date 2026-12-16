@@ -455,6 +455,7 @@ final class DataUsageScreenComponent: Component {
         
         func update(component: DataUsageScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<ViewControllerComponentContainer.Environment>, transition: ComponentTransition) -> CGSize {
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             if self.component == nil {
                 if let controller = environment.controller() as? DataUsageScreen, let focusOnItemTag = controller.focusOnItemTag {
                     switch focusOnItemTag {
@@ -681,6 +682,7 @@ final class DataUsageScreenComponent: Component {
                 component: AnyComponent(PieChartComponent(
                     theme: environment.theme,
                     strings: environment.strings,
+                    listsFontSizeBase: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                     emptyColor: environment.theme.list.itemAccentColor,
                     chartData: chartData
                 )),
@@ -770,7 +772,7 @@ final class DataUsageScreenComponent: Component {
             }
             let headerViewSize = self.headerView.update(
                 transition: .immediate,
-                component: AnyComponent(Text(text: headerText, font: Font.semibold(20.0), color: environment.theme.list.itemPrimaryTextColor)),
+                component: AnyComponent(Text(text: headerText, font: Font.semibold(floor(fontSize * 20.0 / 17.0)), color: environment.theme.list.itemPrimaryTextColor)),
                 environment: {},
                 containerSize: CGSize(width: floor((availableSize.width) / 0.8), height: 100.0)
             )
@@ -786,8 +788,8 @@ final class DataUsageScreenComponent: Component {
             
             contentHeight += 6.0
             
-            let body = MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)
-            let bold = MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.freeTextColor)
+            let body = MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)
+            let bold = MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.freeTextColor)
             
             let timestampString: String
             if let allStats = self.allStats, allStats.resetTimestamp != 0 {
@@ -899,6 +901,7 @@ final class DataUsageScreenComponent: Component {
                         SegmentControlComponent.Item(id: AnyHashable(SelectedStats.wifi), title: environment.strings.DataUsage_TopSectionWifi)
                     ],
                     selectedId: AnyHashable(self.selectedStats),
+                    fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                     action: { [weak self] id in
                         guard let self, let id = id.base as? SelectedStats else {
                             return
@@ -926,6 +929,7 @@ final class DataUsageScreenComponent: Component {
                     theme: environment.theme,
                     strings: environment.strings,
                     categories: listCategories,
+                    fontSize: fontSize,
                     toggleCategoryExpanded: { [weak self] key in
                         guard let self else {
                             return
@@ -1014,6 +1018,7 @@ final class DataUsageScreenComponent: Component {
                     theme: environment.theme,
                     strings: environment.strings,
                     categories: totalCategories,
+                    fontSize: fontSize,
                     toggleCategoryExpanded: nil
                 )),
                 environment: {},
@@ -1043,6 +1048,7 @@ final class DataUsageScreenComponent: Component {
                         subtitle: stringForAutoDownloadSetting(strings: environment.strings, decimalSeparator: environment.dateTimeFormat.decimalSeparator, settings: self.mediaAutoDownloadSettings, isCellular: self.selectedStats == .mobile),
                         value: "",
                         hasNext: false,
+                        fontSize: fontSize,
                         action: { [weak self] sourceView in
                             guard let self, let component = self.component else {
                                 return
@@ -1107,6 +1113,7 @@ final class DataUsageScreenComponent: Component {
                 component: AnyComponent(DataButtonComponent(
                     theme: environment.theme,
                     title: environment.strings.DataUsage_Reset,
+                    fontSize: fontSize,
                     action: { [weak self] in
                         self?.requestClear()
                     },

@@ -75,19 +75,19 @@ public class ChatMessageBackground: ASDisplayNode {
 
     private var tearBands: [BubbleTearBand] = []
     private var tearMaskView: BubbleTearMaskView?
-    
+
     public var customHighlightColor: UIColor? {
         didSet {
             self.imageView?.tintColor = self.customHighlightColor
         }
     }
-    
+
     public var backgroundFrame: CGRect = .zero
-    
+
     public var hasImage: Bool {
         self.imageViewImage != nil
     }
-    
+
     public override init() {
         self.outlineImageNode = ASImageNode()
         self.outlineImageNode.displaysAsynchronously = false
@@ -543,7 +543,7 @@ public func bubbleMaskForType(_ type: ChatMessageBackgroundType, graphics: Princ
 
 public final class ChatMessageBubbleBackdrop: ASDisplayNode {
     public private(set) var backgroundContent: WallpaperBubbleBackgroundNode?
-    
+
     private var currentType: ChatMessageBackgroundType?
     private var currentMaskMode: Bool?
     private var theme: ChatPresentationThemeData?

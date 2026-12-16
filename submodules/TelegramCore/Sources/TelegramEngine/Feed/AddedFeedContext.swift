@@ -45,7 +45,6 @@ private func fetchAddedFeedPage(account: Account, filterId: Int32, offsetToMaxRe
         }
     }
 #else
-    // The feed API is parked (layer 232): an empty page with no read mark, nothing sent.
     return .single(AddedFeedPage(entries: [], readMaxPosition: nil))
 #endif
 }
@@ -53,6 +52,7 @@ private func fetchAddedFeedPage(account: Account, filterId: Int32, offsetToMaxRe
 private final class AddedFeedContextImpl {
     private let queue: Queue
     private let account: Account
+    private let requestHold: FeedRequestHold
     private let filterId: Int32
 
     private var state: AddedFeedContext.State
@@ -74,9 +74,10 @@ private final class AddedFeedContextImpl {
         return self.statePromise.get()
     }
 
-    init(queue: Queue, account: Account, filterId: Int32) {
+    init(queue: Queue, account: Account, filterId: Int32, requestsHeld: Bool) {
         self.queue = queue
         self.account = account
+        self.requestHold = FeedRequestHold(isHeld: requestsHeld)
         self.filterId = filterId
         self.state = AddedFeedContext.State(entries: [], hasNewer: false, hasOlder: true, readMaxPosition: nil, newestKnownPosition: nil, isLoadingInitial: true, isLoadingNewer: false, isLoadingOlder: false, hasError: false, windowGeneration: 0, windowAnchor: .readMark, windowReadMarkPosition: nil)
         self.pushState()
@@ -151,6 +152,9 @@ private final class AddedFeedContextImpl {
     }
 
     func loadInitial() {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.loadInitial() }) {
+            return
+        }
         self.state.isLoadingInitial = true
         self.state.hasError = false
         self.pushState()
@@ -200,6 +204,9 @@ private final class AddedFeedContextImpl {
     }
 
     func loadNewer(force: Bool) {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.loadNewer(force: force) }) {
+            return
+        }
         guard !self.state.isLoadingInitial, !self.state.isLoadingNewer, force || self.state.hasNewer, let top = self.state.entries.first?.position else {
             return
         }
@@ -226,6 +233,9 @@ private final class AddedFeedContextImpl {
     }
 
     func loadOlder() {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.loadOlder() }) {
+            return
+        }
         guard !self.state.isLoadingInitial, !self.state.isLoadingOlder, self.state.hasOlder, let bottom = self.state.entries.last?.position else {
             return
         }
@@ -250,6 +260,9 @@ private final class AddedFeedContextImpl {
     }
 
     func jumpToNewest() {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.jumpToNewest() }) {
+            return
+        }
         self.newerDisposable.set(nil)
         self.olderDisposable.set(nil)
         self.state.isLoadingOlder = false
@@ -278,6 +291,9 @@ private final class AddedFeedContextImpl {
     }
 
     func revalidate() {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.revalidate() }) {
+            return
+        }
         switch addedFeedRevalidation(hasEntries: !self.state.entries.isEmpty, isLoadingInitial: self.state.isLoadingInitial, hasNewer: self.state.hasNewer) {
         case .none:
             if !self.state.isLoadingInitial {
@@ -293,6 +309,9 @@ private final class AddedFeedContextImpl {
     }
 
     func markRead(upTo position: EngineFeedPosition) {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.markRead(upTo: position) }) {
+            return
+        }
         guard let advanced = advancedFeedReadPosition(current: self.state.readMaxPosition, candidate: position) else {
             return
         }
@@ -313,6 +332,9 @@ private final class AddedFeedContextImpl {
     }
 
     func markAllRead() {
+        if self.requestHold.keepIfHeld({ [weak self] in self?.markAllRead() }) {
+            return
+        }
         if let position = self.state.newestKnownPosition ?? self.state.entries.first?.position {
             self.markRead(upTo: position)
         }
@@ -327,6 +349,12 @@ private final class AddedFeedContextImpl {
         let filterId = self.filterId
         let applyLocally = account.postbox.transaction { transaction -> Void in
             applyFeedReadState(transaction: transaction, filterId: filterId, maxPosition: position)
+        }
+        // The feed endpoint also marks its channels read: Ghost receipts must stay local.
+        if ForkGhostModeSettings.shouldSuppressMessageReads {
+            self.readRequestDisposables.add(applyLocally.start())
+            self.persist()
+            return
         }
 #if TELEGRAM_NEWS_FEED_API
         self.readRequestDisposables.add((applyLocally
@@ -346,6 +374,10 @@ private final class AddedFeedContextImpl {
         self.readRequestDisposables.add(applyLocally.start())
 #endif
         self.persist()
+    }
+
+    func releaseRequests() {
+        self.requestHold.release()
     }
 
     private func persist() {
@@ -404,11 +436,18 @@ public final class AddedFeedContext {
         }
     }
 
-    init(account: Account, filterId: Int32) {
+    init(account: Account, filterId: Int32, requestsHeld: Bool) {
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return AddedFeedContextImpl(queue: queue, account: account, filterId: filterId)
+            return AddedFeedContextImpl(queue: queue, account: account, filterId: filterId, requestsHeld: requestsHeld)
         })
+    }
+
+    /// Starts requests deferred while the tab loaded from its cache.
+    public func releaseRequests() {
+        self.impl.with { impl in
+            impl.releaseRequests()
+        }
     }
 
     /// `force`: load even when the window is believed to reach the newest post (a pull to refresh).

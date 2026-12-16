@@ -20,6 +20,7 @@ import Markdown
 private final class PhoneAndCountryNode: ASDisplayNode {
     let strings: PresentationStrings
     let theme: PresentationTheme
+    let listFontSize: CGFloat
     
     let countryButton: CountryButtonNode
     let countryButtonArrow: ASImageNode
@@ -35,9 +36,10 @@ private final class PhoneAndCountryNode: ASDisplayNode {
     
     var hasCountry = false
     
-    init(strings: PresentationStrings, theme: PresentationTheme) {
+    init(strings: PresentationStrings, theme: PresentationTheme, listFontSize: CGFloat = 17.0) {
         self.strings = strings
         self.theme = theme
+        self.listFontSize = listFontSize
         
         let inset: CGFloat = 24.0
         
@@ -219,7 +221,7 @@ private final class PhoneAndCountryNode: ASDisplayNode {
             self.countryButton.setCountryTitle(countryId: country.id, name: localizedName, font: Font.regular(20.0), color: self.theme.list.itemAccentColor)
             self.hasCountry = true
             
-            let maskFont = Font.with(size: 20.0, design: .regular, traits: [.monospacedNumbers])
+            let maskFont = Font.with(size: floor(self.listFontSize * 20.0 / 17.0), design: .regular, traits: [.monospacedNumbers])
             if let mask = AuthorizationSequenceCountrySelectionController.lookupPatternByNumber(number, preferredCountries: self.preferredCountryIdForCode).flatMap({ NSAttributedString(string: $0, font: maskFont, textColor: self.theme.list.itemPlaceholderTextColor) }) {
                 self.phoneInputNode.numberField.textField.attributedPlaceholder = nil
                 self.phoneInputNode.mask = mask
@@ -264,18 +266,23 @@ private final class PhoneAndCountryNode: ASDisplayNode {
 }
 
 private final class ContactSyncNode: ASDisplayNode {
+    private let theme: PresentationTheme
+    private let strings: PresentationStrings
     private let titleNode: ImmediateTextNode
     let switchNode: SwitchNode
     
     init(theme: PresentationTheme, strings: PresentationStrings) {
+        self.theme = theme
+        self.strings = strings
         self.titleNode = ImmediateTextNode()
-        self.titleNode.maximumNumberOfLines = 1
-        self.titleNode.attributedText = NSAttributedString(string: strings.Privacy_ContactsSync, font: Font.regular(17.0), textColor: theme.list.itemPrimaryTextColor)
+        self.titleNode.maximumNumberOfLines = 0
+        self.titleNode.attributedText = NSAttributedString(string: strings.Privacy_ContactsSync, font: Font.regular(UIFont.preferredFont(forTextStyle: .body).pointSize), textColor: theme.list.itemPrimaryTextColor)
         self.switchNode = SwitchNode()
         self.switchNode.frameColor = theme.list.itemSwitchColors.frameColor
         self.switchNode.contentColor = theme.list.itemSwitchColors.contentColor
         self.switchNode.handleColor = theme.list.itemSwitchColors.handleColor
         self.switchNode.isOn = true
+        self.switchNode.accessibilityLabel = strings.Privacy_ContactsSync
         
         super.init()
         
@@ -284,6 +291,7 @@ private final class ContactSyncNode: ASDisplayNode {
     }
     
     func updateLayout(width: CGFloat) -> CGSize {
+        self.titleNode.attributedText = NSAttributedString(string: self.strings.Privacy_ContactsSync, font: UIFont.preferredFont(forTextStyle: .body), textColor: self.theme.list.itemPrimaryTextColor)
         var switchSize = CGSize(width: 51.0, height: 31.0)
         if let switchView = self.switchNode.view as? UISwitch {
             if self.switchNode.bounds.size.width.isZero {
@@ -293,13 +301,18 @@ private final class ContactSyncNode: ASDisplayNode {
         }
         
         let inset: CGFloat = 24.0
-        let titleSize = self.titleNode.updateLayout(CGSize(width: width - switchSize.width - inset * 2.0 - 8.0, height: .greatestFiniteMagnitude))
-        let height: CGFloat = 40.0
+        let titleSize = self.titleNode.updateLayout(CGSize(width: max(1.0, width - switchSize.width - inset * 2.0 - 12.0), height: .greatestFiniteMagnitude))
+        let height: CGFloat = max(PresentationLayoutMetrics.minimumInteractiveSize, titleSize.height + 16.0)
         self.titleNode.frame = CGRect(origin: CGPoint(x: inset, y: floor((height - titleSize.height) / 2.0)), size: titleSize)
         self.switchNode.frame = CGRect(origin: CGPoint(x: width - inset - switchSize.width, y: floor((height - switchSize.height) / 2.0)), size: switchSize)
         return CGSize(width: width, height: height)
     }
 }
+
+
+/// Scene 01: signing in opens with the app's name; the notice under it still asks for the country code and number.
+/// Changing the number keeps its own title.
+private let authorizationPhoneEntryBrandTitle = "BananaGram"
 
 final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     private let sharedContext: SharedAccountContext
@@ -307,6 +320,15 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     private let strings: PresentationStrings
     private let theme: PresentationTheme
     private let hasOtherAccounts: Bool
+    private let formNode = AuthorizationFormNode()
+    private var layoutArguments: (ContainerViewLayout, CGFloat)?
+    private var showsPasskeyLoginOption = false
+    private var displaysAnimation = true
+    private var previousReduceMotion: Bool?
+    private var noticePresentation: (font: UIFont, passkey: Bool)?
+    private var reduceMotion: Bool {
+        return UIAccessibility.isReduceMotionEnabled || self.sharedContext.currentPresentationData.with { $0.reduceMotion }
+    }
     
     private let animationNode: AnimatedStickerNode
     private let managedAnimationNode: ManagedPhoneAnimationNode
@@ -319,6 +341,13 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     private let proceedNode: SolidRoundedButtonNode
     
     private var qrNode: ASImageNode?
+    private var qrOverlayView: UIView?
+    private var qrCardView: UIView?
+    private var qrTitleLabel: UILabel?
+    private var qrSubtitleLabel: UILabel?
+    private var qrCloseButton: UIButton?
+    private var qrImageContainerView: UIView?
+    private var qrActivityIndicator: UIActivityIndicatorView?
     private let exportTokenDisposable = MetaDisposable()
     private let tokenEventsDisposable = MetaDisposable()
     var accountUpdated: ((UnauthorizedAccount) -> Void)?
@@ -402,10 +431,10 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         self.titleNode = ASTextNode()
         self.titleNode.isUserInteractionEnabled = true
         self.titleNode.displaysAsynchronously = false
-        self.titleNode.attributedText = NSAttributedString(string: account == nil ? strings.Login_NewNumber : strings.Login_PhoneTitle, font: Font.light(30.0), textColor: theme.list.itemPrimaryTextColor)
+        self.titleNode.attributedText = NSAttributedString(string: account == nil ? strings.Login_NewNumber : authorizationPhoneEntryBrandTitle, font: Font.bold(UIFont.preferredFont(forTextStyle: .title1).pointSize), textColor: theme.list.itemPrimaryTextColor)
         
         self.titleActivateAreaNode = AccessibilityAreaNode()
-        self.titleActivateAreaNode.accessibilityTraits = .staticText
+        self.titleActivateAreaNode.accessibilityTraits = [.header]
         
         self.noticeNode = ImmediateTextNode()
         self.noticeNode.maximumNumberOfLines = 0
@@ -416,11 +445,11 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         self.noticeActivateAreaNode = AccessibilityAreaNode()
         self.noticeActivateAreaNode.accessibilityTraits = .staticText
         
-        self.noticeNode.attributedText = NSAttributedString(string: account == nil ? strings.ChangePhoneNumberNumber_Help : strings.Login_PhoneAndCountryHelp, font: Font.regular(17.0), textColor: theme.list.itemPrimaryTextColor, paragraphAlignment: .center)
+        self.noticeNode.attributedText = NSAttributedString(string: account == nil ? strings.ChangePhoneNumberNumber_Help : strings.Login_PhoneAndCountryHelp, font: Font.regular(self.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemPrimaryTextColor, paragraphAlignment: .center)
         
         self.contactSyncNode = ContactSyncNode(theme: theme, strings: strings)
         
-        self.phoneAndCountryNode = PhoneAndCountryNode(strings: strings, theme: theme)
+        self.phoneAndCountryNode = PhoneAndCountryNode(strings: strings, theme: theme, listFontSize: self.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
         
         self.proceedNode = SolidRoundedButtonNode(title: self.strings.Login_Continue, theme: SolidRoundedButtonTheme(theme: self.theme), glass: false, height: 50.0, cornerRadius: 50 * 0.5)
         self.proceedNode.progressType = .embedded
@@ -435,16 +464,23 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         
         self.backgroundColor = theme.list.plainBackgroundColor
         
-        self.addSubnode(self.titleNode)
-        self.addSubnode(self.noticeNode)
-        self.addSubnode(self.titleActivateAreaNode)
-        self.addSubnode(self.noticeActivateAreaNode)
-        self.addSubnode(self.phoneAndCountryNode)
-        self.addSubnode(self.contactSyncNode)
+        self.addSubnode(self.formNode)
+        self.formNode.addSubnode(self.titleNode)
+        self.formNode.addSubnode(self.noticeNode)
+        self.formNode.addSubnode(self.titleActivateAreaNode)
+        self.formNode.addSubnode(self.noticeActivateAreaNode)
+        self.formNode.addSubnode(self.phoneAndCountryNode)
+        self.formNode.addSubnode(self.contactSyncNode)
         self.addSubnode(self.proceedNode)
-        self.addSubnode(self.animationNode)
-        self.addSubnode(self.managedAnimationNode)
+        self.formNode.addSubnode(self.animationNode)
+        self.formNode.addSubnode(self.managedAnimationNode)
         self.contactSyncNode.isHidden = true
+        self.formNode.requestLayout = { [weak self] in
+            guard let self, let (layout, navigationHeight) = self.layoutArguments else {
+                return
+            }
+            self.containerLayoutUpdated(layout, navigationBarHeight: navigationHeight, transition: .immediate)
+        }
         
         self.noticeNode.highlightAttributeAction = { attributes in
             if let _ = attributes[NSAttributedString.Key(rawValue: "URL")] {
@@ -486,12 +522,17 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         }
         
         self.proceedNode.pressed = { [weak self] in
-            self?.checkPhone?()
+            if let self, !self.inProgress {
+                self.checkPhone?()
+            }
         }
         
         self.animationNode.completed = { [weak self] _ in
-            self?.animationNode.removeFromSupernode()
-            self?.managedAnimationNode.isHidden = false
+            guard let self, !self.reduceMotion else {
+                return
+            }
+            self.animationNode.removeFromSupernode()
+            self.managedAnimationNode.isHidden = !self.displaysAnimation
         }
     }
     
@@ -504,9 +545,6 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         super.didLoad()
         
         self.titleNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.debugTap(_:))))
-        #if DEBUG && false
-        self.noticeNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.debugQrTap(_:))))
-        #endif
     }
     
     private var animationSnapshotView: UIView?
@@ -539,6 +577,18 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     }
     
     func animateIn(buttonFrame: CGRect, buttonTitle: String, animationSnapshot: UIView, textSnapshot: UIView) {
+        if self.reduceMotion {
+            self.proceedNode.title = self.strings.Login_Continue
+            self.animationSnapshotView?.removeFromSuperview()
+            self.animationSnapshotView = nil
+            self.textSnapshotView?.removeFromSuperview()
+            self.textSnapshotView = nil
+            let nodes: [ASDisplayNode] = [self.animationNode, self.titleNode, self.noticeNode, self.phoneAndCountryNode, self.contactSyncNode]
+            for node in nodes {
+                node.alpha = 1.0
+            }
+            return
+        }
         self.proceedNode.animateTitle(to: self.strings.Login_Continue)
                 
         self.animationSnapshotView?.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak self] _ in
@@ -579,10 +629,27 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         if self.account == nil {
             return
         }
+        self.showsPasskeyLoginOption = true
+        self.updateNotice()
+        if let (layout, navigationHeight) = self.layoutArguments {
+            self.containerLayoutUpdated(layout, navigationBarHeight: navigationHeight, transition: .immediate)
+        }
+    }
+
+    private func updateNotice() {
+        let bodyFont = UIFont.preferredFont(forTextStyle: .body)
+        if self.noticePresentation?.font == bodyFont, self.noticePresentation?.passkey == self.showsPasskeyLoginOption {
+            return
+        }
+        self.noticePresentation = (bodyFont, self.showsPasskeyLoginOption)
+        if !self.showsPasskeyLoginOption {
+            self.noticeNode.attributedText = NSAttributedString(string: self.account == nil ? self.strings.ChangePhoneNumberNumber_Help : self.strings.Login_PhoneAndCountryHelp, font: bodyFont, textColor: self.theme.list.itemSecondaryTextColor, paragraphAlignment: .center)
+            return
+        }
         let attributedText = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString(self.strings.Login_PhoneWithPasskeySubtitle, attributes: MarkdownAttributes(
-            body: MarkdownAttributeSet(font: Font.regular(17.0), textColor: self.theme.list.itemPrimaryTextColor),
-            bold: MarkdownAttributeSet(font: Font.semibold(17.0), textColor: self.theme.list.itemPrimaryTextColor),
-            link: MarkdownAttributeSet(font: Font.regular(17.0), textColor: self.theme.list.itemAccentColor),
+            body: MarkdownAttributeSet(font: bodyFont, textColor: self.theme.list.itemSecondaryTextColor),
+            bold: MarkdownAttributeSet(font: Font.semibold(bodyFont.pointSize), textColor: self.theme.list.itemPrimaryTextColor),
+            link: MarkdownAttributeSet(font: bodyFont, textColor: self.theme.list.itemAccentColor),
             linkAttribute: { url in
                 return ("URL", url)
             }
@@ -597,16 +664,16 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
     }
     
     func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
+        self.layoutArguments = (layout, navigationBarHeight)
         var insets = layout.insets(options: [])
-        insets.top = layout.statusBarHeight ?? 20.0
+        insets.top = max(layout.statusBarHeight ?? 20.0, navigationBarHeight)
         if let inputHeight = layout.inputHeight, !inputHeight.isZero {
             insets.bottom = max(inputHeight, insets.bottom)
         }
         
         let titleInset: CGFloat = layout.size.width > 320.0 ? 18.0 : 0.0
-        let additionalBottomInset: CGFloat = layout.size.width > 320.0 ? 80.0 : 10.0
-        
-        self.titleNode.attributedText = NSAttributedString(string: self.account == nil ? self.strings.Login_NewNumber : self.strings.Login_PhoneTitle, font: Font.bold(28.0), textColor: self.theme.list.itemPrimaryTextColor)
+        self.updateNotice()
+        self.titleNode.attributedText = NSAttributedString(string: self.account == nil ? self.strings.Login_NewNumber : authorizationPhoneEntryBrandTitle, font: Font.bold(UIFont.preferredFont(forTextStyle: .title1).pointSize), textColor: self.theme.list.itemPrimaryTextColor, paragraphAlignment: .center)
         self.titleActivateAreaNode.accessibilityLabel = self.titleNode.attributedText?.string ?? ""
         
         // iPhone Duo: beside a side strip the content keeps to the band between the side insets. With equal
@@ -625,12 +692,12 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         let bottomMaximumWidth: CGFloat = min(430.0, bottomBandWidth)
         
         let animationSize = CGSize(width: 100.0, height: 100.0)
-        let titleSize = self.titleNode.measure(CGSize(width: maximumWidth, height: CGFloat.greatestFiniteMagnitude))
+        let titleSize = self.titleNode.measure(CGSize(width: max(1.0, maximumWidth - 48.0), height: CGFloat.greatestFiniteMagnitude))
         
         let noticeInset: CGFloat = self.account == nil ? 32.0 : 0.0
         
         let noticeSize = self.noticeNode.updateLayout(CGSize(width: min(274.0 + noticeInset, maximumWidth - 28.0), height: CGFloat.greatestFiniteMagnitude))
-        let proceedHeight = self.proceedNode.updateLayout(width: bottomMaximumWidth - inset * 2.0, transition: transition)
+        let proceedHeight = self.proceedNode.updateLayout(width: bottomMaximumWidth - inset * 2.0, fontSize: UIFont.preferredFont(forTextStyle: .body).pointSize, transition: transition)
         let proceedSize = CGSize(width: bottomMaximumWidth - inset * 2.0, height: proceedHeight)
         
         var items: [AuthorizationLayoutItem] = [
@@ -638,18 +705,6 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             AuthorizationLayoutItem(node: self.noticeNode, size: noticeSize, spacingBefore: AuthorizationLayoutItemSpacing(weight: 18.0, maxValue: 18.0), spacingAfter: AuthorizationLayoutItemSpacing(weight: 0.0, maxValue: 0.0)),
             AuthorizationLayoutItem(node: self.phoneAndCountryNode, size: CGSize(width: maximumWidth, height: 115.0), spacingBefore: AuthorizationLayoutItemSpacing(weight: 30.0, maxValue: 30.0), spacingAfter: AuthorizationLayoutItemSpacing(weight: 0.0, maxValue: 0.0)),
         ]
-        
-        if layout.size.width > 320.0 {
-            items.insert(AuthorizationLayoutItem(node: self.animationNode, size: animationSize, spacingBefore: AuthorizationLayoutItemSpacing(weight: 10.0, maxValue: 10.0), spacingAfter: AuthorizationLayoutItemSpacing(weight: 0.0, maxValue: 0.0)), at: 0)
-            self.proceedNode.isHidden = false
-            self.animationNode.isHidden = false
-            self.animationNode.visibility = true
-        } else {
-            insets.top = navigationBarHeight
-            self.proceedNode.isHidden = true
-            self.animationNode.isHidden = true
-            self.managedAnimationNode.isHidden = true
-        }
         
         let contactSyncSize = self.contactSyncNode.updateLayout(width: maximumWidth)
         if self.hasOtherAccounts {
@@ -667,10 +722,27 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         }
         
         transition.updateFrame(node: self.proceedNode, frame: buttonFrame)
+        let formHeight = max(1.0, buttonFrame.minY - 16.0 - insets.top)
+        self.displaysAnimation = formHeight >= AuthorizationFormNode.minimumHeight(for: items) + animationSize.height + 10.0
+        let reduceMotion = self.reduceMotion
+        if self.previousReduceMotion != reduceMotion {
+            self.previousReduceMotion = reduceMotion
+            if self.animationNode.supernode == nil {
+                self.formNode.addSubnode(self.animationNode)
+            }
+            self.animationNode.setup(source: AnimatedStickerNodeLocalFileSource(name: "IntroPhone"), width: 256, height: 256, playbackMode: reduceMotion ? .still(.start) : .once, mode: .direct(cachePathPrefix: nil))
+        }
+        if self.displaysAnimation {
+            items.insert(AuthorizationLayoutItem(node: self.animationNode, size: animationSize, spacingBefore: AuthorizationLayoutItemSpacing(weight: 10.0, maxValue: 10.0), spacingAfter: AuthorizationLayoutItemSpacing(weight: 0.0, maxValue: 0.0)), at: 0)
+        }
+        self.animationNode.isHidden = !self.displaysAnimation
+        self.animationNode.visibility = self.displaysAnimation
+        self.managedAnimationNode.isHidden = !self.displaysAnimation || reduceMotion || self.animationNode.supernode != nil
         
         self.animationNode.updateLayout(size: animationSize)
         
-        let _ = layoutAuthorizationItems(bounds: CGRect(origin: CGPoint(x: bandMinX, y: insets.top), size: CGSize(width: bandWidth, height: layout.size.height - insets.top - insets.bottom - additionalBottomInset)), items: items, transition: transition, failIfDoesNotFit: false)
+        let focusedField: ASDisplayNode? = self.phoneAndCountryNode.phoneInputNode.numberField.textField.isFirstResponder ? self.numberNode : self.phoneAndCountryNode.phoneInputNode.countryCodeField.textField.isFirstResponder ? self.codeNode : nil
+        self.formNode.update(bounds: CGRect(x: bandMinX, y: insets.top, width: bandWidth, height: formHeight), items: items, focusedNode: focusedField, transition: transition)
         
         transition.updateFrame(node: self.managedAnimationNode, frame: self.animationNode.frame)
         
@@ -710,15 +782,189 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
         }
     }
     
-    @objc private func debugQrTap(_ recognizer: UITapGestureRecognizer) {
-        if self.qrNode == nil {
-            let qrNode = ASImageNode()
-            qrNode.frame = CGRect(origin: CGPoint(x: 16.0, y: 64.0 + 16.0), size: CGSize(width: 200.0, height: 200.0))
-            self.qrNode = qrNode
-            self.addSubnode(qrNode)
-            
-            self.refreshQrToken()
+    func toggleQrLogin() {
+        if self.qrOverlayView != nil {
+            self.hideQrLogin()
+        } else {
+            self.showQrLogin()
         }
+    }
+    
+    private func showQrLogin() {
+        guard self.qrOverlayView == nil, let account = self.account else {
+            return
+        }
+        
+        let isChinese = self.strings.baseLanguageCode.lowercased().hasPrefix("zh")
+        let isRussian = self.strings.baseLanguageCode.lowercased().hasPrefix("ru")
+        
+        let overlayView = UIView(frame: self.bounds)
+        overlayView.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        overlayView.alpha = 0.0
+        
+        let backdropButton = UIButton(type: .custom)
+        backdropButton.frame = overlayView.bounds
+        backdropButton.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdropButton.addTarget(self, action: #selector(self.closeQrPressed), for: .touchUpInside)
+        overlayView.addSubview(backdropButton)
+        
+        let cardView = UIView()
+        cardView.backgroundColor = self.theme.list.blocksBackgroundColor
+        cardView.layer.cornerRadius = 20.0
+        cardView.layer.masksToBounds = true
+        overlayView.addSubview(cardView)
+        
+        let titleLabel = UILabel()
+        titleLabel.font = Font.semibold(20.0)
+        titleLabel.textColor = self.theme.list.itemPrimaryTextColor
+        titleLabel.textAlignment = .center
+        titleLabel.text = isChinese ? "扫码登录" : isRussian ? "Вход по QR-коду" : "Log in by QR Code"
+        cardView.addSubview(titleLabel)
+        
+        let qrContainerView = UIView()
+        qrContainerView.backgroundColor = .white
+        qrContainerView.layer.cornerRadius = 16.0
+        qrContainerView.layer.masksToBounds = true
+        cardView.addSubview(qrContainerView)
+        
+        let activityIndicator = UIActivityIndicatorView(style: .medium)
+        activityIndicator.color = .gray
+        activityIndicator.startAnimating()
+        qrContainerView.addSubview(activityIndicator)
+        
+        let qrNode = ASImageNode()
+        qrNode.displaysAsynchronously = false
+        qrContainerView.addSubview(qrNode.view)
+        
+        let subtitleLabel = UILabel()
+        subtitleLabel.font = Font.regular(14.0)
+        subtitleLabel.textColor = self.theme.list.itemSecondaryTextColor
+        subtitleLabel.textAlignment = .center
+        subtitleLabel.numberOfLines = 0
+        subtitleLabel.text = isChinese
+            ? "1. 打开手机上已登录的 Telegram\n2. 前往「设置」→「设备」→「关联桌面设备」\n3. 将摄像头对准此二维码即可直接登录"
+            : isRussian
+            ? "1. Откройте Telegram на устройстве, где выполнен вход\n2. Перейдите в «Настройки» → «Устройства» → «Подключить устройство»\n3. Наведите камеру на этот QR-код"
+            : "1. Open Telegram on your logged-in device\n2. Go to Settings → Devices → Link Desktop Device\n3. Point your camera at this QR code to log in"
+        cardView.addSubview(subtitleLabel)
+        
+        let closeButton = UIButton(type: .system)
+        closeButton.titleLabel?.font = Font.semibold(16.0)
+        closeButton.setTitle(isChinese ? "关闭" : isRussian ? "Закрыть" : "Close", for: .normal)
+        closeButton.setTitleColor(self.theme.list.itemAccentColor, for: .normal)
+        closeButton.addTarget(self, action: #selector(self.closeQrPressed), for: .touchUpInside)
+        cardView.addSubview(closeButton)
+        
+        self.qrOverlayView = overlayView
+        self.qrCardView = cardView
+        self.qrTitleLabel = titleLabel
+        self.qrSubtitleLabel = subtitleLabel
+        self.qrCloseButton = closeButton
+        self.qrImageContainerView = qrContainerView
+        self.qrActivityIndicator = activityIndicator
+        self.qrNode = qrNode
+        
+        self.view.addSubview(overlayView)
+        self.updateQrOverlayLayout(size: self.bounds.size)
+        
+        UIView.animate(withDuration: 0.2) {
+            overlayView.alpha = 1.0
+        }
+        
+        self.tokenEventsDisposable.set((account.updateLoginTokenEvents
+        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+            self?.refreshQrToken()
+        }))
+        self.refreshQrToken()
+    }
+    
+    func hideQrLogin() {
+        self.exportTokenDisposable.set(nil)
+        self.tokenEventsDisposable.set(nil)
+        
+        guard let overlayView = self.qrOverlayView else {
+            return
+        }
+        self.qrOverlayView = nil
+        self.qrCardView = nil
+        self.qrTitleLabel = nil
+        self.qrSubtitleLabel = nil
+        self.qrCloseButton = nil
+        self.qrImageContainerView = nil
+        self.qrActivityIndicator = nil
+        self.qrNode = nil
+        
+        UIView.animate(withDuration: 0.18, animations: {
+            overlayView.alpha = 0.0
+        }, completion: { _ in
+            overlayView.removeFromSuperview()
+        })
+    }
+    
+    @objc private func closeQrPressed() {
+        self.hideQrLogin()
+    }
+    
+    private func updateQrOverlayLayout(size: CGSize) {
+        guard let overlayView = self.qrOverlayView,
+              let cardView = self.qrCardView,
+              let titleLabel = self.qrTitleLabel,
+              let subtitleLabel = self.qrSubtitleLabel,
+              let closeButton = self.qrCloseButton,
+              let qrContainerView = self.qrImageContainerView,
+              let activityIndicator = self.qrActivityIndicator,
+              let qrNode = self.qrNode,
+              size.width > 0.0 else {
+            return
+        }
+        
+        overlayView.frame = CGRect(origin: .zero, size: size)
+        
+        let cardWidth = min(320.0, size.width - 40.0)
+        let horizontalPadding: CGFloat = 20.0
+        let contentWidth = cardWidth - horizontalPadding * 2.0
+        
+        let titleSize = titleLabel.sizeThatFits(CGSize(width: contentWidth, height: .greatestFiniteMagnitude))
+        titleLabel.frame = CGRect(x: horizontalPadding, y: 22.0, width: contentWidth, height: ceil(titleSize.height))
+        
+        let qrBoxSize: CGFloat = 220.0
+        let qrPadding: CGFloat = 14.0
+        qrContainerView.frame = CGRect(
+            x: floor((cardWidth - qrBoxSize) / 2.0),
+            y: titleLabel.frame.maxY + 16.0,
+            width: qrBoxSize,
+            height: qrBoxSize
+        )
+        activityIndicator.center = CGPoint(x: qrBoxSize / 2.0, y: qrBoxSize / 2.0)
+        qrNode.frame = CGRect(
+            x: qrPadding,
+            y: qrPadding,
+            width: qrBoxSize - qrPadding * 2.0,
+            height: qrBoxSize - qrPadding * 2.0
+        )
+        
+        let subtitleSize = subtitleLabel.sizeThatFits(CGSize(width: contentWidth, height: .greatestFiniteMagnitude))
+        subtitleLabel.frame = CGRect(
+            x: horizontalPadding,
+            y: qrContainerView.frame.maxY + 16.0,
+            width: contentWidth,
+            height: ceil(subtitleSize.height)
+        )
+        
+        closeButton.frame = CGRect(
+            x: horizontalPadding,
+            y: subtitleLabel.frame.maxY + 12.0,
+            width: contentWidth,
+            height: 44.0
+        )
+        
+        let cardHeight = closeButton.frame.maxY + 14.0
+        cardView.frame = CGRect(
+            x: floor((size.width - cardWidth) / 2.0),
+            y: floor((size.height - cardHeight) / 2.0),
+            width: cardWidth,
+            height: cardHeight
+        )
     }
     
     private func refreshQrToken() {
@@ -748,18 +994,19 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             switch result {
             case let .displayToken(token):
                 var tokenString = token.value.base64EncodedString()
-                //print("export token \(tokenString)")
                 tokenString = tokenString.replacingOccurrences(of: "+", with: "-")
                 tokenString = tokenString.replacingOccurrences(of: "/", with: "_")
                 let urlString = "tg://login?token=\(tokenString)"
+                let qrImageSide: CGFloat = 192.0
                 let _ = (qrCode(string: urlString, color: .black, backgroundColor: .white, icon: .none)
                 |> deliverOnMainQueue).startStandalone(next: { _, generate in
                     guard let strongSelf = self else {
                         return
                     }
                     
-                    let context = generate(TransformImageArguments(corners: ImageCorners(), imageSize: CGSize(width: 200.0, height: 200.0), boundingSize: CGSize(width: 200.0, height: 200.0), intrinsicInsets: UIEdgeInsets()))
+                    let context = generate(TransformImageArguments(corners: ImageCorners(), imageSize: CGSize(width: qrImageSide, height: qrImageSide), boundingSize: CGSize(width: qrImageSide, height: qrImageSide), intrinsicInsets: UIEdgeInsets()))
                     if let image = context?.generateImage() {
+                        strongSelf.qrActivityIndicator?.stopAnimating()
                         strongSelf.qrNode?.image = image
                     }
                 })
@@ -778,12 +1025,16 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
                 strongSelf.account = account
                 strongSelf.accountUpdated?(account)
                 strongSelf.tokenEventsDisposable.set((account.updateLoginTokenEvents
-                |> deliverOnMainQueue).startStrict(next: { _ in
+                |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
                     self?.refreshQrToken()
                 }))
                 strongSelf.refreshQrToken()
-            case .loggedIn, .passwordRequested:
-                strongSelf.exportTokenDisposable.set(nil)
+            case let .passwordRequested(account):
+                strongSelf.account = account
+                strongSelf.accountUpdated?(account)
+                strongSelf.hideQrLogin()
+            case .loggedIn:
+                strongSelf.hideQrLogin()
             }
         }))
     }
@@ -796,6 +1047,7 @@ final class PhoneConfirmationController: ViewController {
     
     private let theme: PresentationTheme
     private let strings: PresentationStrings
+    private let listsFontSize: CGFloat
     private let code: String
     private let number: String
     private weak var sourceController: AuthorizationSequencePhoneEntryController?
@@ -817,6 +1069,7 @@ final class PhoneConfirmationController: ViewController {
     class Node: ASDisplayNode {
         private let theme: PresentationTheme
         private let strings: PresentationStrings
+        private let listsFontSize: CGFloat
         
         private let code: String
         private let number: String
@@ -842,9 +1095,10 @@ final class PhoneConfirmationController: ViewController {
         
         private var validLayout: ContainerViewLayout?
         
-        init(theme: PresentationTheme, strings: PresentationStrings, code: String, number: String) {
+        init(theme: PresentationTheme, strings: PresentationStrings, listsFontSize: CGFloat, code: String, number: String) {
             self.theme = theme
             self.strings = strings
+            self.listsFontSize = listsFontSize
             
             self.code = code
             self.number = number
@@ -858,14 +1112,14 @@ final class PhoneConfirmationController: ViewController {
             
             self.textNode = ImmediateTextNode()
             self.textNode.displaysAsynchronously = false
-            self.textNode.attributedText = NSAttributedString(string: strings.Login_PhoneNumberConfirmation, font: Font.regular(17.0), textColor: theme.list.itemPrimaryTextColor)
+            self.textNode.attributedText = NSAttributedString(string: strings.Login_PhoneNumberConfirmation, font: Font.regular(listsFontSize), textColor: theme.list.itemPrimaryTextColor)
             self.textNode.textAlignment = .center
             
             self.textActivateAreaNode = AccessibilityAreaNode()
             self.textActivateAreaNode.accessibilityTraits = .staticText
             
             self.cancelButton = HighlightableButtonNode()
-            self.cancelButton.setTitle(strings.Login_Edit, with: Font.regular(19.0), with: theme.list.itemAccentColor, for: .normal)
+            self.cancelButton.setTitle(strings.Login_Edit, with: Font.regular(floor(listsFontSize * 19.0 / 17.0)), with: theme.list.itemAccentColor, for: .normal)
             self.cancelButton.accessibilityTraits = [.button]
             self.cancelButton.accessibilityLabel = strings.Login_Edit
             
@@ -873,8 +1127,8 @@ final class PhoneConfirmationController: ViewController {
             self.proceedNode.progressType = .embedded
             self.proceedNode.accessibilityIdentifier = "Auth.PhoneConfirm.ContinueButton"
 
-            let font = Font.with(size: 20.0, design: .regular, traits: [.monospacedNumbers])
-            let largeFont = Font.with(size: 34.0, design: .regular, weight: .bold, traits: [.monospacedNumbers])
+            let font = Font.with(size: floor(listsFontSize * 20.0 / 17.0), design: .regular, traits: [.monospacedNumbers])
+            let largeFont = Font.with(size: floor(listsFontSize * 34.0 / 17.0), design: .regular, weight: .bold, traits: [.monospacedNumbers])
             
             self.codeSourceNode = ImmediateTextNode()
             self.codeSourceNode.alpha = 0.0
@@ -1138,9 +1392,10 @@ final class PhoneConfirmationController: ViewController {
         }
     }
     
-    public init(theme: PresentationTheme, strings: PresentationStrings, code: String, number: String, sourceController: AuthorizationSequencePhoneEntryController) {
+    public init(theme: PresentationTheme, strings: PresentationStrings, listsFontSize: CGFloat, code: String, number: String, sourceController: AuthorizationSequencePhoneEntryController) {
         self.theme = theme
         self.strings = strings
+        self.listsFontSize = listsFontSize
         self.code = code
         self.number = number
         self.sourceController = sourceController
@@ -1158,7 +1413,7 @@ final class PhoneConfirmationController: ViewController {
     
     private var isDismissed = false
     override public func loadDisplayNode() {
-        self.displayNode = Node(theme: self.theme, strings: self.strings, code: self.code, number: self.number)
+        self.displayNode = Node(theme: self.theme, strings: self.strings, listsFontSize: self.listsFontSize, code: self.code, number: self.number)
         self.displayNodeDidLoad()
         
         self.controllerNode.proceed = { [weak self] in

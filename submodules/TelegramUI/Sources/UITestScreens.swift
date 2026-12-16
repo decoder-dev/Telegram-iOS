@@ -1,0 +1,338 @@
+import Foundation
+import SwiftSignalKit
+import Display
+import TelegramCore
+import AccountContext
+import ChatListUI
+import ChatInterfaceState
+import SettingsUI
+import TelegramUIPreferences
+import WebUI
+#if targetEnvironment(simulator)
+import UIKit
+import AsyncDisplayKit
+import AnimatedStickerNode
+import TelegramAnimatedStickerNode
+import AuthorizationUI
+#endif
+
+private var uiTestScreenStarted = false
+
+/// Simulator QA: `--ui-test --ui-test-screen <name>` opens that screen a few seconds after the
+/// account is ready, so the workflow can take its screenshot without driving the UI. `chats` is the launch screen.
+func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext) {
+    let arguments = CommandLine.arguments
+    guard arguments.contains("--ui-test"), let index = arguments.firstIndex(of: "--ui-test-screen"), index + 1 < arguments.count, !uiTestScreenStarted else {
+        return
+    }
+    uiTestScreenStarted = true
+    let screen = arguments[index + 1]
+    let context = applicationContext.context
+    let rootController = applicationContext.rootController
+    if let languageIndex = arguments.firstIndex(of: "--ui-test-language"), languageIndex + 1 < arguments.count {
+        ForkPresentationLanguage.uiTestLanguageCode = arguments[languageIndex + 1]
+    }
+    // The fork does not follow the system appearance (one selected theme, no automatic switching), so a dark
+    // screenshot needs the dark theme selected: `--ui-test-theme <day|night|cream|graphite|halloween>`.
+    if let themeIndex = arguments.firstIndex(of: "--ui-test-theme"), themeIndex + 1 < arguments.count {
+        let builtin: PresentationBuiltinThemeReference?
+        switch arguments[themeIndex + 1] {
+        case "day": builtin = .dayClassic
+        case "night": builtin = .night
+        case "cream": builtin = .bananaGramCream
+        case "graphite": builtin = .bananaGramGraphite
+        case "halloween": builtin = .bananaGramHalloween
+        default: builtin = nil
+        }
+        if let builtin {
+            let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { settings in
+                return settings.withUpdatedTheme(.builtin(builtin))
+            }).startStandalone()
+        }
+    }
+    // `--ui-test-compact <list|preview|all>`: Extras › Compact Chat List and/or Compact Message Preview for this launch.
+    // The data is kept between launches, so a launch without it turns both off again.
+    var compactList = false
+    var compactPreview = false
+    if let compactIndex = arguments.firstIndex(of: "--ui-test-compact"), compactIndex + 1 < arguments.count {
+        let value = arguments[compactIndex + 1]
+        compactList = value == "list" || value == "all"
+        compactPreview = value == "preview" || value == "all"
+    }
+    let _ = updateForkExtrasSettingsInteractively(accountManager: context.sharedContext.accountManager, { settings in
+        var settings = settings
+        settings.compactChatList = compactList
+        settings.compactMessagePreview = compactPreview
+        return settings
+    }).startStandalone()
+    Queue.mainQueue().after(3.0) {
+        defer {
+            if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-screen.started"), options: .atomic)
+            }
+        }
+        // `url:<tg link>` opens one of the app's own links in place (`simctl openurl` stops at a system confirmation).
+        if screen.hasPrefix("url:"), let url = URL(string: String(screen.dropFirst(4))) {
+            applicationContext.openUrl(url, external: true)
+            return
+        }
+        switch screen {
+        case "settings":
+            rootController.openSettings(edit: false)
+        case "contacts":
+            rootController.openContacts()
+        case "archive":
+            rootController.pushViewController(ChatListControllerImpl(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, enableDebugActions: false))
+#if targetEnvironment(simulator)
+        case "direct-sticker-playback":
+            rootController.pushViewController(UITestDirectStickerController(context: context))
+        case "change-phone-payment-required":
+            let controller = ChangePhoneNumberController(context: context)
+            rootController.pushViewController(controller)
+            Queue.mainQueue().after(1.0) {
+                (controller as? AuthorizationSequencePhoneEntryController)?.loginWithNumber?("+79991234568", false)
+            }
+#endif
+        case "search":
+            rootController.openChatsController(activateSearch: true)
+        case "chats-folders":
+            test_showOfflineFixtureBirthday(account: context.account)
+            let _ = context.engine.peers.updateChatListFiltersInteractively { filters in
+                let title = ChatFolderTitle(text: "QA Contacts", entities: [], enableAnimations: false)
+                let data = ChatListFilterData(isShared: false, hasSharedLinks: false, categories: .contacts, excludeMuted: false, excludeRead: false, excludeArchived: true, includePeers: ChatListFilterIncludePeers(), excludePeers: [], color: nil)
+                var filters = filters
+                if !filters.contains(.allChats) {
+                    filters.insert(.allChats, at: 0)
+                }
+                if !filters.contains(where: { $0.id == 2 }) {
+                    filters.append(.filter(id: 2, title: title, emoticon: nil, data: data))
+                }
+                return filters
+            }.startStandalone()
+            rootController.openChatsController(activateSearch: false)
+        case "chat-list-edit":
+            rootController.openChatsController(activateSearch: false)
+            rootController.chatListController?.activateEdit()
+        case "compose":
+            rootController.pushViewController(context.sharedContext.makeComposeController(context: context))
+        case "archive-settings":
+            rootController.pushViewController(archiveSettingsController(context: context))
+        case "banana-security":
+            rootController.pushViewController(bananaSecurityController(context: context))
+        case "accounts":
+            rootController.pushViewController(accountOrderController(context: context))
+        case "extras":
+            rootController.pushViewController(forkExtrasController(context: context))
+        case "saved", "saved-chats", "saved-chats:roundtrip":
+            let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+            |> deliverOnMainQueue).startStandalone(next: { peer in
+                guard let peer else {
+                    return
+                }
+                if screen == "saved" {
+                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: rootController, context: context, chatLocation: .peer(peer)))
+                } else if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: true, fromChat: false, requestsContext: nil) {
+                    rootController.pushViewController(controller)
+                    if screen == "saved-chats:roundtrip" {
+                        Queue.mainQueue().after(4.0) {
+                            let _ = rootController.popViewController(animated: true)
+                        }
+                    }
+                }
+            })
+        default:
+            // `chat:user:<id>` / `chat:channel:<id>` opens a fixture chat; `extras:<page>` an Extras page.
+            let parts = screen.split(separator: ":").map(String.init)
+            if (3 ... 4).contains(parts.count), parts[0] == "chat", let id = Int64(parts[2]) {
+                let variant = parts.count == 4 ? parts[3] : nil
+                let namespace = parts[1] == "channel" ? Namespaces.Peer.CloudChannel : Namespaces.Peer.CloudUser
+                let peerId = EnginePeer.Id(namespace: namespace, id: EnginePeer.Id.Id._internalFromInt64Value(id))
+                let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+                |> deliverOnMainQueue).startStandalone(next: { peer in
+                    guard let peer else {
+                        return
+                    }
+                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: rootController, context: context, chatLocation: .peer(peer), completion: { controller in
+                        guard let chat = controller as? ChatControllerImpl, let variant else {
+                            return
+                        }
+                        switch variant {
+                        case "mini-app":
+                            Queue.mainQueue().after(1.0) {
+                                let colors = BotAppSettings(placeholderData: nil, backgroundColor: 0xf0f0f3, backgroundDarkColor: 0x242426, headerColor: 0xeff4fa, headerDarkColor: 0x242426)
+                                let params = WebAppParameters(
+                                    source: .attachMenu, peerId: peerId, botId: peerId, botName: "QA Mini App",
+                                    botVerified: true, botAddress: "", appName: nil, url: "about:blank",
+                                    queryId: nil, payload: nil, buttonText: nil, keepAliveSignal: nil,
+                                    forceHasSettings: false, fullSize: false, appSettings: colors
+                                )
+                                // The offline fixture represents a mini app the account has already opened.
+                                let warningKey = "BananaSecurity.miniAppWarned"
+                                let knownMiniApp = "\(context.account.id.int64):\(peerId.toInt64())"
+                                var knownMiniApps = Set(UserDefaults.standard.stringArray(forKey: warningKey) ?? [])
+                                knownMiniApps.insert(knownMiniApp)
+                                UserDefaults.standard.set(Array(knownMiniApps), forKey: warningKey)
+                                let miniApp = standaloneWebAppController(context: context, params: params, threadId: nil, openUrl: { _, _, _, completion in completion() })
+                                chat.present(miniApp, in: .window(.root))
+                            }
+                            return
+                        case "file-actions":
+                            Queue.mainQueue().after(1.0) {
+                                chat.presentFileMediaPickerOptions(editingMessage: false)
+                            }
+                            return
+                        case "profile":
+                            Queue.mainQueue().after(1.0) {
+                                chat.openPeer(peer: peer, navigation: .info(nil), fromMessage: nil)
+                            }
+                            return
+                        case "reply", "reply-roundtrip":
+                            let _ = (chat.chatDisplayNode.historyNode.topVisibleMessageRange.get()
+                            |> map { $0?.upperBound.id }
+                            |> filter { $0 != nil }
+                            |> take(1)
+                            |> deliverOnMainQueue).startStandalone(next: { [weak chat] messageId in
+                                guard let chat, let messageId else {
+                                    return
+                                }
+                                chat.interfaceInteraction?.setupReplyMessage(messageId, nil, { [weak chat] _, completed in
+                                    completed()
+                                    if variant == "reply-roundtrip" {
+                                        Queue.mainQueue().after(3.0) { [weak chat] in
+                                            chat?.interfaceInteraction?.setupReplyMessage(nil, nil, { _, clearCompleted in
+                                                clearCompleted()
+                                            })
+                                        }
+                                    }
+                                })
+                            })
+                            return
+                        case "keyboard", "roundtrip":
+                            break
+                        default:
+                            return
+                        }
+                        Queue.mainQueue().after(1.0) {
+                            chat.activateInput(type: .text)
+                            chat.updateChatPresentationInterfaceState(interactive: true, { state in
+                                return state.updatedInterfaceState { $0.withUpdatedComposeInputState(ChatTextInputState(inputText: NSAttributedString(string: "A short draft\nA second line for the composer."))) }
+                            })
+                        }
+                        if variant == "roundtrip" {
+                            Queue.mainQueue().after(3.0) {
+                                chat.chatDisplayNode.dismissInput()
+                            }
+                            Queue.mainQueue().after(4.5) {
+                                let _ = rootController.popViewController(animated: true)
+                            }
+                        }
+                    }))
+                })
+            } else if parts.count == 2, parts[0] == "extras" {
+                let focus: ForkExtrasControllerFocus?
+                switch parts[1] {
+                case "appearance": focus = .appearance
+                case "ninja": focus = .ninja
+                case "ghost": focus = .ghost
+                case "privacy": focus = .privacy
+                case "chatList": focus = .chatList
+                case "tabBar": focus = .tabBar
+                case "messages": focus = .messages
+                case "sending": focus = .messageSending
+                case "actions": focus = .messageActions
+                case "messagesMore": focus = .messagesMore
+                case "profileMore": focus = .profileMore
+                case "voice": focus = .voiceAndRound
+                case "media": focus = .media
+                case "profile": focus = .profile
+                case "network": focus = .network
+                default: focus = nil
+                }
+                if let focus {
+                    rootController.pushViewController(forkExtrasController(context: context, focus: focus))
+                }
+            }
+        }
+    }
+}
+
+#if targetEnvironment(simulator)
+private final class UITestDirectStickerController: ViewController {
+    private let sticker: DirectAnimatedStickerNode
+    private let status = UILabel()
+    private let background: UIColor
+    private var frameChanges = 0
+    private var lastFrameIndex: Int?
+    private var started = false
+
+    init(context: AccountContext) {
+        self.sticker = DirectAnimatedStickerNode(lottieSettings: context.lottieRenderingSettings)
+        self.background = context.sharedContext.currentPresentationData.with { $0 }.theme.list.plainBackgroundColor
+        super.init(navigationBarPresentationData: nil)
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadDisplayNode() {
+        self.displayNode = ASDisplayNode()
+        self.displayNode.backgroundColor = self.background
+        self.displayNodeDidLoad()
+        self.status.text = "Loading Lottie"
+        self.status.textColor = .label
+        self.status.textAlignment = .center
+        self.status.translatesAutoresizingMaskIntoConstraints = false
+        self.displayNode.addSubnode(self.sticker)
+        self.sticker.view.translatesAutoresizingMaskIntoConstraints = false
+        self.view.addSubview(self.status)
+        NSLayoutConstraint.activate([
+            self.sticker.view.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+            self.sticker.view.centerYAnchor.constraint(equalTo: self.view.centerYAnchor),
+            self.sticker.view.widthAnchor.constraint(equalToConstant: 140),
+            self.sticker.view.heightAnchor.constraint(equalToConstant: 140),
+            self.status.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+            self.status.topAnchor.constraint(equalTo: self.sticker.view.bottomAnchor, constant: 28)
+        ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !self.started else {
+            return
+        }
+        self.started = true
+        self.sticker.frameUpdated = { [weak self] index, _ in
+            guard let self, self.lastFrameIndex != index else {
+                return
+            }
+            self.lastFrameIndex = index
+            self.frameChanges += 1
+            if self.frameChanges == 12 {
+                self.pauseAndResume()
+            }
+        }
+        self.sticker.setup(source: AnimatedStickerNodeLocalFileSource(name: "Celebrate"), width: 280, height: 280, playbackMode: .loop, mode: .direct(cachePathPrefix: nil))
+        self.sticker.visibility = true
+    }
+
+    private func pauseAndResume() {
+        self.sticker.visibility = false
+        self.status.text = "Lottie paused"
+        Queue.mainQueue().after(2.0) { [weak self] in
+            guard let self, self.frameChanges == 12, !self.sticker.isPlaying else {
+                self?.status.text = "Lottie changed while paused"
+                return
+            }
+            self.status.text = "Lottie resuming"
+            self.sticker.visibility = true
+            Queue.mainQueue().after(2.0) { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.status.text = self.frameChanges >= 16 ? "Lottie playback verified" : "Lottie did not resume"
+            }
+        }
+    }
+}
+#endif

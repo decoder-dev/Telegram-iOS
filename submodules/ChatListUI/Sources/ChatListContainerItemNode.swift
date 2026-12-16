@@ -16,6 +16,9 @@ import EdgeEffect
 import ComponentDisplayAdapters
 
 final class ChatListContainerItemNode: ASDisplayNode {
+    private let forkLiveToken = ForkLiveToken(kind: "chat list container item")
+
+    private var compactLayoutObserver: NSObjectProtocol?
     private final class TopPanelItem {
         let view = ComponentView<Empty>()
         var size: CGSize?
@@ -58,7 +61,7 @@ final class ChatListContainerItemNode: ASDisplayNode {
     private(set) var validLayout: (size: CGSize, insets: UIEdgeInsets, visualNavigationHeight: CGFloat, originalNavigationHeight: CGFloat, inlineNavigationLocation: ChatListControllerLocation?, inlineNavigationTransitionFraction: CGFloat, storiesInset: CGFloat)?
     private var scrollingOffset: (navigationHeight: CGFloat, offset: CGFloat)?
     
-    init(context: AccountContext, controller: ChatListControllerImpl?, location: ChatListControllerLocation, filter: ChatListFilter?, chatListMode: ChatListNodeMode, previewing: Bool, isInlineMode: Bool, controlsHistoryPreload: Bool, presentationData: PresentationData, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, becameEmpty: @escaping (ChatListFilter?) -> Void, emptyAction: @escaping (ChatListFilter?) -> Void, secondaryEmptyAction: @escaping () -> Void, openArchiveSettings: @escaping () -> Void, autoSetReady: Bool, isMainTab: Bool?) {
+    init(context: AccountContext, controller: ChatListControllerImpl?, location: ChatListControllerLocation, filter: ChatListFilter?, chatListMode: ChatListNodeMode, previewing: Bool, isInlineMode: Bool, controlsHistoryPreload: Bool, presentationData: PresentationData, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, becameEmpty: @escaping (ChatListFilter?) -> Void, emptyAction: @escaping (ChatListFilter?) -> Void, secondaryEmptyAction: @escaping () -> Void, openArchiveSettings: @escaping () -> Void, autoSetReady: Bool, isMainTab: Bool?, headerScrollHeight: CGFloat? = nil) {
         self.context = context
         self.controller = controller
         self.location = location
@@ -73,8 +76,10 @@ final class ChatListContainerItemNode: ASDisplayNode {
         
         self.listNode = ChatListNode(context: context, location: location, chatListFilter: filter, previewing: previewing, fillPreloadItems: controlsHistoryPreload, mode: chatListMode, theme: presentationData.theme, fontSize: presentationData.listsFontSize, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, nameSortOrder: presentationData.nameSortOrder, nameDisplayOrder: presentationData.nameDisplayOrder, animationCache: animationCache, animationRenderer: animationRenderer, disableAnimations: true, isInlineMode: isInlineMode, autoSetReady: autoSetReady, isMainTab: isMainTab)
         
-        if let controller, case .chatList(groupId: .root) = controller.location {
-            self.listNode.scrollHeightTopInset = ChatListNavigationBar.searchScrollHeight + ChatListNavigationBar.storiesScrollHeight
+        if let headerScrollHeight {
+            self.listNode.scrollHeightTopInset = headerScrollHeight
+        } else if let controller, case .chatList(groupId: .root) = controller.location {
+            self.listNode.scrollHeightTopInset = (BananaChatListHeader.current.hidesSearch ? 0.0 : ChatListNavigationBar.searchScrollHeight) + ChatListNavigationBar.storiesScrollHeight
         }
         
         self.edgeEffectView = EdgeEffectView()
@@ -142,7 +147,7 @@ final class ChatListContainerItemNode: ASDisplayNode {
                         }
                     }
                     
-                    let emptyNode = ChatListEmptyNode(context: context, subject: subject, isLoading: isLoading, theme: strongSelf.presentationData.theme, strings: strongSelf.presentationData.strings, action: {
+                    let emptyNode = ChatListEmptyNode(context: context, subject: subject, isLoading: isLoading, presentationData: strongSelf.presentationData, action: {
                         self?.emptyAction(filter)
                     }, secondaryAction: {
                         self?.secondaryEmptyAction()
@@ -230,6 +235,10 @@ final class ChatListContainerItemNode: ASDisplayNode {
             })
         }
         
+        self.compactLayoutObserver = NotificationCenter.default.addObserver(forName: ForkExtrasHotFlags.compactLayoutDidChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
+            self?.listNode.refreshItemLayout()
+        })
+        
         if case let .forum(peerId) = location {
             self.peerDataDisposable = (context.engine.data.subscribe(
                 TelegramEngine.EngineData.Item.Peer.StatusSettings(id: peerId)
@@ -253,6 +262,9 @@ final class ChatListContainerItemNode: ASDisplayNode {
     }
     
     deinit {
+        if let compactLayoutObserver = self.compactLayoutObserver {
+            NotificationCenter.default.removeObserver(compactLayoutObserver)
+        }
         self.pollFilterUpdatesDisposable?.dispose()
         self.chatFilterUpdatesDisposable?.dispose()
         self.peerDataDisposable?.dispose()
@@ -298,7 +310,7 @@ final class ChatListContainerItemNode: ASDisplayNode {
         
         self.listNode.updateThemeAndStrings(theme: presentationData.theme, fontSize: presentationData.listsFontSize, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, nameSortOrder: presentationData.nameSortOrder, nameDisplayOrder: presentationData.nameDisplayOrder, disableAnimations: true)
         
-        self.emptyNode?.updateThemeAndStrings(theme: presentationData.theme, strings: presentationData.strings)
+        self.emptyNode?.updatePresentationData(presentationData)
     }
     
     func updateLayout(size: CGSize, insets: UIEdgeInsets, visualNavigationHeight: CGFloat, originalNavigationHeight: CGFloat, inlineNavigationLocation: ChatListControllerLocation?, inlineNavigationTransitionFraction: CGFloat, storiesInset: CGFloat, transition: ContainedViewLayoutTransition) {

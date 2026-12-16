@@ -15,6 +15,14 @@ public class WebAppCancelButtonNode: ASDisplayNode {
     private let labelNode: ImmediateTextNode
     
     public var state: State = .cancel
+    public var accessibilityAction: (() -> Void)? {
+        didSet {
+            self.isAccessibilityElement = self.accessibilityAction != nil
+        }
+    }
+    public var contentWidth: CGFloat {
+        return max(70.0, self.labelNode.frame.width + (self.state == .back ? 11.0 : 0.0))
+    }
     
     private var color: UIColor?
     
@@ -29,6 +37,7 @@ public class WebAppCancelButtonNode: ASDisplayNode {
         }
     }
     private let strings: PresentationStrings
+    private var listFontSize: CGFloat
     
     private weak var colorSnapshotView: UIView?
     
@@ -52,9 +61,10 @@ public class WebAppCancelButtonNode: ASDisplayNode {
         self.setState(self.state, animated: false, animateScale: false, force: true)
     }
     
-    public init(theme: PresentationTheme, strings: PresentationStrings) {
+    public init(theme: PresentationTheme, strings: PresentationStrings, listFontSize: CGFloat = 17.0) {
         self._theme = theme
         self.strings = strings
+        self.listFontSize = listFontSize
         
         self.buttonNode = HighlightTrackingButtonNode()
         
@@ -100,11 +110,21 @@ public class WebAppCancelButtonNode: ASDisplayNode {
     }
     
     private var animatingStateChange = false
+    public override func accessibilityActivate() -> Bool {
+        guard let accessibilityAction = self.accessibilityAction else {
+            return super.accessibilityActivate()
+        }
+        accessibilityAction()
+        return true
+    }
+
     public func setState(_ state: State, animated: Bool, animateScale: Bool = true, force: Bool = false) {
         guard self.state != state || force else {
             return
         }
         self.state = state
+        self.accessibilityTraits = .button
+        self.accessibilityLabel = state == .cancel ? self.strings.Common_Close : self.strings.Common_Back
         
         if let colorSnapshotView = self.colorSnapshotView {
             self.colorSnapshotView = nil
@@ -134,7 +154,7 @@ public class WebAppCancelButtonNode: ASDisplayNode {
         let color = self.color ?? self.theme.rootController.navigationBar.accentTextColor
         
         self.arrowNode.isHidden = state == .cancel
-        self.labelNode.attributedText = NSAttributedString(string: state == .cancel ? self.strings.Common_Close : self.strings.Common_Back, font: Font.regular(17.0), textColor: color)
+        self.labelNode.attributedText = NSAttributedString(string: state == .cancel ? self.strings.Common_Close : self.strings.Common_Back, font: Font.regular(self.listFontSize), textColor: color)
         
         let labelSize = self.labelNode.updateLayout(CGSize(width: 120.0, height: 56.0))
         
@@ -152,6 +172,6 @@ public class WebAppCancelButtonNode: ASDisplayNode {
         self.arrowNode.frame = CGRect(origin: CGPoint(x: -19.0, y: floorToScreenPixels((constrainedSize.height - self.arrowNode.frame.size.height) / 2.0)), size: self.arrowNode.frame.size)
         self.labelNode.frame = CGRect(origin: CGPoint(x: 0.0, y: floorToScreenPixels((constrainedSize.height - self.labelNode.frame.size.height) / 2.0)), size: self.labelNode.frame.size)
 
-        return CGSize(width: 70.0, height: 56.0)
+        return CGSize(width: self.contentWidth, height: 56.0)
     }
 }

@@ -152,31 +152,52 @@ private final class PeerInfoScreenDisclosureItemNode: PeerInfoScreenItemNode {
         self.item = item
         
         self.selectionNode.pressed = item.action
+        self.activateArea.accessibilityIdentifier = "peerInfo.disclosure.\(String(describing: item.id)).\(item.text)"
+        self.activateArea.accessibilityRespondsToUserInteraction = item.action != nil
+        if let action = item.action {
+            self.activateArea.accessibilityTraits = [.button]
+            self.activateArea.activate = {
+                action()
+                return true
+            }
+        } else {
+            self.activateArea.accessibilityTraits = [.staticText]
+            self.activateArea.activate = nil
+        }
         
-        let sideInset: CGFloat = 16.0 + safeInsets.left
-        let sideInsetRight: CGFloat = 16.0 + safeInsets.right
+        let sideInset = PresentationLayoutMetrics.listHorizontalInset + safeInsets.left
+        let sideInsetRight = PresentationLayoutMetrics.listHorizontalInset + safeInsets.right
         let leftInset = (item.icon == nil && item.iconSignal == nil ? sideInset : sideInset + 29.0 + 16.0)
         let rightInset = sideInsetRight + (item.hasArrow ? 18.0 : 0.0)
         let separatorInset = item.icon == nil && item.iconSignal == nil ? sideInset : leftInset - 1.0
-        let titleFont = Font.regular(presentationData.listsFontSize.itemListBaseFontSize)
+        let titleFont = Font.regular(17.0)
+        let usesLargeTextLayout = titleFont.pointSize >= PresentationLayoutMetrics.multilineTextThreshold
+        let stacksLabel: Bool
+        switch item.label {
+        case .text, .coloredText:
+            stacksLabel = usesLargeTextLayout && !item.label.text.isEmpty && item.additionalBadgeLabel == nil
+        default:
+            stacksLabel = false
+        }
         
         self.bottomSeparatorNode.backgroundColor = presentationData.theme.list.itemBlocksSeparatorColor
         
         let textColorValue: UIColor = presentationData.theme.list.itemPrimaryTextColor
         let labelColorValue: UIColor
         let labelFont: UIFont
+        let fontSize = presentationData.listsFontSize.baseDisplaySize
         if case let .semitransparentBadge(_, color) = item.label {
             labelColorValue = color
-            labelFont = Font.semibold(14.0)
+            labelFont = Font.semibold(floor(fontSize * 14.0 / 17.0))
         } else if case .badge = item.label {
             labelColorValue = presentationData.theme.list.itemCheckColors.foregroundColor
-            labelFont = Font.regular(15.0)
+            labelFont = Font.regular(floor(fontSize * 15.0 / 17.0))
         } else if case .titleBadge = item.label {
             labelColorValue = presentationData.theme.list.itemCheckColors.foregroundColor
-            labelFont = Font.medium(11.0)
+            labelFont = Font.medium(floor(fontSize * 11.0 / 17.0))
         } else if case .labelBadge = item.label {
             labelColorValue = presentationData.theme.list.itemCheckColors.foregroundColor
-            labelFont = Font.medium(12.0)
+            labelFont = Font.medium(floor(fontSize * 12.0 / 17.0))
         } else if case let .coloredText(_, color) = item.label {
             switch color {
             case .generic:
@@ -203,20 +224,26 @@ private final class PeerInfoScreenDisclosureItemNode: PeerInfoScreenItemNode {
         } else {
             self.labelNode.attributedText = NSAttributedString(string: item.label.text, font: labelFont, textColor: labelColorValue)
         }
-        self.textNode.maximumNumberOfLines = 1
+        self.textNode.maximumNumberOfLines = usesLargeTextLayout && (stacksLabel || item.label.text.isEmpty) ? 0 : 1
+        self.labelNode.maximumNumberOfLines = stacksLabel ? 0 : 1
         self.textNode.attributedText = NSAttributedString(string: item.text, font: titleFont, textColor: textColorValue)
         
-        let textSize = self.textNode.updateLayout(CGSize(width: width - (leftInset + rightInset), height: .greatestFiniteMagnitude))
+        let textSize = self.textNode.updateLayout(CGSize(width: max(1.0, width - (leftInset + rightInset)), height: .greatestFiniteMagnitude))
         var labelConstrainWidth = width - textSize.width - (leftInset + rightInset)
         if case .semitransparentBadge = item.label {
             labelConstrainWidth -= 16.0
         } else {
             labelConstrainWidth -= 8.0
         }
-        let labelSize = self.labelNode.updateLayout(CGSize(width: labelConstrainWidth, height: .greatestFiniteMagnitude))
-        
-        let height = textSize.height + 32.0
-        let textFrame = CGRect(origin: CGPoint(x: leftInset, y: floorToScreenPixels((height - textSize.height) / 2.0)), size: textSize)        
+        if stacksLabel {
+            labelConstrainWidth = width - leftInset - rightInset
+        }
+        let labelSize = self.labelNode.updateLayout(CGSize(width: max(1.0, labelConstrainWidth), height: .greatestFiniteMagnitude))
+
+        let labelSpacing: CGFloat = 3.0
+        let contentHeight = stacksLabel ? textSize.height + labelSpacing + labelSize.height : max(textSize.height, labelSize.height)
+        let height = max(PresentationLayoutMetrics.minimumInteractiveSize, contentHeight + 32.0)
+        let textFrame = CGRect(origin: CGPoint(x: leftInset, y: floorToScreenPixels((height - contentHeight) / 2.0)), size: textSize)
         
         if item.icon != nil || item.iconSignal != nil {
             if self.iconNode.supernode == nil {
@@ -332,7 +359,9 @@ private final class PeerInfoScreenDisclosureItemNode: PeerInfoScreenItemNode {
             badgeWidth += 2.0
         }
         let labelFrame: CGRect
-        if case .semitransparentBadge = item.label {
+        if stacksLabel {
+            labelFrame = CGRect(origin: CGPoint(x: leftInset, y: textFrame.maxY + labelSpacing), size: labelSize)
+        } else if case .semitransparentBadge = item.label {
             labelFrame = CGRect(origin: CGPoint(x: width - rightInset - badgeWidth + (badgeWidth - labelSize.width) / 2.0, y: floor((height - labelSize.height) / 2.0)), size: labelSize)
         } else if case .badge = item.label {
             labelFrame = CGRect(origin: CGPoint(x: width - rightInset - badgeWidth + (badgeWidth - labelSize.width) / 2.0, y: floor((height - labelSize.height) / 2.0)), size: labelSize)
@@ -355,7 +384,7 @@ private final class PeerInfoScreenDisclosureItemNode: PeerInfoScreenItemNode {
                 self.addSubnode(additionalLabelNode)
             }
             
-            additionalLabelNode.attributedText = NSAttributedString(string: additionalBadgeLabel, font: Font.medium(11.0), textColor: presentationData.theme.list.itemCheckColors.foregroundColor)
+            additionalLabelNode.attributedText = NSAttributedString(string: additionalBadgeLabel, font: Font.medium(floor(fontSize * 11.0 / 17.0)), textColor: presentationData.theme.list.itemCheckColors.foregroundColor)
             let additionalLabelSize = additionalLabelNode.updateLayout(CGSize(width: labelConstrainWidth, height: .greatestFiniteMagnitude))
             additionalLabelNode.frame = CGRect(origin: CGPoint(x: textFrame.maxX + 10.0, y: floor((height - additionalLabelSize.height) / 2.0) + 1.0), size: additionalLabelSize)
         } else if let additionalLabelNode = self.additionalLabelNode {

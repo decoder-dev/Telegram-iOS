@@ -301,7 +301,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 state.controller = environment.controller() as? RecentSessionScreen
             }
             
-            let sideInset: CGFloat = 16.0 + environment.safeInsets.left
+            let sideInset: CGFloat = PresentationLayoutMetrics.listHorizontalInset + environment.safeInsets.left
             
             var contentHeight: CGFloat = 32.0
             switch component.subject {
@@ -420,14 +420,15 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 navigationController.pushViewController(peerInfoController)
             }
             
+            let subtitleFont = Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 15.0 / 17.0))
             switch component.subject {
             case let .session(session):
                 titleString = session.deviceModel
                 if session.isCurrent {
-                    subtitleText = .plain(NSAttributedString(string: strings.Presence_online, font: Font.regular(15.0), textColor: theme.actionSheet.controlAccentColor))
+                    subtitleText = .plain(NSAttributedString(string: strings.Presence_online, font: subtitleFont, textColor: theme.actionSheet.controlAccentColor))
                 } else {
                     let timestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970)
-                    subtitleText = .plain(NSAttributedString(string: stringForRelativeActivityTimestamp(strings: strings, dateTimeFormat: presentationData.dateTimeFormat, relativeTimestamp: session.activityDate, relativeTo: timestamp), font: Font.regular(15.0), textColor: theme.actionSheet.secondaryTextColor))
+                    subtitleText = .plain(NSAttributedString(string: stringForRelativeActivityTimestamp(strings: strings, dateTimeFormat: presentationData.dateTimeFormat, relativeTimestamp: session.activityDate, relativeTo: timestamp), font: subtitleFont, textColor: theme.actionSheet.secondaryTextColor))
                 }
                 subtitleHighlightAction = nil
                 subtitleTapAction = nil
@@ -445,7 +446,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 connectedBot = nil
             case let .website(website, peer):
                 titleString = peer?.compactDisplayTitle ?? ""
-                subtitleText = .plain(NSAttributedString(string: website.domain, font: Font.regular(15.0), textColor: theme.actionSheet.secondaryTextColor))
+                subtitleText = .plain(NSAttributedString(string: website.domain, font: subtitleFont, textColor: theme.actionSheet.secondaryTextColor))
                 subtitleHighlightAction = nil
                 subtitleTapAction = nil
                 
@@ -481,16 +482,16 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 
                 let subtitleString = strings.RecentSession_ConnectedBot_Subtitle
                 if botUsername.isEmpty {
-                    subtitleText = .plain(NSAttributedString(string: subtitleString, font: Font.regular(15.0), textColor: theme.actionSheet.secondaryTextColor))
+                    subtitleText = .plain(NSAttributedString(string: subtitleString, font: subtitleFont, textColor: theme.actionSheet.secondaryTextColor))
                     subtitleHighlightAction = nil
                     subtitleTapAction = nil
                 } else {
                     subtitleText = .markdown(
                         text: "\(subtitleString)\n[\(botUsername)](peer)",
                         attributes: MarkdownAttributes(
-                            body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: theme.actionSheet.secondaryTextColor),
-                            bold: MarkdownAttributeSet(font: Font.regular(15.0), textColor: theme.actionSheet.secondaryTextColor),
-                            link: MarkdownAttributeSet(font: Font.regular(15.0), textColor: theme.actionSheet.controlAccentColor),
+                            body: MarkdownAttributeSet(font: subtitleFont, textColor: theme.actionSheet.secondaryTextColor),
+                            bold: MarkdownAttributeSet(font: subtitleFont, textColor: theme.actionSheet.secondaryTextColor),
+                            link: MarkdownAttributeSet(font: subtitleFont, textColor: theme.actionSheet.controlAccentColor),
                             linkAttribute: { _ in
                                 return (TelegramTextAttributes.URL, "peer")
                             }
@@ -526,7 +527,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 connectedBot = subjectConnectedBot
             }
             
-            let titleFont = Font.bold(24.0)
+            let titleFont = Font.bold(floor(presentationData.listsFontSize.baseDisplaySize * 24.0 / 17.0))
             let title = title.update(
                 component: BalancedTextComponent(
                     text: .markdown(text: titleString, attributes: MarkdownAttributes(body: MarkdownAttributeSet(font: titleFont, textColor: theme.actionSheet.primaryTextColor), bold: MarkdownAttributeSet(font: titleFont, textColor: theme.actionSheet.controlAccentColor), link: MarkdownAttributeSet(font: titleFont, textColor: theme.actionSheet.primaryTextColor), linkAttribute: { _ in return nil })),
@@ -566,7 +567,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 AnyComponentWithIdentity(id: "application", component: AnyComponent(
                     ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: applicationTitle,
@@ -581,7 +582,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                                 component: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
                                         string: applicationString,
-                                        font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize),
+                                        font: Font.regular(17.0),
                                         textColor: theme.list.itemSecondaryTextColor
                                     )),
                                     maximumNumberOfLines: 1
@@ -600,7 +601,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                     AnyComponentWithIdentity(id: "ip", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.AuthSessions_View_IP,
@@ -615,7 +616,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                                     component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
                                             string: ipString,
-                                            font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize),
+                                            font: Font.regular(17.0),
                                             textColor: theme.list.itemSecondaryTextColor
                                         )),
                                         maximumNumberOfLines: 1
@@ -634,7 +635,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 AnyComponentWithIdentity(id: "region", component: AnyComponent(
                     ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.AuthSessions_View_Location,
@@ -649,7 +650,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                                 component: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
                                         string: locationString,
-                                        font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize),
+                                        font: Font.regular(17.0),
                                         textColor: theme.list.itemSecondaryTextColor
                                     )),
                                     maximumNumberOfLines: 1
@@ -668,7 +669,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                     AnyComponentWithIdentity(id: "date", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.RecentSession_ConnectedBot_Date,
@@ -683,7 +684,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                                     component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
                                             string: dateString,
-                                            font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize),
+                                            font: Font.regular(17.0),
                                             textColor: theme.list.itemSecondaryTextColor
                                         )),
                                         maximumNumberOfLines: 1
@@ -701,12 +702,12 @@ private final class RecentSessionSheetContent: CombinedComponent {
             let clientSection = clientSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .glass,
+                    style: .legacy,
                     header: clientSectionHeader.flatMap { header in
                         AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: header,
-                                font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                                font: Font.regular(13.0),
                                 textColor: theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -716,7 +717,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                         AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: footer,
-                                font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                                font: Font.regular(13.0),
                                 textColor: theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -756,11 +757,11 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 let recipientsModeSection = recipientsModeSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.ChatbotSetup_RecipientsSectionHeader,
-                                font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                                font: Font.regular(13.0),
                                 textColor: theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -769,7 +770,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                         items: [
                             AnyComponentWithIdentity(id: "allExcept", component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                 AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
@@ -794,7 +795,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                             ))),
                             AnyComponentWithIdentity(id: "onlySelected", component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -831,15 +832,15 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 let recipientsSummarySection = recipientsSummarySection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .markdown(
                                 text: hasAccessToAllChatsByDefault ? strings.ChatbotSetup_Recipients_ExcludedSectionFooter : strings.ChatbotSetup_Recipients_IncludedSectionFooter,
                                 attributes: MarkdownAttributes(
-                                    body: MarkdownAttributeSet(font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize), textColor: theme.list.freeTextColor),
-                                    bold: MarkdownAttributeSet(font: Font.semibold(presentationData.listsFontSize.itemListBaseHeaderFontSize), textColor: theme.list.freeTextColor),
-                                    link: MarkdownAttributeSet(font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize), textColor: theme.list.itemAccentColor),
+                                    body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: theme.list.freeTextColor),
+                                    bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: theme.list.freeTextColor),
+                                    link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: theme.list.itemAccentColor),
                                     linkAttribute: { _ in
                                         return nil
                                     }
@@ -850,7 +851,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                         items: [
                             AnyComponentWithIdentity(id: "summary", component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -893,15 +894,15 @@ private final class RecentSessionSheetContent: CombinedComponent {
                     let recipientsExcludedSection = recipientsExcludedSection.update(
                         component: ListSectionComponent(
                             theme: theme,
-                            style: .glass,
+                            style: .legacy,
                             header: nil,
                             footer: AnyComponent(MultilineTextComponent(
                                 text: .markdown(
                                     text: strings.ChatbotSetup_Recipients_ExcludedSectionFooter,
                                     attributes: MarkdownAttributes(
-                                        body: MarkdownAttributeSet(font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize), textColor: theme.list.freeTextColor),
-                                        bold: MarkdownAttributeSet(font: Font.semibold(presentationData.listsFontSize.itemListBaseHeaderFontSize), textColor: theme.list.freeTextColor),
-                                        link: MarkdownAttributeSet(font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize), textColor: theme.list.itemAccentColor),
+                                        body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: theme.list.freeTextColor),
+                                        bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: theme.list.freeTextColor),
+                                        link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: theme.list.itemAccentColor),
                                         linkAttribute: { _ in
                                             return nil
                                         }
@@ -912,7 +913,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                             items: [
                                 AnyComponentWithIdentity(id: "excluded", component: AnyComponent(ListActionItemComponent(
                                     theme: theme,
-                                    style: .glass,
+                                    style: .legacy,
                                     title: AnyComponent(VStack([
                                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                             text: .plain(NSAttributedString(
@@ -961,12 +962,12 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 if let allowSecretChats = state.allowSecretChats {
                     optionsSectionItems.append(AnyComponentWithIdentity(id: "allowSecretChats", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.AuthSessions_View_AcceptSecretChats,
-                                    font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize),
+                                    font: Font.regular(17.0),
                                     textColor: theme.list.itemPrimaryTextColor
                                 )),
                                 maximumNumberOfLines: 1
@@ -984,12 +985,12 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 if let allowIncomingCalls = state.allowIncomingCalls {
                     optionsSectionItems.append(AnyComponentWithIdentity(id: "allowIncomingCalls", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.AuthSessions_View_AcceptIncomingCalls,
-                                    font: Font.regular(presentationData.listsFontSize.itemListBaseFontSize),
+                                    font: Font.regular(17.0),
                                     textColor: theme.list.itemPrimaryTextColor
                                 )),
                                 maximumNumberOfLines: 1
@@ -1007,11 +1008,11 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 let optionsSection = optionsSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.AuthSessions_View_AcceptTitle.uppercased(),
-                                font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                                font: Font.regular(13.0),
                                 textColor: theme.list.freeTextColor
                             )),
                             maximumNumberOfLines: 0
@@ -1068,6 +1069,8 @@ private final class RecentSessionSheetComponent: CombinedComponent {
         return { context in
             let environment = context.environment[EnvironmentType.self]
             let controller = environment.controller
+            let presentationData = context.component.context.sharedContext.currentPresentationData.with { $0 }
+            let barButtonSize = PresentationLayoutMetrics.minimumInteractiveSize
             
             let dismiss: (Bool) -> Void = { animated in
                 if animated {
@@ -1102,7 +1105,7 @@ private final class RecentSessionSheetComponent: CombinedComponent {
                     )),
                     leftItem: AnyComponent(
                         GlassBarButtonComponent(
-                            size: CGSize(width: 44.0, height: 44.0),
+                            size: CGSize(width: barButtonSize, height: barButtonSize),
                             backgroundColor: nil,
                             isDark: environment.theme.overallDarkAppearance,
                             state: .glass,
@@ -1122,7 +1125,7 @@ private final class RecentSessionSheetComponent: CombinedComponent {
                         AnyComponent(
                             ButtonComponent(
                                 background: ButtonComponent.Background(
-                                    style: .glass,
+                                    style: .legacy,
                                     color: environment.theme.list.itemDestructiveColor,
                                     foreground: .white,
                                     pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -1131,7 +1134,7 @@ private final class RecentSessionSheetComponent: CombinedComponent {
                                     id: AnyHashable(0),
                                     component: AnyComponent(
                                         MultilineTextComponent(
-                                            text: .plain(NSMutableAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: environment.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))
+                                            text: .plain(NSMutableAttributedString(string: buttonTitle, font: Font.semibold(presentationData.listsFontSize.baseDisplaySize), textColor: environment.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))
                                         )
                                     )
                                 ),

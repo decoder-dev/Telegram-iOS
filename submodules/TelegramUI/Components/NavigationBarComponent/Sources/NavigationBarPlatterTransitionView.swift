@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Display
+import TelegramPresentationData
 import ComponentFlow
 import GlassBackgroundComponent
 
@@ -58,8 +59,9 @@ public final class NavigationBarPlatterTransitionView: UIView {
         public var hidesColumnButtons: Bool
         /// The title's glass pill (the chat header), its frame in this view: the bar's second right platter.
         public var titlePill: NavigationBarTransitionTitlePill?
+        public var titleFontSize: CGFloat
 
-        public init(content: NavigationBarComponent.Content, theme: NavigationBarTheme, strings: NavigationBarStrings, leftInset: CGFloat, rightInset: CGFloat, trailingButtonsInset: CGFloat, rowFrame: CGRect, leadingPressScale: CGFloat = 1.0, leadingPressGlow: CGFloat = 0.0, trailingPressScales: [CGFloat] = [], trailingPressGlows: [CGFloat] = [], columnFrame: CGRect? = nil, hidesColumnButtons: Bool = false, titlePill: NavigationBarTransitionTitlePill? = nil) {
+        public init(content: NavigationBarComponent.Content, theme: NavigationBarTheme, strings: NavigationBarStrings, leftInset: CGFloat, rightInset: CGFloat, trailingButtonsInset: CGFloat, rowFrame: CGRect, leadingPressScale: CGFloat = 1.0, leadingPressGlow: CGFloat = 0.0, trailingPressScales: [CGFloat] = [], trailingPressGlows: [CGFloat] = [], columnFrame: CGRect? = nil, hidesColumnButtons: Bool = false, titlePill: NavigationBarTransitionTitlePill? = nil, titleFontSize: CGFloat = 17.0) {
             self.titlePill = titlePill
             self.content = content
             self.theme = theme
@@ -74,6 +76,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
             self.trailingPressGlows = trailingPressGlows
             self.columnFrame = columnFrame
             self.hidesColumnButtons = hidesColumnButtons
+            self.titleFontSize = titleFontSize
         }
     }
 
@@ -432,9 +435,9 @@ public final class NavigationBarPlatterTransitionView: UIView {
         var layout = SideLayout()
         layout.isDark = side.theme.overallDarkAppearance
         if contentView.leftButtonsWidth > 0.0 {
-            let width = max(44.0, contentView.leftButtonsWidth)
-            layout.frames[.leading] = CGRect(x: side.rowFrame.minX + side.leftInset, y: side.rowFrame.minY, width: width, height: 44.0)
-            contentView.leftButtonsContainer.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: 44.0))
+            let width = max(PresentationLayoutMetrics.minimumInteractiveSize, contentView.leftButtonsWidth)
+            layout.frames[.leading] = CGRect(x: side.rowFrame.minX + side.leftInset, y: side.rowFrame.minY, width: width, height: PresentationLayoutMetrics.minimumInteractiveSize)
+            contentView.leftButtonsContainer.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: PresentationLayoutMetrics.minimumInteractiveSize))
             layout.itemViews[.leading] = contentView.leftButtonsContainer
             layout.tints[.leading] = navigationBarGlassTintColor(contentView.leftCapsuleTint, theme: side.theme)
             layout.signatures[.leading] = navigationBarCapsuleSignature(side.content, role: .leading, columnLength: side.columnFrame?.height, hidesColumnButtons: side.hidesColumnButtons)
@@ -447,9 +450,9 @@ public final class NavigationBarPlatterTransitionView: UIView {
             let maxX = rowMaxX - outerExtent
             outerExtent += pill.extent
             let role: Role = .trailing(index)
-            layout.frames[role] = CGRect(x: maxX - pill.width, y: side.rowFrame.minY, width: pill.width, height: 44.0)
+            layout.frames[role] = CGRect(x: maxX - pill.width, y: side.rowFrame.minY, width: pill.width, height: PresentationLayoutMetrics.minimumInteractiveSize)
             let container = contentView.rightPillContainer(at: index)
-            container.frame = CGRect(origin: CGPoint(), size: CGSize(width: pill.width, height: 44.0))
+            container.frame = CGRect(origin: CGPoint(), size: CGSize(width: pill.width, height: PresentationLayoutMetrics.minimumInteractiveSize))
             layout.itemViews[role] = container
             layout.tints[role] = navigationBarGlassTintColor(contentView.rightPillTints[index], theme: side.theme)
             layout.signatures[role] = navigationBarCapsuleSignature(side.content, role: role, columnLength: side.columnFrame?.height, hidesColumnButtons: side.hidesColumnButtons)
@@ -479,7 +482,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
                 slot += 1
                 layout.frames[role] = frame.offsetBy(dx: columnFrame.minX, dy: columnFrame.minY)
                 container.frame = CGRect(origin: CGPoint(), size: frame.size)
-                layout.itemViews[role] = shape == .back ? self.columnBackItems(kind: kind, container: container, size: frame.size, badge: side.content.badge, theme: side.theme) : container
+                layout.itemViews[role] = shape == .back ? self.columnBackItems(kind: kind, container: container, size: frame.size, badge: side.content.badge, theme: side.theme, titleFontSize: side.titleFontSize) : container
                 layout.tints[role] = tint
                 layout.signatures[role] = navigationBarColumnShapeSignature(side.content, shape: shape, columnLength: columnFrame.height, hidesColumnButtons: side.hidesColumnButtons)
             }
@@ -489,7 +492,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
 
     /// The column back circle's items: its container and, when the bar shows one, the unread badge on its corner (where
     /// `NavigationBarComponent` puts it).
-    private func columnBackItems(kind: SideKind, container: UIView, size: CGSize, badge: String?, theme: NavigationBarTheme) -> UIView {
+    private func columnBackItems(kind: SideKind, container: UIView, size: CGSize, badge: String?, theme: NavigationBarTheme, titleFontSize: CGFloat = 17.0) -> UIView {
         let wrapper: UIView
         if let current = self.columnBackWrappers[kind] {
             wrapper = current
@@ -508,11 +511,12 @@ public final class NavigationBarPlatterTransitionView: UIView {
             if let current = self.columnBadges[kind] {
                 badgeNode = current
             } else {
-                badgeNode = NavigationBarBadgeNode(fillColor: theme.buttonColor, strokeColor: theme.buttonColor, textColor: theme.badgeTextColor)
+                badgeNode = NavigationBarBadgeNode(fillColor: theme.buttonColor, strokeColor: theme.buttonColor, textColor: theme.badgeTextColor, fontSize: titleFontSize)
                 badgeNode.isUserInteractionEnabled = false
                 self.columnBadges[kind] = badgeNode
                 wrapper.addSubnode(badgeNode)
             }
+            badgeNode.updateFontSize(titleFontSize)
             badgeNode.updateTheme(fillColor: theme.buttonColor, strokeColor: theme.buttonColor, textColor: theme.badgeTextColor)
             badgeNode.text = badge
             let badgeSize = badgeNode.measure(CGSize(width: 200.0, height: 100.0))

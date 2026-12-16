@@ -349,7 +349,7 @@ private enum CrashReportEntry: ItemListNodeEntry {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         switch self {
         case let .showAlerts(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Ask to Send Crash Logs", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Ask to Send Crash Logs", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 guard let actions = arguments as? CrashReportActions else { return }
                 let _ = updateExperimentalUISettingsInteractively(accountManager: actions.sharedContext.accountManager, { settings in
                     var settings = settings
@@ -364,7 +364,7 @@ private enum CrashReportEntry: ItemListNodeEntry {
         case let .report(_, _, report):
             let date = DateFormatter.localizedString(from: report.receivedAt, dateStyle: .short, timeStyle: .short)
             let version = "\(report.metadata.applicationVersion) (\(report.metadata.buildVersion))"
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: date, label: version, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: date, label: version, sectionId: self.section, style: .blocks, action: {
                 (arguments as? CrashReportActions)?.open(report)
             }, tag: CrashReportItemTag(id: report.id))
         case let .information(_, text):

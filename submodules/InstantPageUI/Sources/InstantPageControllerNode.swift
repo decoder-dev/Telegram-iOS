@@ -117,7 +117,7 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.pushController = pushController
         self.openPeer = openPeer
         
-        self.navigationBar = InstantPageNavigationBar(strings: strings)
+        self.navigationBar = InstantPageNavigationBar(strings: strings, titleFontSize: context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize)
         self.scrollNode = ASScrollNode()
         self.scrollNodeHeader = ASDisplayNode()
         self.scrollNodeHeader.backgroundColor = .black
@@ -1924,7 +1924,7 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
             return
         }
         if self.settingsNode == nil {
-            let settingsNode = InstantPageSettingsNode(strings: self.strings, settings: settings, currentThemeType: instantPageThemeTypeForSettingsAndTime(themeSettings: self.themeSettings, settings: settings, time: self.themeReferenceDate, forceDarkTheme: self.autoNightModeTriggered), applySettings: { [weak self] settings in
+            let settingsNode = InstantPageSettingsNode(strings: self.strings, settings: settings, currentThemeType: instantPageThemeTypeForSettingsAndTime(themeSettings: self.themeSettings, settings: settings, time: self.themeReferenceDate, forceDarkTheme: self.autoNightModeTriggered), listFontSize: self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize, applySettings: { [weak self] settings in
                 if let strongSelf = self {
                     strongSelf.update(settings: settings, themeSettings: strongSelf.themeSettings, strings: strongSelf.strings)
                     let _ = updateInstantPagePresentationSettingsInteractively(accountManager: strongSelf.context.sharedContext.accountManager, { _ in

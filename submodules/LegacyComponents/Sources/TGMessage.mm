@@ -9,11 +9,12 @@
 
 #import <LegacyComponents/TGTextCheckingResult.h>
 #import <LegacyComponents/TGPeerIdAdapter.h>
-#import <LegacyComponents/TGPhoneUtils.h>
 
 #include <unordered_map>
 
 static void *NSTextCheckingResultTelegramHiddenLinkKey = &NSTextCheckingResultTelegramHiddenLinkKey;
+
+
 
 @implementation NSTextCheckingResult (TGMessage)
 
@@ -139,8 +140,6 @@ typedef enum {
     copyMessage->_realDate = _realDate;
     copyMessage->_randomId = _randomId;
     
-    copyMessage->_actionInfo = _actionInfo;
-    
     copyMessage->_textCheckingResults = _textCheckingResults;
     
     copyMessage->_messageLifetime = _messageLifetime;
@@ -151,10 +150,6 @@ typedef enum {
     
     copyMessage->_contentProperties = [[NSDictionary alloc] initWithDictionary:_contentProperties];
     
-    copyMessage->_hideReplyMarkup = _hideReplyMarkup;
-    
-    copyMessage->_hole = _hole;
-    copyMessage->_group = _group;
     
     return copyMessage;
 }
@@ -273,64 +268,6 @@ typedef enum {
     return flags & TGMessageFlagContainsUnseenMention;
 }
 
-- (int64_t)forwardPeerId
-{
-    for (TGMediaAttachment *attachment in _mediaAttachments)
-    {
-        if (attachment.type == TGForwardedMessageMediaAttachmentType)
-        {
-            TGForwardedMessageMediaAttachment *forwardedMessageAttachment = (TGForwardedMessageMediaAttachment *)attachment;
-            return forwardedMessageAttachment.forwardPeerId;
-        }
-    }
-    
-    return 0;
-}
-
-- (int64_t)groupedId {
-    TGMessageGroupedIdContentProperty *property = _contentProperties[@"groupedId"];
-    return property.groupedId;
-}
-
-- (void)setGroupedId:(int64_t)groupedId {
-    NSMutableDictionary *dict = [[NSMutableDictionary alloc] initWithDictionary:_contentProperties];
-    if (groupedId != 0) {
-        dict[@"groupedId"] = [[TGMessageGroupedIdContentProperty alloc] initWithGroupedId:groupedId];
-    } else {
-        [dict removeObjectForKey:@"groupedId"];
-    }
-    _contentProperties = dict;
-}
-
-- (NSTimeInterval)editDate {
-    TGMessageEditDateContentProperty *property = _contentProperties[@"editDate"];
-    return property.editDate;
-}
-
-- (void)setEditDate:(NSTimeInterval)editDate {
-    NSMutableDictionary *dict = [[NSMutableDictionary alloc] initWithDictionary:_contentProperties];
-    if (editDate > 0) {
-        dict[@"editDate"] = [[TGMessageEditDateContentProperty alloc] initWithEditDate:editDate];
-    } else {
-        [dict removeObjectForKey:@"editDate"];
-    }
-    _contentProperties = dict;
-}
-
-- (TGMessageViewCountContentProperty *)viewCount {
-    return _contentProperties[@"viewCount"];
-}
-
-- (void)setViewCount:(TGMessageViewCountContentProperty *)viewCount {
-    NSMutableDictionary *dict = [[NSMutableDictionary alloc] initWithDictionary:_contentProperties];
-    if (viewCount != nil) {
-        dict[@"viewCount"] = viewCount;
-    } else {
-        [dict removeObjectForKey:@"viewCount"];
-    }
-    _contentProperties = dict;
-}
-
 - (void)setText:(NSString *)text
 {
     _text = text;
@@ -339,136 +276,18 @@ typedef enum {
     _hasNoCheckingResults = false;
 }
 
-- (NSArray *)effectiveTextAndEntities {
-    NSArray *entities = nil;
-    for (id media in self.mediaAttachments) {
-        if ([media isKindOfClass:[TGImageMediaAttachment class]]) {
-            return @[((TGImageMediaAttachment *)media).caption ?: @"", @[]];
-        } else if ([media isKindOfClass:[TGVideoMediaAttachment class]]) {
-            return @[((TGImageMediaAttachment *)media).caption ?: @"", @[]];
-        } else if ([media isKindOfClass:[TGDocumentMediaAttachment class]]) {
-            return @[((TGImageMediaAttachment *)media).caption ?: @"", @[]];
-        } else if ([media isKindOfClass:[TGMessageEntitiesAttachment class]]) {
-            entities = ((TGMessageEntitiesAttachment *)media).entities;
-        }
-    }
-    return @[_text ?: @"", entities ?: @[]];
-}
-
 - (bool)local
 {
     return _mid >= TGMessageLocalMidBaseline;
 }
 
-+ (NSArray *)textCheckingResultsForText:(NSString *)text highlightMentionsAndTags:(bool)highlightMentionsAndTags highlightCommands:(bool)highlightCommands entities:(NSArray *)entities
++ (NSArray *)textCheckingResultsForText:(NSString *)text highlightMentionsAndTags:(bool)highlightMentionsAndTags highlightCommands:(bool)highlightCommands entities:(NSArray *)__unused entities
 {
-    return [self textCheckingResultsForText:text highlightMentionsAndTags:highlightMentionsAndTags highlightCommands:highlightCommands entities:entities highlightAsExternalMentionsAndHashtags:false];
+    return [self textCheckingResultsForText:text highlightMentionsAndTags:highlightMentionsAndTags highlightCommands:highlightCommands entities:nil highlightAsExternalMentionsAndHashtags:false];
 }
 
-+ (NSArray *)textCheckingResultsForText:(NSString *)text highlightMentionsAndTags:(bool)highlightMentionsAndTags highlightCommands:(bool)highlightCommands entities:(NSArray *)entities highlightAsExternalMentionsAndHashtags:(bool)highlightAsExternalMentionsAndHashtags
++ (NSArray *)textCheckingResultsForText:(NSString *)text highlightMentionsAndTags:(bool)highlightMentionsAndTags highlightCommands:(bool)highlightCommands entities:(NSArray *)__unused entities highlightAsExternalMentionsAndHashtags:(bool)highlightAsExternalMentionsAndHashtags
 {
-    if (entities != nil) {
-        NSMutableArray *textCheckingResults = [[NSMutableArray alloc] init];
-        
-        bool hasPhoneEntities = false;
-        for (TGMessageEntity *entity in entities) {
-            if (entity.range.location + entity.range.length > text.length) {
-                continue;
-            }
-            
-            if ([entity isKindOfClass:[TGMessageEntityBold class]]) {
-                [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeBold contents:@""]];
-            } else if ([entity isKindOfClass:[TGMessageEntityBotCommand class]]) {
-                if (entity.range.length > 1) {
-                    [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeCommand contents:[text substringWithRange:NSMakeRange(entity.range.location, entity.range.length)]]];
-                }
-            } else if ([entity isKindOfClass:[TGMessageEntityCode class]]) {
-                [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeCode contents:@""]];
-            } else if ([entity isKindOfClass:[TGMessageEntityEmail class]]) {
-                NSString *email = [text substringWithRange:entity.range];
-                [textCheckingResults addObject:[NSTextCheckingResult linkCheckingResultWithRange:entity.range URL:[NSURL URLWithString:[@"mailto:" stringByAppendingString:email]]]];
-            } else if ([entity isKindOfClass:[TGMessageEntityHashtag class]]) {
-                if (entity.range.length > 1) {
-                    [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeHashtag contents:[text substringWithRange:NSMakeRange(entity.range.location + 1, entity.range.length - 1)]]];
-                }
-            } else if ([entity isKindOfClass:[TGMessageEntityItalic class]]) {
-                [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeItalic contents:@""]];
-            } else if ([entity isKindOfClass:[TGMessageEntityMention class]]) {
-                if (entity.range.length > 1) {
-                    [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeMention contents:[text substringWithRange:NSMakeRange(entity.range.location + 1, entity.range.length - 1)]]];
-                }
-            } else if ([entity isKindOfClass:[TGMessageEntityMentionName class]]) {
-                [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeLink contents:[NSString stringWithFormat:@"tg-user://%d", ((TGMessageEntityMentionName *)entity).userId]]];
-            } else if ([entity isKindOfClass:[TGMessageEntityPre class]]) {
-                [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeCode contents:@""]];
-            } else if ([entity isKindOfClass:[TGMessageEntityTextUrl class]]) {
-                NSTextCheckingResult *result = [NSTextCheckingResult linkCheckingResultWithRange:entity.range URL:[NSURL URLWithString:((TGMessageEntityTextUrl *)entity).url]];
-                [result setIsTelegramHiddenLink:true];
-                [textCheckingResults addObject:result];
-            } else if ([entity isKindOfClass:[TGMessageEntityUrl class]]) {
-                NSString *link = [text substringWithRange:entity.range];
-                NSURL *url = [NSURL URLWithString:link];
-                if (url == nil) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-                    url = [NSURL URLWithString:[link stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding]];
-#pragma clang diagnostic pop
-                }
-                [textCheckingResults addObject:[NSTextCheckingResult linkCheckingResultWithRange:entity.range URL:url]];
-            } else if ([entity isKindOfClass:[TGMessageEntityCashtag class]]) {
-                if (entity.range.length > 1) {
-                    [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeCashtag contents:[text substringWithRange:NSMakeRange(entity.range.location + 1, entity.range.length - 1)]]];
-                }
-            } else if ([entity isKindOfClass:[TGMessageEntityPhone class]]) {
-                NSString *phone = [text substringWithRange:entity.range];
-                phone = [TGPhoneUtils cleanInternationalPhone:phone forceInternational:false];
-                NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"tel:%@", phone]];
-                if (url != nil)
-                    [textCheckingResults addObject:[NSTextCheckingResult linkCheckingResultWithRange:entity.range URL:url]];
-                
-                hasPhoneEntities = true;
-            }
-        }
-        
-        if (!hasPhoneEntities)
-        {
-            SEL sel = @selector(characterAtIndex:);
-            int length = (int)text.length;
-            unichar (*characterAtIndexImp)(id, SEL, NSUInteger) = (unichar (*)(id, SEL, NSUInteger))[text methodForSelector:sel];
-            
-            int digitCount = 0;
-            for (int i = 0; i < length; i++)
-            {
-                unichar c = characterAtIndexImp(text, sel, i);
-                if (c >= '0' && c <= '9') {
-                    digitCount++;
-                    if (digitCount == 2) {
-                        break;
-                    }
-                } else {
-                    digitCount = 0;
-                }
-            }
-            
-            if (digitCount >= 2) {
-                NSError *error = nil;
-                static NSDataDetector *dataDetector = nil;
-                if (dataDetector == nil)
-                    dataDetector = [NSDataDetector dataDetectorWithTypes:(int)(NSTextCheckingTypePhoneNumber) error:&error];
-                [dataDetector enumerateMatchesInString:text options:0 range:NSMakeRange(0, text.length) usingBlock:^(NSTextCheckingResult *match, __unused NSMatchingFlags flags, __unused BOOL *stop)
-                 {
-                     NSTextCheckingType type = [match resultType];
-                     if (type == NSTextCheckingTypePhoneNumber)
-                     {
-                         [textCheckingResults addObject:match];
-                     }
-                 }];
-            }
-        }
-        
-        return textCheckingResults;
-    }
-    
     bool containsSomething = false;
     
     int length = (int)text.length;
@@ -720,92 +539,6 @@ typedef enum {
     return nil;
 }
 
-+ (NSArray *)entitiesForMarkedUpText:(NSString *)text resultingText:(__autoreleasing NSString **)resultingText {
-    NSMutableArray *entities = [[NSMutableArray alloc] init];
-    
-    NSMutableString *cleanText = [[NSMutableString alloc] initWithString:text];
-    
-#ifdef DEBUG    
-    while (true)
-    {
-        NSRange startRange = [cleanText rangeOfString:@"***"];
-        if (startRange.location == NSNotFound)
-            break;
-        
-        [cleanText deleteCharactersInRange:startRange];
-        
-        NSRange endRange = [cleanText rangeOfString:@"***"];
-        if (endRange.location == NSNotFound)
-            break;
-        
-        [cleanText deleteCharactersInRange:endRange];
-        
-        NSRange range = NSMakeRange(startRange.location, endRange.location - startRange.location);
-        [entities addObject:[[TGMessageEntityBold alloc] initWithRange:range]];
-    }
-    
-    while (true)
-    {
-        NSRange startRange = [cleanText rangeOfString:@"%%%"];
-        if (startRange.location == NSNotFound)
-            break;
-        
-        [cleanText deleteCharactersInRange:startRange];
-        
-        NSRange endRange = [cleanText rangeOfString:@"%%%"];
-        if (endRange.location == NSNotFound)
-            break;
-        
-        [cleanText deleteCharactersInRange:endRange];
-        
-        NSRange range = NSMakeRange(startRange.location, endRange.location - startRange.location);
-        [entities addObject:[[TGMessageEntityItalic alloc] initWithRange:range]];
-    }
-    
-    while (true)
-    {
-        NSRange startRange = [cleanText rangeOfString:@"```"];
-        if (startRange.location == NSNotFound)
-            break;
-        
-        [cleanText deleteCharactersInRange:startRange];
-        
-        NSRange endRange = [cleanText rangeOfString:@"```"];
-        if (endRange.location == NSNotFound)
-            break;
-        
-        [cleanText deleteCharactersInRange:endRange];
-        
-        NSRange range = NSMakeRange(startRange.location, endRange.location - startRange.location);
-        [entities addObject:[[TGMessageEntityPre alloc] initWithRange:range]];
-    }
-    
-    while (true)
-    {
-        NSRange startRange = [cleanText rangeOfString:@"[[["];
-        if (startRange.location == NSNotFound)
-            break;
-        
-        [cleanText deleteCharactersInRange:startRange];
-        
-        NSRange endRange = [cleanText rangeOfString:@"]]]"];
-        if (endRange.location == NSNotFound)
-            break;
-        
-        [cleanText deleteCharactersInRange:endRange];
-        
-        NSRange range = NSMakeRange(startRange.location, endRange.location - startRange.location);
-        [entities addObject:[[TGMessageEntityTextUrl alloc] initWithRange:range url:@"http://google.com"]];
-    }
-#endif
-    
-    if (resultingText != NULL) {
-        *resultingText = cleanText;
-    }
-    
-    return entities.count == 0 ? nil : entities;
-}
-
 - (NSArray *)textCheckingResults
 {
     if (_textCheckingResults != nil) {
@@ -833,118 +566,6 @@ typedef enum {
     if (legacyTextCheckingResults.count > 0)
         return legacyTextCheckingResults;
     
-    if (_mediaAttachments.count != 0) {
-        bool hasPhoneEntities = false;
-        
-        for (TGMediaAttachment *attachment in _mediaAttachments) {
-            if (attachment.type == TGMessageEntitiesAttachmentType) {
-                NSMutableArray *textCheckingResults = [[NSMutableArray alloc] init];
-                
-                for (TGMessageEntity *entity in ((TGMessageEntitiesAttachment *)attachment).entities) {
-                    if (entity.range.location + entity.range.length > _text.length) {
-                        continue;
-                    }
-                    
-                    if ([entity isKindOfClass:[TGMessageEntityBold class]]) {
-                        [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeBold contents:@""]];
-                    } else if ([entity isKindOfClass:[TGMessageEntityBotCommand class]]) {
-                        if (entity.range.length > 1) {
-                            [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeCommand contents:[_text substringWithRange:NSMakeRange(entity.range.location, entity.range.length)]]];
-                        }
-                    } else if ([entity isKindOfClass:[TGMessageEntityCode class]]) {
-                        [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeCode contents:@""]];
-                    } else if ([entity isKindOfClass:[TGMessageEntityEmail class]]) {
-                        NSString *email = [_text substringWithRange:entity.range];
-                        [textCheckingResults addObject:[NSTextCheckingResult linkCheckingResultWithRange:entity.range URL:[NSURL URLWithString:[@"mailto:" stringByAppendingString:email]]]];
-                    } else if ([entity isKindOfClass:[TGMessageEntityHashtag class]]) {
-                        if (entity.range.length > 1) {
-                            [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeHashtag contents:[_text substringWithRange:NSMakeRange(entity.range.location + 1, entity.range.length - 1)]]];
-                        }
-                    } else if ([entity isKindOfClass:[TGMessageEntityItalic class]]) {
-                        [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeItalic contents:@""]];
-                    } else if ([entity isKindOfClass:[TGMessageEntityMention class]]) {
-                        if (entity.range.length > 1) {
-                            [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeMention contents:[_text substringWithRange:NSMakeRange(entity.range.location + 1, entity.range.length - 1)]]];
-                        }
-                    } else if ([entity isKindOfClass:[TGMessageEntityMentionName class]]) {
-                        [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeLink contents:[NSString stringWithFormat:@"tg-user://%d", ((TGMessageEntityMentionName *)entity).userId]]];
-                    } else if ([entity isKindOfClass:[TGMessageEntityPre class]]) {
-                        [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeCode contents:@""]];
-                    } else if ([entity isKindOfClass:[TGMessageEntityTextUrl class]]) {
-                        //NSTextCheckingResult *result = [NSTextCheckingResult linkCheckingResultWithRange:entity.range URL:[NSURL URLWithString:((TGMessageEntityTextUrl *)entity).url]];
-                        TGTextCheckingResult *result = [[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeLink contents:((TGMessageEntityTextUrl *)entity).url value:nil highlightAsLink:true];
-                        //[result setIsTelegramHiddenLink:true];
-                        [textCheckingResults addObject:result];
-                    } else if ([entity isKindOfClass:[TGMessageEntityUrl class]]) {
-                        NSString *link = [_text substringWithRange:entity.range];
-                        NSURL *url = [NSURL URLWithString:link];
-                        if (url == nil) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-                            url = [NSURL URLWithString:[link stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding]];
-#pragma clang diagnostic pop
-                        }
-                        [textCheckingResults addObject:[NSTextCheckingResult linkCheckingResultWithRange:entity.range URL:url]];
-                    } else if ([entity isKindOfClass:[TGMessageEntityCashtag class]]) {
-                        if (entity.range.length > 1) {
-                            [textCheckingResults addObject:[[TGTextCheckingResult alloc] initWithRange:entity.range type:TGTextCheckingResultTypeCashtag contents:[_text substringWithRange:NSMakeRange(entity.range.location + 1, entity.range.length - 1)]]];
-                        }
-                    } else if ([entity isKindOfClass:[TGMessageEntityPhone class]]) {
-                        NSString *phone = [_text substringWithRange:entity.range];
-                        phone = [TGPhoneUtils cleanInternationalPhone:phone forceInternational:false];
-                        NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"tel:%@", phone]];
-                        if (url != nil)
-                            [textCheckingResults addObject:[NSTextCheckingResult linkCheckingResultWithRange:entity.range URL:url]];
-                        
-                        hasPhoneEntities = true;
-                    }
-                }
-                
-                if (!hasPhoneEntities)
-                {
-                    SEL sel = @selector(characterAtIndex:);
-                    NSString *text = _text;
-                    int length = (int)text.length;
-                    unichar (*characterAtIndexImp)(id, SEL, NSUInteger) = (unichar (*)(id, SEL, NSUInteger))[text methodForSelector:sel];
-                    
-                    int digitCount = 0;
-                    for (int i = 0; i < length; i++)
-                    {
-                        unichar c = characterAtIndexImp(text, sel, i);
-                        if (c >= '0' && c <= '9') {
-                            digitCount++;
-                            if (digitCount == 2) {
-                                break;
-                            }
-                        } else {
-                            digitCount = 0;
-                        }
-                    }
-                    
-                    if (digitCount >= 2) {
-                        static NSDataDetector *dataDetector = nil;
-                        static dispatch_once_t onceToken;
-                        dispatch_once(&onceToken, ^{
-                            NSError *error = nil;
-                            dataDetector = [NSDataDetector dataDetectorWithTypes:(int)(NSTextCheckingTypePhoneNumber) error:&error];
-                        });
-                        [dataDetector enumerateMatchesInString:text options:0 range:NSMakeRange(0, text.length) usingBlock:^(NSTextCheckingResult *match, __unused NSMatchingFlags flags, __unused BOOL *stop)
-                         {
-                             NSTextCheckingType type = [match resultType];
-                             if (type == NSTextCheckingTypePhoneNumber)
-                             {
-                                 [textCheckingResults addObject:match];
-                             }
-                         }];
-                    }
-                }
-                
-                _textCheckingResults = textCheckingResults;
-                return textCheckingResults;
-            }
-        }
-    }
-    
     if (_text.length < 2 || _text.length > 1024 * 20)
         return nil;
     
@@ -955,93 +576,6 @@ typedef enum {
     }
     
     return _textCheckingResults;
-}
-
-- (void)setReplyMarkup:(TGBotReplyMarkup *)replyMarkup
-{
-    NSMutableArray *array = [[NSMutableArray alloc] initWithArray:_mediaAttachments];
-    NSUInteger index = 0;
-    for (TGMediaAttachment *attachment in array)
-    {
-        if (attachment.type == TGReplyMarkupAttachmentType)
-        {
-            [array removeObjectAtIndex:index];
-            break;
-        }
-        index++;
-    }
-    TGReplyMarkupAttachment *attachment = [[TGReplyMarkupAttachment alloc] init];
-    attachment.replyMarkup = replyMarkup;
-    [array addObject:attachment];
-    _mediaAttachments = array;
-}
-
-- (TGBotReplyMarkup *)replyMarkup
-{
-    for (TGMediaAttachment *attachment in _mediaAttachments)
-    {
-        if (attachment.type == TGReplyMarkupAttachmentType)
-        {
-            return ((TGReplyMarkupAttachment *)attachment).replyMarkup;
-        }
-    }
-    
-    return nil;
-}
-
-- (void)setEntities:(NSArray *)entities
-{
-    NSMutableArray *array = [[NSMutableArray alloc] initWithArray:_mediaAttachments];
-    NSUInteger index = 0;
-    for (TGMediaAttachment *attachment in array)
-    {
-        if (attachment.type == TGMessageEntitiesAttachmentType)
-        {
-            [array removeObjectAtIndex:index];
-            break;
-        }
-        index++;
-    }
-    TGMessageEntitiesAttachment *attachment = [[TGMessageEntitiesAttachment alloc] init];
-    attachment.entities = entities;
-    [array addObject:attachment];
-    _mediaAttachments = array;
-}
-
-- (NSArray *)entities
-{
-    for (TGMediaAttachment *attachment in _mediaAttachments)
-    {
-        if (attachment.type == TGMessageEntitiesAttachmentType)
-        {
-            return ((TGMessageEntitiesAttachment *)attachment).entities;
-        }
-    }
-    
-    return nil;
-}
-
-- (NSString *)authorSignature {
-    for (TGMediaAttachment *attachment in _mediaAttachments)
-    {
-        if (attachment.type == TGAuthorSignatureMediaAttachmentType)
-        {
-            return ((TGAuthorSignatureMediaAttachment *)attachment).signature;
-        }
-    }
-    
-    return nil;
-}
-
-- (NSString *)forwardAuthorSignature {
-    for (TGMediaAttachment *attachment in _mediaAttachments)
-    {
-        if (attachment.type == TGForwardedMessageMediaAttachmentType) {
-            return ((TGForwardedMessageMediaAttachment *)attachment).forwardAuthorSignature;
-        }
-    }
-    
-    return nil;
 }
 
 + (void)registerMediaAttachmentParser:(int)type parser:(id<TGMediaAttachmentParser>)parser
@@ -1126,13 +660,6 @@ typedef enum {
 
 - (void)setMediaAttachments:(NSArray *)mediaAttachments
 {
-    for (TGMediaAttachment *attachment in mediaAttachments)
-    {
-        if (attachment.type == TGActionMediaAttachmentType) {
-            _actionInfo = (TGActionMediaAttachment *)attachment;
-        }
-    }
-    
     _mediaAttachments = mediaAttachments;
 }
 
@@ -1209,28 +736,6 @@ typedef enum {
     return [decoder decodeObjectsByKeys];
 }
 
-- (void)removeReplyAndMarkup {
-    if (_mediaAttachments.count != 0) {
-        for (NSUInteger i = 0; i < _mediaAttachments.count; i++) {
-            if ([_mediaAttachments[i] isKindOfClass:[TGReplyMessageMediaAttachment class]]) {
-                NSMutableArray *result = [[NSMutableArray alloc] initWithArray:_mediaAttachments];
-                [result removeObjectAtIndex:i];
-                _mediaAttachments = result;
-                break;
-            }
-        }
-        
-        for (NSUInteger i = 0; i < _mediaAttachments.count; i++) {
-            if ([_mediaAttachments[i] isKindOfClass:[TGReplyMarkupAttachment class]]) {
-                NSMutableArray *result = [[NSMutableArray alloc] initWithArray:_mediaAttachments];
-                [result removeObjectAtIndex:i];
-                _mediaAttachments = result;
-                break;
-            }
-        }
-    }
-}
-
 - (void)filterOutExpiredMedia {
     if (self.mediaAttachments.count != 0) {
         NSMutableArray *updatedMedia = [[NSMutableArray alloc] initWithArray:self.mediaAttachments];
@@ -1294,17 +799,7 @@ typedef enum {
 
 - (int32_t)actualDate
 {
-    return self.editDate > 0 ? self.editDate : self.date;
-}
-
-- (TGLocationMediaAttachment *)locationAttachment
-{
-    for (TGMediaAttachment *attachment in _mediaAttachments)
-    {
-        if (attachment.type == TGLocationMediaAttachmentType)
-            return (TGLocationMediaAttachment *)attachment;
-    }
-    return nil;
+    return (int32_t)self.date;
 }
 
 - (NSString *)caption

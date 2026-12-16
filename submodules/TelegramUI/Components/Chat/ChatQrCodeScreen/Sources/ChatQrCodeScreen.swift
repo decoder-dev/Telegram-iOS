@@ -445,11 +445,12 @@ private final class ThemeSettingsThemeItemIconNode : ListViewItemNode {
                 updatedNightMode = true
             }
             
-            let text = NSAttributedString(string: item.strings.Conversation_Theme_NoTheme, font: Font.semibold(15.0), textColor: item.theme.actionSheet.controlAccentColor)
+            let fontSize = item.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            let text = NSAttributedString(string: item.strings.Conversation_Theme_NoTheme, font: Font.semibold(floor(fontSize * 15.0 / 17.0)), textColor: item.theme.actionSheet.controlAccentColor)
             let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: text, backgroundColor: nil, maximumNumberOfLines: 2, truncationType: .end, constrainedSize: CGSize(width: params.width, height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
             
             let emoticon = item.emoticon
-            let title = NSAttributedString(string: emoticon != nil ? "" : "❌", font: Font.regular(22.0), textColor: .black)
+            let title = NSAttributedString(string: emoticon != nil ? "" : "❌", font: Font.regular(floor(fontSize * 22.0 / 17.0)), textColor: .black)
             let (_, emojiApply) = makeEmojiLayout(TextNodeLayoutArguments(attributedString: title, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: params.width, height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
             
             let itemLayout = ListViewItemNodeLayout(contentSize: CGSize(width: 120.0, height: 90.0), insets: UIEdgeInsets())
@@ -869,7 +870,7 @@ private class ChatQrCodeScreenNode: ViewControllerTracingNode, ASScrollViewDeleg
         case .messages:
             title = self.presentationData.strings.Share_MessagePreview
         }
-        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(16.0), textColor: textColor)
+        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(floor(self.presentationData.listsFontSize.baseDisplaySize * 16.0 / 17.0)), textColor: textColor)
         
         self.segmentedNode = SegmentedControlNode(theme: SegmentedControlTheme(theme: presentationData.theme), items: [SegmentedControlItem(title: "Video"), SegmentedControlItem(title: "Image")], selectedIndex: self.contentNode.hasVideo ? 0 : 1)
         self.segmentedNode.isHidden = !self.contentNode.hasVideo
@@ -1185,7 +1186,7 @@ private class ChatQrCodeScreenNode: ViewControllerTracingNode, ASScrollViewDeleg
         let previousTheme = self.presentationData.theme
         self.presentationData = presentationData
                         
-        self.titleNode.attributedText = NSAttributedString(string: self.titleNode.attributedText?.string ?? "", font: Font.semibold(16.0), textColor: self.presentationData.theme.actionSheet.primaryTextColor)
+        self.titleNode.attributedText = NSAttributedString(string: self.titleNode.attributedText?.string ?? "", font: Font.semibold(floor(self.presentationData.listsFontSize.baseDisplaySize * 16.0 / 17.0)), textColor: self.presentationData.theme.actionSheet.primaryTextColor)
         self.segmentedNode.updateTheme(SegmentedControlTheme(theme: self.presentationData.theme))
         
         if previousTheme !== presentationData.theme, let (layout, navigationBarHeight) = self.containerLayout {
@@ -1565,13 +1566,13 @@ private class ChatQrCodeScreenNode: ViewControllerTracingNode, ASScrollViewDeleg
             transition: buttonTransition,
             component: AnyComponent(ButtonComponent(
                 background: ButtonComponent.Background(
-                    style: .glass,
+                    style: .legacy,
                     color: primaryBackgroundColor,
                     foreground: primaryForegroundColor,
                     pressedColor: primaryBackgroundColor.withMultipliedAlpha(0.8)
                 ),
                 content: AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(
-                    Text(text: self.doneButtonTitle, font: Font.semibold(17.0), color: primaryForegroundColor)
+                    Text(text: self.doneButtonTitle, font: Font.semibold(self.presentationData.listsFontSize.baseDisplaySize), color: primaryForegroundColor)
                 )),
                 isEnabled: true,
                 displaysProgress: false,
@@ -1589,14 +1590,14 @@ private class ChatQrCodeScreenNode: ViewControllerTracingNode, ASScrollViewDeleg
                 BundleIconComponent(name: "Settings/ScanQr", tintColor: secondaryForegroundColor)
             )),
             AnyComponentWithIdentity(id: "text", component: AnyComponent(
-                Text(text: self.scanButtonTitle, font: Font.semibold(17.0), color: secondaryForegroundColor)
+                Text(text: self.scanButtonTitle, font: Font.semibold(self.presentationData.listsFontSize.baseDisplaySize), color: secondaryForegroundColor)
             ))
         ]
         let scanButtonSize = self.scanButton.update(
             transition: buttonTransition,
             component: AnyComponent(ButtonComponent(
                 background: ButtonComponent.Background(
-                    style: .glass,
+                    style: .legacy,
                     color: secondaryForegroundColor.withMultipliedAlpha(0.1),
                     foreground: secondaryForegroundColor,
                     pressedColor: secondaryForegroundColor.withMultipliedAlpha(0.8)
@@ -2545,7 +2546,8 @@ private class MessageContentNode: ASDisplayNode, ContentNode {
                 playerDuration = mediaDuration
             }
             let durationString = stringForDuration(playerDuration, position: playerPosition)
-            let font = Font.with(size: 11.0, design: .regular, weight: .regular, traits: [.monospacedNumbers])
+            let fontSize: CGFloat = 17.0
+            let font = Font.with(size: floor(fontSize * 11.0 / 17.0), design: .regular, weight: .regular, traits: [.monospacedNumbers])
             self.badgeTextNode.attributedText = NSAttributedString(string: durationString, font: font, textColor: .white)
             
             let durationSize = self.badgeTextNode.updateLayout(CGSize(width: 100.0, height: 18.0))

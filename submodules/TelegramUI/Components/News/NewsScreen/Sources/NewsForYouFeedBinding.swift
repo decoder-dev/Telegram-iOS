@@ -19,6 +19,7 @@ final class NewsForYouFeedBinding {
     private var saveTimer: SwiftSignalKit.Timer?
     private var stateDisposable: Disposable?
     private var interestsDisposable: Disposable?
+    private let interestsRefreshDisposable = MetaDisposable()
     private let saveDisposable = MetaDisposable()
     private var reload = NewsReloadTracker()
     /// A pull to refresh in flight: the posts the feed held when it began, and whether its refresh was seen running.
@@ -36,7 +37,7 @@ final class NewsForYouFeedBinding {
 
     init(context: AccountContext) {
         self.context = context
-        self.feed = context.engine.feed.forYouFeedContext()
+        self.feed = context.engine.feed.forYouFeedContext(requestsHeld: true)
         let engine = context.engine
         let state = self.feed.state
         let ids = state
@@ -83,8 +84,14 @@ final class NewsForYouFeedBinding {
     deinit {
         self.stateDisposable?.dispose()
         self.interestsDisposable?.dispose()
+        self.interestsRefreshDisposable.dispose()
         self.saveDisposable.dispose()
         self.saveTimer?.invalidate()
+    }
+
+    func releaseRequests() {
+        self.feed.releaseRequests()
+        self.interestsRefreshDisposable.set(self.context.engine.feed.refreshInterestCategories().start())
     }
 
     private var selectedInterestIds: Set<Int32> {
@@ -257,6 +264,7 @@ final class NewsForYouFeedBinding {
                     title: presentationData.strings.News_Interests_Title,
                     categories: interests.categories,
                     selectedIds: self.selectedInterestIds,
+                    fontSize: presentationData.listsFontSize.baseDisplaySize,
                     toggle: { [weak self] id in
                         self?.toggleInterest(id)
                     }
@@ -270,17 +278,17 @@ final class NewsForYouFeedBinding {
         case .error:
             result.append(newsStatusItem(theme: theme, text: presentationData.strings.News_Error_Text, actionTitle: presentationData.strings.News_Error_Retry, action: { [weak self] in
                 self?.feed.loadMore()
-            }))
+            }, fontSize: presentationData.listsFontSize.baseDisplaySize))
         case .empty:
             result.append(newsStatusItem(theme: theme, text: presentationData.strings.News_Empty_ForYou, actionTitle: presentationData.strings.News_Refresh, action: { [weak self] in
                 self?.feed.refresh()
-            }))
+            }, fontSize: presentationData.listsFontSize.baseDisplaySize))
         case .loadingMore:
             result.append(contentsOf: newsPlaceholderItems(count: 1, theme: theme, rowLayout: environment.skeletonRowLayout, identityPrefix: "foryou-more"))
         case .loadMoreFailed:
             result.append(newsStatusItem(theme: theme, text: presentationData.strings.News_Error_Text, actionTitle: presentationData.strings.News_Error_Retry, action: { [weak self] in
                 self?.feed.loadMore()
-            }))
+            }, fontSize: presentationData.listsFontSize.baseDisplaySize))
         case .none:
             break
         }

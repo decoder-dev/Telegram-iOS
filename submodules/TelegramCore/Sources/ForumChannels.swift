@@ -545,7 +545,7 @@ func _internal_setChannelForumMode(postbox: Postbox, network: Network, stateMana
         guard let inputChannel = inputChannel else {
             return .complete()
         }
-        return network.request(Api.functions.channels.toggleForum(channel: inputChannel, enabled: isForum ? .boolTrue : .boolFalse, tabs: displayForumAsTabs ? .boolTrue : .boolFalse))
+        return network.request(Api.functions.channels.toggleForum(channel: inputChannel, enabled: isForum ? .boolTrue : .boolFalse, tabs: displayForumAsTabs ? .boolTrue : .boolFalse, sidebar: .boolFalse))
         |> map(Optional.init)
         |> `catch` { _ -> Signal<Api.Updates?, NoError> in
             return .single(nil)
@@ -1142,6 +1142,8 @@ func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Post
                     flags: flags,
                     peer: inputPeer,
                     q: query,
+                    iconEmojiId: nil,
+                    closed: nil,
                     offsetDate: offsetDate,
                     offsetId: offsetId,
                     offsetTopic: offsetTopic,

@@ -1,4 +1,4 @@
-import Foundation
+﻿import Foundation
 import SwiftSignalKit
 import Postbox
 internal import TelegramApi
@@ -95,12 +95,50 @@ public extension TelegramEngine {
             self.account = account
         }
 
-        public func clearCloudDraftsInteractively() -> Signal<Void, NoError> {
-        	return _internal_clearCloudDraftsInteractively(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId)
+        /// Returns false on transport/server failure so the stop control remains retryable.
+        public func stopIncomingTypingDraft(peerId: PeerId, threadId: Int64?) -> Signal<Bool, NoError> {
+            let account = self.account
+            let location = PeerAndThreadId(peerId: peerId, threadId: threadId)
+            return account.postbox.transaction { transaction -> (Api.InputPeer, Int64)? in
+                guard let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer),
+                    let draft = transaction.getCurrentTypingDraft(location: location),
+                    let attribute = draft.attributes.compactMap({ $0 as? TypingDraftMessageAttribute }).first,
+                    attribute.canStop else {
+                    return nil
+                }
+                return (inputPeer, draft.id)
+            }
+            |> mapToSignal { value -> Signal<Bool, NoError> in
+                guard let (inputPeer, id) = value else { return .single(false) }
+                let topMsgId: Int32?
+                if let threadId {
+                    guard let value = Int32(exactly: threadId) else { return .single(false) }
+                    topMsgId = value
+                } else {
+                    topMsgId = nil
+                }
+                return account.network.request(Api.functions.messages.setTyping(flags: topMsgId == nil ? 0 : 1, peer: inputPeer, topMsgId: topMsgId, action: .sendMessageStopDraftAction(.init(randomId: id))))
+                |> map { result -> Bool in
+                    if case .boolTrue = result { return true }
+                    return false
+                }
+                |> `catch` { _ in .single(false) }
+                |> mapToSignal { success -> Signal<Bool, NoError> in
+                    guard success else { return .single(false) }
+                    return account.postbox.transaction { transaction -> Bool in
+                        guard let draft = transaction.getCurrentTypingDraft(location: location), draft.id == id,
+                            let attribute = draft.attributes.compactMap({ $0 as? TypingDraftMessageAttribute }).first else {
+                            return true
+                        }
+                        transaction.stopTypingDraft(location: location, id: id, keep: attribute.keepOnStop, attributes: draft.attributes.filter { !($0 is TypingDraftMessageAttribute) })
+                        return true
+                    }
+                }
+            }
         }
 
-        public func stopIncomingTypingDraft(peerId: EnginePeer.Id, threadId: Int64?) -> Signal<Never, NoError> {
-            return _internal_stopIncomingTypingDraft(postbox: self.account.postbox, network: self.account.network, peerId: peerId, threadId: threadId)
+        public func clearCloudDraftsInteractively() -> Signal<Void, NoError> {
+        	return _internal_clearCloudDraftsInteractively(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId)
         }
 
         public func applyMaxReadIndexInteractively(index: MessageIndex) -> Signal<Void, NoError> {
@@ -283,7 +321,18 @@ public extension TelegramEngine {
         }
 
         public func markMessageContentAsConsumedInteractively(messageId: MessageId) -> Signal<Void, NoError> {
-            return _internal_markMessageContentAsConsumedInteractively(postbox: self.account.postbox, messageId: messageId)
+            return _internal_markMessageContentAsConsumedInteractively(postbox: self.account.postbox, accountPeerId: self.account.peerId, messageId: messageId)
+        }
+
+        /// Fork (Ghostgram): tells the sender that kept self-destructing media was opened
+        /// (`messages.readMessageContents`), without consuming it here; the server's update then applies as usual.
+        public func reportSelfDestructingMediaOpened(messageId: MessageId) -> Signal<Void, NoError> {
+            return self.account.postbox.transaction { transaction -> Void in
+                guard let message = transaction.getMessage(messageId), message.flags.contains(.Incoming) else {
+                    return
+                }
+                addSynchronizeConsumeMessageContentsOperation(transaction: transaction, messageIds: [messageId])
+            }
         }
 
         public func installInteractiveReadMessagesAction(peerId: PeerId, threadId: Int64?) -> Disposable {
@@ -535,6 +584,51 @@ public extension TelegramEngine {
             }
         }
 
+        /// Observes bots with topics across the regular and archived chat lists.
+        public func botForumChatListPeerIds() -> Signal<(peerIds: Set<EnginePeer.Id>, isLoading: Bool), NoError> {
+            let postbox = self.account.postbox
+            let predicate = ChatListFilterPredicate(
+                includePeerIds: [],
+                excludePeerIds: [],
+                pinnedPeerIds: [],
+                messageTagSummary: nil,
+                includeAdditionalPeerGroupIds: [Namespaces.PeerGroup.archive],
+                include: { peer, _, _, _, _ in
+                    return (peer as? TelegramUser)?.botInfo?.flags.contains(.hasForum) == true
+                }
+            )
+
+            func observe(count: Int) -> Signal<(peerIds: Set<EnginePeer.Id>, isLoading: Bool), NoError> {
+                return postbox.tailChatListView(groupId: .root, filterPredicate: predicate, count: count, summaryComponents: ChatListEntrySummaryComponents())
+                |> take(until: { view, _ in
+                    SignalTakeAction(passthrough: true, complete: view.earlierIndex != nil)
+                })
+                |> mapToSignal { view, _ -> Signal<(peerIds: Set<EnginePeer.Id>, isLoading: Bool), NoError> in
+                    var peerIds = Set<EnginePeer.Id>()
+                    var isLoading = false
+                    for entry in view.entries {
+                        switch entry {
+                        case let .MessageEntry(data):
+                            if let peer = data.renderedPeer.peer {
+                                peerIds.insert(peer.id)
+                            }
+                        case .HoleEntry:
+                            isLoading = true
+                        }
+                    }
+                    if view.earlierIndex != nil {
+                        return .single((peerIds, true)) |> then(observe(count: count * 2))
+                    }
+                    return .single((peerIds, isLoading))
+                }
+            }
+
+            return observe(count: 64)
+            |> distinctUntilChanged(isEqual: { lhs, rhs in
+                lhs.peerIds == rhs.peerIds && lhs.isLoading == rhs.isLoading
+            })
+        }
+
         public func peerThreads(peerId: EnginePeer.Id, isMonoforum: Bool) -> Signal<([(id: Int64, peer: EnginePeer?, data: MessageHistoryThreadData?)], Bool), NoError> {
             let key: PostboxViewKey = isMonoforum ? .savedMessagesIndex(peerId: peerId) : .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents(components: [:]))
             return self.account.postbox.combinedView(keys: [key])
@@ -555,6 +649,63 @@ public extension TelegramEngine {
                     return ([], true)
                 }
             }
+        }
+
+        public func botThreadSummaries(peerIds: Set<EnginePeer.Id>) -> Signal<(summaries: [EnginePeer.Id: [Int64: EngineBotThreadSummary]], isLoading: Bool), NoError> {
+            if peerIds.isEmpty {
+                return .single(([:], false))
+            }
+            let sortedPeerIds = Array(peerIds)
+            let keys: [PostboxViewKey] = sortedPeerIds.map { peerId in
+                .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents(components: [:]))
+            }
+            return self.account.postbox.combinedView(keys: keys)
+            |> map { views -> (summaries: [EnginePeer.Id: [Int64: EngineBotThreadSummary]], isLoading: Bool) in
+                var result: [EnginePeer.Id: [Int64: EngineBotThreadSummary]] = [:]
+                var isLoading = false
+                for peerId in sortedPeerIds {
+                    let key: PostboxViewKey = .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents(components: [:]))
+                    if let view = views.views[key] as? MessageHistoryThreadIndexView {
+                        isLoading = isLoading || view.isLoading
+                        var peerThreads: [Int64: EngineBotThreadSummary] = [:]
+                        for item in view.items {
+                            let data = item.info.get(MessageHistoryThreadData.self)
+                            let topMessage = item.topMessage.map(EngineMessage.init)
+                            let timestamp = item.topMessage?.timestamp ?? item.index.timestamp
+                            peerThreads[item.id] = EngineBotThreadSummary(
+                                data: data,
+                                topMessage: topMessage,
+                                timestamp: timestamp,
+                                draft: item.embeddedInterfaceState.flatMap(EngineBotChatDraft.init(storedState:))
+                            )
+                        }
+                        result[peerId] = peerThreads
+                    }
+                }
+                return (result, isLoading)
+            }
+        }
+
+        /// Observes saved drafts by conversation, including topics outside the loaded forum list.
+        public func botChatDrafts(conversations: [(peerId: EnginePeer.Id, threadId: Int64?)]) -> Signal<[EnginePeer.Id: [Int64?: EngineBotChatDraft]], NoError> {
+            guard !conversations.isEmpty else {
+                return .single([:])
+            }
+            let keys = conversations.map { PostboxViewKey.chatInterfaceState(peerId: $0.peerId, threadId: $0.threadId) }
+            return self.account.postbox.combinedView(keys: keys)
+            |> map { views -> [EnginePeer.Id: [Int64?: EngineBotChatDraft]] in
+                var drafts: [EnginePeer.Id: [Int64?: EngineBotChatDraft]] = [:]
+                for (conversation, key) in zip(conversations, keys) {
+                    guard let view = views.views[key] as? ChatInterfaceStateView,
+                          let storedState = view.value,
+                          let draft = EngineBotChatDraft(storedState: storedState) else {
+                        continue
+                    }
+                    drafts[conversation.peerId, default: [:]][conversation.threadId] = draft
+                }
+                return drafts
+            }
+            |> distinctUntilChanged
         }
 
         public func callList(scope: EngineCallList.Scope, index: EngineMessage.Index, itemCount: Int) -> Signal<EngineCallList, NoError> {
@@ -792,8 +943,8 @@ public extension TelegramEngine {
             }
         }
         
-        public func translateMessages(messageIds: [EngineMessage.Id], fromLang: String?, toLang: String, enableLocalIfPossible: Bool, tone: TranslationTone = .neutral) -> Signal<Never, TranslationError> {
-            return _internal_translateMessages(account: self.account, messageIds: messageIds, fromLang: fromLang, toLang: toLang, enableLocalIfPossible: enableLocalIfPossible, tone: tone)
+        public func translateMessages(messageIds: [EngineMessage.Id], fromLang: String?, toLang: String, enableLocalIfPossible: Bool, tone: TranslationTone = .neutral, translationService: ExperimentalInternalTranslationService? = nil) -> Signal<Never, TranslationError> {
+            return _internal_translateMessages(account: self.account, messageIds: messageIds, fromLang: fromLang, toLang: toLang, enableLocalIfPossible: enableLocalIfPossible, tone: tone, translationService: translationService)
         }
         
         public func togglePeerMessagesTranslationHidden(peerId: EnginePeer.Id, hidden: Bool) -> Signal<Never, NoError> {
@@ -1077,6 +1228,17 @@ public extension TelegramEngine {
         }
         
         public func storySubscriptions(isHidden: Bool, tempKeepNewlyArchived: Bool = false) -> Signal<EngineStorySubscriptions, NoError> {
+            // Shadow-banned peers leave the story strip, the archive strip and the viewer's peer sequence.
+            return combineLatest(
+                self.ArenaUnfilteredStorySubscriptions(isHidden: isHidden, tempKeepNewlyArchived: tempKeepNewlyArchived),
+                TelegramShadowBan.stateSignal()
+            )
+            |> map { subscriptions, state -> EngineStorySubscriptions in
+                return TelegramShadowBan.filteringHidden(subscriptions, state: state)
+            }
+        }
+
+        private func ArenaUnfilteredStorySubscriptions(isHidden: Bool, tempKeepNewlyArchived: Bool) -> Signal<EngineStorySubscriptions, NoError> {
             return `deferred` { () -> Signal<EngineStorySubscriptions, NoError> in
                 let debugTimerSignal: Signal<Bool, NoError>
 #if DEBUG && false
@@ -1624,7 +1786,7 @@ public extension TelegramEngine {
             return _internal_beginStoryLivestream(account: self.account, peerId: peerId, rtmp: rtmp, privacy: privacy, isForwardingDisabled: isForwardingDisabled, messagesEnabled: messagesEnabled, sendPaidMessageStars: sendPaidMessageStars)
         }
         
-        public func allStoriesUploadEvents() -> Signal<(Int32, Int32), NoError> {
+        public func allStoriesUploadEvents() -> Signal<StoryUploadEvent, NoError> {
             guard let pendingStoryManager = self.account.pendingStoryManager else {
                 return .complete()
             }
@@ -1877,6 +2039,7 @@ public extension TelegramEngine {
         }
         
         public func reportPeerReadMetrics(peerId: EnginePeer.Id, metrics: [TelegramMessageReadMetric]) -> Signal<Never, NoError> {
+            guard ForkTelegramStatisticsSettings.enabled, !ForkGhostModeSettings.shouldSuppressMessageReads(accountPeerId: self.account.peerId, peerId: peerId) else { return .complete() }
             return self.account.postbox.transaction { transaction -> Api.InputPeer? in
                 return transaction.getPeer(peerId).flatMap(apiInputPeer)
             }
@@ -1893,7 +2056,13 @@ public extension TelegramEngine {
                             timeInViewMs: Int32(metric.timeInViewMs),
                             activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
                             heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
-                            seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded())
+                            seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded()),
+                            flags: 0,
+                            recommendationId: nil,
+                            recommendationRank: nil,
+                            recommendationRole: nil,
+                            surface: nil,
+                            eventTime: nil
                         ))
                     }
                 ))
@@ -1905,6 +2074,7 @@ public extension TelegramEngine {
         }
         
         public func reportMusicListened(file: FileMediaReference, duration: Int) -> Signal<Never, NoError> {
+            guard ForkTelegramStatisticsSettings.enabled, !ForkGhostModeSettings.shouldSuppressMessageReads else { return .complete() }
             guard let resource = file.media.resource as? CloudDocumentMediaResource, let reference = file.resourceReference(file.media.resource) as? TelegramCloudMediaResourceWithFileReference else {
                 return .complete()
             }

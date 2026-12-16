@@ -382,7 +382,7 @@ private class ExtendedMediaOverlayNode: ASDisplayNode {
             
             self.textNode.arguments = TextNodeWithEntities.Arguments(context: self.context, cache: self.context.animationCache, renderer: self.context.animationRenderer, placeholderColor: .clear, attemptSynchronous: true)
             
-            let string = NSMutableAttributedString(string: text, font: Font.semibold(15.0), textColor: .white)
+            let string = NSMutableAttributedString(string: text, font: Font.semibold(floor(self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 15.0 / 17.0)), textColor: .white)
             if let range = string.string.range(of: "⭐️") {
                 string.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .stars(tinted: false)), range: NSRange(range, in: string.string))
                 string.addAttribute(.baselineOffset, value: 0.5, range: NSRange(range, in: string.string))
@@ -924,7 +924,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
             
             var nativeSize: CGSize
             
-            let isSecretMedia = message.containsSecretMedia
+            let isSecretMedia = message.shouldDrawSecretMediaBlur
             var secretBeginTimeAndTimeout: (Double, Double)?
             if isSecretMedia {
                 if let attribute = message.autoclearAttribute {
@@ -1995,7 +1995,8 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                                     let mediaManager = context.sharedContext.mediaManager
                                     
                                     let streamVideo = isMediaStreamable(message: EngineMessage(message), media: updatedVideoFile)
-                                    let loopVideo = updatedVideoFile.isAnimated
+                                    // Fork (Donutgram c7bb578): GIFs sent as silent videos into GIF-banned chats loop like GIFs.
+                                    let loopVideo = updatedVideoFile.isAnimated || forkIsBannedGifVideo(updatedVideoFile)
                                     
                                     let videoContent: UniversalVideoContent
                                     if useInlineHLS && NativeVideoContent.isHLSVideo(file: updatedVideoFile) {
@@ -2024,7 +2025,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                                             autoFetchFullSizeThumbnail: true,
                                             continuePlayingWithoutSoundOnLostAudioSession: isInlinePlayableVideo,
                                             placeholderColor: emptyColor,
-                                            captureProtected: associatedData.isCopyProtectionEnabled || message.isCopyProtected() || isExtendedMedia,
+                                            captureProtected: ((associatedData.isCopyProtectionEnabled || message.isCopyProtected()) && !ForkProtectedScreenshotSettings.allow) || isExtendedMedia,
                                             storeAfterDownload: { [weak context] in
                                                 guard let context, let peerId else {
                                                     return
@@ -2148,7 +2149,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                                 }
                             }
                             
-                            if message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }), strongSelf.extendedMediaOverlayNode == nil {
+                            if message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }), !ForkExtrasHotFlags.autoRevealSpoilers, strongSelf.extendedMediaOverlayNode == nil {
                                 strongSelf.internallyVisible = false
                             }
                                                         
@@ -2225,7 +2226,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                                 }
                                 
                                 videoTimestampBackgroundLayer.backgroundColor = UIColor(white: 1.0, alpha: 0.5).cgColor
-                                videoTimestampForegroundLayer.backgroundColor = UIColor(rgb: 0x0A84FF).cgColor
+                                videoTimestampForegroundLayer.backgroundColor = presentationData.theme.theme.list.itemAccentColor.cgColor
                                 
                                 timestampContainerView.frame = imageFrame.offsetBy(dx: arguments.corners.extendedEdges.left, dy: 0.0)
                                 timestampMaskView.frame = imageFrame
@@ -2326,7 +2327,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                             }
                             
                             if let updateImageSignal = updateImageSignal {
-                                strongSelf.imageNode.captureProtected = associatedData.isCopyProtectionEnabled || message.isCopyProtected() || isExtendedMedia
+                                strongSelf.imageNode.captureProtected = ((associatedData.isCopyProtectionEnabled || message.isCopyProtected()) && !ForkProtectedScreenshotSettings.allow) || isExtendedMedia
                                 strongSelf.imageNode.setSignal(updateImageSignal(synchronousLoads, false), attemptSynchronously: synchronousLoads)
 
                                 var imageDimensions: CGSize?
@@ -2572,7 +2573,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
         }*/
         
         var secretBeginTimeAndTimeout: (Double?, Double)?
-        let isSecretMedia = message.containsSecretMedia
+        let isSecretMedia = message.shouldDrawSecretMediaBlur
         if isSecretMedia {
             if let attribute = message.autoclearAttribute {
                 if let countdownBeginTime = attribute.countdownBeginTime {
@@ -3091,7 +3092,8 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
             }
             displaySpoiler = true
         } else if message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }) {
-            displaySpoiler = true
+            // Regram port: "Reveal spoilers automatically" shows spoiler media without the cover.
+            displaySpoiler = !ForkExtrasHotFlags.autoRevealSpoilers
         } else if isSecretMedia {
             displaySpoiler = true
         } else if message.isSensitiveContent(platform: "ios") {

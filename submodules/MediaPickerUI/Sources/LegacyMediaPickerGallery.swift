@@ -12,6 +12,52 @@ import LegacyMediaPickerUI
 import Photos
 import MediaAssetsContext
 
+func bananaRoundVideoGeometry(size: CGSize, crop: CGRect?, duration: Double, trimStart: Double, trimEnd: Double) -> (CGRect, Double, Double)? {
+    guard size.width.isFinite, size.height.isFinite, size.width >= 16, size.height >= 16,
+          duration.isFinite, duration > 0, trimStart.isFinite, trimEnd.isFinite else { return nil }
+    let bounds = CGRect(origin: .zero, size: size)
+    var rect = crop ?? bounds
+    guard rect.origin.x.isFinite, rect.origin.y.isFinite, rect.width.isFinite, rect.height.isFinite else { return nil }
+    if rect.isEmpty { rect = bounds }
+    rect = rect.intersection(bounds)
+    let side = min(rect.width, rect.height)
+    guard !rect.isNull, side.isFinite, side >= 16 else { return nil }
+    rect = CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
+    let start = max(0, trimStart)
+    let end = min(duration, trimEnd > 0 ? trimEnd : duration, start + 60)
+    guard end > start else { return nil }
+    return (rect, start, end)
+}
+
+private func roundVideoAdjustments(for item: TGMediaEditableItem, editingContext: TGMediaEditingContext) -> TGVideoEditAdjustments? {
+    guard item.isVideo, let originalSize = item.originalSize, let duration = item.originalDuration else { return nil }
+    let current = editingContext.adjustments(for: item) as? TGVideoEditAdjustments
+    guard let (cropRect, trimStart, trimEnd) = bananaRoundVideoGeometry(size: originalSize, crop: current?.cropRect, duration: duration, trimStart: current?.trimStartValue ?? 0, trimEnd: current?.trimEndValue ?? 0) else { return nil }
+    var values = current?.dictionary() ?? [:]
+    values["originalSize"] = NSValue(cgSize: originalSize)
+    values["cropRect"] = NSValue(cgRect: cropRect)
+    values["trimStart"] = trimStart
+    values["trimEnd"] = trimEnd
+    values["sendAsGif"] = false
+    values["bounce"] = false
+    values["preset"] = NSNumber(value: TGMediaVideoConversionPresetVideoMessage.rawValue)
+    return TGVideoEditAdjustments(dictionary: values)
+}
+
+/// The chat's half of "Send as round video": the same square and trim as `adjustments`, as a fraction of the frame,
+/// so the chat can cut it from the video's own displayed size.
+private func roundVideoRequest(for item: TGMediaSelectableItem & TGMediaEditableItem, adjustments: TGVideoEditAdjustments) -> MediaPickerRoundVideoRequest? {
+    guard let asset = (item as? TGMediaAsset)?.backingAsset, let originalSize = item.originalSize, originalSize.width > 0.0, originalSize.height > 0.0 else {
+        return nil
+    }
+    let crop = adjustments.cropRect
+    return MediaPickerRoundVideoRequest(
+        asset: asset,
+        normalizedCrop: CGRect(x: crop.minX / originalSize.width, y: crop.minY / originalSize.height, width: crop.width / originalSize.width, height: crop.height / originalSize.height),
+        trimRange: adjustments.trimStartValue ..< adjustments.trimEndValue
+    )
+}
+
 private func galleryFetchResultItems(
     fetchResult: PHFetchResult<PHAsset>,
     index: Int,
@@ -138,7 +184,8 @@ func presentLegacyMediaPickerGallery(
     finishedTransitionIn: @escaping () -> Void,
     willTransitionOut: @escaping () -> Void,
     dismissAll: @escaping () -> Void,
-    editCover: @escaping (CGSize, @escaping (UIImage) -> Void) -> Void = { _, _ in }
+    editCover: @escaping (CGSize, @escaping (UIImage) -> Void) -> Void = { _, _ in },
+    openRoundVideoPreview: ((MediaPickerRoundVideoRequest) -> Void)? = nil
 ) -> TGModernGalleryController {
     let reminder = peer?.id == context.account.peerId
     let hasSilentPosting = hasSilentPosting && peer?.id != context.account.peerId
@@ -176,7 +223,7 @@ func presentLegacyMediaPickerGallery(
         return livePhotoButton
     }
     paintStickersContext.photoToolbarView = { backButton, doneButton, solidBackground, hasSendStarsButton in
-        return makeMediaPickerPhotoToolbarView(context: context, backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
+        return makeMediaPickerPhotoToolbarView(backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
     }
     paintStickersContext.editCover = { dimensions, completion in
         editCover(dimensions, completion)
@@ -328,16 +375,16 @@ func presentLegacyMediaPickerGallery(
                     }
                 }
                 
-                let sendWhenOnlineAvailable: Signal<Bool, NoError>
+                let sendWhenOnlineAvailable: Signal<(Bool, Bool), NoError>
                 if let peer {
                     if case .secretChat = peer {
                         effectiveHasSchedule = false
                     }
                     sendWhenOnlineAvailable = context.account.viewTracker.peerView(peer.id)
                     |> take(1)
-                    |> map { peerView -> Bool in
+                    |> map { peerView -> (Bool, Bool) in
                         guard let peer = peerViewMainPeer(peerView) else {
-                            return false
+                            return (false, false)
                         }
                         var sendWhenOnlineAvailable = false
                         if let presence = peerView.peerPresences[peer.id] as? TelegramUserPresence, case let .present(until) = presence.status {
@@ -349,15 +396,15 @@ func presentLegacyMediaPickerGallery(
                         if peer.id.namespace == Namespaces.Peer.CloudUser && peer.id.id._internalGetInt64Value() == 777000 {
                             sendWhenOnlineAvailable = false
                         }
-                        return sendWhenOnlineAvailable
+                        return (sendWhenOnlineAvailable, (peerView.cachedData as? CachedUserData)?.voiceMessagesAvailable ?? true)
                     }
                 } else {
-                    sendWhenOnlineAvailable = .single(false)
+                    sendWhenOnlineAvailable = .single((false, false))
                 }
                 
                 let _ = (sendWhenOnlineAvailable
                 |> take(1)
-                |> deliverOnMainQueue).start(next: { [model] sendWhenOnlineAvailable in
+                |> deliverOnMainQueue).start(next: { [model] sendWhenOnlineAvailable, voiceMessagesAvailable in
                     let dismissImpl = { [weak model] in
                         model?.dismiss(true, false)
                         dismissAll()
@@ -401,7 +448,38 @@ func presentLegacyMediaPickerGallery(
                         }
                     }
 
-                    if let sourceView, let paintStickersContext, paintStickersContext.presentMediaPickerSendActionMenu?(sourceView, hasSilentPosting, sendWhenOnlineAvailable && effectiveHasSchedule, effectiveHasSchedule, reminder, hasTimer, sendSilently, sendWhenOnline, schedule, sendWithTimer) == true {
+                    var sendAsRoundVideo: (() -> Void)?
+                    let selectedItems = selectionContext.selectedItems() ?? []
+                    let onlyCurrentItemSelected = selectedItems.isEmpty || (selectedItems.count == 1 && (selectedItems.first as? TGMediaSelectableItem)?.uniqueIdentifier == item.asset.uniqueIdentifier)
+                    var canSendRoundVideo = true
+                    if case let .channel(channel) = peer {
+                        canSendRoundVideo = channel.hasBannedPermission(.banSendInstantVideos) == nil
+                    } else if case let .legacyGroup(group) = peer {
+                        canSendRoundVideo = !group.hasBannedPermission(.banSendInstantVideos)
+                    }
+                    if !asFile, onlyCurrentItemSelected, canSendRoundVideo, voiceMessagesAvailable, let editingContext,
+                       editingContext.price(for: item.asset) == nil,
+                       let adjustments = roundVideoAdjustments(for: item.asset, editingContext: editingContext) {
+                        // The menu entry itself is the confirmation. A second action sheet presented right after the
+                        // context menu closed ended up behind the gallery window, leaving the screen unresponsive.
+                        sendAsRoundVideo = {
+                            // The chat opens the round-video screen on it, as after a recording: a circle to watch,
+                            // the input panel to trim, then Send. Sending at once remains for hosts without that screen.
+                            if let openRoundVideoPreview, let request = roundVideoRequest(for: item.asset, adjustments: adjustments) {
+                                Logger.shared.log("RoundVideo", "gallery: open round video preview, crop=\(request.normalizedCrop) trim=\(request.trimRange)")
+                                dismissImpl()
+                                openRoundVideoPreview(request)
+                                return
+                            }
+                            Logger.shared.log("RoundVideo", "gallery: send as video message, crop=\(adjustments.cropRect) trim=\(adjustments.trimStartValue)..\(adjustments.trimEndValue)")
+                            editingContext.setAdjustments(adjustments, for: item.asset)
+                            Logger.shared.log("RoundVideo", "gallery: adjustments applied, sending")
+                            send()
+                            Logger.shared.log("RoundVideo", "gallery: send returned")
+                        }
+                    }
+
+                    if let sourceView, let paintStickersContext, paintStickersContext.presentMediaPickerSendActionMenu?(sourceView, hasSilentPosting, sendWhenOnlineAvailable && effectiveHasSchedule, effectiveHasSchedule, reminder, hasTimer, sendSilently, sendWhenOnline, schedule, sendWithTimer, sendAsRoundVideo) == true {
                         let hapticFeedback = HapticFeedback()
                         hapticFeedback.impact()
                         return

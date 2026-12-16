@@ -308,7 +308,6 @@ private final class ButtonEditorSheetContent: Component {
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
             let theme = environment.theme
             let strings = environment.strings
-            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
 
             let sideInset: CGFloat = 16.0
             var contentSize = CGSize(width: availableSize.width, height: 0.0)
@@ -318,14 +317,14 @@ private final class ButtonEditorSheetContent: Component {
             // 82pt is what `TextProcessingScreen` reserves; the title is centred at y=38 in a ~76pt bar.
             contentSize.height += 82.0
 
-            let headerFont = Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize)
+            let headerFont = Font.regular(13.0)
             let sectionWidth = availableSize.width - sideInset * 2.0
 
             // Live preview — a real V2 pill.
             let previewSize = self.previewSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .glass, header: nil, footer: nil,
+                    theme: theme, style: .legacy, header: nil, footer: nil,
                     items: [AnyComponentWithIdentity(id: "preview", component: AnyComponent(
                         ButtonPreviewItemComponent(context: component.context, theme: theme,
                                                    strings: strings, button: component.button)
@@ -344,7 +343,7 @@ private final class ButtonEditorSheetContent: Component {
             // Label, and URL when the action is editable.
             var fieldItems: [AnyComponentWithIdentity<Empty>] = [
                 AnyComponentWithIdentity(id: "label", component: AnyComponent(ListTextFieldItemComponent(
-                    style: .glass, theme: theme,
+                    style: .legacy, theme: theme,
                     initialText: component.button.labelText,
                     placeholder: strings.RichText_ButtonLabelPlaceholder,
                     hasClearButton: true,
@@ -362,7 +361,7 @@ private final class ButtonEditorSheetContent: Component {
             ]
             if case let .url(url) = component.button.action {
                 fieldItems.append(AnyComponentWithIdentity(id: "url", component: AnyComponent(ListTextFieldItemComponent(
-                    style: .glass, theme: theme,
+                    style: .legacy, theme: theme,
                     initialText: url,
                     placeholder: strings.RichText_ButtonURLPlaceholder,
                     hasClearButton: true,
@@ -384,7 +383,7 @@ private final class ButtonEditorSheetContent: Component {
             let fieldsSize = self.fieldsSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .glass,
+                    theme: theme, style: .legacy,
                     header: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(
                         string: strings.RichText_ButtonSectionContent, font: headerFont,
                         textColor: theme.list.freeTextColor
@@ -413,6 +412,7 @@ private final class ButtonEditorSheetContent: Component {
                         theme: theme,
                         title: choice.title(strings),
                         isSelected: choice == current,
+                        fontSize: 17.0,
                         action: { [weak self] in
                             guard let self, let component = self.component else { return }
                             component.update(choice.apply(to: component.button))
@@ -423,7 +423,7 @@ private final class ButtonEditorSheetContent: Component {
             let styleSize = self.styleSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .glass,
+                    theme: theme, style: .legacy,
                     header: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(
                         string: strings.RichText_ButtonSectionStyle, font: headerFont,
                         textColor: theme.list.freeTextColor
@@ -443,13 +443,14 @@ private final class ButtonEditorSheetContent: Component {
             let deleteSize = self.deleteSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .glass, header: nil, footer: nil,
+                    theme: theme, style: .legacy, header: nil, footer: nil,
                     items: [AnyComponentWithIdentity(id: "delete", component: AnyComponent(
                         ButtonStyleRowComponent(
                             theme: theme,
                             title: strings.RichText_ButtonDelete,
                             isSelected: false,
                             isDestructive: true,
+                            fontSize: 17.0,
                             action: { [weak self] in self?.component?.complete(nil) }
                         )
                     ))],
@@ -490,20 +491,24 @@ private final class ButtonStyleRowComponent: Component {
     let title: String
     let isSelected: Bool
     let isDestructive: Bool
+    let fontSize: CGFloat
     let action: () -> Void
 
     init(theme: PresentationTheme, title: String, isSelected: Bool, isDestructive: Bool = false,
+         fontSize: CGFloat = 17.0,
          action: @escaping () -> Void) {
         self.theme = theme
         self.title = title
         self.isSelected = isSelected
         self.isDestructive = isDestructive
+        self.fontSize = fontSize
         self.action = action
     }
 
     static func ==(lhs: ButtonStyleRowComponent, rhs: ButtonStyleRowComponent) -> Bool {
         lhs.theme === rhs.theme && lhs.title == rhs.title
             && lhs.isSelected == rhs.isSelected && lhs.isDestructive == rhs.isDestructive
+            && lhs.fontSize == rhs.fontSize
     }
 
     final class View: UIView, ListSectionComponent.ChildView {
@@ -532,12 +537,12 @@ private final class ButtonStyleRowComponent: Component {
                     environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
             self.component = component
             self.titleLabel.text = component.title
-            self.titleLabel.font = Font.regular(17.0)
+            self.titleLabel.font = Font.regular(component.fontSize)
             self.titleLabel.textColor = component.isDestructive
                 ? component.theme.list.itemDestructiveColor
                 : component.theme.list.itemPrimaryTextColor
             self.checkLabel.text = component.isSelected ? "✓" : ""
-            self.checkLabel.font = Font.semibold(17.0)
+            self.checkLabel.font = Font.semibold(component.fontSize)
             self.checkLabel.textColor = component.theme.list.itemAccentColor
 
             let height: CGFloat = 44.0
@@ -642,7 +647,7 @@ private final class ButtonEditorSheetComponent: Component {
                     titleItem: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: environment.strings.RichText_ButtonEditorTitle,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                             textColor: theme.list.itemPrimaryTextColor
                         )),
                         maximumNumberOfLines: 1

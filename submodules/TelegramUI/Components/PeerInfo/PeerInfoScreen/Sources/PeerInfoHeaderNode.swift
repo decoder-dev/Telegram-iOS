@@ -45,6 +45,33 @@ import BundleIconComponent
 import MarqueeComponent
 import EdgeEffect
 
+private final class PeerInfoHeaderAccessibilityAction: UIAccessibilityCustomAction {
+    let perform: () -> Void
+
+    init(name: String, target: Any?, selector: Selector, perform: @escaping () -> Void) {
+        self.perform = perform
+        super.init(name: name, target: target, selector: selector)
+    }
+}
+
+final class PeerInfoHeaderNavigationTransition {
+    let sourceNavigationBar: NavigationBar
+    let sourceTitleView: ChatTitleView
+    let sourceTitleFrame: CGRect
+    let sourceSubtitleFrame: CGRect
+    let previousAvatarView: UIView?
+    let fraction: CGFloat
+    
+    init(sourceNavigationBar: NavigationBar, sourceTitleView: ChatTitleView, sourceTitleFrame: CGRect, sourceSubtitleFrame: CGRect, previousAvatarView: UIView?, fraction: CGFloat) {
+        self.sourceNavigationBar = sourceNavigationBar
+        self.sourceTitleView = sourceTitleView
+        self.sourceTitleFrame = sourceTitleFrame
+        self.sourceSubtitleFrame = sourceSubtitleFrame
+        self.previousAvatarView = previousAvatarView
+        self.fraction = fraction
+    }
+}
+
 final class PeerInfoHeaderRegularContentNode: SparseNode {
 }
 
@@ -63,6 +90,9 @@ protocol PeerInfoHeaderTextFieldNode: ASDisplayNode {
 
 let TitleNodeStateRegular = 0
 let TitleNodeStateExpanded = 1
+
+/// The title's scale once it has collapsed into the navigation bar.
+let peerInfoCollapsedTitleScale: CGFloat = 0.6
 
 final class PeerInfoHeaderNode: ASDisplayNode {
     private var context: AccountContext
@@ -143,23 +173,15 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     private(set) var expansionGlassTint: UIColor?
     /// The round avatar's frame in `avatarClippingNode`, also while the photo is expanded (where it would be).
     private(set) var expansionRoundAvatarFrame: CGRect?
-    /// What an expansion fades with the list: the header's decorations around the name, which the prototype's header
-    /// does not have — those that move with the status (`expansionStatusFollowerViews`), and the music strip and its
-    /// platter, which ride the page.
+    /// The status decorations and music row fade with the list during expansion.
     var expansionDecorationViews: [UIView] {
         var views = self.expansionStatusFollowerViews
         if let view = self.music?.view {
             views.append(view)
         }
-        if let view = self.musicBackground {
-            views.append(view)
-        }
         return views
     }
-    /// The header's part of the page an expansion moves with the status, with the list (the prototype's actions and
-    /// music island): the buttons' container, which carries the buttons and their blur, whose mask draws the buttons'
-    /// platters and the music strip's (a platter moved on its own is clipped at the blur's frame, sized to the buttons'
-    /// row), and the music strip.
+    /// The action buttons and the music row move with the page during expansion.
     var expansionPageViews: [UIView] {
         var views: [UIView] = [self.buttonsContainerNode.view]
         if let view = self.music?.view {
@@ -189,7 +211,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     let searchBarContainer: SparseNode
     let editingEdgeEffectView: EdgeEffectView
     
-    var musicBackground: UIView?
     var music: ComponentView<Empty>?
     var walletBalance: ComponentView<Empty>?
     private var walletBalanceCutoutIcon: (color: UIColor, image: UIImage)?
@@ -252,6 +273,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     private var appliedCustomNavigationContentNode: PeerInfoPanelNodeNavigationContentNode?
     
     private var validLayout: (width: CGFloat, statusBarHeight: CGFloat, deviceMetrics: DeviceMetrics)?
+    private let isMediaOnly: Bool
     
     private var currentStarRating: TelegramStarRating?
     private var currentPendingStarRating: TelegramStarPendingRating?
@@ -259,7 +281,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     init(context: AccountContext, controller: PeerInfoScreenImpl, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, isMediaOnly: Bool, isSettings: Bool, isMyProfile: Bool, forumTopicThreadId: Int64?, chatLocation: ChatLocation) {
         self.context = context
         self.controller = controller
-        self.isAvatarExpanded = avatarInitiallyExpanded
+        self.isMediaOnly = isMediaOnly
+        self.isAvatarExpanded = !isMediaOnly && avatarInitiallyExpanded
         self.isOpenedFromChat = isOpenedFromChat
         self.isSettings = isSettings
         self.isMyProfile = isMyProfile
@@ -320,7 +343,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         self.buttonsContainerNode = SparseNode()
         self.buttonsContainerNode.clipsToBounds = true
         
-        self.buttonsBackgroundNode = NavigationBackgroundNode(color: .clear, enableBlur: true, enableSaturation: false)
+        self.buttonsBackgroundNode = NavigationBackgroundNode(color: .clear, enableBlur: false, enableSaturation: false)
         self.buttonsBackgroundNode.isUserInteractionEnabled = false
         self.buttonsContainerNode.addSubnode(self.buttonsBackgroundNode)
         self.buttonsMaskView = UIView()
@@ -531,6 +554,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         case verified
         case fake
         case scam
+        case localText(String)
         case emojiStatus(PeerEmojiStatus)
     }
     
@@ -539,6 +563,21 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     private var currentStatusIcon: CredibilityIcon?
     
     private var currentPanelStatusData: PeerInfoStatusData?
+
+    /// The account's local label where Telegram draws marks next to the account's own name, its profile and the
+    /// settings header, and not in the Saved Messages profile, which stock leaves without marks.
+    private func bananaVisualLabel(peer: EnginePeer) -> BananaVisualLabel? {
+        guard peer.id == self.context.account.peerId, self.isSettings || self.isMyProfile else {
+            return nil
+        }
+        switch BananaVisualLabels.label(accountId: peer.id.toInt64()) {
+        case .none:
+            return nil
+        case let label:
+            return label
+        }
+    }
+
     func update(width: CGFloat, containerHeight: CGFloat, containerInset: CGFloat, sideInsets: PeerInfoSideInsets, statusBarHeight: CGFloat, navigationHeight: CGFloat, presentedInFormSheet: Bool, isMediaOnly: Bool, contentOffset: CGFloat, paneContainerY: CGFloat, presentationData: PresentationData, peer: EnginePeer?, cachedData: EngineCachedPeerData?, threadData: MessageHistoryThreadData?, peerNotificationSettings: TelegramPeerNotificationSettings?, threadNotificationSettings: TelegramPeerNotificationSettings?, globalNotificationSettings: EngineGlobalNotificationSettings?, statusData: PeerInfoStatusData?, panelStatusData: (PeerInfoStatusData?, PeerInfoStatusData?, CGFloat?), isSecretChat: Bool, isContact: Bool, isSettings: Bool, state: PeerInfoState, profileGiftsContext: ProfileGiftsContext?, screenData: PeerInfoScreenData?, isSearching: Bool, metrics: LayoutMetrics, deviceMetrics: DeviceMetrics, transition: ContainedViewLayoutTransition, additive: Bool, animateHeader: Bool) -> CGFloat {
         // iPhone Duo: keep the header out of the side strip; without one every expression below is today's.
         let stripLeft = sideInsets.stripLeft
@@ -584,6 +623,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         self.state = state
         self.peer = peer
+        if self.isAvatarExpanded, GhostSettings.profileV2, GhostSettings.profileCover, let peer, peer.profileImageRepresentations.isEmpty {
+            self.isAvatarExpanded = false
+        }
         self.threadData = threadData
         self.isSearching = isSearching
         self.avatarListNode.listContainerNode.peer = peer
@@ -668,6 +710,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 credibilityIcon = .fake
             } else if peer.isScam {
                 credibilityIcon = .scam
+            } else if BananaIdentityBadges.hidesPremiumStatus(peerId: peer.id, accountPeerId: self.context.account.peerId) {
+                credibilityIcon = .none
             } else if let emojiStatus = peer.emojiStatus {
                 statusIcon = .emojiStatus(emojiStatus)
             } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled && (peer.id != self.context.account.peerId || self.isSettings || self.isMyProfile) {
@@ -675,11 +719,24 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             } else {
                 credibilityIcon = .none
             }
-            if peer.isVerified {
+            if peer.isVerified && !BananaIdentityBadges.hidesVerification {
                 credibilityIcon = .verified
             }
-            if let verificationIconFileId = peer.verificationIconFileId {
+            if let label = self.bananaVisualLabel(peer: peer) {
+                switch label {
+                case .scam: credibilityIcon = .scam
+                case .fake: credibilityIcon = .fake
+                default: credibilityIcon = .localText(label.badgeText)
+                }
+                statusIcon = .none
+            }
+            if !BananaIdentityBadges.hidesVerification, let verificationIconFileId = peer.verificationIconFileId {
                 verifiedIcon = .emojiStatus(PeerEmojiStatus(content: .emoji(fileId: verificationIconFileId), expirationDate: nil))
+            }
+            if peer.id == self.context.account.peerId, self.isSettings || self.isMyProfile,
+               !BananaIdentityBadges.hidesVerification,
+               let fileId = BananaLocalVerificationBadges.badge(accountId: self.context.account.id.int64).iconFileId {
+                verifiedIcon = .emojiStatus(PeerEmojiStatus(content: .emoji(fileId: fileId), expirationDate: nil))
             }
         }
         
@@ -729,7 +786,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             regularNavigationContentsSecondaryColor = UIColor(white: 1.0, alpha: 0.6).blitOver(mainColor.withMultiplied(hue: 1.0, saturation: 2.2, brightness: 1.5), alpha: 1.0)
             
             let baseButtonBackgroundColor: UIColor
-            if presentationData.theme.overallDarkAppearance {
+            if presentationData.theme.bananaGramReference != nil {
+                // BananaGram themes lighten the profile color for the action buttons.
+                baseButtonBackgroundColor = UIColor(white: 1.0, alpha: presentationData.theme.overallDarkAppearance ? 0.16 : 0.22)
+            } else if presentationData.theme.overallDarkAppearance {
                 baseButtonBackgroundColor = UIColor(white: 0.0, alpha: 0.25)
             } else {
                 baseButtonBackgroundColor = UIColor(white: 1.0, alpha: 0.25)
@@ -744,7 +804,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             regularNavigationContentsSecondaryColor = UIColor(white: 1.0, alpha: 0.6).blitOver(backgroundColors.main.withMultiplied(hue: 1.0, saturation: 2.2, brightness: 1.5), alpha: 1.0)
             
             let baseButtonBackgroundColor: UIColor
-            if presentationData.theme.overallDarkAppearance {
+            if presentationData.theme.bananaGramReference != nil {
+                // BananaGram themes lighten the profile color for the action buttons.
+                baseButtonBackgroundColor = UIColor(white: 1.0, alpha: presentationData.theme.overallDarkAppearance ? 0.16 : 0.22)
+            } else if presentationData.theme.overallDarkAppearance {
                 baseButtonBackgroundColor = UIColor(white: 0.0, alpha: 0.25)
             } else {
                 baseButtonBackgroundColor = UIColor(white: 1.0, alpha: 0.25)
@@ -974,6 +1037,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             case .scam:
                 emojiRegularStatusContent = .text(color: presentationData.theme.chat.message.incoming.scamColor, string: presentationData.strings.Message_ScamAccount.uppercased())
                 emojiExpandedStatusContent = emojiRegularStatusContent
+            case let .localText(text):
+                emojiRegularStatusContent = .text(color: presentationData.theme.list.itemAccentColor, string: text)
+                emojiExpandedStatusContent = emojiRegularStatusContent
             case let .emojiStatus(emojiStatus):
                 currentEmojiStatus = emojiStatus
                 emojiRegularStatusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: presentationData.theme.list.mediaPlaceholderColor, themeColor: navigationContentsAccentColor, loopMode: .forever)
@@ -1188,7 +1254,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         self.updateNavigationGlass?(navigationContentsCanBeExpanded ? .plain : .tinted(headerButtonBackgroundColor), navigationTransition)
         
         self.titleNode.updateTintColor(color: navigationContentsPrimaryColor, transition: navigationTransition)
-        self.subtitleNode.updateTintColor(color: navigationContentsSecondaryColor, transition: navigationTransition)
+        let subtitleTint = hasCoverColor && !state.isEditing
+            ? navigationContentsSecondaryColor.mixedWith(navigationContentsPrimaryColor, alpha: 0.35 * backgroundBannerAlpha)
+            : navigationContentsSecondaryColor
+        self.subtitleNode.updateTintColor(color: subtitleTint, transition: navigationTransition)
         self.panelSubtitleNode.updateTintColor(color: navigationContentsSecondaryColor, transition: navigationTransition)
         var titleBrightness: CGFloat = 0.0
         navigationContentsPrimaryColor.getHue(nil, saturation: nil, brightness: &titleBrightness, alpha: nil)
@@ -1229,11 +1298,16 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             isPremium = peer.isPremium
             isVerified = peer.isVerified
             isFake = peer.isFake || peer.isScam
+            if self.bananaVisualLabel(peer: peer) != nil {
+                isFake = true
+            }
         }
         
         let titleShadowColor: UIColor? = nil
         
         var displayStandardTitle = false
+        let listFontSize = presentationData.listsFontSize.baseDisplaySize
+        let smallListFontSize = floor(listFontSize * 16.0 / 17.0)
         
         if let peer = peer {
             var title: String
@@ -1256,7 +1330,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 title = "" //"\u{00A0}"
             }
             if title.isEmpty {
-                if case let .user(user) = peer, let phone = user.phone {
+                let hideOwnIdentity = forkHidesOwnIdentity(accountPeerId: self.context.account.peerId, peerId: peer.id, settings: self.context.sharedContext.immediateForkExtrasSettings)
+                if hideOwnIdentity {
+                    title = ForkExtrasSettings.streamerHiddenLabel
+                } else if case let .user(user) = peer, let phone = user.phone {
                     title = formatPhoneNumber(context: self.context, number: phone)
                 } else if let addressName = peer.addressName {
                     title = "@\(addressName)"
@@ -1266,29 +1343,31 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
 
             titleStringText = title
-            titleAttributes = MultiScaleTextState.Attributes(font: Font.medium(28.0), color: .white)
-            smallTitleAttributes = MultiScaleTextState.Attributes(font: Font.medium(28.0), color: .white, shadowColor: titleShadowColor)
+            let titleFontSize = floor(listFontSize * 28.0 / 17.0)
+            titleAttributes = MultiScaleTextState.Attributes(font: Font.medium(titleFontSize), color: .white)
+            smallTitleAttributes = MultiScaleTextState.Attributes(font: Font.medium(titleFontSize), color: .white, shadowColor: titleShadowColor)
             
             if self.isSettings, case let .user(user) = peer {
-                var subtitle = formatPhoneNumber(context: self.context, number: user.phone ?? "")
+                let hideOwnIdentity = forkHidesOwnIdentity(accountPeerId: self.context.account.peerId, peerId: peer.id, settings: self.context.sharedContext.immediateForkExtrasSettings)
+                var subtitle = hideOwnIdentity ? ForkExtrasSettings.streamerHiddenLabel : formatPhoneNumber(context: self.context, number: forkDisplayedPhone(accountPeerId: self.context.account.peerId, peerId: peer.id, phone: user.phone ?? "", settings: self.context.sharedContext.immediateForkExtrasSettings))
                 
-                if let mainUsername = user.addressName, !mainUsername.isEmpty {
+                if !hideOwnIdentity, let mainUsername = user.addressName, !mainUsername.isEmpty {
                     subtitle = "\(subtitle) • @\(mainUsername)"
                 }
                 subtitleStringText = subtitle
-                subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(17.0), color: .white)
-                smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
+                subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(listFontSize), color: .white)
+                smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white, shadowColor: titleShadowColor)
                 
-                usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white))
+                usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white))
             } else if self.isMyProfile {
                 let subtitleColor: UIColor
                 subtitleColor = .white
                 
                 subtitleStringText = presentationData.strings.Presence_online
-                subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(17.0), color: subtitleColor)
-                smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
+                subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(listFontSize), color: subtitleColor)
+                smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white, shadowColor: titleShadowColor)
                 
-                usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white))
+                usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white))
 
                 let (maybePanelStatusData, _, _) = panelStatusData
                 if let panelStatusData = maybePanelStatusData {
@@ -1298,7 +1377,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     } else {
                         subtitleColor = UIColor.white
                     }
-                    panelSubtitleString = (panelStatusData.text, MultiScaleTextState.Attributes(font: Font.regular(17.0), color: subtitleColor))
+                    panelSubtitleString = (panelStatusData.text, MultiScaleTextState.Attributes(font: Font.regular(listFontSize), color: subtitleColor))
                 }
             } else if let _ = threadData {
                 let subtitleColor: UIColor = .white
@@ -1312,10 +1391,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 }
                 
                 subtitleStringText = statusText
-                subtitleAttributes = MultiScaleTextState.Attributes(font: Font.semibold(16.0), color: subtitleColor)
-                smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
+                subtitleAttributes = MultiScaleTextState.Attributes(font: Font.semibold(smallListFontSize), color: subtitleColor)
+                smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white, shadowColor: titleShadowColor)
                 
-                usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white))
+                usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white))
 
                 let (maybePanelStatusData, _, _) = panelStatusData
                 if let panelStatusData = maybePanelStatusData {
@@ -1325,7 +1404,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     } else {
                         subtitleColor = UIColor.white
                     }
-                    panelSubtitleString = (panelStatusData.text, MultiScaleTextState.Attributes(font: Font.regular(17.0), color: subtitleColor))
+                    panelSubtitleString = (panelStatusData.text, MultiScaleTextState.Attributes(font: Font.regular(listFontSize), color: subtitleColor))
                 }
             } else if let statusData = statusData {
                 let subtitleColor: UIColor
@@ -1336,8 +1415,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 }
                 
                 subtitleStringText = statusData.text
-                subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(17.0), color: subtitleColor)
-                smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
+                subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(listFontSize), color: subtitleColor)
+                smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white, shadowColor: titleShadowColor)
                 if statusData.hasHiddenCommunityPrefix {
                     let icon = UIImage(bundleImageName: "Chat List/HiddenIcon")?.withRenderingMode(.alwaysTemplate)
                     if let icon {
@@ -1350,7 +1429,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     }
                 }
                 
-                usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white))
+                usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white))
 
                 let (maybePanelStatusData, _, _) = panelStatusData
                 if let panelStatusData = maybePanelStatusData {
@@ -1360,14 +1439,14 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     } else {
                         subtitleColor = UIColor.white
                     }
-                    panelSubtitleString = (panelStatusData.text, MultiScaleTextState.Attributes(font: Font.regular(17.0), color: subtitleColor))
+                    panelSubtitleString = (panelStatusData.text, MultiScaleTextState.Attributes(font: Font.regular(listFontSize), color: subtitleColor))
                 }
             } else {
                 subtitleStringText = " "
-                subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white)
-                smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
+                subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white)
+                smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white, shadowColor: titleShadowColor)
                 
-                usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white))
+                usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white))
                 
                 let (maybePanelStatusData, _, _) = panelStatusData
                 if let panelStatusData = maybePanelStatusData {
@@ -1377,19 +1456,20 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     } else {
                         subtitleColor = UIColor.white
                     }
-                    panelSubtitleString = (panelStatusData.text, MultiScaleTextState.Attributes(font: Font.regular(17.0), color: subtitleColor))
+                    panelSubtitleString = (panelStatusData.text, MultiScaleTextState.Attributes(font: Font.regular(listFontSize), color: subtitleColor))
                 }
             }
         } else {
             titleStringText = " "
-            titleAttributes = MultiScaleTextState.Attributes(font: Font.regular(24.0), color: .white)
-            smallTitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(24.0), color: .white, shadowColor: titleShadowColor)
+            let placeholderTitleFontSize = floor(listFontSize * 24.0 / 17.0)
+            titleAttributes = MultiScaleTextState.Attributes(font: Font.regular(placeholderTitleFontSize), color: .white)
+            smallTitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(placeholderTitleFontSize), color: .white, shadowColor: titleShadowColor)
             
             subtitleStringText = " "
-            subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white)
-            smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
+            subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white)
+            smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white, shadowColor: titleShadowColor)
             
-            usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white))
+            usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(smallListFontSize), color: .white))
         }
         
         let textSideInset: CGFloat = 36.0
@@ -1398,12 +1478,39 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         var titleConstrainedSize = CGSize(width: width - stripLeft - stripRight - textSideInset * 2.0 - (isPremium || isVerified || isFake ? 20.0 : 0.0), height: .greatestFiniteMagnitude)
         if self.navigationRowRightButtonCount > 1 {
             titleConstrainedSize.width -= 60.0
+            // The title is centred, so what hangs over the right-hand pill is half of (text + trailing icons) minus half
+            // the page; keep both inside the space left of the pill. The status, credibility and verified icons sit
+            // after the text and were not counted, so a long name with an emoji status ran under the search button.
+            let rightButtonsReserve: CGFloat = 16.0 + CGFloat(min(self.navigationRowRightButtonCount, 2)) * 52.0 + 8.0
+            var trailingIconsWidth: CGFloat = 0.0
+            for iconSize in [self.statusIconSize, self.credibilityIconSize, self.verifiedIconSize] {
+                if let iconSize, iconSize.width > 0.0 {
+                    trailingIconsWidth += 4.0 + iconSize.width
+                }
+            }
+            // The pills only flank the title once it has collapsed into the bar, where it is drawn at
+            // `peerInfoCollapsedTitleScale` of the width measured here; the full-size title under the avatar has the
+            // whole page. Measuring the full-size text against the bar's gap cut names (and the username and phone
+            // line, which shares this width) to a third of the page in Settings, whose bar has two buttons.
+            let collapsedWidthLimit = (width - rightButtonsReserve * 2.0) / peerInfoCollapsedTitleScale - trailingIconsWidth
+            titleConstrainedSize.width = max(60.0, min(titleConstrainedSize.width, collapsedWidthLimit))
         }
         
         let titleNodeLayout = self.titleNode.updateLayout(text: titleStringText, states: [
             TitleNodeStateRegular: MultiScaleTextState(attributes: titleAttributes, constrainedSize: titleConstrainedSize),
             TitleNodeStateExpanded: MultiScaleTextState(attributes: smallTitleAttributes, constrainedSize: titleConstrainedSize)
         ], mainState: TitleNodeStateRegular)
+        if let peer, peer.isScam {
+            self.titleNode.accessibilityLabel = "\(titleStringText), \(presentationData.strings.Message_ScamAccount)"
+        } else if let peer, peer.isFake {
+            self.titleNode.accessibilityLabel = "\(titleStringText), \(presentationData.strings.Message_FakeAccount)"
+        } else {
+            self.titleNode.accessibilityLabel = titleStringText
+        }
+        if isMediaOnly {
+            self.titleNode.isAccessibilityElement = true
+            self.titleNode.accessibilityTraits = [.header]
+        }
         
         var subtitleRatingSize: CGSize?
 
@@ -1504,6 +1611,28 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             subtitleNodeLayout = self.subtitleNode.updateLayout(text: subtitleStringText, states: subtitleStates, mainState: subtitleMainState)
         }
         self.subtitleNode.accessibilityLabel = subtitleStringText
+        self.subtitleNode.isAccessibilityElement = !subtitleIsButton
+        var subtitleAccessibilityActions: [UIAccessibilityCustomAction] = []
+        if self.isSettings, case let .user(user) = peer {
+            let hideOwnIdentity = forkHidesOwnIdentity(accountPeerId: self.context.account.peerId, peerId: user.id, settings: self.context.sharedContext.immediateForkExtrasSettings)
+            if !hideOwnIdentity, let phone = user.phone, !phone.isEmpty {
+                subtitleAccessibilityActions.append(PeerInfoHeaderAccessibilityAction(name: presentationData.strings.Settings_CopyPhoneNumber, target: self, selector: #selector(self.performAccessibilityAction(_:)), perform: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.displayCopyContextMenu?(self.subtitleNodeRawContainer, true, false)
+                }))
+            }
+            if !hideOwnIdentity, let username = user.addressName, !username.isEmpty {
+                subtitleAccessibilityActions.append(PeerInfoHeaderAccessibilityAction(name: presentationData.strings.Settings_CopyUsername, target: self, selector: #selector(self.performAccessibilityAction(_:)), perform: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.displayCopyContextMenu?(self.subtitleNodeRawContainer, false, true)
+                }))
+            }
+        }
+        self.subtitleNode.accessibilityCustomActions = subtitleAccessibilityActions.isEmpty ? nil : subtitleAccessibilityActions
         
         var subtitleButtonHorizontalOffset: CGFloat = 0.0
         if subtitleIsButton {
@@ -1523,6 +1652,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 subtitleBackgroundButton = HighlightTrackingButtonNode()
                 self.subtitleBackgroundButton = subtitleBackgroundButton
                 self.subtitleNode.addSubnode(subtitleBackgroundButton)
+                subtitleBackgroundButton.isAccessibilityElement = true
+                subtitleBackgroundButton.accessibilityTraits = [.button]
                 
                 subtitleBackgroundButton.addTarget(self, action: #selector(self.subtitleBackgroundPressed), forControlEvents: .touchUpInside)
                 subtitleBackgroundButton.highligthedChanged = { [weak self] highlighted in
@@ -1538,6 +1669,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     }
                 }
             }
+            subtitleBackgroundButton.accessibilityLabel = subtitleStringText
             
             let subtitleArrowNode: ASImageNode
             if let current = self.subtitleArrowNode {
@@ -1648,7 +1780,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 self.subtitleNodeContainer.view.addSubview(subtitleBadgeView)
             }
             
-            subtitleBadgeSize = subtitleBadgeView.update(title: presentationData.strings.PeerInfo_HiddenStatusBadge, fillColor: contentButtonBackgroundColor, foregroundColor: contentButtonForegroundColor)
+            subtitleBadgeSize = subtitleBadgeView.update(title: presentationData.strings.PeerInfo_HiddenStatusBadge, fillColor: contentButtonBackgroundColor, foregroundColor: contentButtonForegroundColor, fontSize: presentationData.listsFontSize.baseDisplaySize)
         } else if let subtitleBadgeView = self.subtitleBadgeView {
             subtitleBadgeView.removeFromSuperview()
         }
@@ -1763,8 +1895,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 titleCollapseOffset -= 7.0
             }
             titleOffset = -min(titleCollapseOffset, contentOffset)
-            titleCollapseFraction = max(0.0, min(1.0, contentOffset / titleCollapseOffset))
-                        
+            titleCollapseFraction = isMediaOnly ? 1.0 : max(0.0, min(1.0, contentOffset / titleCollapseOffset))
+
             let subtitleLeadingInset = subtitleRatingInset
             var effectiveSubtitleWidth = subtitleLeadingInset + subtitleSize.width
             if let subtitleBadgeSize {
@@ -1781,11 +1913,11 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
         
-        let titleMinScale: CGFloat = 0.6
+        let titleMinScale: CGFloat = peerInfoCollapsedTitleScale
         let subtitleMinScale: CGFloat = 0.8
         let avatarMinScale: CGFloat = 0.55
         
-        let apparentTitleLockOffset = (1.0 - titleCollapseFraction) * 0.0 + titleCollapseFraction * titleMaxLockOffset
+        let apparentTitleLockOffset = isMediaOnly ? 0.0 : titleCollapseFraction * titleMaxLockOffset
 
         let paneAreaExpansionDistance: CGFloat = 32.0
         let effectiveAreaExpansionFraction: CGFloat
@@ -2076,7 +2208,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         let apparentHeight = backgroundHeight
         let apparentBackgroundHeight = backgroundHeight
         
-        if !titleSize.width.isZero && !titleSize.height.isZero {
+        do {
             let titleScale: CGFloat
             let subtitleScale: CGFloat
             var subtitleOffset: CGFloat = 0.0
@@ -2088,7 +2220,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             } else {
                 titleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * titleMinScale
                 subtitleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * subtitleMinScale
-                subtitleOffset = titleCollapseFraction * -1.0
+                subtitleOffset = isMediaOnly ? 0.0 : titleCollapseFraction * -1.0
                 subtitleBadgeFraction = (1.0 - titleCollapseFraction)
             }
             
@@ -2103,6 +2235,24 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 transition.updateFrameAdditive(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
                 transition.updateFrameAdditive(node: self.subtitleNodeContainer, frame: CGRect(origin: rawSubtitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
                 transition.updateFrameAdditive(node: self.usernameNodeContainer, frame: CGRect(origin: rawUsernameFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
+            } else if isMediaOnly {
+                let titleHeight = titleSize.height * titleScale
+                let subtitleHeight = subtitleSize.height * subtitleScale
+                let spacing: CGFloat = subtitleHeight > 0.0 ? 1.0 : 0.0
+                let centerY = (statusBarHeight + navigationHeight) / 2.0
+                let top = centerY - (titleHeight + spacing + subtitleHeight) / 2.0
+                let titleCenter = CGPoint(x: rawTitleFrame.midX, y: top + titleHeight / 2.0)
+                let subtitleCenter = CGPoint(x: rawSubtitleFrame.midX, y: top + titleHeight + spacing + subtitleHeight / 2.0)
+                transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: titleCenter, size: .zero))
+                transition.updateFrameAdditiveToCenter(node: self.subtitleNodeContainer, frame: CGRect(origin: subtitleCenter, size: .zero))
+                transition.updateFrameAdditiveToCenter(node: self.usernameNodeContainer, frame: CGRect(origin: CGPoint(x: rawUsernameFrame.midX, y: subtitleCenter.y), size: .zero))
+                let titleWidth = titleSize.width * titleScale
+                let subtitleWidth = subtitleSize.width * subtitleScale
+                let titleAccessibilityFrame = CGRect(x: titleCenter.x - titleWidth / 2.0, y: top, width: titleWidth, height: titleHeight)
+                let subtitleAccessibilityFrame = CGRect(x: subtitleCenter.x - subtitleWidth / 2.0, y: subtitleCenter.y - subtitleHeight / 2.0, width: subtitleWidth, height: subtitleHeight)
+                self.titleNode.view.accessibilityFrame = UIAccessibility.convertToScreenCoordinates(titleAccessibilityFrame, in: self.view)
+                self.subtitleNode.view.accessibilityFrame = UIAccessibility.convertToScreenCoordinates(subtitleAccessibilityFrame, in: self.view)
+                self.subtitleNodeRawContainer.frame = subtitleAccessibilityFrame
             } else {
                 transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
                 
@@ -2155,7 +2305,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             let titleSize = standardTitle.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: titleStringText, font: Font.semibold(17.0), textColor: navigationContentsPrimaryColor))
+                    text: .plain(NSAttributedString(string: titleStringText, font: Font.semibold(listFontSize), textColor: navigationContentsPrimaryColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: width, height: navigationHeight)
@@ -2194,7 +2344,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         let buttonSideInset = max(16.0, containerInset)
         
         let actionButtonWidth = (width - stripLeft - stripRight - buttonSideInset * 2.0 + buttonSpacing) / CGFloat(actionButtonKeys.count) - buttonSpacing
-        let actionButtonSize = CGSize(width: actionButtonWidth, height: 40.0)
+        let actionButtonSize = CGSize(width: actionButtonWidth, height: PresentationLayoutMetrics.minimumInteractiveSize)
         var actionButtonRightOrigin = CGPoint(x: width - stripRight - buttonSideInset, y: backgroundHeight - 16.0 - actionButtonSize.height)
         
         for buttonKey in actionButtonKeys.reversed() {
@@ -2258,10 +2408,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         transition.updateFrameAdditive(node: self.buttonsBackgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: buttonRightOrigin.y), size: CGSize(width: width, height: buttonSize.height + 40.0)))
         self.buttonsBackgroundNode.update(size: self.buttonsBackgroundNode.bounds.size, transition: transition)
-        self.buttonsBackgroundNode.updateColor(color: contentButtonBackgroundColor, enableBlur: true, transition: transition)
-        if isReduceTransparencyEnabled() {
-            self.buttonsBackgroundNode.alpha = 0.1
-        }
+        self.buttonsBackgroundNode.updateColor(color: contentButtonBackgroundColor, transition: transition)
         
         for buttonKey in buttonKeys.reversed() {
             let buttonNode: PeerInfoHeaderButtonNode
@@ -2464,6 +2611,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     avatarSize: apparentAvatarFrame.size,
                     defaultHeight: backgroundDefaultHeight,
                     avatarTransitionFraction: max(0.0, min(1.0, titleCollapseFraction)),
+                    isAvatarExpanded: self.isAvatarExpanded,
                     statusBarHeight: statusBarHeight,
                     topLeftButtonsSize: CGSize(width: (self.isSettings ? 57.0 : 47.0), height: 46.0),
                     topRightButtonsSize: CGSize(width: 76.0 + (self.isMyProfile ? 38.0 : 0.0), height: 46.0),
@@ -2490,7 +2638,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 } else {
                     transition.updateFrame(view: giftsCoverView, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: giftsCoverSize))
                 }
-                navigationTransition.updateAlpha(layer: giftsCoverView.layer, alpha: backgroundBannerAlpha)
+                navigationTransition.updateAlpha(layer: giftsCoverView.layer, alpha: (GhostSettings.profileV2 && self.isAvatarExpanded) ? 0.0 : backgroundBannerAlpha)
                 if backgroundCoverAnimateIn {
                     if !self.isAvatarExpanded {
                         giftsCoverView.willAnimateIn()
@@ -2516,7 +2664,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             self.updateUnderHeaderContentsAlpha?(1.0 - realAreaExpansionFraction, transition)
         }
         
-        self.headerEdgeEffectView.update(content: presentationData.theme.list.plainBackgroundColor, blur: true, rect: edgeEffectFrame, edge: .top, edgeSize: edgeEffectHeight, transition: ComponentTransition(transition))
+        self.headerEdgeEffectView.update(content: presentationData.theme.list.plainBackgroundColor, blur: !isMediaOnly, rect: edgeEffectFrame, edge: .top, edgeSize: edgeEffectHeight, transition: ComponentTransition(transition))
         
         navigationTransition.updateAlpha(layer: self.headerEdgeEffectView.layer, alpha: state.isEditing ? 0.0 : 1.0)
         
@@ -2560,17 +2708,19 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             let balanceTitle = presentationData.strings.Wallet_Send_Balance("").string.trimmingCharacters(in: .whitespacesAndNewlines)
             // Shrink unusually long amounts/localizations to fit the profile band.
             let maximumBalanceWidth = max(1.0, width - stripLeft - stripRight - 32.0)
-            let titleWidth = (balanceTitle as NSString).size(withAttributes: [.font: Font.regular(12.0)]).width
-            let amountWidth = (formattedBalance as NSString).size(withAttributes: [.font: Font.semibold(12.0)]).width
+            let balanceFontSize = floor(listFontSize * 12.0 / 17.0)
+            let balanceFractionalFontSize = floor(listFontSize * 9.0 / 17.0)
+            let titleWidth = (balanceTitle as NSString).size(withAttributes: [.font: Font.regular(balanceFontSize)]).width
+            let amountWidth = (formattedBalance as NSString).size(withAttributes: [.font: Font.semibold(balanceFontSize)]).width
             let textScale = min(1.0, max(1.0, maximumBalanceWidth - 52.0) / max(1.0, titleWidth + amountWidth))
-            let amountText = tonAmountAttributedString(formattedBalance, integralFont: Font.semibold(12.0 * textScale), fractionalFont: Font.semibold(9.0 * textScale), color: primaryColor, decimalSeparator: decimalSeparator)
+            let amountText = tonAmountAttributedString(formattedBalance, integralFont: Font.semibold(balanceFontSize * textScale), fractionalFont: Font.semibold(balanceFractionalFontSize * textScale), color: primaryColor, decimalSeparator: decimalSeparator)
             let balanceSize = balance.update(
                 transition: .immediate,
                 component: AnyComponent(PlainButtonComponent(
                     content: AnyComponent(HStack([
                         AnyComponentWithIdentity(
                             id: "title",
-                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: balanceTitle, font: Font.regular(12.0 * textScale), textColor: primaryColor))))
+                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: balanceTitle, font: Font.regular(balanceFontSize * textScale), textColor: primaryColor))))
                         ),
                         AnyComponentWithIdentity(
                             id: self.isAvatarExpanded ? "iconCutout" : "iconWithStar",
@@ -2637,140 +2787,106 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
 
-        if currentSavedMusic != nil {
-            var musicTransition = transition
-            if hasBackground || self.isAvatarExpanded {
-                if self.musicBackground == nil {
-                    musicTransition = .immediate
-                }
-                let musicBackground = self.musicBackground ?? {
-                    let musicBackground = UIView()
-                    musicBackground.backgroundColor = .white
-                    self.buttonsMaskView.addSubview(musicBackground)
-                    self.musicBackground = musicBackground
-                    if transition.isAnimated {
-                        musicBackground.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                    }
-                    return musicBackground
-                }()
-                musicTransition.updateFrame(view: musicBackground, frame: CGRect(origin: CGPoint(x: 0.0, y: backgroundHeight - 24.0 - buttonRightOrigin.y), size: CGSize(width: backgroundFrame.width, height: 24.0)))
-
-                musicTransition.updateAlpha(layer: musicBackground.layer, alpha: 1.0)
-            } else if let musicBackground = self.musicBackground {
-                self.musicBackground = nil
-                if transition.isAnimated {
-                    musicBackground.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
-                        musicBackground.removeFromSuperview()
-                    })
-                } else {
-                    musicBackground.removeFromSuperview()
-                }
-            }
-
+        if let currentSavedMusic {
+            // The row sits directly on the cover. The shared mask below the actions only colors their buttons.
             let isOverlay = self.isAvatarExpanded || hasBackground
-            let stripSecondaryColor = hasCoverColor ? navigationContentsSecondaryColor.mixedWith(.white, alpha: 0.45) : navigationContentsSecondaryColor
+            let musicPrimaryColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemAccentColor
+            let musicSecondaryColor: UIColor = isOverlay ? UIColor(white: 0.9, alpha: 1.0) : presentationData.theme.list.itemSecondaryTextColor
             let musicBandWidth = max(0.0, backgroundFrame.width - stripLeft - stripRight)
-            if let currentSavedMusic {
-                var artist = presentationData.strings.MediaPlayer_UnknownArtist
-                var track: String?
-                for attribute in currentSavedMusic.attributes {
-                    if case let  .Audio(_, _, title, performer, _) = attribute {
-                        artist = performer ?? artist
-                        track = title
-                        break
-                    }
+            var artist = presentationData.strings.MediaPlayer_UnknownArtist
+            var track: String?
+            for attribute in currentSavedMusic.attributes {
+                if case let  .Audio(_, _, title, performer, _) = attribute {
+                    artist = performer ?? artist
+                    track = title
+                    break
                 }
-                if track == nil {
-                    if let fileName = currentSavedMusic.fileName {
-                        track = fileName
-                    } else {
-                        track = presentationData.strings.MediaPlayer_UnknownTrack
-                    }
+            }
+            if track == nil {
+                if let fileName = currentSavedMusic.fileName {
+                    track = fileName
+                } else {
+                    track = presentationData.strings.MediaPlayer_UnknownTrack
                 }
+            }
 
-                let music = self.music ?? {
-                    let componentView = ComponentView<Empty>()
-                    self.music = componentView
-                    return componentView
-                }()
+            let music = self.music ?? {
+                let componentView = ComponentView<Empty>()
+                self.music = componentView
+                return componentView
+            }()
 
-                let musicString = NSMutableAttributedString()
-                // Keep music inside the profile band, including when a side strip is visible.
-                musicString.append(NSAttributedString(string: track ?? "", font: Font.semibold(12.0), textColor: isOverlay ? .white : presentationData.theme.list.itemAccentColor))
-                let artistSeparatorIndex = musicString.length
-                musicString.append(NSAttributedString(string: " \(artist)", font: Font.regular(12.0), textColor: stripSecondaryColor))
-                musicString.addAttribute(.kern, value: CGFloat(2.0), range: NSRange(location: artistSeparatorIndex, length: 1))
+            let musicString = NSMutableAttributedString()
+            // Keep music inside the profile band, including when a side strip is visible.
+            let musicFontSize = floor(listFontSize * 12.0 / 17.0)
+            musicString.append(NSAttributedString(string: track ?? "", font: Font.semibold(musicFontSize), textColor: musicPrimaryColor))
+            let artistSeparatorIndex = musicString.length
+            musicString.append(NSAttributedString(string: " \(artist)", font: Font.regular(musicFontSize), textColor: musicSecondaryColor))
+            musicString.addAttribute(.kern, value: CGFloat(2.0), range: NSRange(location: artistSeparatorIndex, length: 1))
 
-                let musicSize = music.update(
-                    transition: .immediate,
-                    component: AnyComponent(
-                        PlainButtonComponent(
-                            content: AnyComponent(
-                                HStack([
-                                    AnyComponentWithIdentity(
-                                        id: "icon",
-                                        component: AnyComponent(BundleIconComponent(name: "Media Editor/SmallAudio", tintColor: isOverlay ? .white : presentationData.theme.list.itemAccentColor))
-                                    ),
-                                    AnyComponentWithIdentity(
-                                        id: "label",
-                                        component: AnyComponent(MarqueeComponent(attributedText: musicString, maxWidth: max(1.0, musicBandWidth - 96.0)))
-                                    ),
-                                    AnyComponentWithIdentity(
-                                        id: "arrow",
-                                        component: AnyComponent(BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: stripSecondaryColor))
-                                    )
-                                ], spacing: 4.0)
-                            ),
-                            minSize: CGSize(width: musicBandWidth, height: musicHeight),
-                            action: { [weak self] in
-                                self?.displaySavedMusic?()
-                            }
-                        )
-                    ),
-                    environment: {},
-                    containerSize: CGSize(width: musicBandWidth, height: musicHeight)
-                )
-                let musicFrame = CGRect(origin: CGPoint(x: stripLeft, y: (apparentBackgroundHeight - backgroundHeight) + backgroundHeight - musicHeight - (hasBackground || self.isAvatarExpanded ? 0.0 : 4.0) + 1.0 - UIScreenPixel), size: musicSize)
-                if let musicView = music.view {
-                    if musicView.superview == nil {
-                        // A newly loaded strip item fades in at its final position.
-                        ContainedViewLayoutTransition.immediate.updateFrame(view: musicView, frame: musicFrame)
-                        self.regularContentNode.view.addSubview(musicView)
-                        if transition.isAnimated {
-                            musicView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+            let musicSize = music.update(
+                transition: .immediate,
+                component: AnyComponent(
+                    PlainButtonComponent(
+                        content: AnyComponent(
+                            HStack([
+                                AnyComponentWithIdentity(
+                                    id: "icon",
+                                    component: AnyComponent(BundleIconComponent(name: "Media Editor/SmallAudio", tintColor: musicPrimaryColor))
+                                ),
+                                AnyComponentWithIdentity(
+                                    id: "label",
+                                    component: AnyComponent(MarqueeComponent(attributedText: musicString, maxWidth: max(1.0, musicBandWidth - 96.0)))
+                                ),
+                                AnyComponentWithIdentity(
+                                    id: "arrow",
+                                    component: AnyComponent(BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: musicSecondaryColor))
+                                )
+                            ], spacing: 4.0)
+                        ),
+                        minSize: CGSize(width: musicBandWidth, height: musicHeight),
+                        action: { [weak self] in
+                            self?.displaySavedMusic?()
                         }
-                    } else if additive {
-                        musicTransition.updateFrameAdditiveToCenter(view: musicView, frame: musicFrame)
-                    } else {
-                        musicTransition.updateFrame(view: musicView, frame: musicFrame)
+                    )
+                ),
+                environment: {},
+                containerSize: CGSize(width: musicBandWidth, height: musicHeight)
+            )
+            let musicFrame = CGRect(origin: CGPoint(x: stripLeft, y: (apparentBackgroundHeight - backgroundHeight) + backgroundHeight - musicHeight - (hasBackground || self.isAvatarExpanded ? 0.0 : 4.0) + 1.0 - UIScreenPixel), size: musicSize)
+            if let musicView = music.view {
+                musicView.isAccessibilityElement = true
+                musicView.accessibilityLabel = musicString.string
+                musicView.accessibilityIdentifier = self.isAvatarExpanded ? "PeerInfo.ProfileMusic.Expanded" : "PeerInfo.ProfileMusic"
+                musicView.accessibilityTraits = [.button]
+                musicView.accessibilityElementsHidden = false
+                for subview in musicView.subviews {
+                    subview.accessibilityElementsHidden = true
+                }
+                if musicView.superview == nil {
+                    // A newly loaded strip item fades in at its final position.
+                    ContainedViewLayoutTransition.immediate.updateFrame(view: musicView, frame: musicFrame)
+                    self.regularContentNode.view.addSubview(musicView)
+                    if transition.isAnimated {
+                        musicView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                     }
+                } else if additive {
+                    transition.updateFrameAdditiveToCenter(view: musicView, frame: musicFrame)
+                } else {
+                    transition.updateFrame(view: musicView, frame: musicFrame)
+                }
 
-                    ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut).updateAlpha(layer: musicView.layer, alpha: backgroundBannerAlpha)
-                }
+                ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut).updateAlpha(layer: musicView.layer, alpha: backgroundBannerAlpha)
             }
-        } else {
-            if let musicBackground = self.musicBackground {
-                self.musicBackground = nil
-                if transition.isAnimated {
-                    musicBackground.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
-                        musicBackground.removeFromSuperview()
-                    })
-                } else {
-                    musicBackground.removeFromSuperview()
-                }
-            }
-        }
-        if currentSavedMusic == nil {
-            if let music = self.music {
-                self.music = nil
-                music.view?.isUserInteractionEnabled = false
-                if transition.isAnimated {
-                    music.view?.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
-                        music.view?.removeFromSuperview()
-                    })
-                } else {
+        } else if let music = self.music {
+            self.music = nil
+            music.view?.isUserInteractionEnabled = false
+            if transition.isAnimated {
+                music.view?.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
                     music.view?.removeFromSuperview()
-                }
+                })
+            } else {
+                music.view?.removeFromSuperview()
             }
         }
         if currentWalletBalance == nil, let balance = self.walletBalance {
@@ -2798,6 +2914,14 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     
     private func actionButtonPressed(_ buttonNode: PeerInfoHeaderActionButtonNode, gesture: ContextGesture?) {
         self.performButtonAction?(buttonNode.key, nil, gesture)
+    }
+
+    @objc private func performAccessibilityAction(_ action: UIAccessibilityCustomAction) -> Bool {
+        guard let action = action as? PeerInfoHeaderAccessibilityAction else {
+            return false
+        }
+        action.perform()
+        return true
     }
     
     private func walletBalanceCutoutIcon(color: UIColor) -> UIImage? {
@@ -2928,6 +3052,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     }
     
     func updateIsAvatarExpanded(_ isAvatarExpanded: Bool, transition: ContainedViewLayoutTransition) {
+        guard !self.isMediaOnly else {
+            return
+        }
         if self.isAvatarExpanded != isAvatarExpanded {
             self.isAvatarExpanded = isAvatarExpanded
             if isAvatarExpanded {

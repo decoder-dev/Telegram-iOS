@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Display
+import TelegramPresentationData
 import ComponentFlow
 import SideColumnLayout
 
@@ -240,7 +241,7 @@ final class NavigationBarContentView: UIView {
 
     /// `itemsTransition` (default: `transition`) places the back button and the buttons: the bar passes `.immediate`
     /// while it animates a change of its capsules' items itself (`startInPlaceChange`).
-    func update(theme: NavigationBarTheme, strings: NavigationBarStrings, content: NavigationBarComponent.Content, leftInset: CGFloat, rightInset: CGFloat, size: CGSize, columnLength: CGFloat?, openOverflow: ((UIView, [NavigationBarComponent.OverflowItem]) -> Void)?, transition: ComponentTransition, itemsTransition: ComponentTransition? = nil) {
+    func update(theme: NavigationBarTheme, strings: NavigationBarStrings, content: NavigationBarComponent.Content, leftInset: CGFloat, rightInset: CGFloat, size: CGSize, columnLength: CGFloat?, openOverflow: ((UIView, [NavigationBarComponent.OverflowItem]) -> Void)?, titleFontSize: CGFloat = 17.0, transition: ComponentTransition, itemsTransition: ComponentTransition? = nil) {
         let itemsTransition = itemsTransition ?? transition
         let alphaTransition: ComponentTransition = itemsTransition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.3)
 
@@ -254,7 +255,7 @@ final class NavigationBarContentView: UIView {
         if case let .text(text) = content.title {
             titleString = text
         }
-        let titleText = NSAttributedString(string: titleString, font: Font.semibold(17.0), textColor: theme.primaryTextColor)
+        let titleText = NSAttributedString(string: titleString, font: Font.semibold(titleFontSize), textColor: theme.primaryTextColor)
         let titleTextUpdated = self.titleTextView.attributedText != titleText
         self.titleTextView.attributedText = titleText
         self.titleTextView.isAccessibilityElement = !titleString.isEmpty
@@ -295,10 +296,10 @@ final class NavigationBarContentView: UIView {
             }
             if let backFrame = columnLayout?.backFrame {
                 // In the column the badge sits on the circle's corner (NavigationBarComponent.View).
-                let backButtonSize = backButtonView.update(kind: content.back == .close ? .close : .back, badge: nil, contextAction: content.backContextAction, theme: theme, strings: strings, availableSize: backFrame.size, transition: backButtonTransition)
+                let backButtonSize = backButtonView.update(kind: content.back == .close ? .close : .back, badge: nil, contextAction: content.backContextAction, theme: theme, strings: strings, availableSize: backFrame.size, titleFontSize: titleFontSize, transition: backButtonTransition)
                 backButtonTransition.setFrame(view: backButtonView, frame: CGRect(origin: CGPoint(x: floor((backFrame.width - backButtonSize.width) / 2.0), y: floor((backFrame.height - backButtonSize.height) / 2.0)), size: backButtonSize))
             } else {
-                let backButtonSize = backButtonView.update(kind: content.back == .close ? .close : .back, badge: content.badge, contextAction: content.backContextAction, theme: theme, strings: strings, availableSize: CGSize(width: 100.0, height: size.height), transition: backButtonTransition)
+                let backButtonSize = backButtonView.update(kind: content.back == .close ? .close : .back, badge: content.badge, contextAction: content.backContextAction, theme: theme, strings: strings, availableSize: CGSize(width: 100.0, height: size.height), titleFontSize: titleFontSize, transition: backButtonTransition)
                 backButtonTransition.setFrame(view: backButtonView, frame: CGRect(origin: CGPoint(x: nextLeftButtonX, y: floor((size.height - backButtonSize.height) / 2.0)), size: backButtonSize))
                 nextLeftButtonX += backButtonSize.width
             }
@@ -331,7 +332,7 @@ final class NavigationBarContentView: UIView {
                 })
                 nextX += buttonSize.width
             }
-            rightPillWidths.append(max(44.0, nextX))
+            rightPillWidths.append(max(PresentationLayoutMetrics.minimumInteractiveSize, nextX))
         }
         self.rightPillWidths = rightPillWidths
         self.rightPillTints = placement.rowRightSections.map(navigationBarCapsuleTint)

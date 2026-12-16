@@ -89,12 +89,16 @@ private class CancelButtonNode: ASDisplayNode {
         }
     }
     private let strings: PresentationStrings
+    private var listFontSize: CGFloat
     
-    init(theme: PresentationTheme, strings: PresentationStrings) {
+    init(theme: PresentationTheme, strings: PresentationStrings, listFontSize: CGFloat = 17.0) {
         self.theme = theme
         self.strings = strings
+        self.listFontSize = listFontSize
         
         self.buttonNode = HighlightTrackingButtonNode()
+        self.buttonNode.accessibilityLabel = strings.Common_Back
+        self.buttonNode.accessibilityTraits = [.button]
         
         self.arrowNode = ASImageNode()
         self.arrowNode.displaysAsynchronously = false
@@ -130,7 +134,7 @@ private class CancelButtonNode: ASDisplayNode {
     }
     
     func updateThemeAndStrings() {
-        self.labelNode.attributedText = NSAttributedString(string: self.strings.Common_Back, font: Font.regular(17.0), textColor: self.theme.rootController.navigationBar.accentTextColor)
+        self.labelNode.attributedText = NSAttributedString(string: self.strings.Common_Back, font: Font.regular(self.listFontSize), textColor: self.theme.rootController.navigationBar.accentTextColor)
         
         let labelSize = self.labelNode.updateLayout(CGSize(width: 120.0, height: 56.0))
         
@@ -188,7 +192,7 @@ final class ShareTopicsContainerNode: ASDisplayNode, ShareContentContainerNode {
     
     var backPressed: () -> Void = {}
     
-    init(environment: ShareControllerEnvironment, context: ShareControllerAccountContext, theme: PresentationTheme, strings: PresentationStrings, peer: EnginePeer, topics: Signal<EngineChatList, NoError>, controllerInteraction: ShareControllerInteraction) {
+    init(environment: ShareControllerEnvironment, context: ShareControllerAccountContext, theme: PresentationTheme, strings: PresentationStrings, listFontSize: CGFloat = 17.0, peer: EnginePeer, topics: Signal<EngineChatList, NoError>, controllerInteraction: ShareControllerInteraction) {
         self.environment = environment
         self.context = context
         self.theme = theme
@@ -234,9 +238,11 @@ final class ShareTopicsContainerNode: ASDisplayNode, ShareContentContainerNode {
         self.contentSubtitleNode.truncationMode = .byTruncatingTail
         self.contentSubtitleNode.attributedText = NSAttributedString(string: strings.ShareMenu_SelectTopic, font: subtitleFont, textColor: self.theme.actionSheet.secondaryTextColor)
                            
-        self.backNode = CancelButtonNode(theme: theme, strings: strings)
+        self.backNode = CancelButtonNode(theme: theme, strings: strings, listFontSize: listFontSize)
         
         super.init()
+
+        self.contentTitleNode.accessibilityTraits = [.header]
         
         self.addSubnode(self.contentGridNode)
         self.addSubnode(self.headerNode)
@@ -290,17 +296,37 @@ final class ShareTopicsContainerNode: ASDisplayNode, ShareContentContainerNode {
     private func dequeueTransition() {
         if let (transition, _) = self.enqueuedTransitions.first {
             self.enqueuedTransitions.remove(at: 0)
+
+            var focusedTopicId: Int64?
+            self.contentGridNode.forEachItemNode { itemNode in
+                if let itemNode = itemNode as? ShareTopicGridItemNode, itemNode.view.accessibilityElementIsFocused() {
+                    focusedTopicId = itemNode.id
+                }
+            }
             
             var itemTransition: ContainedViewLayoutTransition = .immediate
             if transition.animated {
                 itemTransition = .animated(duration: 0.3, curve: .spring)
             }
-            self.contentGridNode.transaction(GridNodeTransaction(deleteItems: transition.deletions, insertItems: transition.insertions, updateItems: transition.updates, scrollToItem: nil, updateLayout: nil, itemTransition: itemTransition, stationaryItems: .none, updateFirstIndexInSectionOffset: nil), completion: { _ in })
+            self.contentGridNode.transaction(GridNodeTransaction(deleteItems: transition.deletions, insertItems: transition.insertions, updateItems: transition.updates, scrollToItem: nil, updateLayout: nil, itemTransition: itemTransition, stationaryItems: .none, updateFirstIndexInSectionOffset: nil), completion: { [weak self] _ in
+                guard let self, let focusedTopicId else {
+                    return
+                }
+                self.contentGridNode.forEachItemNode { itemNode in
+                    if let itemNode = itemNode as? ShareTopicGridItemNode, itemNode.id == focusedTopicId, !itemNode.view.accessibilityElementIsFocused() {
+                        UIAccessibility.post(notification: .layoutChanged, argument: itemNode.view)
+                    }
+                }
+            })
         }
     }
     
     func setDidBeginDragging(_ f: (() -> Void)?) {
         self.contentDidBeginDragging = f
+    }
+
+    var accessibilityInitialFocusTarget: Any {
+        return self.backNode.buttonNode.view
     }
         
     func setContentOffsetUpdated(_ f: ((CGFloat, ContainedViewLayoutTransition) -> Void)?) {
@@ -334,6 +360,7 @@ final class ShareTopicsContainerNode: ASDisplayNode, ShareContentContainerNode {
     }
     
     func animateIn(sourceFrame: CGRect, scrollDelta: CGFloat) {
+        self.accessibilityElementsHidden = false
         self.headerNode.layer.animatePosition(from: CGPoint(x: 0.0, y: scrollDelta), to: .zero, duration: 0.4, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
         
         self.backNode.alpha = 1.0
@@ -360,6 +387,7 @@ final class ShareTopicsContainerNode: ASDisplayNode, ShareContentContainerNode {
     }
     
     func animateOut(targetFrame: CGRect, scrollDelta: CGFloat, completion: @escaping () -> Void = {}) {
+        self.accessibilityElementsHidden = true
         self.headerNode.layer.animatePosition(from: .zero, to: CGPoint(x: 0.0, y: scrollDelta), duration: 0.4, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
         
         self.backNode.alpha = 0.0

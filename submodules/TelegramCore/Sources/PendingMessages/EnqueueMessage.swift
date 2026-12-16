@@ -84,7 +84,9 @@ public struct EngineMessageReplyQuote: Codable, Equatable {
         }
         
         if let richTextData = try container.decodeIfPresent(Data.self, forKey: .richText) {
-            self.richText = PostboxDecoder(buffer: MemoryBuffer(data: richTextData)).decodeObjectArrayWithDecoderForKey("f") as [RichText]
+            let richText = PostboxDecoder(buffer: MemoryBuffer(data: richTextData)).decodeObjectArrayWithDecoderForKey("f") as [RichText]
+            // Older beta builds stored fragments under "r". Keep the plain quote text when no fragments can be read.
+            self.richText = richText.isEmpty ? nil : richText
         } else {
             self.richText = nil
         }
@@ -277,6 +279,101 @@ private func convertForwardedMediaForSecretChat(_ media: Media) -> Media {
     }
 }
 
+/// AyuForward: remap to local MediaIds and strip cloud photo/document reuse hooks so PendingMessageManager
+/// actually re-uploads instead of calling inputMediaPhoto/Document with the noforwards source ids.
+/// Prefer a zero-copy `LocalFileReferenceMediaResource` over sync `copyResourceData` inside the Postbox write.
+private func convertMediaForAyuForward(_ media: Media, mediaBox: MediaBox) -> Media {
+    if let file = media as? TelegramMediaFile {
+        let resource: TelegramMediaResource
+        // One size for both. The filesystem fallback used to be handed to the resource while the
+        // file below kept `file.size`, so a file that arrived without a size produced a resource
+        // that knew how big it was and a TelegramMediaFile that did not.
+        var resolvedSize = file.size
+        if let path = mediaBox.completedResourcePath(file.resource) {
+            resolvedSize = file.size ?? ((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value)
+            resource = LocalFileReferenceMediaResource(
+                localFilePath: path,
+                randomId: Int64.random(in: Int64.min ... Int64.max),
+                isUniquelyReferencedTemporaryFile: false,
+                size: resolvedSize
+            )
+        } else {
+            resource = file.resource
+        }
+        return TelegramMediaFile(
+            fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: Int64.min ... Int64.max)),
+            partialReference: nil,
+            resource: resource,
+            previewRepresentations: file.previewRepresentations,
+            videoThumbnails: file.videoThumbnails,
+            immediateThumbnailData: file.immediateThumbnailData,
+            mimeType: file.mimeType,
+            size: resolvedSize,
+            attributes: file.attributes,
+            alternativeRepresentations: []
+        )
+    } else if let image = media as? TelegramMediaImage {
+        let representations: [TelegramMediaImageRepresentation] = image.representations.map { representation in
+            if let path = mediaBox.completedResourcePath(representation.resource) {
+                let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value
+                let localResource = LocalFileReferenceMediaResource(
+                    localFilePath: path,
+                    randomId: Int64.random(in: Int64.min ... Int64.max),
+                    isUniquelyReferencedTemporaryFile: false,
+                    size: size
+                )
+                return TelegramMediaImageRepresentation(
+                    dimensions: representation.dimensions,
+                    resource: localResource,
+                    progressiveSizes: representation.progressiveSizes,
+                    immediateThumbnailData: representation.immediateThumbnailData,
+                    hasVideo: representation.hasVideo,
+                    isPersonal: representation.isPersonal
+                )
+            } else {
+                return representation
+            }
+        }
+        return TelegramMediaImage(
+            imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: Int64.min ... Int64.max)),
+            representations: representations,
+            videoRepresentations: image.videoRepresentations,
+            immediateThumbnailData: image.immediateThumbnailData,
+            reference: nil,
+            partialReference: nil,
+            // The Live Photo flag and its paired video travel with the copy: an AyuForward of a live
+            // photo arrived as a plain still.
+            flags: image.flags,
+            video: image.video.flatMap { convertMediaForAyuForward($0, mediaBox: mediaBox) as? TelegramMediaFile }
+        )
+    } else {
+        return media
+    }
+}
+
+/// Cloud messages that cannot use `messages.forwardMessages` and must be re-uploaded as new content.
+private func messageNeedsAyuForwardReupload(_ message: Message, transaction: Transaction) -> Bool {
+    guard ForkAyuForwardSettings.enabled else {
+        return false
+    }
+    if message.isCopyProtected() || message.isLocallyDeleted || message.containsSecretMedia {
+        return true
+    }
+    // 1:1 "restrict saving content" lives on CachedUserData, not on Message.flags / group/channel
+    // flags — `Message.isCopyProtected()` does not see it. Without this gate the UI still offers
+    // Forward (AyuForward on) but enqueue keeps a vanilla `.forward` that the server rejects.
+    if message.id.peerId.namespace == Namespaces.Peer.CloudUser,
+       let cached = transaction.getPeerCachedData(peerId: message.id.peerId) as? CachedUserData,
+       cached.flags.contains(.copyProtectionEnabled) || cached.flags.contains(.myCopyProtectionEnabled) {
+        return true
+    }
+    // View-once / ≤60s self-destruct (including text-only) — server rejects vanilla forward.
+    if let timeout = message.minAutoremoveOrClearTimeout, timeout <= 60 || timeout == viewOnceTimeout {
+        return true
+    }
+    return false
+}
+
 private func filterMessageAttributesForOutgoingMessage(_ attributes: [MessageAttribute]) -> [MessageAttribute] {
     return attributes.filter { attribute in
         switch attribute {
@@ -323,6 +420,9 @@ private func filterMessageAttributesForOutgoingMessage(_ attributes: [MessageAtt
         case _ as PaidStarsMessageAttribute:
             return true
         case _ as SuggestedPostMessageAttribute:
+            return true
+        case _ as SourceReferenceMessageAttribute:
+            // AyuForward → Saved Messages: keep source peer association through outgoing filter.
             return true
         case _ as EphemeralOutgoingMessageAttribute:
             assertionFailure("EphemeralOutgoingMessageAttribute must be routed before normal outgoing enqueue")
@@ -682,12 +782,219 @@ private func forwardedMessageToBeReuploaded(transaction: Transaction, id: Messag
     if let message = transaction.getMessage(id) {
         if message.id.namespace != Namespaces.Message.Cloud && !Namespaces.Message.allEphemeral.contains(message.id.namespace) {
             return message
-        } else {
-            return nil
         }
+        // AyuForward: cloud messages that cannot use messages.forwardMessages — re-upload as new content.
+        if messageNeedsAyuForwardReupload(message, transaction: transaction) {
+            return message
+        }
+        return nil
     } else {
         return nil
     }
+}
+
+/// Image/file payloads AyuForward can re-upload. Prefer top-level media; also take webpage
+/// embeds so a link-preview photo/file is not left as an empty reupload.
+private func ayuForwardCandidateMedia(from sourceMessage: Message) -> [Media] {
+    var result: [Media] = []
+    for media in sourceMessage.media {
+        if media is TelegramMediaImage || media is TelegramMediaFile {
+            result.append(media)
+        } else if let webpage = media as? TelegramMediaWebpage, case let .Loaded(content) = webpage.content {
+            if let image = content.image {
+                result.append(image)
+            }
+            if let file = content.file {
+                result.append(file)
+            }
+        }
+    }
+    return result
+}
+
+/// Build a media reference for AyuForward reupload, remapping to local MediaIds so PendingMessageManager
+/// uploads instead of calling forwardMessages. Prefers a `.message` back-reference over `.standalone` so a
+/// stale/expired file reference on the not-yet-locally-cached source resource can still self-heal via
+/// `revalidateMediaResourceReference` (see the inner comment below for why this matters).
+private func ayuForwardMediaReference(account: Account, transaction: Transaction, sourceMessage: Message) -> AnyMediaReference? {
+    // Locally deleted: prefer durable Saved Attachments before remapping stale cloud media ids.
+    if sourceMessage.isLocallyDeleted {
+        if let path = sourceMessage.locallyDeletedMediaPath
+            ?? MessageSavingAttachments.existingCopyPath(message: sourceMessage, mediaBox: account.postbox.mediaBox),
+           FileManager.default.fileExists(atPath: path),
+           let reference = ayuForwardMediaReferenceFromLocalPath(path, account: account) {
+            return reference
+        }
+    }
+    for media in ayuForwardCandidateMedia(from: sourceMessage) {
+        let convertedMedia = convertMediaForAyuForward(media, mediaBox: account.postbox.mediaBox)
+        // Keep a back-reference to the source message rather than going `.standalone`.
+        //
+        // When the source resource isn't in mediaBox yet (mediaBox.completedResourcePath == nil
+        // inside convertMediaForAyuForward), the *original* cloud resource — with its embedded
+        // fileReference bytes — is kept as-is and PendingMessageManager has to fetch it over the
+        // network before it can reupload. Telegram's file references expire, and the generic
+        // fetch layer (MultipartFetch/FetchV2) knows how to transparently refresh an expired one
+        // via `revalidateMediaResourceReference` — but only if it can trace the resource back to
+        // a message/peer. `revalidateMediaResourceReference`'s `.standalone` branch only handles
+        // sticker-pack attributes and otherwise fails outright, so a `.standalone` reference here
+        // turns a normally self-healing FILE_REFERENCE_EXPIRED into a hard failure: the whole
+        // enqueued message gets marked .Failed on the spot.
+        //
+        // That is why AyuForward-reuploaded sends have needed a manual second "Forward" tap to go
+        // through: the first attempt fails outright on a stale reference, and by the second
+        // attempt mediaBox usually already has the bytes cached (from the failed attempt's own
+        // partial fetch, or from the user reopening the message), so `completedResourcePath`
+        // succeeds and the zero-copy local-file branch is used instead, needing no fetch at all.
+        //
+        // Wiring a `.message` reference here (mirroring the vanilla-forward path's
+        // `augmentMediaWithReference(.message(message: MessageReference(sourceMessage), media:))`)
+        // lets `revalidateMediaResourceReference` hit its `.message` branch, refetch the source
+        // message, and patch in a fresh reference within the *same* send attempt.
+        //
+        // `MessageReference(sourceMessage)` needs the source peer (with accessHash) in
+        // `message.peers`. Search / partial history snapshots sometimes omit it — recover from
+        // the transaction so we do not silently fall back to `.standalone`.
+        var messageReference = MessageReference(sourceMessage)
+        if messageReference.peer == nil,
+           let peer = transaction.getPeer(sourceMessage.id.peerId) ?? sourceMessage.peers[sourceMessage.id.peerId] {
+            messageReference = MessageReference(
+                peer: peer,
+                author: sourceMessage.author,
+                id: sourceMessage.id,
+                timestamp: sourceMessage.timestamp,
+                incoming: sourceMessage.flags.contains(.Incoming),
+                secret: sourceMessage.containsSecretMedia,
+                threadId: sourceMessage.threadId
+            )
+        }
+        if messageReference.peer != nil {
+            return .message(message: messageReference, media: convertedMedia)
+        }
+        return .standalone(media: convertedMedia)
+    }
+    // Cloud media gone / unsupported — fall back to Saved Attachments / mediaPath.
+    let path = sourceMessage.locallyDeletedMediaPath
+        ?? MessageSavingAttachments.existingCopyPath(message: sourceMessage, mediaBox: account.postbox.mediaBox)
+    if let path, FileManager.default.fileExists(atPath: path), let reference = ayuForwardMediaReferenceFromLocalPath(path, account: account) {
+        return reference
+    }
+    return nil
+}
+
+/// Load a local attachment for AyuForward. Prefer MediaBox path references over reading whole files into RAM
+/// when the file is already present as a MediaBox resource; otherwise store via mapped read for modest sizes.
+private func ayuForwardMediaReferenceFromLocalPath(_ path: String, account: Account) -> AnyMediaReference? {
+    guard FileManager.default.fileExists(atPath: path) else {
+        return nil
+    }
+    // Bound sync read — huge videos should already be in mediaBox from save-media; skip if oversized.
+    let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+    let fileSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+    if fileSize <= 0 || fileSize > 64 * 1024 * 1024 {
+        // Still try MediaBox-friendly LocalFileReference when possible without loading bytes.
+        if fileSize > 0, fileSize <= 512 * 1024 * 1024 {
+            let resource = LocalFileReferenceMediaResource(localFilePath: path, randomId: Int64.random(in: Int64.min ... Int64.max), size: fileSize)
+            let ext = (path as NSString).pathExtension.lowercased()
+            if ["jpg", "jpeg", "png", "webp", "heic", "gif"].contains(ext) {
+                let representation = TelegramMediaImageRepresentation(
+                    dimensions: PixelDimensions(width: 1280, height: 1280),
+                    resource: resource,
+                    progressiveSizes: [],
+                    immediateThumbnailData: nil,
+                    hasVideo: false,
+                    isPersonal: false
+                )
+                let image = TelegramMediaImage(
+                    imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: Int64.min ... Int64.max)),
+                    representations: [representation],
+                    immediateThumbnailData: nil,
+                    reference: nil,
+                    partialReference: nil,
+                    flags: []
+                )
+                return .standalone(media: image)
+            }
+            let mime: String
+            switch ext {
+            case "mp4", "m4v": mime = "video/mp4"
+            case "mov": mime = "video/quicktime"
+            case "mp3": mime = "audio/mpeg"
+            case "ogg", "opus": mime = "audio/ogg"
+            default: mime = "application/octet-stream"
+            }
+            var attributes: [TelegramMediaFileAttribute] = [.FileName(fileName: (path as NSString).lastPathComponent)]
+            if mime.hasPrefix("video/") {
+                attributes.append(.Video(duration: 0.0, size: PixelDimensions(width: 1280, height: 720), flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil))
+            }
+            let file = TelegramMediaFile(
+                fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: Int64.min ... Int64.max)),
+                partialReference: nil,
+                resource: resource,
+                previewRepresentations: [],
+                videoThumbnails: [],
+                immediateThumbnailData: nil,
+                mimeType: mime,
+                size: fileSize,
+                attributes: attributes,
+                alternativeRepresentations: []
+            )
+            return .standalone(media: file)
+        }
+        return nil
+    }
+    if let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: [.mappedIfSafe]) {
+        let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max), size: Int64(data.count))
+        account.postbox.mediaBox.storeResourceData(resource.id, data: data, synchronous: true)
+        let ext = (path as NSString).pathExtension.lowercased()
+        if ["jpg", "jpeg", "png", "webp", "heic", "gif"].contains(ext) {
+            let representation = TelegramMediaImageRepresentation(
+                dimensions: PixelDimensions(width: 1280, height: 1280),
+                resource: resource,
+                progressiveSizes: [],
+                immediateThumbnailData: nil,
+                hasVideo: false,
+                isPersonal: false
+            )
+            let image = TelegramMediaImage(
+                imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: Int64.min ... Int64.max)),
+                representations: [representation],
+                immediateThumbnailData: nil,
+                reference: nil,
+                partialReference: nil,
+                flags: []
+            )
+            return .standalone(media: image)
+        } else {
+            let mime: String
+            switch ext {
+            case "mp4", "m4v": mime = "video/mp4"
+            case "mov": mime = "video/quicktime"
+            case "mp3": mime = "audio/mpeg"
+            case "ogg", "opus": mime = "audio/ogg"
+            case "webp": mime = "image/webp"
+            default: mime = "application/octet-stream"
+            }
+            var attributes: [TelegramMediaFileAttribute] = [.FileName(fileName: (path as NSString).lastPathComponent)]
+            if mime.hasPrefix("video/") {
+                attributes.append(.Video(duration: 0.0, size: PixelDimensions(width: 1280, height: 720), flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil))
+            }
+            let file = TelegramMediaFile(
+                fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: Int64.min ... Int64.max)),
+                partialReference: nil,
+                resource: resource,
+                previewRepresentations: [],
+                videoThumbnails: [],
+                immediateThumbnailData: nil,
+                mimeType: mime,
+                size: Int64(data.count),
+                attributes: attributes,
+                alternativeRepresentations: []
+            )
+            return .standalone(media: file)
+        }
+    }
+    return nil
 }
 
 private func opportunisticallyTransformOutgoingMedia(network: Network, postbox: Postbox, transformOutgoingMessageMedia: TransformOutgoingMessageMedia, messages: [EnqueueMessage], userInteractive: Bool) -> Signal<[(Bool, EnqueueMessage)], NoError> {
@@ -728,6 +1035,19 @@ private func opportunisticallyTransformOutgoingMedia(network: Network, postbox: 
 }
 
 public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
+    // Fork (Donutgram c7bb578): GIFs to a chat that bans them go out as silent videos when the
+    // setting is on; otherwise this passes `messages` through synchronously.
+    // Fork (Ghostgram): word replacement and anti-caps run first, on the text the user sent.
+    return forkApplyOutgoingTextRules(account: account, peerId: peerId, messages: messages)
+    |> mapToSignal { messages -> Signal<[EnqueueMessage], NoError> in
+        return forkPrepareBannedGifVideos(account: account, peerId: peerId, messages: messages)
+    }
+    |> mapToSignal { messages -> Signal<[MessageId?], NoError> in
+        return enqueuePreparedMessages(account: account, peerId: peerId, messages: messages)
+    }
+}
+
+private func enqueuePreparedMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
     let signal: Signal<[(Bool, EnqueueMessage)], NoError>
     if let transformOutgoingMessageMedia = account.transformOutgoingMessageMedia {
         signal = opportunisticallyTransformOutgoingMedia(network: account.network, postbox: account.postbox, transformOutgoingMessageMedia: transformOutgoingMessageMedia, messages: messages, userInteractive: true)
@@ -736,7 +1056,7 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
     }
     return signal
     |> mapToSignal { messages -> Signal<[MessageId?], NoError> in
-        return account.postbox.transaction { transaction -> ([MessageId?], [MessageId]) in
+        return account.postbox.transaction { transaction -> ([MessageId?], [MessageId], [Int64?]) in
             var resultIds = Array<MessageId?>(repeating: nil, count: messages.count)
             var ephemeralMessageIds: [MessageId] = []
             var normalMessages: [(Bool, EnqueueMessage)] = []
@@ -755,18 +1075,43 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
                 }
             }
 
+            var trackedThreadIds: [Int64?] = []
             if !normalMessages.isEmpty {
                 let normalIds = enqueueMessages(transaction: transaction, account: account, peerId: peerId, messages: normalMessages)
                 for i in 0 ..< min(normalIds.count, normalMessageIndices.count) {
                     resultIds[normalMessageIndices[i]] = normalIds[i]
                 }
+
+                if let user = transaction.getPeer(peerId) as? TelegramUser, let botInfo = user.botInfo {
+                    var seenThreadIds = Set<Int64?>()
+                    for case let messageId? in normalIds {
+                        // Replies and forwards can acquire a topic when the message is enqueued.
+                        guard let message = transaction.getMessage(messageId),
+                              botInfo.shouldTrackAnvaHomeConversation(threadId: message.threadId),
+                              seenThreadIds.insert(message.threadId).inserted else {
+                            continue
+                        }
+                        trackedThreadIds.append(message.threadId)
+                    }
+                }
             }
 
-            return (resultIds, ephemeralMessageIds)
+            return (resultIds, ephemeralMessageIds, trackedThreadIds)
         }
-        |> map { resultIds, ephemeralMessageIds -> [MessageId?] in
+        |> map { resultIds, ephemeralMessageIds, trackedThreadIds -> [MessageId?] in
             for messageId in ephemeralMessageIds {
                 let _ = _internal_sendEphemeralOutgoingMessage(account: account, messageId: messageId).startStandalone()
+            }
+            if !trackedThreadIds.isEmpty {
+                let timestamp = Int32(Date().timeIntervalSince1970)
+                for threadId in trackedThreadIds {
+                    AnvaBotThreadActivityCenter.shared.publish(AnvaBotThreadActivityEvent(
+                        accountPeerId: account.peerId,
+                        peerId: peerId,
+                        threadId: threadId,
+                        timestamp: timestamp
+                    ))
+                }
             }
             return resultIds
         }
@@ -863,11 +1208,41 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
 }
 
 func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId, messages: [(Bool, EnqueueMessage)], disableAutoremove: Bool = false, transformGroupingKeysWithPeerId: Bool = false) -> [MessageId?] {
+    if bananaGhostDropsScreenshotNotifications(messages) { return messages.map { _ in nil } }
+    let allowedIndices = messages.indices.filter { !bananaGhostDropsScreenshotNotifications([messages[$0]]) }
+    if allowedIndices.count != messages.count {
+        let ids = enqueueMessages(transaction: transaction, account: account, peerId: peerId,
+            messages: allowedIndices.map { messages[$0] }, disableAutoremove: disableAutoremove,
+            transformGroupingKeysWithPeerId: transformGroupingKeysWithPeerId)
+        var result = Array<MessageId?>(repeating: nil, count: messages.count)
+        for (index, id) in zip(allowedIndices, ids) { result[index] = id }
+        return result
+    }
+    // Capture the user's original send intent before Ghost Mode adds its short scheduling delay.
+    let endsSuspiciousPeerState = peerId.namespace == Namespaces.Peer.CloudUser
+        && messages.contains(where: { !$0.1.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) })
+    // Covers multi-peer forwards and sends outside ChatController too. Existing
+    // dates and quick replies remain untouched; secret chats cannot schedule.
+    let scheduleTime = Int32(account.network.context.globalTime()) + 12
+    // Ghost "send without sound": a message that already says how to notify keeps it.
+    let ghostSendsSilently = bananaGhostSendsSilently()
+    let messages = messages.map { entry -> (Bool, EnqueueMessage) in
+        return (entry.0, entry.1.withUpdatedAttributes { attributes in
+            var updatedAttributes = attributes
+            if ghostSendsSilently && !updatedAttributes.contains(where: { $0 is NotificationInfoMessageAttribute }) {
+                updatedAttributes.append(NotificationInfoMessageAttribute(flags: .muted))
+            }
+            guard bananaGhostScheduleAllowed(peerNamespace: peerId.namespace,
+                hasUserSchedule: attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }),
+                isQuickReply: attributes.contains(where: { $0 is OutgoingQuickReplyMessageAttribute })) else { return updatedAttributes }
+            return updatedAttributes + [OutgoingScheduleInfoMessageAttribute(scheduleTime: scheduleTime, repeatPeriod: nil)]
+        })
+    }
     /**
      * If it is a support account, mark messages as read here as they are
      * not marked as read when chat is opened.
      **/
-    if account.isSupportUser {
+    if account.isSupportUser && !ForkGhostModeSettings.shouldSuppressMessageReads(accountPeerId: account.peerId, peerId: peerId) {
         let namespace: MessageId.Namespace
         if peerId.namespace == Namespaces.Peer.SecretChat {
             namespace = Namespaces.Message.SecretIncoming
@@ -881,8 +1256,8 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
     
     // Sending to a user whose chat still shows the report/block panel ends its suspicious state
     // (`CachedUserData.isSuspiciousPeer`): only the report and block flags go, so an Add Contact
-    // offer stays. A scheduled message reaches no one yet and changes nothing.
-    if peerId.namespace == Namespaces.Peer.CloudUser, messages.contains(where: { !$0.1.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) }) {
+    // offer stays. A user-scheduled message changes nothing; Ghost's short automatic delay still counts as a reply.
+    if endsSuspiciousPeerState {
         transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
             guard let current = current as? CachedUserData, current.isSuspiciousPeer, var peerStatusSettings = current.peerStatusSettings else {
                 return current
@@ -904,6 +1279,10 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
     var updatedMessages: [(Bool, EnqueueMessage)] = []
     outer: for (transformedMedia, message) in messages {
         var updatedMessage = message
+        // A reply to a message that exists only locally goes out as a message that quotes it.
+        if let quotedMessage = BananaDeletedReplyQuote.quotedMessage(transaction: transaction, peerId: peerId, message: updatedMessage) {
+            updatedMessage = quotedMessage
+        }
         if transformGroupingKeysWithPeerId {
             updatedMessage = updatedMessage.withUpdatedGroupingKey { groupingKey -> Int64? in
                 if let groupingKey = groupingKey {
@@ -931,21 +1310,102 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                         updatedMessages.append((true, .forward(source: replyToMessageId.messageId, threadId: threadId, grouping: .none, attributes: attributes, correlationId: nil)))
                     }
                 }
-            case let .forward(sourceId, threadId, grouping, forwardAttributes, _):
+            case let .forward(sourceId, threadId, grouping, requestedAttributes, correlationId):
                 if let sourceMessage = forwardedMessageToBeReuploaded(transaction: transaction, id: sourceId) {
                     var mediaReference: AnyMediaReference?
                     if sourceMessage.id.peerId.namespace == Namespaces.Peer.SecretChat {
                         if let media = sourceMessage.media.first {
                             mediaReference = .standalone(media: media)
                         }
+                    } else if messageNeedsAyuForwardReupload(sourceMessage, transaction: transaction) {
+                        // AyuForward: re-upload without author (noforwards / deleted / view-once).
+                        mediaReference = ayuForwardMediaReference(account: account, transaction: transaction, sourceMessage: sourceMessage)
                     }
+
                     var text = sourceMessage.text
-                    var hidesCaption = false
-                    if let media = mediaReference?.media, media is TelegramMediaImage || media is TelegramMediaFile, forwardAttributes.contains(where: { ($0 as? ForwardOptionsMessageAttribute)?.hideCaptions == true }) {
-                        text = ""
-                        hidesCaption = true
+                    for attribute in requestedAttributes {
+                        if let options = attribute as? ForwardOptionsMessageAttribute, options.hideCaptions {
+                            if sourceMessage.media.contains(where: { $0 is TelegramMediaImage || $0 is TelegramMediaFile }) {
+                                text = ""
+                            }
+                        }
                     }
-                    updatedMessages.append((transformedMedia, .message(text: text, attributes: forwardCopyRequestedAttributes(sourceAttributes: sourceMessage.attributes, forwardAttributes: forwardAttributes, hidesCaption: hidesCaption), inlineStickers: [:], mediaReference: mediaReference, threadId: threadId, replyToMessageId: threadId.flatMap { EngineMessageReplySubject(messageId: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: Int32(clamping: $0)), quote: nil, innerSubject: nil) }, replyToStoryId: nil, localGroupingKey: forwardGroupingKey(grouping: grouping, sourceGroupingKey: sourceMessage.groupingKey, generatedKeys: &localGroupingKeyBySourceKey), correlationId: nil, bubbleUpEmojiOrStickersets: [])))
+
+                    // Nothing representable (unsupported media / missing bytes + empty caption) —
+                    // skip rather than fall through to vanilla `.forward` (server rejects noforwards
+                    // with a Failed bubble that looks like "didn't work first time") or MESSAGE_EMPTY.
+                    if messageNeedsAyuForwardReupload(sourceMessage, transaction: transaction), mediaReference == nil, text.isEmpty, !sourceMessage.attributes.contains(where: { $0 is RichTextMessageAttribute }) {
+                        // A rich message has no plain text or media: its content is the page in the attribute
+                        // kept below, so it is not "nothing representable".
+                        continue outer
+                    }
+
+                    var attributes = filterMessageAttributesForOutgoingMessage(sourceMessage.attributes)
+                    for attribute in requestedAttributes {
+                        if attribute is ForwardOptionsMessageAttribute || attribute is DeletedMessageAttribute {
+                            continue
+                        }
+                        if attribute is OutgoingScheduleInfoMessageAttribute
+                            || attribute is NotificationInfoMessageAttribute
+                            || attribute is OutgoingContentInfoMessageAttribute
+                            || attribute is PaidStarsMessageAttribute
+                            || attribute is OutgoingQuickReplyMessageAttribute {
+                            attributes.append(attribute)
+                        }
+                    }
+                    // Do not carry source chat TTL / view-once into the re-uploaded copy.
+                    attributes.removeAll {
+                        $0 is AutoremoveTimeoutMessageAttribute
+                            || $0 is AutoclearTimeoutMessageAttribute
+                            || $0 is ConsumableContentMessageAttribute
+                    }
+
+                    // Saved Messages (Избранное): associate with the source peer topic. applyUpdateMessage
+                    // preserves local threadId; SourceReference mirrors the normal forward→Saved path.
+                    // No ForwardSourceInfo / forwardInfo — AyuForward is authorless.
+                    var effectiveThreadId = threadId
+                    if peerId == account.peerId {
+                        if effectiveThreadId == nil {
+                            effectiveThreadId = sourceMessage.id.peerId.toInt64()
+                        }
+                        if !attributes.contains(where: { $0 is SourceReferenceMessageAttribute }) {
+                            attributes.append(SourceReferenceMessageAttribute(messageId: sourceMessage.id))
+                        }
+                    }
+
+                    let localGroupingKey: Int64?
+                    switch grouping {
+                    case .none:
+                        localGroupingKey = nil
+                    case .auto:
+                        localGroupingKey = sourceMessage.groupingKey
+                    }
+
+                    // Forum topic roots use message ids (fit in Int32). Saved Messages topics use PeerId
+                    // thread ids — never synthesize replyTo from those.
+                    let replyToMessageId: EngineMessageReplySubject?
+                    if peerId != account.peerId, let effectiveThreadId, effectiveThreadId > 0, effectiveThreadId <= Int64(Int32.max) {
+                        replyToMessageId = EngineMessageReplySubject(
+                            messageId: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: Int32(effectiveThreadId)),
+                            quote: nil,
+                            innerSubject: nil
+                        )
+                    } else {
+                        replyToMessageId = nil
+                    }
+
+                    updatedMessages.append((true, .message(
+                        text: text,
+                        attributes: attributes,
+                        inlineStickers: [:],
+                        mediaReference: mediaReference,
+                        threadId: effectiveThreadId,
+                        replyToMessageId: replyToMessageId,
+                        replyToStoryId: nil,
+                        localGroupingKey: localGroupingKey,
+                        correlationId: correlationId,
+                        bubbleUpEmojiOrStickersets: []
+                    )))
                     continue outer
                 }
         }
@@ -1056,8 +1516,23 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                         }
                     }
                     
-                    attributes.append(contentsOf: outgoingMessageAttributes(requestedAttributes: requestedAttributes, isSecretChat: peer is TelegramSecretChat, peerAutoremoveTimeout: peerAutoremoveTimeout))
-
+                    for attribute in forkOutgoingMessageAttributes(filterMessageAttributesForOutgoingMessage(requestedAttributes)) {
+                        if let attribute = attribute as? AutoremoveTimeoutMessageAttribute {
+                            if let _ = peer as? TelegramSecretChat {
+                                peerAutoremoveTimeout = nil
+                                attributes.append(attribute)
+                            } else {
+                                attributes.append(AutoclearTimeoutMessageAttribute(timeout: attribute.timeout, countdownBeginTime: nil))
+                            }
+                        } else {
+                            attributes.append(attribute)
+                        }
+                    }
+                    
+                    if let peerAutoremoveTimeout = peerAutoremoveTimeout {
+                        attributes.append(AutoremoveTimeoutMessageAttribute(timeout: peerAutoremoveTimeout, countdownBeginTime: nil))
+                    }
+                        
                     if let replyToMessageId = replyToMessageId {
                         var threadMessageId: MessageId?
                         var quote = replyToMessageId.quote
@@ -1092,7 +1567,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                         attributes.append(ReplyStoryAttribute(storyId: replyToStoryId))
                     }
                     var mediaList: [Media] = []
-                    if let mediaReference = mediaReference {
+                    if let mediaReference = mediaReference, !(ForkMessageVisibility.removeLinkPreviews && mediaReference.media is TelegramMediaWebpage) {
                         let augmentedMedia = augmentMediaWithReference(mediaReference)
                         mediaList.append(augmentedMedia)
                     }
@@ -1256,7 +1731,15 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                     storeMessages.append(StoreMessage(peerId: peerId, namespace: messageNamespace, customStableId: nil, globallyUniqueId: randomId, groupingKey: localGroupingKey, threadId: threadId, timestamp: effectiveTimestamp, flags: flags, tags: tags, globalTags: globalTags, localTags: localTags, forwardInfo: nil, authorId: authorId, text: text, attributes: attributes, media: mediaList))
                 case let .forward(source, threadId, grouping, requestedAttributes, _):
                     let sourceMessage = transaction.getMessage(source)
-                    if let sourceMessage = sourceMessage, let author = sourceMessage.author ?? sourceMessage.peers[sourceMessage.id.peerId] {
+                    // Prefer message.author, then peers snapshot, then live Postbox peer — a missing
+                    // author used to silently drop the forward (no Failed bubble), which looked like
+                    // "Forward did nothing until I try again" after the peer finished loading.
+                    let sourceAuthor: Peer? = sourceMessage.flatMap { message in
+                        message.author
+                            ?? message.peers[message.id.peerId]
+                            ?? transaction.getPeer(message.id.peerId)
+                    }
+                    if let sourceMessage = sourceMessage, let author = sourceAuthor {
                         var messageText = sourceMessage.text
                         
                         if let peer = peer as? TelegramSecretChat {

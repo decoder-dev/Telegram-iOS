@@ -72,14 +72,12 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
         var unreadCountItems: [EngineRawUnreadMessageCountsItem] = []
         unreadCountItems.append(.totalInGroup(.root))
         var additionalPeerIds = Set<EnginePeer.Id>()
-        var additionalGroupIds = Set<EnginePeerGroupId>()
+        let additionalGroupIds = Set<EnginePeerGroupId>()
         for case let .filter(_, _, _, data) in filters {
             additionalPeerIds.formUnion(expand(data.includePeers.peers))
             additionalPeerIds.formUnion(expand(data.includePeers.pinnedPeers))
             additionalPeerIds.formUnion(expand(data.excludePeers))
-            if !data.excludeArchived {
-                additionalGroupIds.insert(Namespaces.PeerGroup.archive)
-            }
+            // Archive remains excluded by BananaGram's folder policy.
         }
         // A secret chat carries no notification settings of its own; they live on the cloud user,
         // so its basicPeer view has to be available even when the user is not a folder peer.
@@ -222,31 +220,14 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
                             }
                         }
                     }
-                    if !data.excludeArchived {
-                        if let totalState = totalStates[Namespaces.PeerGroup.archive] {
-                            for tag in tags {
-                                if data.excludeMuted {
-                                    if let value = totalState.filteredCounters[tag] {
-                                        if value.chatCount != 0 {
-                                            count += Int(value.chatCount)
-                                            unmutedUnreadCount += Int(value.chatCount)
-                                        }
-                                    }
-                                } else {
-                                    if let value = totalState.absoluteCounters[tag] {
-                                        count += Int(value.chatCount)
-                                    }
-                                    if let value = totalState.filteredCounters[tag] {
-                                        if value.chatCount != 0 {
-                                            unmutedUnreadCount += Int(value.chatCount)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // Archived chats are always excluded from folder unread badges.
+                    // (Previously merged archive totals when !data.excludeArchived.)
                     for peerId in expand(data.includePeers.peers + data.includePeers.pinnedPeers) {
                         if let (tag, peerCount, hasUnmuted, groupIdValue, isMuted) = peerTagAndCount[peerId], peerCount != 0, let groupId = groupIdValue {
+                            // Skip archived peers that were explicitly included in the folder.
+                            if groupId == Namespaces.PeerGroup.archive {
+                                continue
+                            }
                             var matches = true
                             if tags.contains(tag) {
                                 if isMuted && data.excludeMuted {
@@ -260,11 +241,8 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
                                 case .root:
                                     matchesGroup = true
                                 case .group:
-                                    if groupId == Namespaces.PeerGroup.archive {
-                                        matchesGroup = !data.excludeArchived
-                                    } else {
-                                        matchesGroup = false
-                                    }
+                                    // Archived peers never contribute to folder badges.
+                                    matchesGroup = false
                                 }
                                 if matchesGroup && peerCount != 0 {
                                     count += 1
@@ -291,11 +269,8 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
                                 case .root:
                                     matchesGroup = true
                                 case .group:
-                                    if groupId == Namespaces.PeerGroup.archive {
-                                        matchesGroup = !data.excludeArchived
-                                    } else {
-                                        matchesGroup = false
-                                    }
+                                    // Archived peers never contribute to folder badges.
+                                    matchesGroup = false
                                 }
                                 if matchesGroup && peerCount != 0 {
                                     count -= 1

@@ -9,6 +9,7 @@ load("@bazel_skylib//lib:selects.bzl", "selects")
 
 load("@build_bazel_rules_apple//apple:ios.bzl",
     "ios_application",
+    "ios_build_test",
     "ios_extension",
     "ios_framework",
     "ios_ui_test",
@@ -22,6 +23,7 @@ load(
 )
 
 load("@build_bazel_rules_apple//apple:resources.bzl",
+    "apple_bundle_import",
     "swift_intent_library",
 )
 
@@ -168,6 +170,20 @@ genrule(
 
 minimum_os_version = "15.0"
 
+# Raw swift_library targets inherit the host platform when built directly.
+# Apply the iOS transition without signing or embedding extension bundles.
+ios_build_test(
+    name = "ExtensionLibrariesBuildCheck",
+    minimum_os_version = minimum_os_version,
+    targets = [
+        ":ShareExtensionLib",
+        ":NotificationContentExtensionLib",
+        ":WidgetExtensionLib",
+        ":IntentsExtensionLib",
+        "//Telegram/NotificationService:NotificationServiceExtensionLib",
+    ],
+)
+
 notificationServiceExtensionVersion = "v1"
 
 empty_languages = [
@@ -275,7 +291,9 @@ filegroup(
     name = "AppStringResources",
     srcs = [
         "Telegram-iOS/en.lproj/Localizable.strings",
-    ] + [
+    ] + glob([
+        "Telegram-iOS/*.lproj/BotThreads.strings",
+    ]) + [
         "{}.lproj/Localizable.strings".format(language) for language in empty_languages
     ],
     # //Tests/ComposerHarness bundles these. `defaultPresentationStrings` FORCE-UNWRAPS
@@ -327,6 +345,7 @@ filegroup(
 )
 
 alternate_icon_folders = [
+    "HalloweenIcon",
     "BlackIcon",
     "BlackClassicIcon",
     "BlackFilledIcon",
@@ -339,6 +358,15 @@ alternate_icon_folders = [
     "Premium",
     "PremiumBlack",
     "PremiumTurbo",
+    "PremiumNight",
+    "PremiumRose",
+    "PremiumEmerald",
+    "PremiumSunset",
+    "PremiumIce",
+    "PremiumCarbon",
+    "PremiumRoyal",
+    "PremiumAurora",
+    "PatriotPlaneIcon",
 ]
 
 composer_icon_folders = ["Telegram"]
@@ -641,7 +669,7 @@ plist_fragment(
     template =
     """
     <key>CFBundleDisplayName</key>
-    <string>Telegram</string>
+    <string>BananaGram</string>
     """
 )
 
@@ -1092,7 +1120,9 @@ swift_library(
     deps = [
         "//submodules/TelegramUI",
         "//submodules/PasscodeCore",
-        "//submodules/TelegramUI/Components/ShareExtensionContext"
+        "//submodules/TelegramIntents",
+        "//submodules/TelegramUI/Components/ShareExtensionContext",
+        "//third-party/libxray:LibXray",
     ],
 )
 
@@ -1297,6 +1327,7 @@ swift_library(
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/PasscodeCore",
         "//submodules/OpenSSLEncryptionProvider:OpenSSLEncryptionProvider",
+        "//submodules/TelegramUIPreferences:TelegramUIPreferences",
         "//Telegram:GeneratedSources",
     ],
 )
@@ -1439,6 +1470,7 @@ swift_library(
         "//submodules/PasscodeCore",
         "//Telegram:GeneratedSources",
         "//submodules/WidgetItems:WidgetItems",
+        "//submodules/TelegramUIPreferences:TelegramUIPreferences",
     ],
 )
 
@@ -1696,11 +1728,13 @@ plist_fragment(
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Telegram</string>
+    <string>BananaGram</string>
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}</string>
     <key>CFBundleName</key>
-    <string>Telegram</string>
+    <string>BananaGram</string>
+    <key>TelegramAPNSEnvironment</key>
+    <string>{telegram_aps_environment}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleSignature</key>
@@ -1738,6 +1772,7 @@ plist_fragment(
         <string>moovit</string>
         <string>alook</string>
         <string>dgis</string>
+        <string>casva</string>
         <string>microsoft-edge-http</string>
         <string>brave</string>
         <string>onionhttp</string>
@@ -1824,6 +1859,8 @@ plist_fragment(
     <string>LaunchScreen</string>
     <key>UIRequiresPersistentWiFi</key>
     <true/>
+    <key>UIDesignRequiresCompatibility</key>
+    <true/>
     <key>UIStatusBarStyle</key>
     <string>UIStatusBarStyleDefault</string>
     <key>UISupportedInterfaceOrientations</key>
@@ -1875,6 +1912,7 @@ plist_fragment(
     <true/>
     """.format(
         telegram_bundle_id = telegram_bundle_id,
+        telegram_aps_environment = telegram_aps_environment,
     )
 )
 
@@ -1901,6 +1939,11 @@ apple_prebuilt_watchos_application(
         telegram_bundle_id = telegram_bundle_id,
     ),
     tags = ["manual"],
+)
+
+apple_bundle_import(
+    name = "SettingsBundle",
+    bundle_imports = glob(["Telegram-iOS/Settings.bundle/**"]),
 )
 
 ios_application(
@@ -1930,6 +1973,8 @@ ios_application(
         ":LaunchScreen",
         #":DefaultAppIcon",
     ],
+    # The app's page in iOS Settings: the "reset on next launch" switches (ForkLocalDataReset).
+    settings_bundle = ":SettingsBundle",
     frameworks = [
         ":MtProtoKitFramework",
         ":SwiftSignalKitFramework",

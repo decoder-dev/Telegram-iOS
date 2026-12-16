@@ -223,14 +223,15 @@
 
 - (void)putError:(id)error
 {
-    bool shouldDispose = false;
+    id<SDisposable> disposable = nil;
     void (^ferror)(id) = nil;
     
     os_unfair_lock_lock(&_lock);
     if (!_terminated)
     {
         ferror = self->_error;
-        shouldDispose = true;
+        disposable = _disposable;
+        _disposable = nil;
         self->_next = nil;
         self->_error = nil;
         self->_completed = nil;
@@ -252,14 +253,15 @@
 
 - (void)putCompletion
 {
-    bool shouldDispose = false;
+    id<SDisposable> disposable = nil;
     void (^completed)() = nil;
     
     os_unfair_lock_lock(&_lock);
     if (!_terminated)
     {
         completed = self->_completed;
-        shouldDispose = true;
+        disposable = _disposable;
+        _disposable = nil;
         self->_next = nil;
         self->_error = nil;
         self->_completed = nil;

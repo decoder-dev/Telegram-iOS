@@ -1,4 +1,5 @@
 import Foundation
+import Postbox
 import UIKit
 import TelegramCore
 import AsyncDisplayKit
@@ -31,6 +32,7 @@ import Pasteboard
 import BrowserUI
 import ChatRichTextEditorComposer
 import SettingsUI
+import PromptUI
 import TextNodeWithEntities
 import ChatControllerInteraction
 import ChatMessageItemCommon
@@ -39,6 +41,8 @@ import ChatMessageBubbleItemNode
 import AdsInfoScreen
 import AdsReportScreen
 import WalletContext
+import AttachmentFileController
+import MessageShotScreen
  
 private struct MessageContextMenuData {
     let starStatus: Bool?
@@ -316,6 +320,7 @@ func messageMediaEditingOptions(message: EngineRawMessage) -> MessageMediaEditin
     // An album holds one kind of media, so a replacement must stay in that kind: photo/video albums take
     // only photos and videos, file albums only files (music albums refused above).
     if message.groupingKey != nil {
+        // An album holds one kind of media, so a replacement must stay in that kind.
         options.remove(isPhotoOrVideo ? .file : .imageOrVideo)
     }
     
@@ -458,7 +463,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
         }
 
         if let replacementMessage {
-            let isForwardingDisabled = (replacementMessage.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute)?.isForwardingDisabled ?? false
+            let isForwardingDisabled = !TelegramSimpleSettings.shared.allowCopyProtectedMedia && ((replacementMessage.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute)?.isForwardingDisabled ?? false)
             if !isForwardingDisabled && !isCopyProtected && !replacementMessage.containsSecretMedia && !replacementMessage.media.contains(where: { $0 is TelegramMediaAction || $0 is TelegramMediaExpiredContent }) {
                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuForward, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
@@ -674,7 +679,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                         if let translationState = chatPresentationInterfaceState.translationState, translationState.isEnabled {
                             translateToLang = translationState.toLang
                         }
-                        if controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
+                        if !ForkAIFeaturesSettings.hidden, controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
                             storeMessageTextInPasteboard(summary.text, entities: summary.entities)
                         } else if let translateToLang, let translation = message.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == translateToLang }) as? TranslationMessageAttribute, !translation.text.isEmpty {
                             storeMessageTextInPasteboard(translation.text, entities: translation.entities)
@@ -738,7 +743,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     }
                 }
             } else if let image = media as? TelegramMediaImage {
-                if !messages[0].containsSecretMedia {
+                if !messages[0].shouldDrawSecretMediaBlur {
                     loadCopyMediaResource = largestImageRepresentation(image.representations)?.resource
                 }
             } else if let dice = media as? TelegramMediaDice {
@@ -1189,7 +1194,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         
         if !isPinnedMessages, !isReplyThreadHead, data.canReply {
-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReply, icon: { theme in
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.reply, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReply, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reply"), color: theme.actionSheet.primaryTextColor)
             }, action: { c, _ in
                 interfaceInteraction.setupReplyMessage(messages[0].id, nil, { transition, completed in
@@ -1239,6 +1244,22 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }, action: { _, f in
                 f(.dismissWithoutContent)
                 (interfaceInteraction.chatController() as? ChatControllerImpl)?.openResolved(result: .sendGrams(transfer: WalletSendRequest(recipient: .peer(peer), amountNanograms: nil)), sourceMessageId: message.id)
+            })))
+        }
+
+        if context.sharedContext.immediateForkExtrasSettings.saveMessagesHistory,
+           MessageSavingStore.hasEdits(
+            accountPeerId: context.account.peerId.toInt64(),
+            peerId: message.id.peerId.toInt64(),
+            messageId: message.id.id,
+            namespace: message.id.namespace
+           ) {
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.editHistory, text: forkEditHistoryMenuTitle(chatPresentationInterfaceState.strings), icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
+            }, action: { [weak controllerInteraction] c, _ in
+                c?.dismiss(result: .dismissWithoutContent, completion: nil)
+                let editsController = messageSavingEditsController(context: context, messageId: message.id)
+                controllerInteraction?.navigationController()?.pushViewController(editsController, animated: true)
             })))
         }
         
@@ -1348,11 +1369,30 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         
         let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
+        let isAudioBroadcastFile = message.effectiveMedia.contains { media in
+            if let file = media as? TelegramMediaFile {
+                let mime = file.mimeType.lowercased()
+                return file.isVoice || file.isMusic || file.isVideo || mime.hasPrefix("audio") || mime.hasPrefix("video")
+            }
+            return false
+        }
+        if !isExpired, isAudioBroadcastFile, message.id.peerId.namespace == Namespaces.Peer.CloudGroup || message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
+            let isBroadcastingThis = ChatAudioBroadcast.shared.isBroadcasting(messageId: message.id)
+            let sample = chatPresentationInterfaceState.strings.Common_Back
+            let text = isBroadcastingThis ? ChatAudioBroadcast.broadcastStopTitle(sample: sample) : ChatAudioBroadcast.broadcastPlayTitle(sample: sample)
+            actions.append(.action(ContextMenuActionItem(text: text, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/VoiceChat"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                ChatAudioBroadcast.shared.toggle(context: context, message: message)
+                f(.default)
+            })))
+        }
+        let saveRestricted = isCopyProtected && !ForkBypassDownloadRestrictionsSettings.enabled
         if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
             if !isExpired {
                 if !isPoll {
                     if !isCopyProtected {
-                        actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
+                        actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.copy, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                         }, action: { _, f in
                             if let diceEmoji = diceEmoji {
@@ -1392,7 +1432,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                         if let translationState = chatPresentationInterfaceState.translationState, translationState.isEnabled {
                                             translateToLang = translationState.toLang
                                         }
-                                        if controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
+                                        if !ForkAIFeaturesSettings.hidden, controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
                                             storeMessageTextInPasteboard(summary.text, entities: summary.entities)
                                         } else if let translateToLang, let translation = message.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == translateToLang }) as? TranslationMessageAttribute, !translation.text.isEmpty {
                                             storeMessageTextInPasteboard(translation.text, entities: translation.entities)
@@ -1460,12 +1500,12 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     showTranslateIfTopical = true
                 }
                 
-                var (canTranslate, _) = canTranslateText(context: context, text: messageText, showTranslate: translationSettings.showTranslate, showTranslateIfTopical: showTranslateIfTopical, ignoredLanguages: translationSettings.ignoredLanguages)
+                var (canTranslate, _) = canTranslateText(context: context, text: messageText, showTranslate: translationSettings.showTranslate || ForkExtrasHotFlags.quickTranslateButton, showTranslateIfTopical: showTranslateIfTopical, ignoredLanguages: translationSettings.ignoredLanguages, forceShow: ForkExtrasHotFlags.quickTranslateButton)
                 if let peerId = chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace == Namespaces.Peer.SecretChat {
                     canTranslate = false
                 }
                 if canTranslate {
-                    actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuTranslate, icon: { theme in
+                    actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.translate, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuTranslate, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                     }, action: { _, f in
                         var messageEntities: [MessageTextEntity]?
@@ -1490,7 +1530,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                         if let translationState = chatPresentationInterfaceState.translationState, translationState.isEnabled {
                             translateToLang = translationState.toLang
                         }
-                        if controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
+                        if !ForkAIFeaturesSettings.hidden, controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
                             text = summary.text
                         } else if let translateToLang, let translation = message.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == translateToLang }) as? TranslationMessageAttribute, !translation.text.isEmpty {
                             text = translation.text
@@ -1503,7 +1543,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
-        if resourceAvailable, !message.containsSecretMedia && !isCopyProtected {
+        if resourceAvailable, !message.shouldDrawSecretMediaBlur && !saveRestricted {
             var mediaReference: AnyMediaReference?
             var isVideo = false
             for media in message.effectiveMedia {
@@ -1517,7 +1557,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 }
             }
             if let mediaReference = mediaReference {
-                actions.append(.action(ContextMenuActionItem(text: isVideo ? chatPresentationInterfaceState.strings.Gallery_SaveVideo : chatPresentationInterfaceState.strings.Gallery_SaveImage, icon: { theme in
+                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.saveMedia, text: isVideo ? chatPresentationInterfaceState.strings.Gallery_SaveVideo : chatPresentationInterfaceState.strings.Gallery_SaveImage, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
                 }, action: { _, f in
                     let _ = (saveToCameraRoll(context: context, userLocation: .peer(message.id.peerId), mediaReference: mediaReference)
@@ -1547,15 +1587,61 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
-        if !isCopyProtected {
+        if !saveRestricted {
             for media in message.effectiveMedia {
                 if let file = media as? TelegramMediaFile {
                     if file.isMusic {
-                        actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_SaveToFiles, icon: { theme in
+                        actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.saveToFiles, text: chatPresentationInterfaceState.strings.Conversation_SaveToFiles, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
                         }, action: { _, f in
                             controllerInteraction.saveMediaToFiles(message.id)
                             f(.default)
+                        })))
+                    }
+                    if file.isVoice, let peerId = chatPresentationInterfaceState.chatLocation.peerId, let audioPeer = chatPresentationInterfaceState.renderedPeer?.peer, canSendAudioMessagesToPeer(EnginePeer(audioPeer), isVoice: false, ignoreDefault: canBypassRestrictions(chatPresentationInterfaceState: chatPresentationInterfaceState)) {
+                        let prefersRussian = ForkPresentationLanguage.prefersRussianStrings
+                        let threadId = chatPresentationInterfaceState.chatLocation.threadId
+                        actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.convertAudio, text: prefersRussian ? "Отправить как аудио" : "Send as Audio", icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
+                        }, action: { _, f in
+                            f(.default)
+                            let _ = (forkVoiceToAudio(context: context, fileReference: .message(message: MessageReference(message), media: file), title: prefersRussian ? "Голосовое сообщение" : "Voice Message")
+                            |> deliverOnMainQueue).startStandalone(next: { converted in
+                                guard let converted else {
+                                    return
+                                }
+                                let audioMessage: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: converted), threadId: threadId, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+                                let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+                                |> mapToSignal { peer -> Signal<[MessageId?], NoError> in
+                                    guard let peer, canSendAudioMessagesToPeer(peer, isVoice: false, ignoreDefault: canBypassRestrictions(chatPresentationInterfaceState: chatPresentationInterfaceState)) else {
+                                        return .single([])
+                                    }
+                                    return enqueueMessages(account: context.account, peerId: peerId, messages: [audioMessage])
+                                }).startStandalone()
+                            })
+                        })))
+                    }
+                    if file.isVideo, !file.isAnimated, let peerId = chatPresentationInterfaceState.chatLocation.peerId, let audioPeer = chatPresentationInterfaceState.renderedPeer?.peer, canSendAudioMessagesToPeer(EnginePeer(audioPeer), isVoice: true, ignoreDefault: canBypassRestrictions(chatPresentationInterfaceState: chatPresentationInterfaceState)) {
+                        let prefersRussian = ForkPresentationLanguage.prefersRussianStrings
+                        let threadId = chatPresentationInterfaceState.chatLocation.threadId
+                        actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.convertAudio, text: prefersRussian ? "Звук как голосовое" : "Sound as Voice Message", icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
+                        }, action: { _, f in
+                            f(.default)
+                            let _ = (forkVideoToVoice(context: context, fileReference: .message(message: MessageReference(message), media: file))
+                            |> deliverOnMainQueue).startStandalone(next: { converted in
+                                guard let converted else {
+                                    return
+                                }
+                                let voiceMessage: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: converted), threadId: threadId, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+                                let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+                                |> mapToSignal { peer -> Signal<[MessageId?], NoError> in
+                                    guard let peer, canSendAudioMessagesToPeer(peer, isVoice: true, ignoreDefault: canBypassRestrictions(chatPresentationInterfaceState: chatPresentationInterfaceState)) else {
+                                        return .single([])
+                                    }
+                                    return enqueueMessages(account: context.account, peerId: peerId, messages: [voiceMessage])
+                                }).startStandalone()
+                            })
                         })))
                     }
                     break
@@ -1605,7 +1691,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             } else {
                 text = chatPresentationInterfaceState.strings.Conversation_ContextViewThread
             }
-            actions.append(.action(ContextMenuActionItem(text: text, icon: { theme in
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.viewReplies, text: text, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Replies"), color: theme.actionSheet.primaryTextColor)
             }, action: { c, _ in
                 c?.dismiss(completion: {
@@ -1634,7 +1720,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         
         if data.canEdit && !isPinnedMessages && !isMigrated {
-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_MessageDialogEdit, icon: { theme in
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.edit, text: chatPresentationInterfaceState.strings.Conversation_MessageDialogEdit, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
             }, action: { c, f in
                 if let _ = activeTodo {
@@ -1750,13 +1836,13 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
             
             if let pinnedSelectedMessageId = pinnedSelectedMessageId {
-                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_Unpin, icon: { theme in
+                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.pin, text: chatPresentationInterfaceState.strings.Conversation_Unpin, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Unpin"), color: theme.actionSheet.primaryTextColor)
                 }, action: { c, _ in
                     interfaceInteraction.unpinMessage(pinnedSelectedMessageId, false, c)
                 })))
             } else {
-                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_Pin, icon: { theme in
+                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.pin, text: chatPresentationInterfaceState.strings.Conversation_Pin, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Pin"), color: theme.actionSheet.primaryTextColor)
                 }, action: { c, _ in
                     interfaceInteraction.pinMessage(messages[0].id, c)
@@ -1807,7 +1893,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
         
         if let message = messages.first, message.id.namespace == Namespaces.Message.Cloud, let channel = message.peers[message.id.peerId] as? TelegramChannel, !channel.isMonoForum, !(message.media.first is TelegramMediaAction), !isReplyThreadHead, !isMigrated {
-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopyLink, icon: { theme in
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.copyLink, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopyLink, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.actionSheet.primaryTextColor)
             }, action: { _, f in
                 var threadMessageId: EngineMessage.Id?
@@ -1877,10 +1963,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     }
                     if message.id.peerId.namespace == Namespaces.Peer.SecretChat {
                         
-                    } else if let file = media as? TelegramMediaFile, !isCopyProtected {
+                    } else if let file = media as? TelegramMediaFile, !saveRestricted {
                         if file.isVideo {
                             if file.isAnimated && !file.isVideoSticker {
-                                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_SaveGif, icon: { theme in
+                                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.saveGif, text: chatPresentationInterfaceState.strings.Conversation_SaveGif, icon: { theme in
                                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
                                 }, action: { _, f in
                                     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -1946,8 +2032,9 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
 
         if data.messageActions.options.contains(.forward) {
-            if !isCopyProtected {
-                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuForward, icon: { theme in
+            // AyuForward: still offer Forward for copy-protected / deleted messages.
+            if !isCopyProtected || ForkAyuForwardSettings.enabled {
+                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.forward, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuForward, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
                 }, action: { _, f in
                     interfaceInteraction.forwardMessages(selectAll || isImage ? messages : [message])
@@ -1955,9 +2042,298 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 })))
             }
         }
+
+        let extras = context.sharedContext.immediateForkExtrasSettings
+        // The app's language, not the device's. Telegram carries its own language setting
+        // independent of iOS, so reading Locale.preferredLanguages gave English menu entries in a
+        // Russian app whenever the two disagreed. Same source and same language set the fork's
+        // other custom titles use.
+        let extrasMenuIsRussian: Bool
+        switch String(chatPresentationInterfaceState.strings.primaryComponent.languageCode.prefix(2)).lowercased() {
+        case "ru", "uk", "be":
+            extrasMenuIsRussian = true
+        default:
+            extrasMenuIsRussian = false
+        }
+        // Regram: save a sticker to Photos, and a media info report (Extras > Media > Links and media; both off by default).
+        if extras.saveStickerToPhotos, !isCopyProtected || ForkBypassDownloadRestrictionsSettings.enabled, !message.shouldDrawSecretMediaBlur, let stickerFile = message.effectiveMedia.compactMap({ $0 as? TelegramMediaFile }).first(where: { $0.isSticker }) {
+            let saveTitle = extrasMenuIsRussian ? "Сохранить в Фото" : "Save to Photos"
+            let savedText = extrasMenuIsRussian ? "Стикер сохранён" : "Sticker saved"
+            let failedText = extrasMenuIsRussian ? "Не удалось сохранить стикер" : "Couldn't save the sticker"
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.saveStickerToPhotos, text: saveTitle, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                f(.default)
+                let _ = (forkSaveStickerToPhotos(context: context, fileReference: .standalone(media: stickerFile), userLocation: .peer(message.id.peerId))
+                |> deliverOnMainQueue).startStandalone(next: { success in
+                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                    if success {
+                        controllerInteraction.presentControllerInCurrent(UndoOverlayController(presentationData: presentationData, content: .mediaSaved(text: savedText), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return true }), nil)
+                    } else {
+                        controllerInteraction.presentControllerInCurrent(textAlertController(context: context, title: nil, text: failedText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+                    }
+                })
+            })))
+        }
+        if extras.showMediaInfo, !message.shouldDrawSecretMediaBlur, let infoMedia = message.effectiveMedia.first(where: { ($0 is TelegramMediaImage) || (($0 as? TelegramMediaFile).map { !$0.isSticker && !$0.isAnimatedSticker } ?? false) }) {
+            let infoTitle = extrasMenuIsRussian ? "Сведения о медиа" : "Media Info"
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.mediaInfo, text: infoTitle, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                f(.default)
+                let mediaBox = context.account.postbox.mediaBox
+                let _ = (Signal<String?, NoError> { subscriber in
+                    subscriber.putNext(ForkMediaInfo.report(mediaBox: mediaBox, media: infoMedia, russian: extrasMenuIsRussian))
+                    subscriber.putCompletion()
+                    return EmptyDisposable
+                }
+                |> runOn(Queue.concurrentDefaultQueue())
+                |> deliverOnMainQueue).startStandalone(next: { text in
+                    guard let text else {
+                        return
+                    }
+                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                    controllerInteraction.presentControllerInCurrent(textAlertController(context: context, title: infoTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+                })
+            })))
+        }
+        // Fork (Ghostgram): kept self-destructing media stays unopened for the sender until the user says otherwise.
+        // View-once media exists in private chats and basic groups, both read with messages.readMessageContents.
+        // In chats where ghost mode holds content reads the report would wait for it, so the item stays out.
+        if ForkKeepSelfDestructingMediaSettings.keeps(message), message.id.peerId.namespace == Namespaces.Peer.CloudUser || message.id.peerId.namespace == Namespaces.Peer.CloudGroup, !ForkGhostModeSettings.shouldSuppressMessageReads(accountPeerId: context.account.peerId, peerId: message.id.peerId), !message.attributes.contains(where: { ($0 as? ConsumableContentMessageAttribute)?.consumed == true }), !ForkReportedKeptMedia.contains(message.id) {
+            let messageId = message.id
+            let markedText = extrasMenuIsRussian ? "Отправитель увидит, что медиа открыто" : "The sender will see the media as opened"
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.markMediaOpened, text: extrasMenuIsRussian ? "Отметить открытым" : "Mark as Opened", icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Eye"), color: theme.actionSheet.primaryTextColor)
+            }, action: { [weak controllerInteraction] _, f in
+                f(.default)
+                ForkReportedKeptMedia.insert(messageId)
+                let _ = (context.engine.messages.reportSelfDestructingMediaOpened(messageId: messageId)
+                |> deliverOnMainQueue).startStandalone(completed: {
+                    controllerInteraction?.displayUndo(.info(title: nil, text: markedText, timeout: nil, customUndoText: nil))
+                })
+            })))
+        }
+        if extras.saveToCloudMenu, message.id.peerId != context.account.peerId, message.id.namespace == Namespaces.Message.Cloud, !isCopyProtected || ForkAyuForwardSettings.enabled {
+            let saveTitle = forkSavedMessagesMenuTitle(chatPresentationInterfaceState.strings)
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.saveToSavedMessages, text: saveTitle, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Fave"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                let ids = (selectAll || isImage ? messages : [message]).map { message -> EnqueueMessage in
+                    return .forward(source: message.id, threadId: nil, grouping: .auto, attributes: [], correlationId: nil)
+                }
+                let _ = enqueueMessages(account: context.account, peerId: context.account.peerId, messages: ids).startStandalone()
+                f(.dismissWithoutContent)
+            })))
+        }
+        if extras.messageShot, !chatPresentationInterfaceState.copyProtectionEnabled, !isCopyProtected, messageShotIsAllowed(messages: selectAll || isImage ? messages : [message], chatCopyProtected: chatPresentationInterfaceState.copyProtectionEnabled) {
+            let shotMessages = selectAll || isImage ? messages : [message]
+            let wallpaper = chatPresentationInterfaceState.chatWallpaper
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.screenshot, text: extrasMenuIsRussian ? "Скриншот" : "Screenshot", icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Image"), color: theme.actionSheet.primaryTextColor)
+            }, action: { [weak controllerInteraction] _, f in
+                f(.dismissWithoutContent)
+                if let shotController = MessageShotScreen(context: context, messages: shotMessages, wallpaper: wallpaper, chatCopyProtected: false) {
+                    controllerInteraction?.navigationController()?.pushViewController(shotController, animated: true)
+                }
+            })))
+        }
+        if extras.messageBookmarks, message.id.namespace == Namespaces.Message.Cloud, !isCopyProtected {
+            let accountPeerId = context.account.peerId
+            let messagePeerId = message.id.peerId.toInt64()
+            let existingBookmark = ForkMessageBookmarks.find(accountPeerId: accountPeerId, peerId: messagePeerId, messageNamespace: message.id.namespace, messageId: message.id.id)
+            let bookmarkTitle: String
+            if existingBookmark != nil {
+                bookmarkTitle = extrasMenuIsRussian ? "Теги закладки" : "Bookmark tags"
+            } else {
+                bookmarkTitle = extrasMenuIsRussian ? "В закладки" : "Bookmark"
+            }
+            let bookmarkChatTitle = message.peers[message.id.peerId].flatMap { EnginePeer($0).displayTitle(strings: chatPresentationInterfaceState.strings, displayOrder: context.sharedContext.currentPresentationData.with { $0 }.nameDisplayOrder) } ?? ""
+            let bookmarkSnippet = String(message.text.prefix(120))
+            let bookmarkThreadId = message.threadId
+            let bookmarkDate = message.timestamp
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.bookmarks, text: bookmarkTitle, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Fave"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                f(.dismissWithoutContent)
+                let prompt = promptController(
+                    context: context,
+                    text: extrasMenuIsRussian ? "Теги закладки" : "Bookmark tags",
+                    subtitle: extrasMenuIsRussian ? "Через запятую. Можно оставить пустым." : "Comma separated. May be left empty.",
+                    value: existingBookmark?.tags.joined(separator: ", ") ?? "",
+                    placeholder: extrasMenuIsRussian ? "работа, идеи" : "work, ideas",
+                    apply: { value in
+                        guard let value else {
+                            return
+                        }
+                        ForkMessageBookmarks.upsert(accountPeerId: accountPeerId, ForkMessageBookmark(
+                            peerId: messagePeerId,
+                            threadId: bookmarkThreadId,
+                            messageNamespace: message.id.namespace,
+                            messageId: message.id.id,
+                            chatTitle: bookmarkChatTitle,
+                            snippet: bookmarkSnippet,
+                            tags: ForkMessageBookmarks.parseTags(value),
+                            messageDate: bookmarkDate,
+                            createdAt: Int32(clamping: Int(Date().timeIntervalSince1970))
+                        ))
+                    }
+                )
+                controllerInteraction.presentController(prompt, nil)
+            })))
+            if existingBookmark != nil {
+                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.bookmarks, text: extrasMenuIsRussian ? "Убрать из закладок" : "Remove bookmark", textColor: .destructive, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)
+                }, action: { _, f in
+                    f(.dismissWithoutContent)
+                    ForkMessageBookmarks.remove(accountPeerId: accountPeerId, identity: "\(messagePeerId):\(message.id.namespace):\(message.id.id)")
+                })))
+            }
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.bookmarks, text: extrasMenuIsRussian ? "Закладки" : "Bookmarks", icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Fave"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                f(.dismissWithoutContent)
+                controllerInteraction.navigationController()?.pushViewController(forkMessageBookmarksController(context: context))
+            })))
+        }
+        if extras.selectFromAuthor, data.canSelect, let authorId = message.author?.id {
+            let selectTitle = extrasMenuIsRussian ? "Выбрать от автора" : "Select from Author"
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.selectFromAuthor, text: selectTitle, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Select"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                var ids: [EngineMessage.Id] = [message.id]
+                if let chatNode = controllerInteraction.chatControllerNode() as? ChatControllerNode {
+                    chatNode.historyNode.forEachItemNode { node in
+                        if let itemNode = node as? ChatMessageItemView, let item = itemNode.item, item.message.author?.id == authorId {
+                            if !ids.contains(item.message.id) {
+                                ids.append(item.message.id)
+                            }
+                        }
+                    }
+                }
+                interfaceInteraction.beginMessageSelection(ids, { transition in
+                    f(.custom(transition))
+                })
+            })))
+        }
+        // Regram port: Repeat / Repeat without quote / Forward without author. Only offered where this account may send,
+        // never for copy-protected content, secret chats, service messages or messages that are not on the server.
+        if extras.repeatMessageMenu, canSendMessagesToChat(chatPresentationInterfaceState), !isCopyProtected, message.id.namespace == Namespaces.Message.Cloud, (message.id.peerId.namespace != Namespaces.Peer.SecretChat || ForkAyuForwardSettings.enabled), !message.flags.contains(.Failed), !message.flags.isSending, message.id.peerId == chatPresentationInterfaceState.chatLocation.peerId {
+            var isRepeatable = true
+            var repeatedMedia: Media?
+            for media in message.media {
+                if media is TelegramMediaWebpage {
+                    continue
+                } else if media is TelegramMediaImage || media is TelegramMediaFile {
+                    if repeatedMedia == nil {
+                        repeatedMedia = media
+                    } else {
+                        isRepeatable = false
+                    }
+                } else {
+                    isRepeatable = false
+                }
+            }
+            if message.text.isEmpty && repeatedMedia == nil {
+                isRepeatable = false
+            }
+            let repeatPeerId = message.id.peerId
+            let repeatSourceId = message.id
+            let repeatThreadId = message.threadId
+            let repeatText = message.text
+            let repeatEntities: [MessageAttribute] = message.attributes.filter { $0 is TextEntitiesMessageAttribute }
+            let repeatMediaReference: AnyMediaReference? = repeatedMedia.flatMap { AnyMediaReference.standalone(media: $0) }
+            let repeatAsContent: () -> EnqueueMessage = {
+                return .message(text: repeatText, attributes: repeatEntities, inlineStickers: [:], mediaReference: repeatMediaReference, threadId: repeatThreadId, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+            }
+            if isRepeatable {
+                // A forwarded message is repeated as a forward so its source is kept; anything else is sent again as new content.
+                let repeatTitle = extrasMenuIsRussian ? "Повторить" : "Repeat"
+                let keepsForwardSource = message.forwardInfo != nil
+                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.repeatMessage, text: repeatTitle, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
+                }, action: { _, f in
+                    let outgoing: EnqueueMessage
+                    if keepsForwardSource {
+                        outgoing = .forward(source: repeatSourceId, threadId: repeatThreadId, grouping: .auto, attributes: [ForwardOptionsMessageAttribute(hideNames: false, hideCaptions: false)], correlationId: nil)
+                    } else {
+                        outgoing = repeatAsContent()
+                    }
+                    let _ = enqueueMessages(account: context.account, peerId: repeatPeerId, messages: [outgoing]).startStandalone()
+                    f(.dismissWithoutContent)
+                })))
+                if keepsForwardSource {
+                    let repeatPlainTitle = extrasMenuIsRussian ? "Повторить без цитаты" : "Repeat without quote"
+                    actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.repeatMessage, text: repeatPlainTitle, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
+                    }, action: { _, f in
+                        let _ = enqueueMessages(account: context.account, peerId: repeatPeerId, messages: [repeatAsContent()]).startStandalone()
+                        f(.dismissWithoutContent)
+                    })))
+                }
+            }
+            if data.messageActions.options.contains(.forward) {
+                let forwardPlainTitle = extrasMenuIsRussian ? "Переслать без автора" : "Forward without author"
+                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.repeatMessage, text: forwardPlainTitle, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
+                }, action: { _, f in
+                    let outgoing: EnqueueMessage = .forward(source: repeatSourceId, threadId: repeatThreadId, grouping: .auto, attributes: [ForwardOptionsMessageAttribute(hideNames: true, hideCaptions: false)], correlationId: nil)
+                    let _ = enqueueMessages(account: context.account, peerId: repeatPeerId, messages: [outgoing]).startStandalone()
+                    f(.dismissWithoutContent)
+                })))
+            }
+        }
+        if !isCopyProtected, message.text.count >= ForkOnDeviceAI.minimumSummarizedLength, ForkOnDeviceAI.isAvailable {
+            let summaryTitle = extrasMenuIsRussian ? "Кратко (на устройстве)" : "Summarize (on device)"
+            let summaryAlertTitle = extrasMenuIsRussian ? "Краткое содержание" : "Summary"
+            let summaryFailure = extrasMenuIsRussian ? "Не удалось составить краткое содержание на этом устройстве." : "Couldn't summarize this message on this device."
+            let messageText = message.text
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.summarize, text: summaryTitle, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                f(.default)
+                let disposable = MetaDisposable()
+                let progress = OverlayStatusController(theme: context.sharedContext.currentPresentationData.with { $0 }.theme, type: .loading(cancelled: {
+                    disposable.set(nil)
+                }))
+                controllerInteraction.presentController(progress, nil)
+                disposable.set((ForkOnDeviceAI.summarize(messageText)
+                |> deliverOnMainQueue).start(next: { summary in
+                    progress.dismiss()
+                    disposable.set(nil)
+                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                    controllerInteraction.presentController(textAlertController(
+                        context: context,
+                        title: summaryAlertTitle,
+                        text: summary,
+                        actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+                    ), nil)
+                }, error: { error in
+                    progress.dismiss()
+                    disposable.set(nil)
+                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                    let busy = (error as? ForkOnDeviceAIError) == .busy
+                    let text = busy ? (extrasMenuIsRussian ? "Уже создаётся краткое содержание. Дождитесь завершения или отмените его." : "A summary is already being generated. Wait for it to finish or cancel it.") : summaryFailure
+                    controllerInteraction.presentController(textAlertController(context: context, title: summaryAlertTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+                }))
+            })))
+        }
+        
+        // Swiftgram: the message's raw data (Extras > Message Actions > Message Menu, off by default).
+        if extras.messageJsonMenu {
+            let jsonTitle = extrasMenuIsRussian ? "JSON сообщения" : "Message JSON"
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.messageJson, text: jsonTitle, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/FormatCode"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                f(.dismissWithoutContent)
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                let jsonController = ForkMessageJsonController(presentationData: presentationData, title: jsonTitle, text: forkMessageJson(message), canCopy: !isCopyProtected)
+                controllerInteraction.navigationController()?.pushViewController(jsonController)
+            })))
+        }
         
         if data.messageActions.options.contains(.report) {
-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.report, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
             }, action: { controller, f in
                 interfaceInteraction.reportMessages(messages, controller)
@@ -1967,6 +2343,20 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Restrict"), color: theme.actionSheet.destructiveActionTextColor)
             }, action: { controller, f in
                 interfaceInteraction.blockMessageAuthor(message, controller)
+            })))
+        }
+
+        // «Теневой бан» bans the sender of an incoming message in a group, channel or comments.
+        if message.flags.contains(.Incoming), TelegramShadowBan.appliesToChat(message.id.peerId, chatPeer: message.peers[message.id.peerId]), let target = TelegramShadowBan.banTarget(of: message), target.id != message.id.peerId, TelegramShadowBan.canBan(EnginePeer(target), accountPeerId: context.account.peerId) {
+            let targetPeer = EnginePeer(target)
+            let isBanned = ArenaSettings.shared.isShadowBanned(target.id.toInt64())
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.shadowBan, text: arenaShadowBanString(isBanned ? "Убрать из теневого бана" : "Теневой бан", strings: chatPresentationInterfaceState.strings), icon: { theme in
+                return generateTintedImage(image: UIImage(systemName: isBanned ? "eye" : "eye.slash", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18.0, weight: .regular)), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                f(.dismissWithoutContent)
+                arenaToggleShadowBan(context: context, peer: targetPeer, present: { controller in
+                    controllerInteraction.presentControllerInCurrent(controller, nil)
+                })
             })))
         }
         
@@ -1985,7 +2375,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
             
             if infoSummaryData.canViewStats, forwards >= 1 || views >= 100 {
-                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextViewStats, icon: { theme in
+                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.statistics, text: chatPresentationInterfaceState.strings.Conversation_ContextViewStats, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Statistics"), color: theme.actionSheet.primaryTextColor)
                 }, action: { c, _ in
                     c?.dismiss(completion: {
@@ -2001,7 +2391,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         if !hasViewStats, messages[0].forwardInfo == nil {
             for media in message.media {
                 if let poll = media as? TelegramMediaPoll, message.id.namespace == Namespaces.Message.Cloud, poll.pollId.namespace == Namespaces.Media.CloudPoll, poll.results.canViewStats {
-                    actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ViewPollStats, icon: { theme in
+                    actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.statistics, text: chatPresentationInterfaceState.strings.Conversation_ViewPollStats, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Statistics"), color: theme.actionSheet.primaryTextColor)
                     }, action: { c, _ in
                         c?.dismiss(completion: {
@@ -2098,8 +2488,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 if message.attributes.contains(where: { $0 is PublishedSuggestedPostMessageAttribute }) && message.timestamp > Int32(Date().timeIntervalSince1970) - 60 * 60 * 24 {
                     iconName = "Chat/Context Menu/DeletePaid"
                 }
+                // Cancel Sending and Cancel Editing use this row too; the menu editor never hides those.
+                let deleteMenuId: AnyHashable? = isSending ? nil : AnyHashable(ForkMessageMenuItem.delete)
                 
-                actions.append(.action(ContextMenuActionItem(text: title, textColor: .destructive, icon: { theme in
+                actions.append(.action(ContextMenuActionItem(id: deleteMenuId, text: title, textColor: .destructive, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.destructiveActionTextColor)
                 }, action: { controller, f in
                     if isEditing {
@@ -2130,7 +2522,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     actions.append(.separator)
                 }
 
-                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuSelect, icon: { theme in
+                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.select, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuSelect, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Select"), color: theme.actionSheet.primaryTextColor)
                 }, action: { _, f in
                     interfaceInteraction.beginMessageSelection(selectAll ? messages.map { $0.id } : [message.id], { transition in
@@ -2145,7 +2537,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     actions.append(.separator)
                 }
 
-                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuSelectAll(Int32(messages.count)), icon: { theme in
+                actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.select, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuSelectAll(Int32(messages.count)), icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/SelectAll"), color: theme.actionSheet.primaryTextColor)
                 }, action: { _, f in
                     interfaceInteraction.beginMessageSelection(messages.map { $0.id }, { transition in
@@ -2331,6 +2723,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             actions.insert(.custom(ChatReadReportContextItem(context: context, message: message, hasReadReports: false, isEdit: true, stats: MessageReadStats(reactionCount: 0, peers: [], readTimestamps: [:]), action: nil), false), at: 0)
         }
         
+        actions = forkCustomizedMessageMenu(actions, settings: extras)
+        
         if !actions.isEmpty, case .separator = actions[0] {
             actions.removeFirst()
         }
@@ -2380,7 +2774,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                             if let translationState = chatPresentationInterfaceState.translationState, translationState.isEnabled {
                                 translateToLang = translationState.toLang
                             }
-                            if controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
+                            if !ForkAIFeaturesSettings.hidden, controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
                                 storeMessageTextInPasteboard(summary.text, entities: summary.entities)
                             } else if let translateToLang, let translation = message.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == translateToLang }) as? TranslationMessageAttribute, !translation.text.isEmpty {
                                 storeMessageTextInPasteboard(translation.text, entities: translation.entities)
@@ -2610,7 +3004,7 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                     }
                 }
                 
-                if message.isCopyProtected() || message.containsSecretMedia {
+                if message.isCopyProtected() || message.shouldDrawSecretMediaBlur {
                     isCopyProtected = true
                 }
                 
@@ -2626,6 +3020,9 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                     } else if let file = media as? TelegramMediaFile, file.isSticker {
                         for case let .Sticker(_, packReference, _) in file.attributes {
                             if let _ = packReference {
+                                optionsMap[id]!.insert(.viewStickerPack)
+                            } else if BananaAnonymousStickers.stickerPack(accountPeerId: accountPeerId, file: file) != nil {
+                                // Fork (Donutgram): a sticker sent anonymously opens the set kept on this device.
                                 optionsMap[id]!.insert(.viewStickerPack)
                             }
                             break
@@ -2648,7 +3045,7 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                     }
                 }
                 if id.namespace == Namespaces.Message.EphemeralLocal {
-                    let isForwardingDisabled = (message.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute)?.isForwardingDisabled ?? false
+                    let isForwardingDisabled = !TelegramSimpleSettings.shared.allowCopyProtectedMedia && ((message.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute)?.isForwardingDisabled ?? false)
                     let isAction = message.media.contains(where: { $0 is TelegramMediaAction || $0 is TelegramMediaExpiredContent })
                     if !isForwardingDisabled && !message.containsSecretMedia && !isAction && !isCopyProtected && !isShareProtected && !(message.flags.isSending || message.flags.contains(.Failed)) {
                         optionsMap[id]!.insert(.forward)
@@ -2731,8 +3128,9 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                                 banPeer = nil
                             }
                         }
-                        if !message.containsSecretMedia && !isAction && !isShareProtected {
-                            if message.id.peerId.namespace != Namespaces.Peer.SecretChat && !message.isCopyProtected() {
+                        // AyuForward: offer Forward even for blurred view-once / short-TTL media.
+                        if (!message.shouldDrawSecretMediaBlur || ForkAyuForwardSettings.enabled) && !isAction && !isShareProtected {
+                            if (message.id.peerId.namespace != Namespaces.Peer.SecretChat || ForkAyuForwardSettings.enabled) && (!message.isCopyProtected() || ForkAyuForwardSettings.enabled) {
                                 if !(message.flags.isSending || message.flags.contains(.Failed)) {
                                     optionsMap[id]!.insert(.forward)
                                 }
@@ -2747,8 +3145,8 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                             }
                         }
                     } else if let group = peer as? TelegramGroup {
-                        if message.id.peerId.namespace != Namespaces.Peer.SecretChat && !message.containsSecretMedia {
-                            if !isAction && !message.isCopyProtected() && !isShareProtected {
+                        if (message.id.peerId.namespace != Namespaces.Peer.SecretChat || ForkAyuForwardSettings.enabled) && (!message.shouldDrawSecretMediaBlur || ForkAyuForwardSettings.enabled) {
+                            if !isAction && (!message.isCopyProtected() || ForkAyuForwardSettings.enabled) && !isShareProtected {
                                 if !(message.flags.isSending || message.flags.contains(.Failed)) {
                                     optionsMap[id]!.insert(.forward)
                                 }
@@ -2767,7 +3165,7 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                             optionsMap[id]!.insert(.report)
                         }
                     } else if let user = peer as? TelegramUser {
-                        if !isScheduled && message.id.peerId.namespace != Namespaces.Peer.SecretChat && !message.containsSecretMedia && !isAction && !message.id.peerId.isReplies && !message.isCopyProtected() && !isShareProtected {
+                        if !isScheduled && (message.id.peerId.namespace != Namespaces.Peer.SecretChat || ForkAyuForwardSettings.enabled) && (!message.shouldDrawSecretMediaBlur || ForkAyuForwardSettings.enabled) && !isAction && !message.id.peerId.isReplies && (!message.isCopyProtected() || ForkAyuForwardSettings.enabled) && !isShareProtected {
                             if !(message.flags.isSending || message.flags.contains(.Failed)) {
                                 optionsMap[id]!.insert(.forward)
                             }
@@ -2870,7 +3268,6 @@ final class ChatDeleteMessageContextItem: ContextMenuCustomItem {
     }
 }
 
-private let textFont = Font.regular(17.0)
 
 private final class ChatDeleteMessageContextItemNode: ASDisplayNode, ContextMenuCustomNode, ContextActionNodeProtocol {
     private let item: ChatDeleteMessageContextItem
@@ -3776,7 +4173,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser || self.item.isEdit {
             } else if let recentPeers = self.item.message.reactionsAttribute?.recentPeers, !recentPeers.isEmpty {
                 for recentPeer in recentPeers {
-                    if let peer = self.item.message.peers[recentPeer.peerId] {
+                    if let peer = self.item.message.peers[recentPeer.peerId], !TelegramShadowBan.isPeerHidden(recentPeer.peerId, inChat: self.item.message.id.peerId) {
                         if !avatarsPeers.contains(where: { $0.id == peer.id }) {
                             avatarsPeers.append(EnginePeer(peer))
                             if avatarsPeers.count == 3 {
@@ -3786,9 +4183,12 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
                     }
                 }
             } else if let peers = self.currentStats?.peers {
-                for i in 0 ..< min(3, peers.count) {
-                    if !avatarsPeers.contains(where: { $0.id == peers[i].id }) {
-                        avatarsPeers.append(peers[i])
+                for peer in peers where !TelegramShadowBan.isPeerHidden(peer.id, inChat: self.item.message.id.peerId) {
+                    if !avatarsPeers.contains(where: { $0.id == peer.id }) {
+                        avatarsPeers.append(peer)
+                        if avatarsPeers.count == 3 {
+                            break
+                        }
                     }
                 }
             }
@@ -4061,5 +4461,23 @@ private final class ChatRateTranscriptionContextItemNode: ASDisplayNode, Context
     
     func actionNode(at point: CGPoint) -> ContextActionNodeProtocol {
         return self
+    }
+}
+
+/// Fork (Ghostgram): kept self-destructing media whose opening was reported in this run. The message stays
+/// unconsumed here until the server's update arrives, so without this the menu would offer the report again.
+private enum ForkReportedKeptMedia {
+    private static let ids = Atomic<Set<MessageId>>(value: Set())
+
+    static func contains(_ id: MessageId) -> Bool {
+        return self.ids.with { $0.contains(id) }
+    }
+
+    static func insert(_ id: MessageId) {
+        let _ = self.ids.modify { current in
+            var current = current
+            current.insert(id)
+            return current
+        }
     }
 }

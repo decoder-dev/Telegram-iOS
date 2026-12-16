@@ -436,15 +436,44 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
 
     public func migrateLegacy(code: String, kind: PasscodeKind) throws -> PasscodeCredentialReference? {
         try self.serialized {
-            var record = try self.existingOrCreate()
-            if record.managedPasscode { return self.reference(record) }
-            guard let key = record.unprotectedKey else { throw PasscodeError.corrupted }
-            try self.wrap(code: code, kind: kind, key: key, record: &record)
-            record.managedPasscode = true
-            record.revision &+= 1
-            try self.save(record)
-            PasscodeSession.invalidateAll()
-            return self.reference(record)
+            try self.migrateLegacyLocked(code: code, kind: kind)
+        }
+    }
+
+    // Caller owns both the mutex and the cross-process file lock.
+    private func migrateLegacyLocked(code: String, kind: PasscodeKind) throws -> PasscodeCredentialReference? {
+        var record = try self.existingOrCreate()
+        if record.managedPasscode { return self.reference(record) }
+        guard let key = record.unprotectedKey else { throw PasscodeError.corrupted }
+        try self.wrap(code: code, kind: kind, key: key, record: &record)
+        record.managedPasscode = true
+        record.revision &+= 1
+        try self.save(record)
+        PasscodeSession.invalidateAll()
+        return self.reference(record)
+    }
+
+    /// Authenticate a legacy digest under the same persisted cooldown and lock as
+    /// managed credentials. An existing managed credential remains authoritative.
+    public func migrateVerifiedLegacy(code: String, kind: PasscodeKind, verifyLegacy: () -> Bool) throws -> PasscodeCredentialReference? {
+        try self.serialized {
+            if let record = try self.load(), record.managedPasscode {
+                return self.reference(record)
+            }
+            var attempts = try self.attempts()
+            let remaining = Int(max(0, min(60, ceil(attempts.deadline - self.clock().uptime))))
+            guard remaining == 0 else { throw PasscodeError.cooldown(remaining) }
+            guard verifyLegacy() else {
+                attempts.count = min(1_000_000, attempts.count + 1)
+                attempts.deadline = attempts.count >= 6 ? self.clock().uptime + 60 : 0
+                try self.storage.write(JSONEncoder().encode(attempts), account: "attempts", biometric: false)
+                throw PasscodeError.invalidCode
+            }
+            // Save the new credential before clearing failures. Storage errors must
+            // leave the original metadata intact and must not produce a session.
+            let reference = try self.migrateLegacyLocked(code: code, kind: kind)
+            try self.storage.remove("attempts")
+            return reference
         }
     }
 
@@ -476,6 +505,14 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
             try self.storage.write(JSONEncoder().encode(value), account: "attempts", biometric: false)
         }
         return value
+    }
+
+    /// Forgets the failed attempts, as a successful unlock does. The duress passcode is first checked as the real one
+    /// and so counts as a failure; once it is recognised the counter has to look exactly as after a real unlock.
+    public func clearFailedAttempts() throws {
+        try self.serialized {
+            try self.storage.remove("attempts")
+        }
     }
 
     public func cooldownRemaining() throws -> Int {

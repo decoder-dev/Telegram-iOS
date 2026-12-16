@@ -56,6 +56,7 @@ extension ChatControllerImpl {
             case upgraded(EnginePeer.Id)
             case movedToForumTopics
             case dismiss
+            case bannedChat
         }
         
         struct NextChannelToRead: Equatable {
@@ -786,12 +787,23 @@ extension ChatControllerImpl {
                     }
                     
                     var shouldDismiss = false
+                    let keepBanned = ForkKeepBannedChatsSettings.enabled
                     if let previous = strongSelf.state.peerView, let group = previous.peers[previous.peerId] as? TelegramGroup, group.membership != .Removed, let updatedGroup = peerView.peers[peerView.peerId] as? TelegramGroup, updatedGroup.membership == .Removed {
-                        shouldDismiss = true
+                        // AyuGram: keep banned chats open when Keep Banned Chats is on.
+                        shouldDismiss = !keepBanned
                     } else if let previous = strongSelf.state.peerView, let channel = previous.peers[previous.peerId] as? TelegramChannel, channel.participationStatus != .kicked, let updatedChannel = peerView.peers[peerView.peerId] as? TelegramChannel, updatedChannel.participationStatus == .kicked {
-                        shouldDismiss = true
+                        shouldDismiss = !keepBanned
                     } else if let previous = strongSelf.state.peerView, let secretChat = previous.peers[previous.peerId] as? TelegramSecretChat, case .active = secretChat.embeddedState, let updatedSecretChat = peerView.peers[peerView.peerId] as? TelegramSecretChat, case .terminated = updatedSecretChat.embeddedState {
                         shouldDismiss = true
+                    }
+
+                    // Donutgram: a chat kept after a ban stays open and says why; any other banned chat closes as before.
+                    let isPreservedBannedChat = bananaIsPreservedBannedChat(peer: peerView.peers[peerView.peerId], groupId: peerView.groupId)
+                    if isPreservedBannedChat, shouldDismiss || strongSelf.state.peerView == nil {
+                        shouldDismiss = false
+                        strongSelf.state.performDismissAction = .bannedChat
+                    } else if !isPreservedBannedChat, case .bannedChat? = strongSelf.state.performDismissAction {
+                        strongSelf.state.performDismissAction = nil
                     }
                     
                     var wasGroupChannel: Bool?
@@ -943,7 +955,8 @@ extension ChatControllerImpl {
                     
                     var isNotAccessible: Bool = false
                     if let cachedChannelData = peerView.cachedData as? CachedChannelData {
-                        isNotAccessible = cachedChannelData.isNotAccessible
+                        // Donutgram: a chat kept after a ban shows its saved history instead of the "no access" screen.
+                        isNotAccessible = cachedChannelData.isNotAccessible && !bananaIsPreservedBannedChat(peer: peerView.peers[peerView.peerId], groupId: peerView.groupId)
                     }
                     
                     if firstTime && isNotAccessible {
@@ -1117,7 +1130,7 @@ extension ChatControllerImpl {
                         } else {
                             isRegularChat = true
                         }
-                        if strongSelf.nextChannelToReadDisposable == nil, let peerId = chatLocation.peerId, let customChatNavigationStack {
+                        if strongSelf.nextChannelToReadDisposable == nil, let peerId = chatLocation.peerId, let customChatNavigationStack, !context.sharedContext.immediateForkExtrasSettings.scrollToNextChatDisabled {
                             if let index = customChatNavigationStack.firstIndex(of: peerId), index != customChatNavigationStack.count - 1 {
                                 let nextPeerId = customChatNavigationStack[index + 1]
                                 strongSelf.nextChannelToReadDisposable = (combineLatest(queue: .mainQueue(),
@@ -1161,7 +1174,7 @@ extension ChatControllerImpl {
                                     }
                                 })
                             }
-                        } else if isRegularChat, strongSelf.nextChannelToReadDisposable == nil {
+                        } else if isRegularChat, strongSelf.nextChannelToReadDisposable == nil, !context.sharedContext.immediateForkExtrasSettings.scrollToNextChatDisabled {
                             //TODO:loc optimize
                             let accountPeerId = context.account.peerId
                             strongSelf.nextChannelToReadDisposable = (combineLatest(queue: .mainQueue(),
@@ -1675,8 +1688,18 @@ extension ChatControllerImpl {
                             }
                             strongSelf.state.infoAvatar = .emojiStatus(content: avatarContent, contextActionIsEnabled: infoContextActionIsEnabled)
                         } else if chatLocation.threadId == EngineMessage.newTopicThreadId {
-                            strongSelf.state.chatTitleContent = .custom(title: [ChatTitleContent.TitleTextItem(id: AnyHashable(0), content: .text(strongSelf.presentationData.strings.Chat_MessageHeaderBotNewThread))], subtitle: nil, isEnabled: false)
-                            strongSelf.state.infoAvatar = nil
+                            if let peer = peerView.peers[peerView.peerId] {
+                                strongSelf.state.chatTitleContent = .peer(peerView: ChatTitleContent.PeerData(peerView: peerView), customTitle: nil, customSubtitle: nil, onlineMemberCount: (nil, nil), isScheduledMessages: false, isMuted: peerIsMuted, customMessageCount: nil, hidePeerStatus: false, isEnabled: true)
+                                strongSelf.state.infoAvatar = .peer(
+                                    peer: EnginePeer(peer),
+                                    imageOverride: nil,
+                                    contextActionIsEnabled: false,
+                                    accessibilityLabel: strongSelf.presentationData.strings.Conversation_ContextMenuOpenProfile
+                                )
+                            } else {
+                                strongSelf.state.chatTitleContent = .custom(title: [ChatTitleContent.TitleTextItem(id: AnyHashable(0), content: .text(strongSelf.presentationData.strings.Chat_MessageHeaderBotNewThread))], subtitle: nil, isEnabled: false)
+                                strongSelf.state.infoAvatar = nil
+                            }
                         } else {
                             strongSelf.state.chatTitleContent = .replyThread(type: replyThreadType, count: count)
                         }
@@ -1741,7 +1764,7 @@ extension ChatControllerImpl {
                         
                         var isNotAccessible: Bool = false
                         if let cachedChannelData = peerView.cachedData as? CachedChannelData {
-                            isNotAccessible = cachedChannelData.isNotAccessible
+                            isNotAccessible = cachedChannelData.isNotAccessible && !bananaIsPreservedBannedChat(peer: peerView.peers[peerView.peerId], groupId: peerView.groupId)
                         }
                         
                         if firstTime && isNotAccessible {
@@ -1815,7 +1838,7 @@ extension ChatControllerImpl {
                         strongSelf.state.alwaysShowGiftButton = alwaysShowGiftButton
                         strongSelf.state.disallowedGifts = disallowedGifts
                         
-                        if let replyThreadId, let channel = renderedPeer?.peer as? TelegramChannel, channel.isForumOrMonoForum, strongSelf.nextChannelToReadDisposable == nil {
+                        if let replyThreadId, let channel = renderedPeer?.peer as? TelegramChannel, channel.isForumOrMonoForum, strongSelf.nextChannelToReadDisposable == nil, !context.sharedContext.immediateForkExtrasSettings.scrollToNextChatDisabled {
                             strongSelf.nextChannelToReadDisposable = (combineLatest(queue: .mainQueue(),
                             context.engine.peers.getNextUnreadForumTopic(peerId: channel.id, topicId: Int32(clamping: replyThreadId)),
                                 ApplicationSpecificNotice.getNextChatSuggestionTip(accountManager: context.sharedContext.accountManager)
@@ -2303,13 +2326,25 @@ extension ChatControllerImpl {
                 
                 let cachedData: Signal<(CachedPeerData?, [MessageId: Message]), NoError>
                 if let peerId = chatLocation.peerId {
-                    cachedData = context.account.postbox.combinedView(keys: [
-                        .cachedPeerDataWithMessages(peerId: peerId)
-                    ]) |> map { views -> (CachedPeerData?, [MessageId: Message]) in
+                    // A reply thread's panel shows the thread's top message (a comments thread: the channel post), which
+                    // the cached data's own messages do not include, so it is observed beside them.
+                    var threadTopMessageId: MessageId?
+                    if case let .replyThread(replyThreadMessage) = chatLocation {
+                        threadTopMessageId = replyThreadMessage.effectiveTopId
+                    }
+                    var keys: [PostboxViewKey] = [.cachedPeerDataWithMessages(peerId: peerId)]
+                    if let threadTopMessageId {
+                        keys.append(.messages(Set([threadTopMessageId])))
+                    }
+                    cachedData = context.account.postbox.combinedView(keys: keys) |> map { views -> (CachedPeerData?, [MessageId: Message]) in
                         guard let view = views.views[.cachedPeerDataWithMessages(peerId: peerId)] as? CachedPeerDataView else {
                             return (nil, [:])
                         }
-                        return (view.cachedPeerData, view.associatedMessages)
+                        var messages = view.associatedMessages
+                        if let threadTopMessageId, let messagesView = views.views[.messages(Set([threadTopMessageId]))] as? MessagesView, let message = messagesView.messages[threadTopMessageId] {
+                            messages[threadTopMessageId] = message
+                        }
+                        return (view.cachedPeerData, messages)
                     }
                 } else {
                     cachedData = .single((nil, [:]))

@@ -14,6 +14,18 @@ public protocol BatchVideoRenderingContextTarget: AnyObject {
 }
 
 public final class BatchVideoRenderingContext {
+    struct ReaderLoopState {
+        private var hasProducedFrame: Bool = false
+        
+        var shouldRestartReaderAtEndOfStream: Bool {
+            return self.hasProducedFrame
+        }
+        
+        mutating func didProduceFrame() {
+            self.hasProducedFrame = true
+        }
+    }
+    
     public typealias Target = BatchVideoRenderingContextTarget
     
     public final class TargetHandle {
@@ -92,14 +104,7 @@ public final class BatchVideoRenderingContext {
         
         var isFailed: Bool = false
         var reader: FFMpegFileReader?
-        // Whether the *current* reader has produced at least one frame. A reader that reaches
-        // `.endOfStream` without ever producing one describes a file this build cannot decode
-        // — every frame decodes but `FFMpegMediaVideoFrameDecoder` rejects the pixel layout
-        // (10-bit is the remaining class; the reported 4:4:4 case and 4:2:2 are now folded
-        // down to 420 in the decoder). Restarting such a reader below would decode the
-        // whole file again and never return from this call — pinning a core and leaving
-        // `isRendering` stuck true, which freezes every other target sharing the queue.
-        var readerDidProduceFrame: Bool = false
+        var readerLoopState = ReaderLoopState()
         
         init(dataPath: String) {
             self.dataPath = dataPath
@@ -126,7 +131,7 @@ public final class BatchVideoRenderingContext {
                         break outer
                     }
                     self.reader = reader
-                    self.readerDidProduceFrame = false
+                    self.readerLoopState = ReaderLoopState()
                 }
                 
                 guard let reader = self.reader else {
@@ -135,20 +140,24 @@ public final class BatchVideoRenderingContext {
                 
                 switch reader.readFrame() {
                 case let .frame(frame):
-                    self.readerDidProduceFrame = true
+                    self.readerLoopState.didProduceFrame()
                     return createSampleBuffer(fromSampleBuffer: frame.sampleBuffer, withTimeOffset: .zero, duration: nil, displayImmediately: true)
                 case .error:
                     self.isFailed = true
                     break outer
                 case .endOfStream:
-                    if !self.readerDidProduceFrame {
-                        // Nothing decodable in the whole file — fail permanently instead of
-                        // looping. The target keeps its static thumbnail.
+                    // Restart the reader only if it has produced at least one frame.
+                    // A zero-frame EOF (e.g. an H.264 file in a pixel format the software
+                    // decoder cannot decode) previously reopened the reader forever:
+                    // construct -> 0 frames -> EOF -> construct -> ..., a synchronous
+                    // decode loop pinning a core at 100% CPU until force quit (upstream
+                    // issue #2246, fixed upstream in PR #2315).
+                    if self.readerLoopState.shouldRestartReaderAtEndOfStream {
+                        self.reader = nil
+                    } else {
                         self.isFailed = true
                         break outer
                     }
-                    // Loop the clip.
-                    self.reader = nil
                 case .waitingForMoreData:
                     // Invariant: the reader is only constructed once the consumer's
                     // `data.isComplete == true` (see `BatchVideoRenderingContext.update`),
@@ -171,6 +180,10 @@ public final class BatchVideoRenderingContext {
         var fetchDisposable: Disposable?
         var dataDisposable: Disposable?
         var dataPath: String?
+        // Mirrors ReadingContext.isFailed on the main queue: set when a decode round
+        // for an existing reader yields no frames, which only happens after a
+        // permanent failure.
+        var isDecodingFailed: Bool = false
         
         init(
             target: Target,
@@ -265,7 +278,21 @@ public final class BatchVideoRenderingContext {
     }
 
     private func updateDisplayLink() {
-        if !self.targetContexts.isEmpty {
+        // Run the link only while at least one target can still produce or display
+        // frames; a set of permanently failed decoders must not schedule work on
+        // every vsync forever (upstream issue #2477).
+        var needsDisplayLink = false
+        for (_, targetContext) in self.targetContexts {
+            if !targetContext.isDecodingFailed {
+                needsDisplayLink = true
+                break
+            }
+            if let targetState = targetContext.target?.batchVideoRenderingTargetState, !targetState.sampleBuffers.isEmpty {
+                needsDisplayLink = true
+                break
+            }
+        }
+        if needsDisplayLink {
             if self.displayLink == nil {
                 self.displayLink = SharedDisplayLinkDriver.shared.add { [weak self] _ in
                     guard let self else {
@@ -299,7 +326,10 @@ public final class BatchVideoRenderingContext {
                 target.batchVideoRenderingTargetState = targetState
             }
             
-            if targetState.sampleBuffers.count < 2 {
+            // Targets whose decoder has permanently failed (or whose file is still
+            // being fetched) can never produce a frame; queueing decode work for
+            // them on every display-link tick is pure churn (upstream issue #2477).
+            if !targetContext.isDecodingFailed && targetContext.readingContext != nil && targetState.sampleBuffers.count < 2 {
                 renderIds[id] = 2 - targetState.sampleBuffers.count
             }
         }
@@ -344,6 +374,12 @@ public final class BatchVideoRenderingContext {
                     for (id, targetSampleBuffers) in sampleBuffers {
                         guard let targetContext = self.targetContexts[id], let target = targetContext.target, let targetState = target.batchVideoRenderingTargetState else {
                             continue
+                        }
+                        // advance() only returns nil once the reader has failed
+                        // permanently, so an empty decode round for a target that had
+                        // a reader means it will never produce frames again.
+                        if targetSampleBuffers.isEmpty && readingContexts[id] != nil {
+                            targetContext.isDecodingFailed = true
                         }
                         targetState.addSampleBuffers(sampleBuffers: targetSampleBuffers)
                     }

@@ -196,6 +196,9 @@ public final class AccountContextImpl: AccountContext {
     private var managedAppSpecificContactsDisposable: Disposable?
     
     private var experimentalUISettingsDisposable: Disposable?
+    private var blockedPeersContext: BlockedPeersContext?
+    private var blockedPeersDisposable: Disposable?
+    private var hideBlockedMessagesDisposable: Disposable?
     
     public let cachedGroupCallContexts: AccountGroupCallContextCache
     
@@ -314,6 +317,8 @@ public final class AccountContextImpl: AccountContext {
     
     public let imageCache: AnyObject?
     
+    private var memoryWarningDisposable: NSObjectProtocol?
+    
     public init(sharedContext: SharedAccountContextImpl, account: Account, limitsConfiguration: LimitsConfiguration, contentSettings: ContentSettings, appConfiguration: AppConfiguration, availableReplyColors: EngineAvailableColorOptions, availableProfileColors: EngineAvailableColorOptions, temp: Bool = false)
     {
         self.sharedContextImpl = sharedContext
@@ -336,6 +341,8 @@ public final class AccountContextImpl: AccountContext {
             self.liveLocationManager = nil
         }
         self.fetchManager = FetchManagerImpl(postbox: account.postbox, storeManager: self.downloadedMediaStoreManager)
+        
+        // memoryWarningDisposable assignment moved to the end of init
         if sharedContext.applicationBindings.isMainApp && !temp {
             self.prefetchManager = PrefetchManagerImpl(sharedContext: sharedContext, account: account, engine: self.engine, fetchManager: self.fetchManager)
             self.wallpaperUploadManager = WallpaperUploadManagerImpl(sharedContext: sharedContext, account: account, presentationData: sharedContext.presentationData)
@@ -644,6 +651,48 @@ public final class AccountContextImpl: AccountContext {
             ))
         })
 
+        // AyuGram Message Filters: only page blocked peers while Hide Blocked Messages is on.
+        // Must run after all stored properties are initialized (`[weak self]` in init).
+        if sharedContext.applicationBindings.isMainApp && !temp {
+            let accountPeerId = account.peerId
+            self.hideBlockedMessagesDisposable = (forkExtrasSettings(accountManager: sharedContext.accountManager)
+            |> map { $0.hideBlockedMessages }
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).start(next: { [weak self] enabled in
+                guard let self else {
+                    return
+                }
+                if enabled {
+                    if self.blockedPeersContext != nil {
+                        return
+                    }
+                    let blockedContext = BlockedPeersContext(account: self.account, subject: .blocked)
+                    self.blockedPeersContext = blockedContext
+                    self.blockedPeersDisposable?.dispose()
+                    self.blockedPeersDisposable = (blockedContext.state
+                    |> deliverOnMainQueue).start(next: { [weak blockedContext] state in
+                        let ids = Set(state.peers.map(\.peerId))
+                        ForkBlockedPeersFilter.update(accountPeerId: accountPeerId, peerIds: ids)
+                        if state.canLoadMore && !state.isLoadingMore {
+                            blockedContext?.loadMore()
+                        }
+                    })
+                } else {
+                    self.blockedPeersDisposable?.dispose()
+                    self.blockedPeersDisposable = nil
+                    self.blockedPeersContext = nil
+                    ForkBlockedPeersFilter.update(accountPeerId: accountPeerId, peerIds: [])
+                }
+            })
+        }
+        
+        self.memoryWarningDisposable = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil, using: { [weak self] _ in
+            guard let self = self else { return }
+            // R01/BUG-005: dynamically clear heavy memory buffer caches
+            self.account.postbox.mediaBox.clearMemoryCache()
+            // Also flush Postbox table-level in-memory caches (peer data, item cache, etc.)
+            self.account.postbox.clearCaches()
+        })
         self.twoStepAuthData.set(
             .single(nil)
             |> then(
@@ -707,6 +756,11 @@ public final class AccountContextImpl: AccountContext {
         self.userLimitsConfigurationDisposable?.dispose()
         self.peerNameColorsConfigurationDisposable?.dispose()
         self.isFrozenDisposable?.dispose()
+        self.blockedPeersDisposable?.dispose()
+        self.hideBlockedMessagesDisposable?.dispose()
+        if let memoryWarningDisposable = self.memoryWarningDisposable {
+            NotificationCenter.default.removeObserver(memoryWarningDisposable)
+        }
     }
     
     public func storeSecureIdPassword(password: String) {
@@ -1012,9 +1066,37 @@ public final class AccountContextImpl: AccountContext {
     }
     
     public func requestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
+        Logger.shared.log("CallTap", "requestCall peer=\(peerId.toInt64()) video=\(isVideo) confirm=\(self.sharedContext.immediateForkExtrasSettings.confirmBeforeCall)")
+        // callManager.requestCall(...) below already dials — a confirmation needs to happen
+        // before this function's existing body runs at all, not partway through it.
+        if self.sharedContext.immediateForkExtrasSettings.confirmBeforeCall {
+            let _ = (self.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+            |> deliverOnMainQueue).start(next: { [weak self] peer in
+                guard let strongSelf = self, let peer else {
+                    return
+                }
+                let presentationData = strongSelf.sharedContext.currentPresentationData.with { $0 }
+                strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: nil, text: ForkPresentationLanguage.prefersRussianStrings ? "Позвонить: «\(peer.compactDisplayTitle)»?" : "Call \(peer.compactDisplayTitle)?", actions: [
+                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
+                        guard let strongSelf = self else {
+                            return
+                        }
+                        strongSelf.performRequestCall(peerId: peerId, isVideo: isVideo, completion: completion)
+                    })
+                ]), on: .root)
+            })
+        } else {
+            self.performRequestCall(peerId: peerId, isVideo: isVideo, completion: completion)
+        }
+    }
+
+    private func performRequestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
         guard let callResult = self.sharedContext.callManager?.requestCall(context: self, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false) else {
+            Logger.shared.log("CallTap", "performRequestCall: no call manager")
             return
         }
+        Logger.shared.log("CallTap", "performRequestCall: manager answered \(callResult)")
         
         if case let .alreadyInProgress(currentCallType) = callResult {
             if case let .peer(currentPeerId) = currentCallType, currentPeerId == peerId {

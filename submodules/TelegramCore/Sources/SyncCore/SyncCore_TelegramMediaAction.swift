@@ -1,6 +1,34 @@
 import Postbox
 import Foundation
 
+public struct UniqueGiftMessage: PostboxCoding, Equatable {
+    public let text: String?
+    public let entities: [MessageTextEntity]
+    public let nameHidden: Bool
+
+    public init(text: String? = nil, entities: [MessageTextEntity] = [], nameHidden: Bool = false) {
+        self.text = text
+        self.entities = entities
+        self.nameHidden = nameHidden
+    }
+
+    public init(decoder: PostboxDecoder) {
+        self.text = decoder.decodeOptionalStringForKey("text")
+        self.entities = decoder.decodeObjectArrayWithDecoderForKey("entities")
+        self.nameHidden = decoder.decodeBoolForKey("nameHidden", orElse: false)
+    }
+
+    public func encode(_ encoder: PostboxEncoder) {
+        if let text = self.text {
+            encoder.encodeString(text, forKey: "text")
+        } else {
+            encoder.encodeNil(forKey: "text")
+        }
+        encoder.encodeObjectArray(self.entities, forKey: "entities")
+        encoder.encodeBool(self.nameHidden, forKey: "nameHidden")
+    }
+}
+
 public enum PhoneCallDiscardReason: Int32 {
     case missed = 0
     case disconnect = 1
@@ -447,7 +475,8 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
             } else if let stars = decoder.decodeOptionalInt64ForKey("resaleStars") {
                 resaleAmount = CurrencyAmount(amount: StarsAmount(value: stars, nanos: 0), currency: .stars)
             }
-            self = .starGiftUnique(gift: decoder.decodeObjectForKey("gift", decoder: { StarGift(decoder: $0) }) as! StarGift, isUpgrade: decoder.decodeBoolForKey("isUpgrade", orElse: false), isTransferred: decoder.decodeBoolForKey("isTransferred", orElse: false), savedToProfile: decoder.decodeBoolForKey("savedToProfile", orElse: false), canExportDate: decoder.decodeOptionalInt32ForKey("canExportDate"), transferStars: decoder.decodeOptionalInt64ForKey("transferStars"), isRefunded: decoder.decodeBoolForKey("isRefunded", orElse: false), isPrepaidUpgrade: decoder.decodeBoolForKey("isPrepaidUpgrade", orElse: false), peerId: decoder.decodeOptionalInt64ForKey("peerId").flatMap { EnginePeer.Id($0) }, senderId: decoder.decodeOptionalInt64ForKey("senderId").flatMap { EnginePeer.Id($0) }, savedId: decoder.decodeOptionalInt64ForKey("savedId"), resaleAmount: resaleAmount, canTransferDate: decoder.decodeOptionalInt32ForKey("canTransferDate"), canResaleDate: decoder.decodeOptionalInt32ForKey("canResaleDate"), dropOriginalDetailsStars: decoder.decodeOptionalInt64ForKey("dropOriginalDetailsStars"), assigned: decoder.decodeBoolForKey("assigned", orElse: false), fromOffer: decoder.decodeBoolForKey("fromOffer", orElse: false), canCraftAt: decoder.decodeOptionalInt32ForKey("canCraftAt"), isCrafted: decoder.decodeBoolForKey("isCrafted", orElse: false), text: decoder.decodeOptionalStringForKey("text"), entities: decoder.decodeOptionalObjectArrayWithDecoderForKey("entities"), nameHidden: decoder.decodeBoolForKey("nameHidden", orElse: false))
+            let legacyGiftMessage = decoder.decodeObjectForKey("uniqueMessage", decoder: { UniqueGiftMessage(decoder: $0) }) as? UniqueGiftMessage
+            self = .starGiftUnique(gift: decoder.decodeObjectForKey("gift", decoder: { StarGift(decoder: $0) }) as! StarGift, isUpgrade: decoder.decodeBoolForKey("isUpgrade", orElse: false), isTransferred: decoder.decodeBoolForKey("isTransferred", orElse: false), savedToProfile: decoder.decodeBoolForKey("savedToProfile", orElse: false), canExportDate: decoder.decodeOptionalInt32ForKey("canExportDate"), transferStars: decoder.decodeOptionalInt64ForKey("transferStars"), isRefunded: decoder.decodeBoolForKey("isRefunded", orElse: false), isPrepaidUpgrade: decoder.decodeBoolForKey("isPrepaidUpgrade", orElse: false), peerId: decoder.decodeOptionalInt64ForKey("peerId").flatMap { EnginePeer.Id($0) }, senderId: decoder.decodeOptionalInt64ForKey("senderId").flatMap { EnginePeer.Id($0) }, savedId: decoder.decodeOptionalInt64ForKey("savedId"), resaleAmount: resaleAmount, canTransferDate: decoder.decodeOptionalInt32ForKey("canTransferDate"), canResaleDate: decoder.decodeOptionalInt32ForKey("canResaleDate"), dropOriginalDetailsStars: decoder.decodeOptionalInt64ForKey("dropOriginalDetailsStars"), assigned: decoder.decodeBoolForKey("assigned", orElse: false), fromOffer: decoder.decodeBoolForKey("fromOffer", orElse: false), canCraftAt: decoder.decodeOptionalInt32ForKey("canCraftAt"), isCrafted: decoder.decodeBoolForKey("isCrafted", orElse: false), text: decoder.decodeOptionalStringForKey("text") ?? legacyGiftMessage?.text, entities: decoder.decodeOptionalObjectArrayWithDecoderForKey("entities") ?? legacyGiftMessage?.entities, nameHidden: decoder.decodeBoolForKey("nameHidden", orElse: legacyGiftMessage?.nameHidden ?? false))
         case 46:
             self = .paidMessagesRefunded(count: decoder.decodeInt32ForKey("count", orElse: 0), stars: decoder.decodeInt64ForKey("stars", orElse: 0))
         case 47:
@@ -495,10 +524,10 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
             self = .pollOptionAppended(decoder.decodeObjectForKey("option", decoder: { TelegramMediaPollOption(decoder: $0) }) as! TelegramMediaPollOption)
         case 64:
             self = .pollOptionDeleted(decoder.decodeObjectForKey("option", decoder: { TelegramMediaPollOption(decoder: $0) }) as! TelegramMediaPollOption)
-        case 65:
-            self = .communityChanged(communityId: decoder.decodeOptionalInt64ForKey("communityId").flatMap(PeerId.init))
         case 66:
             self = .joinedViaCommunity(communityId: PeerId(decoder.decodeInt64ForKey("communityId", orElse: 0)))
+        case 65:
+            self = .communityChanged(communityId: decoder.decodeOptionalInt64ForKey("communityId").flatMap(PeerId.init))
         case 68:
             self = .walletTonConnectRequest(flags: decoder.decodeInt32ForKey("flags", orElse: 0), sessionId: decoder.decodeInt64ForKey("sessionId", orElse: 0), expires: decoder.decodeInt32ForKey("expires", orElse: 0), topic: decoder.decodeOptionalStringForKey("topic"), traceId: decoder.decodeOptionalStringForKey("traceId"), dappName: decoder.decodeOptionalStringForKey("dappName"))
         case 67:
@@ -1033,6 +1062,9 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
         case let .pollOptionDeleted(option):
             encoder.encodeInt32(64, forKey: "_rawValue")
             encoder.encodeObject(option, forKey: "option")
+        case let .joinedViaCommunity(communityId):
+            encoder.encodeInt32(66, forKey: "_rawValue")
+            encoder.encodeInt64(communityId.toInt64(), forKey: "communityId")
         case let .communityChanged(communityId):
             encoder.encodeInt32(65, forKey: "_rawValue")
             if let communityId {
@@ -1040,9 +1072,6 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
             } else {
                 encoder.encodeNil(forKey: "communityId")
             }
-        case let .joinedViaCommunity(communityId):
-            encoder.encodeInt32(66, forKey: "_rawValue")
-            encoder.encodeInt64(communityId.toInt64(), forKey: "communityId")
         case let .walletTonConnectRequest(flags, sessionId, expires, topic, traceId, dappName):
             if let dappName {
                 encoder.encodeString(dappName, forKey: "dappName")
@@ -1134,10 +1163,10 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
             return [groupCreatorChange.targetPeerId]
         case let .managedBotCreated(botId):
             return [botId]
-        case let .communityChanged(communityId):
-            return communityId.flatMap { [$0] } ?? []
         case let .joinedViaCommunity(communityId):
             return [communityId]
+        case let .communityChanged(communityId):
+            return communityId.flatMap { [$0] } ?? []
         default:
             return []
         }

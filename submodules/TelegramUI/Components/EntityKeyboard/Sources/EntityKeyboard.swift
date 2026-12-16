@@ -126,6 +126,7 @@ public final class EntityKeyboardComponent: Component {
     public let hidePanels: Bool
     public let customTintColor: UIColor?
     public let alwaysShowsTopPanel: Bool
+    public let keepsComposerVisibleOnPackExpansion: Bool
     
     public init(
         theme: PresentationTheme,
@@ -162,7 +163,8 @@ public final class EntityKeyboardComponent: Component {
         useExternalSearchContainer: Bool,
         hidePanels: Bool = false,
         customTintColor: UIColor? = nil,
-        alwaysShowsTopPanel: Bool = false
+        alwaysShowsTopPanel: Bool = false,
+        keepsComposerVisibleOnPackExpansion: Bool = false
     ) {
         self.theme = theme
         self.strings = strings
@@ -199,6 +201,7 @@ public final class EntityKeyboardComponent: Component {
         self.hidePanels = hidePanels
         self.customTintColor = customTintColor
         self.alwaysShowsTopPanel = alwaysShowsTopPanel
+        self.keepsComposerVisibleOnPackExpansion = keepsComposerVisibleOnPackExpansion
     }
     
     public static func ==(lhs: EntityKeyboardComponent, rhs: EntityKeyboardComponent) -> Bool {
@@ -260,6 +263,9 @@ public final class EntityKeyboardComponent: Component {
             return false
         }
         if lhs.alwaysShowsTopPanel != rhs.alwaysShowsTopPanel {
+            return false
+        }
+        if lhs.keepsComposerVisibleOnPackExpansion != rhs.keepsComposerVisibleOnPackExpansion {
             return false
         }
         if lhs.clipContentToTopPanel != rhs.clipContentToTopPanel {
@@ -369,6 +375,7 @@ public final class EntityKeyboardComponent: Component {
                                     useAccentColor: false,
                                     customTintColor: component.customTintColor,
                                     title: title,
+                                    fontSize: maskContent.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                                     pressed: { [weak self] in
                                         self?.scrollToItemGroup(contentId: "masks", groupId: itemGroup.supergroupId, subgroupId: nil)
                                     }
@@ -455,6 +462,7 @@ public final class EntityKeyboardComponent: Component {
                             useAccentColor: false,
                             customTintColor: component.customTintColor,
                             title: component.strings.Stickers_Trending,
+                            fontSize: stickerContent.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                             pressed: { [weak self] in
                                 self?.component?.stickerContent?.inputInteractionHolder.inputInteraction?.openFeatured?()
                             }
@@ -502,6 +510,7 @@ public final class EntityKeyboardComponent: Component {
                                         useAccentColor: false,
                                         customTintColor: component.customTintColor,
                                         title: title,
+                                        fontSize: stickerContent.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                                         pressed: { [weak self] in
                                             self?.scrollToItemGroup(contentId: "stickers", groupId: itemGroup.supergroupId, subgroupId: nil)
                                         }
@@ -601,6 +610,7 @@ public final class EntityKeyboardComponent: Component {
                                             useAccentColor: false,
                                             customTintColor: component.customTintColor,
                                             title: title,
+                                            fontSize: emojiContent.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                                             pressed: { [weak self] in
                                                 self?.scrollToItemGroup(contentId: "emoji", groupId: itemGroup.supergroupId, subgroupId: nil)
                                             }
@@ -614,6 +624,7 @@ public final class EntityKeyboardComponent: Component {
                                     content: AnyComponent(EntityKeyboardStaticStickersPanelComponent(
                                         theme: component.theme,
                                         title: component.strings.EmojiInput_PanelTitleEmoji,
+                                        fontSize: emojiContent.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize,
                                         pressed: { [weak self] subgroupId in
                                             guard let strongSelf = self else {
                                                 return
@@ -700,12 +711,13 @@ public final class EntityKeyboardComponent: Component {
                 ))))
             }
             
+            let expandsPackPanelIntoKeyboard = component.keepsComposerVisibleOnPackExpansion && self.isTopPanelExpanded
             let panelHideBehavior: PagerComponentPanelHideBehavior
             if self.searchComponent != nil {
                 panelHideBehavior = .hide
             } else if component.hidePanels {
                 panelHideBehavior = .disable
-            } else if component.isExpanded || component.alwaysShowsTopPanel {
+            } else if component.isExpanded || component.alwaysShowsTopPanel || expandsPackPanelIntoKeyboard {
                 panelHideBehavior = .show
             } else {
                 panelHideBehavior = .hideOnScroll
@@ -740,11 +752,13 @@ public final class EntityKeyboardComponent: Component {
                         overflowHeight: component.hiddenInputHeight,
                         topInset: component.externalTopPanelContainer == nil ? 8.0 : 0.0,
                         height: component.externalTopPanelContainer == nil ? 40.0 : 34.0,
-                        displayBackground: component.externalTopPanelContainer != nil ? .none : component.displayTopPanelBackground
+                        displayBackground: component.externalTopPanelContainer != nil ? .none : component.displayTopPanelBackground,
+                        expandsIntoContent: expandsPackPanelIntoKeyboard
                     )),
                     externalTopPanelContainer: component.externalTopPanelContainer,
                     bottomPanel: component.displayBottomPanel ? AnyComponent(EntityKeyboardBottomPanelComponent(
                         theme: component.theme,
+                        fontSize: (component.emojiContent ?? component.stickerContent ?? component.maskContent)?.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize ?? 17.0,
                         containerInsets: bottomPanelContainerInsets,
                         deleteBackwards: { [weak self] in
                             self?.component?.emojiContent?.inputInteractionHolder.inputInteraction?.deleteBackwards?()
@@ -892,15 +906,20 @@ public final class EntityKeyboardComponent: Component {
         }
         
         private func isTopPanelExpandedUpdated(isExpanded: Bool, transition: ComponentTransition) {
-            if self.isTopPanelExpanded != isExpanded {
-                self.isTopPanelExpanded = isExpanded
-            }
+            let changed = self.isTopPanelExpanded != isExpanded
+            self.isTopPanelExpanded = isExpanded
             
             guard let component = self.component else {
                 return
             }
             
-            component.hideInputUpdated(self.isTopPanelExpanded, false, transition)
+            if component.keepsComposerVisibleOnPackExpansion {
+                if changed {
+                    self.state?.updated(transition: transition, isLocal: true)
+                }
+            } else {
+                component.hideInputUpdated(isExpanded, false, transition)
+            }
         }
         
         private func isTopPanelHiddenUpdated(isTopPanelHidden: Bool, transition: ComponentTransition) {

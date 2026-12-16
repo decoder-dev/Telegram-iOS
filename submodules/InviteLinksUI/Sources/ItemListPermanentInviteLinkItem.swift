@@ -316,13 +316,13 @@ public class ItemListPermanentInviteLinkItemNode: ListViewItemNode, ItemListItem
             let contentSize: CGSize
             let insets: UIEdgeInsets
             let separatorHeight = UIScreenPixel
-            let separatorRightInset: CGFloat = item.systemStyle == .glass ? 16.0 : 0.0
+            let separatorRightInset: CGFloat = item.systemStyle == .glass ? PresentationLayoutMetrics.listHorizontalInset : 0.0
             
             let itemBackgroundColor: UIColor
             let itemSeparatorColor: UIColor
             
-            let leftInset = 16.0 + params.leftInset
-            let rightInset = 16.0 + params.rightInset
+            let leftInset = PresentationLayoutMetrics.listHorizontalInset + params.leftInset
+            let rightInset = PresentationLayoutMetrics.listHorizontalInset + params.rightInset
             
             let titleColor: UIColor
             titleColor = item.presentationData.theme.list.itemInputField.primaryColor
@@ -532,7 +532,7 @@ public class ItemListPermanentInviteLinkItemNode: ListViewItemNode, ItemListItem
                         color: buttonBackgroundColor,
                         foreground: buttonForegroundColor,
                         pressedColor: buttonBackgroundColor.withMultipliedAlpha(0.8),
-                        cornerRadius: item.systemStyle == .glass ? 26.0 : 11.0
+                        cornerRadius: item.systemStyle == .glass ? 26.0 : 20.0
                     )
                     
                     let copyButtonTitle = item.presentationData.strings.InviteLink_CopyShort

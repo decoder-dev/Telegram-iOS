@@ -6,6 +6,7 @@ import TelegramCore
 import SwiftSignalKit
 import AccountContext
 import TelegramPresentationData
+import TelegramUIPreferences
 import ComponentFlow
 import ViewControllerComponent
 import SheetComponent
@@ -154,11 +155,7 @@ private final class ProxyServerPreviewSheetContent: CombinedComponent {
                         |> filter { status in
                             switch status {
                                 case let .online(proxyAddress):
-                                    if proxyAddress == proxyServerSettings.host {
-                                        return true
-                                    } else {
-                                        return false
-                                    }
+                                    return proxyServerSettings.matchesConnectedProxyAddress(proxyAddress)
                                 default:
                                     return false
                             }
@@ -231,6 +228,7 @@ private final class ProxyServerPreviewSheetContent: CombinedComponent {
             let component = context.component
             let theme = environment.theme
             let strings = environment.strings
+            let presentationData = component.sharedContext.currentPresentationData.with { $0 }
             let state = context.state
             if state.controller == nil {
                 state.controller = environment.controller() as? ProxyServerPreviewScreen
@@ -262,7 +260,7 @@ private final class ProxyServerPreviewSheetContent: CombinedComponent {
                 component: MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: strings.SocksProxySetup_Title,
-                        font: Font.semibold(17.0),
+                        font: Font.semibold(presentationData.listsFontSize.baseDisplaySize),
                         textColor: theme.actionSheet.primaryTextColor,
                         paragraphAlignment: .center
                     )),
@@ -273,7 +271,8 @@ private final class ProxyServerPreviewSheetContent: CombinedComponent {
                 transition: .immediate
             )
     
-            let tableFont = Font.regular(15.0)
+            let fontSize = presentationData.listsFontSize.baseDisplaySize
+            let tableFont = Font.regular(floor(fontSize * 15.0 / 17.0))
             let tableTextColor = theme.list.itemPrimaryTextColor
             let tableLinkColor = theme.list.itemAccentColor
             var tableItems: [TableComponent.Item] = []
@@ -288,11 +287,82 @@ private final class ProxyServerPreviewSheetContent: CombinedComponent {
                         
             tableItems.append(.init(
                 id: "server",
-                title: strings.SocksProxySetup_Hostname,
+                title: component.server.connection.isWebProxy ? ForkWebProxyStrings.maskingSite : strings.SocksProxySetup_Hostname,
                 component: AnyComponent(
                     MultilineTextComponent(text: .plain(NSAttributedString(string: component.server.webProxyAddress ?? component.server.host, font: tableFont, textColor: tableTextColor)))
                 )
             ))
+            
+            // A short per-type description so every card explains what it actually tunnels.
+            let typeDescription: String
+            switch component.server.connection {
+            case .socks5:
+                typeDescription = ForkProxyDescriptionStrings.socks5
+            case .mtp:
+                typeDescription = ForkProxyDescriptionStrings.mtp
+            case .web:
+                typeDescription = ForkProxyDescriptionStrings.web
+            case .vless:
+                typeDescription = ForkProxyDescriptionStrings.vless
+            }
+            tableItems.append(.init(
+                id: "type-description",
+                title: "",
+                component: AnyComponent(
+                    MultilineTextComponent(text: .plain(NSAttributedString(string: typeDescription, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: theme.list.itemSecondaryTextColor)))
+                )
+            ))
+            // For VLESS, surface the protocol details parsed from the share link
+            // (security, transport, flow) so the card shows what kind of tunnel it is.
+            if case let .vless(secret) = component.server.connection, let url = String(data: secret, encoding: .utf8), let components = URLComponents(string: url) {
+                var query: [String: String] = [:]
+                if let items = components.queryItems {
+                    for item in items {
+                        query[item.name] = item.value ?? ""
+                    }
+                }
+                var details: [String] = []
+                let security = (query["security"] ?? "none").lowercased()
+                if security == "reality" {
+                    details.append("Reality")
+                } else if security == "tls" {
+                    details.append("TLS")
+                }
+                let transport = (query["type"] ?? "tcp").lowercased()
+                let transportName: String
+                switch transport {
+                case "tcp": transportName = "TCP"
+                case "ws", "websocket": transportName = "WebSocket"
+                case "grpc": transportName = "gRPC"
+                case "httpupgrade": transportName = "HTTP-Upgrade"
+                default: transportName = transport
+                }
+                details.append(transportName)
+                let flow = query["flow"] ?? ""
+                if !flow.isEmpty {
+                    details.append("Vision")
+                }
+                tableItems.append(.init(
+                    id: "vless-protocol",
+                    title: "VLESS",
+                    component: AnyComponent(
+                        MultilineTextComponent(text: .plain(NSAttributedString(string: details.joined(separator: " · "), font: tableFont, textColor: tableTextColor)))
+                    )
+                ))
+                // A link can switch TLS certificate checking off (allowInsecure). This card is where the user decides
+                // to connect, and nothing here said so: whoever runs or intercepts the tunnel's TLS could then read the
+                // traffic (31 Oct audit, C-5). The editor already says it; say it here too, before Connect.
+                if security == "tls", ["1", "true"].contains((query["allowInsecure"] ?? "").lowercased()) {
+                    let warning = ForkPresentationLanguage.prefersRussianStrings ? "Проверка TLS-сертификата сервера отключена в этой ссылке: подменивший сервер сможет читать трафик туннеля." : "This link turns off checking the server's TLS certificate: a server that impersonates it could read the tunnel's traffic."
+                    tableItems.append(.init(
+                        id: "vless-insecure",
+                        title: "",
+                        component: AnyComponent(
+                            MultilineTextComponent(text: .plain(NSAttributedString(string: warning, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemDestructiveColor)), maximumNumberOfLines: 0)
+                        )
+                    ))
+                }
+            }
             
             if !isWebProxy {
                 tableItems.append(.init(
@@ -333,15 +403,24 @@ private final class ProxyServerPreviewSheetContent: CombinedComponent {
                         MultilineTextComponent(text: .plain(NSAttributedString(string: "•••••", font: tableFont, textColor: tableTextColor)))
                     )
                 ))
+            case .vless:
+                tableItems.append(.init(
+                    id: "vless-url",
+                    title: strings.SocksProxySetup_Secret,
+                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: "•••••", font: tableFont, textColor: tableTextColor))))
+                ))
             }
             
-            if !isWebProxy {
+            if true {
                 var statusText = strings.SocksProxySetup_CheckStatus
                 var statusColor = tableLinkColor
                 var statusIsActive = true
                 if let status = state.status {
                     statusIsActive = false
                     switch status {
+                    case .notChecked:
+                        statusText = strings.SocksProxySetup_ConnectAndSave
+                        statusColor = tableTextColor
                     case let .available(rtt):
                         let pingTime = Int(rtt * 1000.0)
                         statusText = strings.SocksProxySetup_ProxyStatusPing("\(pingTime)").string
@@ -384,7 +463,7 @@ private final class ProxyServerPreviewSheetContent: CombinedComponent {
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -392,7 +471,7 @@ private final class ProxyServerPreviewSheetContent: CombinedComponent {
                     ),
                     content: AnyComponentWithIdentity(
                         id: AnyHashable(0),
-                        component: AnyComponent(MultilineTextComponent(text: .plain(NSMutableAttributedString(string: strings.SocksProxySetup_ConnectAndSave, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                        component: AnyComponent(MultilineTextComponent(text: .plain(NSMutableAttributedString(string: strings.SocksProxySetup_ConnectAndSave, font: Font.semibold(presentationData.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
                     ),
                     displaysProgress: state.inProgress,
                     action: {
@@ -482,7 +561,7 @@ private final class ProxyServerPreviewSheetComponent: CombinedComponent {
                             }
                         }
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,
@@ -526,10 +605,13 @@ private final class ProxyServerPreviewSheetComponent: CombinedComponent {
 }
 
 public class ProxyServerPreviewScreen: ViewControllerComponentContainer {
+    public let previewServer: ProxyServerSettings
+    
     public init(
         context: AccountContext,
         server: ProxyServerSettings
     ) {
+        self.previewServer = server
         super.init(
             context: context,
             component: ProxyServerPreviewSheetComponent(
@@ -551,6 +633,7 @@ public class ProxyServerPreviewScreen: ViewControllerComponentContainer {
         updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>),
         server: ProxyServerSettings
     ) {
+        self.previewServer = server
         super.init(
             component: ProxyServerPreviewSheetComponent(
                 sharedContext: sharedContext,
@@ -569,6 +652,19 @@ public class ProxyServerPreviewScreen: ViewControllerComponentContainer {
     
     required public init(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+    
+    /// Pushes the preview unless the same server is already being previewed on this stack. The same proxy link
+    /// reaches the app more than once while it connects (the URL, the pasteboard, a re-delivered intent), and each
+    /// delivery used to stack another sheet.
+    public static func pushIfNotPresented(context: AccountContext, server: ProxyServerSettings, navigationController: NavigationController?) {
+        guard let navigationController else {
+            return
+        }
+        if navigationController.viewControllers.contains(where: { ($0 as? ProxyServerPreviewScreen)?.previewServer == server }) {
+            return
+        }
+        navigationController.pushViewController(ProxyServerPreviewScreen(context: context, server: server))
     }
     
     public override func viewDidLoad() {

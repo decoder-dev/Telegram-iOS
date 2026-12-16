@@ -229,6 +229,7 @@ private let validIdentifierSet: CharacterSet = {
 
 private final class ImportStickerPackTitleInputFieldNode: ASDisplayNode, UITextFieldDelegate {
     private var theme: PresentationTheme
+    private let listFontSize: CGFloat
     private let backgroundNode: ASImageNode
     private let textInputNode: TextField
     private let clearButton: HighlightableButtonNode
@@ -240,12 +241,16 @@ private final class ImportStickerPackTitleInputFieldNode: ASDisplayNode, UITextF
     private let backgroundInsets = UIEdgeInsets(top: 8.0, left: 16.0, bottom: 15.0, right: 16.0)
     private let inputInsets = UIEdgeInsets(top: 8.0, left: 8.0, bottom: 8.0, right: 8.0)
     
+    private var fieldFont: UIFont {
+        Font.regular(floor(self.listFontSize * 14.0 / 17.0))
+    }
+    
     var text: String {
         get {
             return self.textInputNode.attributedText?.string ?? ""
         }
         set {
-            self.textInputNode.attributedText = NSAttributedString(string: newValue, font: Font.regular(14.0), textColor: self.theme.actionSheet.inputTextColor)
+            self.textInputNode.attributedText = NSAttributedString(string: newValue, font: self.fieldFont, textColor: self.theme.actionSheet.inputTextColor)
             self.textInputNode.placeholderLabel.isHidden = !newValue.isEmpty
             if self.textInputNode.isFirstResponder {
                 self.clearButton.isHidden = newValue.isEmpty
@@ -257,7 +262,7 @@ private final class ImportStickerPackTitleInputFieldNode: ASDisplayNode, UITextF
     
     var prefix: String = "" {
         didSet {
-            self.textInputNode.prefixString = NSAttributedString(string: self.prefix, font: Font.regular(14.0), textColor: self.theme.actionSheet.inputTextColor)
+            self.textInputNode.prefixString = NSAttributedString(string: self.prefix, font: self.fieldFont, textColor: self.theme.actionSheet.inputTextColor)
         }
     }
     
@@ -269,9 +274,12 @@ private final class ImportStickerPackTitleInputFieldNode: ASDisplayNode, UITextF
     
     private let maxLength: Int
     
-    init(theme: PresentationTheme, placeholder: String, maxLength: Int, keyboardType: UIKeyboardType = .default, returnKeyType: UIReturnKeyType = .done, hasClearButton: Bool = false) {
+    init(theme: PresentationTheme, placeholder: String, maxLength: Int, listFontSize: CGFloat, keyboardType: UIKeyboardType = .default, returnKeyType: UIReturnKeyType = .done, hasClearButton: Bool = false) {
         self.theme = theme
+        self.listFontSize = listFontSize
         self.maxLength = maxLength
+        
+        let fieldFont = Font.regular(floor(listFontSize * 14.0 / 17.0))
         
         self.backgroundNode = ASImageNode()
         self.backgroundNode.displaysAsynchronously = false
@@ -279,10 +287,10 @@ private final class ImportStickerPackTitleInputFieldNode: ASDisplayNode, UITextF
         self.backgroundNode.image = generateStretchableFilledCircleImage(diameter: 12.0, color: theme.actionSheet.inputHollowBackgroundColor, strokeColor: theme.actionSheet.inputBorderColor, strokeWidth: 1.0)
         
         self.textInputNode = TextField()
-        self.textInputNode.font = Font.regular(14.0)
-        self.textInputNode.typingAttributes = [NSAttributedString.Key.font: Font.regular(14.0), NSAttributedString.Key.foregroundColor: theme.actionSheet.inputTextColor]
+        self.textInputNode.font = fieldFont
+        self.textInputNode.typingAttributes = [NSAttributedString.Key.font: fieldFont, NSAttributedString.Key.foregroundColor: theme.actionSheet.inputTextColor]
         self.textInputNode.clipsToBounds = true
-        self.textInputNode.placeholderString = NSAttributedString(string: placeholder, font: Font.regular(14.0), textColor: theme.actionSheet.secondaryTextColor)
+        self.textInputNode.placeholderString = NSAttributedString(string: placeholder, font: fieldFont, textColor: theme.actionSheet.secondaryTextColor)
         self.textInputNode.keyboardAppearance = theme.rootController.keyboardColor.keyboardAppearance
         self.textInputNode.keyboardType = keyboardType
         self.textInputNode.autocapitalizationType = .sentences
@@ -326,7 +334,8 @@ private final class ImportStickerPackTitleInputFieldNode: ASDisplayNode, UITextF
         self.textInputNode.keyboardAppearance = self.theme.rootController.keyboardColor.keyboardAppearance
         self.textInputNode.tintColor = self.theme.actionSheet.controlAccentColor
         self.textInputNode.textColor = self.theme.actionSheet.inputTextColor
-        self.textInputNode.typingAttributes = [NSAttributedString.Key.font: Font.regular(14.0), NSAttributedString.Key.foregroundColor: self.theme.actionSheet.inputTextColor]
+        self.textInputNode.font = self.fieldFont
+        self.textInputNode.typingAttributes = [NSAttributedString.Key.font: self.fieldFont, NSAttributedString.Key.foregroundColor: self.theme.actionSheet.inputTextColor]
         self.clearButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Components/Search Bar/Clear"), color: self.theme.actionSheet.inputClearButtonColor), for: [])
     }
     
@@ -376,7 +385,14 @@ private final class ImportStickerPackTitleInputFieldNode: ASDisplayNode, UITextF
         if self.disabled {
             return false
         }
-        let updatedText = ((textField.text ?? "") as NSString).replacingCharacters(in: range, with: string)
+        let currentText = textField.text ?? ""
+        guard let replacementRange = Range(range, in: currentText),
+              NSRange(replacementRange, in: currentText) == range,
+              replacementRange.lowerBound.samePosition(in: currentText.unicodeScalars) != nil,
+              replacementRange.upperBound.samePosition(in: currentText.unicodeScalars) != nil else {
+            return false
+        }
+        let updatedText = currentText.replacingCharacters(in: replacementRange, with: string)
         if updatedText.count > maxLength {
             self.textInputNode.layer.addShakeAnimation()
             return false
@@ -409,11 +425,19 @@ private final class ImportStickerPackTitleInputFieldNode: ASDisplayNode, UITextF
             
             if cleanString != string {
                 var text = textField.text ?? ""
-                text.replaceSubrange(text.index(text.startIndex, offsetBy: range.lowerBound) ..< text.index(text.startIndex, offsetBy: range.upperBound), with: cleanString)
+                guard let textRange = Range(range, in: text) else {
+                    return false
+                }
+                let caretPrefix = String(text[..<textRange.lowerBound]) + cleanString
+                text.replaceSubrange(textRange, with: cleanString)
                 textField.text = text
-                if let startPosition = textField.position(from: textField.beginningOfDocument, offset: range.lowerBound + cleanString.count) {
+                if let startPosition = textField.position(from: textField.beginningOfDocument, offset: caretPrefix.utf16.count) {
                     let selectionRange = textField.textRange(from: startPosition, to: startPosition)
-                    DispatchQueue.main.async {
+                    let expectedText = text
+                    DispatchQueue.main.async { [weak textField] in
+                        guard let textField, textField.text == expectedText else {
+                            return
+                        }
                         textField.selectedTextRange = selectionRange
                     }
                 }
@@ -463,6 +487,7 @@ private final class ImportStickerPackTitleAlertContentNode: AlertContentNode {
     private let strings: PresentationStrings
     private let title: String
     private let text: String
+    private let titleFontSize: CGFloat
     
     var infoText: InfoText? {
         didSet {
@@ -494,7 +519,7 @@ private final class ImportStickerPackTitleAlertContentNode: AlertContentNode {
                 text = self.text
                 color = self.alertTheme.primaryColor
             }
-            self.textNode.attributedText = NSAttributedString(string: text, font: Font.regular(13.0), textColor: color)
+            self.textNode.attributedText = NSAttributedString(string: text, font: Font.regular(floor(self.titleFontSize * 13.0 / 17.0)), textColor: color)
             if let size = self.validLayout {
                 _ = self.updateLayout(size: size, transition: .immediate)
             }
@@ -526,12 +551,13 @@ private final class ImportStickerPackTitleAlertContentNode: AlertContentNode {
         return self.isUserInteractionEnabled
     }
     
-    init(theme: AlertControllerTheme, ptheme: PresentationTheme, strings: PresentationStrings, actions: [TextAlertAction], title: String, text: String, placeholder: String, value: String?, maxLength: Int, asciiOnly: Bool = false, hasClearButton: Bool) {
+    init(theme: AlertControllerTheme, ptheme: PresentationTheme, strings: PresentationStrings, actions: [TextAlertAction], title: String, text: String, placeholder: String, value: String?, maxLength: Int, asciiOnly: Bool = false, hasClearButton: Bool, titleFontSize: CGFloat = 17.0) {
         self.strings = strings
         self.alertTheme = theme
         self.theme = ptheme
         self.title = title
         self.text = text
+        self.titleFontSize = titleFontSize
         
         self.titleNode = ASTextNode()
         self.titleNode.maximumNumberOfLines = 2
@@ -544,7 +570,7 @@ private final class ImportStickerPackTitleAlertContentNode: AlertContentNode {
         self.activityIndicator = ActivityIndicator(type: .custom(ptheme.rootController.navigationBar.secondaryTextColor, 20.0, 1.5, false), speed: .slow)
         self.activityIndicator.isHidden = true
                 
-        self.inputFieldNode = ImportStickerPackTitleInputFieldNode(theme: ptheme, placeholder: placeholder, maxLength: maxLength, keyboardType: asciiOnly ? .asciiCapable : .default, returnKeyType: asciiOnly ? .done : .next, hasClearButton: hasClearButton)
+        self.inputFieldNode = ImportStickerPackTitleInputFieldNode(theme: ptheme, placeholder: placeholder, maxLength: maxLength, listFontSize: titleFontSize, keyboardType: asciiOnly ? .asciiCapable : .default, returnKeyType: asciiOnly ? .done : .next, hasClearButton: hasClearButton)
         if asciiOnly {
             self.inputFieldNode.prefix = "t.me/addstickers/"
         }
@@ -607,8 +633,8 @@ private final class ImportStickerPackTitleAlertContentNode: AlertContentNode {
     override func updateTheme(_ theme: AlertControllerTheme) {
         self.alertTheme = theme
         
-        self.titleNode.attributedText = NSAttributedString(string: self.title, font: Font.bold(17.0), textColor: theme.primaryColor, paragraphAlignment: .center)
-        self.textNode.attributedText = NSAttributedString(string: self.text, font: Font.regular(13.0), textColor: theme.primaryColor, paragraphAlignment: .center)
+        self.titleNode.attributedText = NSAttributedString(string: self.title, font: Font.bold(self.titleFontSize), textColor: theme.primaryColor, paragraphAlignment: .center)
+        self.textNode.attributedText = NSAttributedString(string: self.text, font: Font.regular(floor(self.titleFontSize * 13.0 / 17.0)), textColor: theme.primaryColor, paragraphAlignment: .center)
 
         self.actionNodesSeparator.backgroundColor = theme.separatorColor
         for actionNode in self.actionNodes {
@@ -763,7 +789,7 @@ public func stickerPackEditTitleController(context: AccountContext, forceDark: B
         applyImpl?()
     })]
     
-    let contentNode = ImportStickerPackTitleAlertContentNode(theme: AlertControllerTheme(presentationData: presentationData), ptheme: presentationData.theme, strings: presentationData.strings, actions: actions, title: title, text: text, placeholder: placeholder, value: value, maxLength: maxLength, hasClearButton: false)
+    let contentNode = ImportStickerPackTitleAlertContentNode(theme: AlertControllerTheme(presentationData: presentationData), ptheme: presentationData.theme, strings: presentationData.strings, actions: actions, title: title, text: text, placeholder: placeholder, value: value, maxLength: maxLength, hasClearButton: false, titleFontSize: presentationData.listsFontSize.baseDisplaySize)
     contentNode.complete = {
         applyImpl?()
     }
@@ -825,7 +851,7 @@ public func importStickerPackShortNameController(context: AccountContext, title:
         applyImpl?()
     })]
     
-    let contentNode = ImportStickerPackTitleAlertContentNode(theme: AlertControllerTheme(presentationData: presentationData), ptheme: presentationData.theme, strings: presentationData.strings, actions: actions, title: title, text: text, placeholder: placeholder, value: value, maxLength: maxLength, asciiOnly: true, hasClearButton: true)
+    let contentNode = ImportStickerPackTitleAlertContentNode(theme: AlertControllerTheme(presentationData: presentationData), ptheme: presentationData.theme, strings: presentationData.strings, actions: actions, title: title, text: text, placeholder: placeholder, value: value, maxLength: maxLength, asciiOnly: true, hasClearButton: true, titleFontSize: presentationData.listsFontSize.baseDisplaySize)
     contentNode.complete = {
         applyImpl?()
     }

@@ -7,6 +7,7 @@ import CryptoUtils
 import EncryptionProvider
 
 private let accountRecordToActiveKeychainId = Atomic<[AccountRecordId: Int]>(value: [:])
+private let accountRecordToActiveKeychainIdPromise = ValuePromise<[AccountRecordId: Int]>([:], ignoreRepeated: true)
 
 private func makeExclusiveKeychain(id: AccountRecordId, postbox: Postbox) -> Keychain {
     var keychainId = 0
@@ -21,6 +22,12 @@ private func makeExclusiveKeychain(id: AccountRecordId, postbox: Postbox) -> Key
         }
         return dict
     }
+    accountRecordToActiveKeychainIdPromise.set(accountRecordToActiveKeychainId.with { $0 })
+    let isCurrent = accountRecordToActiveKeychainIdPromise.get()
+    |> map { dict -> Bool in
+        return dict[id] == keychainId
+    }
+    |> distinctUntilChanged
     return Keychain(get: { [weak postbox] key in
         let enabled = accountRecordToActiveKeychainId.with { dict -> Bool in
             return dict[id] == keychainId
@@ -49,7 +56,7 @@ private func makeExclusiveKeychain(id: AccountRecordId, postbox: Postbox) -> Key
         } else {
             Logger.shared.log("Keychain", "couldn't remove \(key) — not current")
         }
-    })
+    }, isCurrent: isCurrent)
 }
 
 func _internal_test(_ network: Network) -> Signal<Bool, String> {
@@ -86,6 +93,8 @@ public class UnauthorizedAccount {
     public var serviceNotificationEvents: Signal<String, NoError> {
         return self.serviceNotificationPipe.signal()
     }
+    
+    private let managedDisposables = DisposableSet()
     
     public var masterDatacenterId: Int32 {
         return Int32(self.network.datacenterId)
@@ -212,7 +221,9 @@ public class UnauthorizedAccount {
                     network.context.authInfoForDatacenter(withIdRequired: id, isCdn: false, selector: prefetchedSelector, allowUnboundEphemeralKeys: false)
                 }
             }
-            network.context.beginExplicitBackupAddressDiscovery()
+            if !network.isWebProxyBootstrapPaused {
+                network.context.beginExplicitBackupAddressDiscovery()
+            }
         })
         
         // Nothing is authorized yet, so a permanent key the server no longer knows is replaced rather than
@@ -232,14 +243,50 @@ public class UnauthorizedAccount {
         }
         
         self.stateManager.reset()
-
-        self.proxySettingsDisposable.set((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
-        |> map { sharedData -> ProxyServerSettings? in
-            return sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self)?.effectiveActiveServer
+        self.managedDisposables.add(managedAutomaticMtProxy(accountManager: accountManager, network: network).start())
+        // nil until the first real emission — see registerWebProxySidecarReapply.
+        let latestProxySettings = Atomic<ProxySettings?>(value: nil)
+        self.managedDisposables.add((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
+        |> map { sharedData -> ProxySettings in
+            return sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? .defaultSettings
         }
-        |> distinctUntilChanged).start(next: { [weak network] activeServer in
-            network?.updateProxySettings(activeServer)
+        |> distinctUntilChanged).start(next: { settings in
+            let _ = latestProxySettings.swap(settings)
+            applySharedProxySettingsToNetwork(settings: settings, network: network)
         }))
+        self.managedDisposables.add(registerWebProxySidecarReapply(network: network, currentSettings: {
+            latestProxySettings.with { $0 }
+        }))
+        self.managedDisposables.add(registerVlessManagerReapply(network: network, currentSettings: {
+            latestProxySettings.with { $0 }
+        }))
+        
+        let webSocketTransportIsInitialApply = Atomic<Bool>(value: true)
+        self.managedDisposables.add((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
+        |> map { sharedData -> (Bool, Bool, Bool) in
+            if let settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) {
+                return (true, settings.webSocketFallbackToDirect, settings.effectiveActiveServer != nil)
+            } else {
+                return (true, true, false)
+            }
+        }
+        |> distinctUntilChanged(isEqual: { lhs, rhs in
+            return lhs == rhs
+        })).start(next: { [weak network] webSocketTransportEnabled, webSocketFallbackToDirect, hasActiveProxyServer in
+            guard let network = network else {
+                return
+            }
+            network.updateWebSocketTransportSettings(
+                webSocketTransportEnabled: webSocketTransportEnabled,
+                webSocketFallbackToDirect: webSocketFallbackToDirect,
+                hasActiveProxyServer: hasActiveProxyServer
+            )
+            if !webSocketTransportIsInitialApply.swap(false) {
+                network.dropConnectionStatus()
+                network.rebuildTransport()
+            }
+        }))
+        self.managedDisposables.add(managedNetworkPathReconnect(network: network).start())
         
         #if os(macOS)
         // A login has no app configuration of its own: the server's kill switch reaches it through the
@@ -254,8 +301,9 @@ public class UnauthorizedAccount {
         }))
         #endif
     }
-
+    
     deinit {
+        self.managedDisposables.dispose()
         self.proxySettingsDisposable.dispose()
         self.networkEngineStateDisposable.dispose()
     }
@@ -271,7 +319,7 @@ public class UnauthorizedAccount {
             }
             |> mapToSignal { localizationSettings, proxySettings, networkEngine -> Signal<(LocalizationSettings?, ProxySettings?, NetworkSettings?, AppConfiguration, NetworkEngineInputs), NoError> in
                 return self.postbox.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkSettings?, AppConfiguration, NetworkEngineInputs) in
-                    return (localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue, networkEngine)
+                    return (localizationSettings, proxySettings, networkSettingsWithMigrations(transaction: transaction), transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue, networkEngine)
                 }
             }
             |> mapToSignal { localizationSettings, proxySettings, networkSettings, appConfiguration, networkEngine -> Signal<UnauthorizedAccount, NoError> in
@@ -358,7 +406,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                         
                         let appConfig = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue
                         
-                        return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), appConfig)
+                        return (state, localizationSettings, proxySettings, networkSettingsWithMigrations(transaction: transaction), appConfig)
                     }
                     |> mapToSignal { (accountState, localizationSettings, proxySettings, networkSettings, appConfig) -> Signal<AccountResult, NoError> in
                         let keychain = makeExclusiveKeychain(id: id, postbox: postbox)
@@ -1297,6 +1345,7 @@ public class Account {
     private var networkTypeDisposable: Disposable?
     
     private let _loggedOut = ValuePromise<Bool>(false, ignoreRepeated: true)
+    private let didReportNetworkLoggedOut = Atomic<Bool>(value: false)
     public var loggedOut: Signal<Bool, NoError> {
         return self._loggedOut.get()
     }
@@ -1373,7 +1422,7 @@ public class Account {
         
         self.contactSyncManager = ContactSyncManager(postbox: postbox, network: network, accountPeerId: peerId, stateManager: self.stateManager)
         self.localInputActivityManager = PeerInputActivityManager()
-        self.accountPresenceManager = AccountPresenceManager(shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), network: network)
+        self.accountPresenceManager = AccountPresenceManager(shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), network: network, accountId: id.int64, accountPeerId: peerId)
         #if os(iOS)
         // iOS only for now: the Rust engine is the macOS default, and its online keepalive cadence
         // (pings every 1-2 s while the account is in front) has not been measured there.
@@ -1401,8 +1450,11 @@ public class Account {
         self.pendingPeerMediaUploadManager = PendingPeerMediaUploadManager(postbox: postbox, network: network, stateManager: self.stateManager, accountPeerId: self.peerId)
         
         self.network.loggedOut = { [weak self] in
-            Logger.shared.log("Account", "network logged out")
             if let strongSelf = self {
+                if strongSelf.didReportNetworkLoggedOut.swap(true) {
+                    return
+                }
+                Logger.shared.log("Account", "network logged out")
                 strongSelf._loggedOut.set(true)
                 strongSelf.callSessionManager.dropAll()
             }
@@ -1471,17 +1523,77 @@ public class Account {
         }
         |> distinctUntilChanged
         
-        self.network.shouldKeepConnection.set(shouldBeMaster)
-        self.network.shouldExplicitelyKeepWorkerConnections.set(self.shouldExplicitelyKeepWorkerConnections.get())
-        self.network.shouldKeepBackgroundDownloadConnections.set(self.shouldKeepBackgroundDownloadConnections.get())
-        
-        self.managedServiceViewsDisposable.set(shouldBeMaster.start(next: { [weak self] value in
+        // Losing master is only acted on if it lasts. Re-acquiring it emits a false first by
+        // construction: the map above sees `shouldBeMaster == .always && !isMaster`, calls
+        // `becomeMasterClient()` and — since `isMaster` is still false at that instant — returns
+        // false, then returns true once the postbox comes back. A day's log has 742 of these
+        // transitions where only 74 moments actually changed anything, with runs like
+        // became/resigned/became inside four hundred milliseconds.
+        //
+        // Both subscribers pay for that. The service layer — `managedServiceViews`: autoremove,
+        // read-state sync, cached peer data, stickers, hole fetching — is torn down and rebuilt,
+        // and each of those resubscribes to Postbox views, which accounts for the 5,582
+        // `combinedView` and 3,206 `itemCollectionsView` creations in the same log, some 260
+        // seconds of database queue spent on views discarded moments later. And every `Download`
+        // pauses and resumes its MTProto: ten workers times seven hundred invented falses is the
+        // ~7,000 "Pause/Resume worker network connection" pairs in that log, each one a transport
+        // torn down and rebuilt, on a device that spends its life on one bar of cellular.
+        //
+        // A `true` still takes effect immediately; only a `false` waits, and a `true` arriving
+        // inside the window cancels it (mapToSignal disposes the pending inner signal). The cost
+        // is half a second of extra connection and background work when the app really is going
+        // away — which is also half a second in which a foreground bounce costs nothing at all.
+        let steadyShouldBeMaster = shouldBeMaster
+        |> mapToSignal { value -> Signal<Bool, NoError> in
+            if value {
+                return .single(true)
+            } else {
+                return .single(false)
+                |> delay(0.5, queue: Queue.concurrentDefaultQueue())
+            }
+        }
+        |> distinctUntilChanged
+
+        // A logged-out account has no business on the network. If anything keeps this instance
+        // alive after logout, its MTProto would otherwise keep reconnecting and re-sending queued
+        // requests with the revoked key — every one answered with 401, re-firing `loggedOut` and
+        // writing auth info into a keychain that is no longer current (seen as a 401 burst every
+        // ~90 s for an hour after a manual logout).
+        //
+        // The same goes for an instance superseded by a newer one for the same account record: its
+        // keychain writes are already refused ("couldn't set … — not current"), but its network
+        // kept running alongside the current instance's.
+        let isLoggedOut = self._loggedOut.get()
+        let keychainIsCurrent = (self.network.context.keychain as? Keychain)?.isCurrent ?? .single(true)
+        let accountId = self.id
+        let isSuperseded = keychainIsCurrent
+        |> map { !$0 }
+        |> distinctUntilChanged
+        |> beforeNext { isSuperseded in
+            if isSuperseded {
+                Logger.shared.log("Account", "\(accountId) superseded by a newer instance, pausing its network")
+            }
+        }
+        let unlessLoggedOut: (Signal<Bool, NoError>) -> Signal<Bool, NoError> = { signal in
+            return combineLatest(signal, isLoggedOut, isSuperseded)
+            |> map { value, isLoggedOut, isSuperseded -> Bool in
+                return value && !isLoggedOut && !isSuperseded
+            }
+            |> distinctUntilChanged
+        }
+        self.network.shouldKeepConnection.set(unlessLoggedOut(steadyShouldBeMaster))
+        self.network.shouldExplicitelyKeepWorkerConnections.set(unlessLoggedOut(self.shouldExplicitelyKeepWorkerConnections.get()))
+        self.network.shouldKeepBackgroundDownloadConnections.set(unlessLoggedOut(self.shouldKeepBackgroundDownloadConnections.get()))
+
+        self.managedServiceViewsDisposable.set(steadyShouldBeMaster.start(next: { [weak self] value in
             guard let strongSelf = self else {
                 return
             }
             
             if value {
-                Logger.shared.log("Account", "Became master")
+                // Named: with more than one account signed in these lines were indistinguishable,
+                // and 500 transitions in one log could not be attributed to either.
+                Logger.shared.log("Account", "Became master (\(peerId))")
                 let data = managedServiceViews(accountPeerId: peerId, network: network, postbox: postbox, stateManager: strongSelf.stateManager, pendingMessageManager: strongSelf.pendingMessageManager)
                 
                 let resetPeerHoles = data.resetPeerHoles
@@ -1490,7 +1602,7 @@ public class Account {
                 }
                 strongSelf.managedServiceViewsActionDisposable.set(data.disposable)
             } else {
-                Logger.shared.log("Account", "Resigned master")
+                Logger.shared.log("Account", "Resigned master (\(peerId))")
                 strongSelf.managedServiceViewsActionDisposable.set(nil)
             }
         }))
@@ -1579,16 +1691,21 @@ public class Account {
                 strongSelf._importantTasksRunning.set(value)
             }
         }))
+        // nil until the first real emission — see registerWebProxySidecarReapply.
+        let latestProxySettings = Atomic<ProxySettings?>(value: nil)
         self.managedOperationsDisposable.add((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
-        |> map { sharedData -> ProxyServerSettings? in
-            if let settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) {
-                return settings.effectiveActiveServer
-            } else {
-                return nil
-            }
+        |> map { sharedData -> ProxySettings in
+            return sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? .defaultSettings
         }
-        |> distinctUntilChanged).start(next: { activeServer in
-            network.updateProxySettings(activeServer)
+        |> distinctUntilChanged).start(next: { settings in
+            let _ = latestProxySettings.swap(settings)
+            applySharedProxySettingsToNetwork(settings: settings, network: network)
+        }))
+        self.managedOperationsDisposable.add(registerWebProxySidecarReapply(network: network, currentSettings: {
+            latestProxySettings.with { $0 }
+        }))
+        self.managedOperationsDisposable.add(registerVlessManagerReapply(network: network, currentSettings: {
+            latestProxySettings.with { $0 }
         }))
         #if os(macOS)
         // The live kill switch is macOS only. On iOS the engine changes only through the Debug Settings
@@ -1611,7 +1728,45 @@ public class Account {
             self.managedOperationsDisposable.add(managedNetworkTelemetryReports(postbox: postbox, network: network).start())
         }
 
+        // `initializedNetwork` already applied these values, so the first emission has nothing to
+        // change and must not force a transport rebuild on a connection that is still coming up.
+        let webSocketTransportIsInitialApply = Atomic<Bool>(value: true)
+        self.managedOperationsDisposable.add((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
+        |> map { sharedData -> (Bool, Bool, Bool) in
+            if let settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) {
+                return (true, settings.webSocketFallbackToDirect, settings.effectiveActiveServer != nil)
+            } else {
+                return (true, true, false)
+            }
+        }
+        |> distinctUntilChanged(isEqual: { lhs, rhs in
+            return lhs == rhs
+        })).start(next: { [weak network] webSocketTransportEnabled, webSocketFallbackToDirect, hasActiveProxyServer in
+            guard let network = network else {
+                return
+            }
+            // Unlike the SOCKS/MTProxy settings above, `makeTcpConnectionInterface` isn't part of
+            // `MTApiEnvironment`, so `updateApiEnvironment` won't pick this up: it must be applied
+            // to the already-running `MTContext` directly whenever the toggle (or the active-proxy
+            // state `applyWebSocketTransport` gates on) changes, otherwise flipping "WebSocket
+            // Transport" in Settings — or enabling/disabling a proxy server while WS transport is
+            // on — has no effect until the app is relaunched.
+            network.updateWebSocketTransportSettings(
+                webSocketTransportEnabled: webSocketTransportEnabled,
+                webSocketFallbackToDirect: webSocketFallbackToDirect,
+                hasActiveProxyServer: hasActiveProxyServer
+            )
+            if !webSocketTransportIsInitialApply.swap(false) {
+                network.dropConnectionStatus()
+                network.rebuildTransport()
+            }
+        }))
+        
         if !supplementary {
+            self.managedOperationsDisposable.add(managedProxyFailover(accountManager: accountManager, network: network).start())
+            self.managedOperationsDisposable.add(managedAutomaticMtProxy(accountManager: accountManager, network: network).start())
+            self.managedOperationsDisposable.add(managedNetworkPathReconnect(network: network).start())
+            
             let mediaBox = postbox.mediaBox
             let _ = (accountManager.sharedData(keys: [SharedDataKeys.cacheStorageSettings])
             |> take(1)).start(next: { [weak mediaBox] sharedData in
@@ -1661,6 +1816,7 @@ public class Account {
     }
     
     private func postSmallLogIfNeeded() {
+        guard ForkTelegramStatisticsSettings.enabled else { return }
         let timestamp = CFAbsoluteTimeGetCurrent()
         if self.lastSmallLogPostTimestamp == nil || self.lastSmallLogPostTimestamp! < timestamp - 30.0 {
             self.lastSmallLogPostTimestamp = timestamp
@@ -1694,6 +1850,10 @@ public class Account {
     
     public func resetCachedData() {
         self.viewTracker.reset()
+    }
+
+    public func trimCachedData() {
+        self.viewTracker.trimCachedData()
     }
     
     public func cleanupTasks(lowImpact: Bool) -> Signal<Never, NoError> {
@@ -1747,6 +1907,22 @@ public class Account {
     
     public func acquireLocalInputActivity(peerId: PeerActivitySpace, activity: PeerInputActivity) -> Disposable {
         return self.localInputActivityManager.acquireActivity(chatPeerId: peerId, peerId: self.peerId, activity: activity)
+    }
+    
+    /// Fork (Ghost Read on Interact): push presence re-evaluation through the interact-override
+    /// window — once right away (so the online blink actually fires; while the app stays
+    /// foreground nothing else pokes the presence manager) and once just after the window
+    /// closes (so a blink-period online report is replaced by offline immediately instead of
+    /// lingering until the 30s presence timer). No-op unless online reporting is suppressed.
+    public func performGhostInteractPresenceBlink() {
+        guard ForkGhostModeSettings.readOnInteract, ForkGhostModeSettings.suppressOnline else {
+            return
+        }
+        self.accountPresenceManager.reassertPresence()
+        let duration = ForkGhostModeSettings.readOnInteractOverrideDuration
+        Queue.mainQueue().after(duration + 0.1, { [weak self] in
+            self?.accountPresenceManager.reassertPresence()
+        })
     }
     
     public func addUpdates(serializedData: Data) -> Void {
@@ -1846,7 +2022,7 @@ public func standaloneStateManager(
                     
                     let state = transaction.getState()
 
-                    return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self))
+                    return (state, localizationSettings, proxySettings, networkSettingsWithMigrations(transaction: transaction))
                 }
                 |> mapToSignal { accountState, localizationSettings, proxySettings, networkSettings -> Signal<AccountStateManager?, NoError> in
                     Logger.shared.log("StandaloneStateManager", "Received state")

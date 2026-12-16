@@ -1,4 +1,3 @@
-#if TELEGRAM_API_LAYER_233
 import XCTest
 import Postbox
 import TelegramApi
@@ -7,7 +6,7 @@ import TelegramApi
 final class FeedApiConversionTests: XCTestCase {
     private let channel = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(77))
 
-    // The feed API is parked (layer 232): conversions of removed types are tested only when it is compiled in.
+    // The wire cases run in builds that include the feed API.
 #if TELEGRAM_NEWS_FEED_API
     func testPositionRoundTripsThroughApi() {
         let position = EngineFeedPosition(date: 1_700_000_000, peerId: self.channel, id: 42)
@@ -36,7 +35,7 @@ final class FeedApiConversionTests: XCTestCase {
 
     func testForYouKeepsItemOrder() {
         let message = Api.Message.messageEmpty(.init(flags: 1 << 0, id: 5, peerId: .peerChannel(.init(channelId: 77))))
-        let result = Api.feed.ForYouFeed.forYouFeed(.init(flags: 0, items: [.feedItemInterestCategories, .feedItemMessage(.init(message: message))], chats: [], users: []))
+        let result = Api.feed.ForYouFeed.forYouFeed(.init(flags: 0, items: [.feedItemInterestCategories, .feedItemMessage(.init(message: message))], chats: [], users: [], recommendationId: nil))
         let parsed = parseForYouFeed(result)
         XCTAssertEqual(parsed.elements.count, 2)
         guard case .interests = parsed.elements[0], case .message = parsed.elements[1] else {
@@ -48,7 +47,7 @@ final class FeedApiConversionTests: XCTestCase {
     func testForYouKeepsAMessageGroupAsOneElement() {
         let album = [5, 6].map { Api.Message.messageEmpty(.init(flags: 1 << 0, id: $0, peerId: .peerChannel(.init(channelId: 77)))) }
         let single = Api.Message.messageEmpty(.init(flags: 1 << 0, id: 7, peerId: .peerChannel(.init(channelId: 77))))
-        let result = Api.feed.ForYouFeed.forYouFeed(.init(flags: 0, items: [.feedItemMessageGroup(.init(messages: album)), .feedItemMessage(.init(message: single))], chats: [], users: []))
+        let result = Api.feed.ForYouFeed.forYouFeed(.init(flags: 0, items: [.feedItemMessageGroup(.init(messages: album)), .feedItemMessage(.init(message: single))], chats: [], users: [], recommendationId: nil))
         let parsed = parseForYouFeed(result)
         XCTAssertEqual(parsed.elements.count, 2)
         guard case let .messageGroup(messages) = parsed.elements[0], case .message = parsed.elements[1] else {
@@ -94,4 +93,3 @@ final class FeedApiConversionTests: XCTestCase {
     }
 #endif
 }
-#endif

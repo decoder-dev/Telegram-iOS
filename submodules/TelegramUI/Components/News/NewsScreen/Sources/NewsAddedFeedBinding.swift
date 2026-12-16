@@ -42,7 +42,7 @@ final class NewsAddedFeedBinding {
     var updated: ((_ windowReplaced: Bool) -> Void)?
 
     init(context: AccountContext) {
-        self.feed = context.engine.feed.addedFeedContext(filterId: 0)
+        self.feed = context.engine.feed.addedFeedContext(filterId: 0, requestsHeld: true)
         let engine = context.engine
         let state = self.feed.state
         let ids = state
@@ -161,9 +161,9 @@ final class NewsAddedFeedBinding {
             if state.hasError {
                 return Rows(items: [newsStatusItem(theme: theme, text: presentationData.strings.News_Error_Text, actionTitle: presentationData.strings.News_Error_Retry, action: { [weak self] in
                     self?.feed.reload()
-                })], positions: [:], firstUnreadItemIndex: nil)
+                }, fontSize: presentationData.listsFontSize.baseDisplaySize)], positions: [:], firstUnreadItemIndex: nil)
             }
-            return Rows(items: [newsStatusItem(theme: theme, text: presentationData.strings.News_Empty_Added, actionTitle: nil, action: nil)], positions: [:], firstUnreadItemIndex: nil)
+            return Rows(items: [newsStatusItem(theme: theme, text: presentationData.strings.News_Empty_Added, actionTitle: nil, action: nil, fontSize: presentationData.listsFontSize.baseDisplaySize)], positions: [:], firstUnreadItemIndex: nil)
         }
 
         let firstUnreadEntryIndex = newsAddedFirstUnreadIndex(entries: entries, readMarkPosition: self.readMarkPosition)

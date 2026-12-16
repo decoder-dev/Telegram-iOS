@@ -91,6 +91,8 @@ struct ChatHistoryView {
     let locationInput: ChatHistoryLocationInput?
     let ignoreMessagesInTimestampRange: ClosedRange<Int32>?
     let ignoreMessageIds: Set<MessageId>
+    // Messages of this window hidden by the shadow ban; the loading and read fixes run only when it's above zero.
+    var ArenaHiddenCount: Int = 0
 }
 
 enum ChatHistoryViewTransitionReason {
@@ -236,6 +238,45 @@ private func maxMessageIndexForEntries(_ view: ChatHistoryView, indexRange: (Int
         }
     }
     return (incoming, overall)
+}
+
+/// Unseen mentions in shadow-banned messages between the neighbours of the visible range: they're never on screen, so they're
+/// consumed when their place is, like visible ones, and, like them, not while their content is unconsumed.
+private func ArenaHiddenUnseenMentions(_ view: ChatHistoryView, indexRange: (Int, Int)) -> [MessageId] {
+    var lowerBound: MessageIndex?
+    if indexRange.0 > 0 && indexRange.0 <= view.filteredEntries.count {
+        lowerBound = view.filteredEntries[indexRange.0 - 1].index
+    }
+    var upperBound: MessageIndex?
+    if indexRange.1 >= 0 && indexRange.1 + 1 < view.filteredEntries.count {
+        upperBound = view.filteredEntries[indexRange.1 + 1].index
+    }
+    var result: [MessageId] = []
+    for entry in view.originalView.entries {
+        if let lowerBound, entry.index <= lowerBound {
+            continue
+        }
+        if let upperBound, entry.index >= upperBound {
+            break
+        }
+        let message = entry.message
+        if !message.tags.contains(.unseenPersonalMessage) || !TelegramShadowBan.isHidden(message) {
+            continue
+        }
+        var hasMention = false
+        var hasUnconsumedContent = false
+        for attribute in message.attributes {
+            if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.pending {
+                hasMention = true
+            } else if let attribute = attribute as? ConsumableContentMessageAttribute, !attribute.consumed {
+                hasUnconsumedContent = true
+            }
+        }
+        if hasMention && !hasUnconsumedContent {
+            result.append(message.id)
+        }
+    }
+    return result
 }
 
 extension ListMessageItemInteraction {
@@ -586,6 +627,14 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     /// the first open of a chat they started. A read cannot be taken back. From the latest history view.
     private let holdsReadsForSender = ValuePromise<Bool>(ignoreRepeated: true)
     private var canReadHistoryValue: Bool = false
+    
+    /// Don't Read, except in a chat the user exempted from Ghost mode.
+    private var ghostSuppressesReads: Bool {
+        if let peerId = self.chatLocation.peerId {
+            return ForkGhostModeSettings.shouldSuppressMessageReads(accountPeerId: self.context.account.peerId, peerId: peerId)
+        }
+        return ForkGhostModeSettings.shouldSuppressMessageReads
+    }
     private var canReadHistoryDisposable: Disposable?
     
     var suspendReadingReactions: Bool = false {
@@ -711,6 +760,12 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             }
         }
     }
+
+    private let TelegramShadowBanPromise = ValuePromise<TelegramShadowBan.State>(TelegramShadowBan.State.current, ignoreRepeated: true)
+    private var TelegramShadowBanObserver: NSObjectProtocol?
+    private var ArenaHiddenWindowWalk = TelegramShadowBan.HiddenWindowWalk()
+    private var ArenaHiddenWindowWalkProgressIndex: MessageIndex?
+    private var ArenaReadIndexCache: (view: ObjectIdentifier, windowEnd: MessageIndex?, index: MessageIndex, result: MessageIndex)?
     
     private let justSentTextMessagePromise = ValuePromise<Bool>(false)
     var justSentTextMessage: Bool = false {
@@ -1085,7 +1140,12 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         //self.debugInfo = true
         
         self.messageProcessingManager.process = { [weak context] messageIds in
-            context?.account.viewTracker.updateViewCountForMessageIds(messageIds: Set(messageIds.map(\.messageId)), clientId: clientId.with { $0 })
+            guard let context else { return }
+            let ids = Set(messageIds.map(\.messageId))
+            for (peerId, ids) in Dictionary(grouping: ids, by: { $0.peerId }) {
+                let increment = !ForkGhostModeSettings.shouldSuppressMessageReads(accountPeerId: context.account.peerId, peerId: peerId)
+                context.account.viewTracker.updateViewCountForMessageIds(messageIds: Set(ids), clientId: clientId.with { $0 }, increment: increment)
+            }
         }
         self.messageWithReactionsProcessingManager.process = { [weak context] messageIds in
             context?.account.viewTracker.updateReactionsForMessageIds(messageIds: Set(messageIds.map(\.messageId)))
@@ -1115,7 +1175,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         
         self.messageMentionProcessingManager.process = { [weak self, weak context] messageIds in
             if let strongSelf = self {
-                if strongSelf.canReadHistoryValue {
+                if strongSelf.canReadHistoryValue && !(strongSelf.context.sharedContext.immediateExperimentalUISettings.skipReadHistory || strongSelf.ghostSuppressesReads) {
                     context?.account.viewTracker.updateMarkMentionsSeenForMessageIds(messageIds: Set(messageIds.map(\.messageId)))
                 } else {
                     strongSelf.messageIdsScheduledForMarkAsSeen.formUnion(messageIds.map(\.messageId))
@@ -1292,7 +1352,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     }
                 }
                 if let maxMessage {
-                    strongSelf.updateMaxVisibleReadIncomingMessageIndex(maxMessage)
+                    strongSelf.updateMaxVisibleReadIncomingMessageIndex(strongSelf.ArenaReadIndexPastHiddenMessages(maxMessage))
                 }
                 
                 strongSelf.messageReadMetricsTracker?.reportUserActivity()
@@ -1422,9 +1482,30 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.listView.scrollGestureHostView.addGestureRecognizer(selectionRecognizer)
 
         self.loadNextGenericReactionEffect(context: context)
+
+
+        
+        // These settings are read at layout time, so refresh the affected loaded messages.
+        
+
+        // The shadow ban list or «Показать скрытые» changed: rebuild the entries, then the reply headers of loaded messages.
+        self.TelegramShadowBanObserver = NotificationCenter.default.addObserver(forName: ArenaSettings.shadowBanDidChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
+            guard let self else {
+                return
+            }
+            // Rebuild through the history transition pipeline. Its allUpdated flag
+            // refreshes reply headers as well as entries removed by the filter.
+            self.TelegramShadowBanPromise.set(TelegramShadowBan.State.current)
+        })
     }
-    
+
     deinit {
+
+
+        
+        if let TelegramShadowBanObserver = self.TelegramShadowBanObserver {
+            NotificationCenter.default.removeObserver(TelegramShadowBanObserver)
+        }
         self.historyDisposable.dispose()
         self.readHistoryDisposable.dispose()
         self.interactiveReadActionDisposable?.dispose()
@@ -1459,7 +1540,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     }
     
     public func updateChatLocation(chatLocation: ChatLocation) {
-        if self.chatLocation == chatLocation {
+        let previousChatLocation = self.chatLocation
+        if previousChatLocation == chatLocation {
             return
         }
         self.chatLocation = chatLocation
@@ -1467,7 +1549,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.interactiveReadActionDisposable?.dispose()
         self.interactiveReadActionDisposable = nil
         
-        self.beginChatHistoryTransitions(resetScrolling: true, switchedToAnotherSource: false)
+        let preserveScrollAnchor = previousChatLocation.threadId != EngineMessage.newTopicThreadId
+        if !preserveScrollAnchor {
+            self.listView.releaseScrollHold()
+        }
+        self.beginChatHistoryTransitions(resetScrolling: true, preserveScrollAnchor: preserveScrollAnchor, switchedToAnotherSource: false)
         self.beginReadHistoryManagement()
     }
     
@@ -1523,7 +1609,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private let previousView = Atomic<(ChatHistoryView, Int, Set<MessageId>?, Int)?>(value: nil)
     private let previousHistoryAppearsCleared = Atomic<Bool?>(value: nil)
     
-    private func beginChatHistoryTransitions(resetScrolling: Bool, switchedToAnotherSource: Bool) {
+    private func beginChatHistoryTransitions(resetScrolling: Bool, preserveScrollAnchor: Bool = true, switchedToAnotherSource: Bool) {
         self.historyDisposable.set(nil)
         self._isReady.set(false)
         
@@ -1551,30 +1637,34 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         
         var resetScrolling = resetScrolling
         if resetScrolling {
-            if let frozenMessageForScrollingReset = self.frozenMessageForScrollingReset {
+            if preserveScrollAnchor {
+                if let frozenMessageForScrollingReset = self.frozenMessageForScrollingReset {
+                    self.forEachVisibleMessageItemNode { itemNode in
+                        if resetScrollingMessageId != nil {
+                            return
+                        }
+                        if let item = itemNode.item, item.message.id == frozenMessageForScrollingReset, let itemFrame = self.listView.itemNodeFrame(itemNode) {
+                            let distanceToNode = self.insets.top - itemFrame.minY
+                            resetScrollingMessageId = (item.message.index, -distanceToNode)
+                        }
+                    }
+                }
+                
                 self.forEachVisibleMessageItemNode { itemNode in
                     if resetScrollingMessageId != nil {
                         return
                     }
-                    if let item = itemNode.item, item.message.id == frozenMessageForScrollingReset, let itemFrame = self.listView.itemNodeFrame(itemNode) {
+                    if let item = itemNode.item, let itemFrame = self.listView.itemNodeFrame(itemNode) {
                         let distanceToNode = self.insets.top - itemFrame.minY
                         resetScrollingMessageId = (item.message.index, -distanceToNode)
                     }
                 }
             }
             
-            self.forEachVisibleMessageItemNode { itemNode in
-                if resetScrollingMessageId != nil {
-                    return
-                }
-                if let item = itemNode.item, let itemFrame = self.listView.itemNodeFrame(itemNode) {
-                    let distanceToNode = self.insets.top - itemFrame.minY
-                    resetScrollingMessageId = (item.message.index, -distanceToNode)
-                }
-            }
-            
             if let resetScrollingMessageId {
                 self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Scroll(subject: MessageHistoryScrollToSubject(index: .message(resetScrollingMessageId.index), quote: nil), anchorIndex: .message(resetScrollingMessageId.index), sourceIndex: .message(resetScrollingMessageId.index), scrollPosition: .top(resetScrollingMessageId.offset), animated: false, highlight: false, setupReply: false), id: (self.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0)
+            } else if !preserveScrollAnchor {
+                self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Scroll(subject: MessageHistoryScrollToSubject(index: .upperBound, quote: nil), anchorIndex: .upperBound, sourceIndex: .lowerBound, scrollPosition: .top(0.0), animated: false, highlight: false, setupReply: false), id: (self.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0)
             } else {
                 self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Initial(count: historyMessageCount), id: (self.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0)
             }
@@ -1969,7 +2059,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             self.currentlyPlayingMessageIdPromise.get(),
             self.scrollToMessageIdPromise.get(),
             self.chatHasBotsPromise.get(),
-            self.allAdMessagesPromise.get()
+            self.allAdMessagesPromise.get(),
+            self.TelegramShadowBanPromise.get()
         )
         
         let contentSettings = self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ContentSettings())
@@ -2050,6 +2141,124 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 return historyViewUpdateValue
             }
         }
+
+        // Re-run the current history view as soon as message-filter settings change. The
+        // underlying Postbox view does not emit for an AccountManager preference update.
+        // (Named Equatable fingerprint — a 5-tuple + combineLatest was too heavy for the type checker.)
+        struct MessageFilterSettingsFingerprint: Equatable {
+            var hideAds: Bool
+            var hideBlockedMessages: Bool
+            var regexEnabled: Bool
+            var regexCaseInsensitive: Bool
+            var regexPatterns: [String]
+            // Layout-affecting forks flags: the item nodes read these from statics at async-layout
+            // time, so an open chat only re-renders a toggle's effect when the history re-emits.
+            // Without them in the fingerprint the toggle reaches just the messages that happen to
+            // re-layout on their own, leaving the chat visually mixed until reopen.
+            var showChannelForwardCount: Bool
+            var showMessageSeconds: Bool
+            var wideChannelPosts: Bool
+            var stickerSizePercent: Int32
+            var hideStickerStatus: Bool
+            var pollResultsBeforeVoting: Bool
+            var hideReactionsBar: Bool
+            var hideChannelPostReactions: Bool
+            var hideServiceMessages: Bool
+            var hidePaidReactions: Bool
+            var hideViaBot: Bool
+            var accentColorSaturation: Int32
+            var deletedMessageMark: String
+            var editedMessageMark: String
+            var showOriginalForwardDate: Bool
+            var showSensitiveContent: Bool
+            var replyDecorations: [Bool]
+            var stickerShape: Int32
+            // Donutgram chat appearance read at layout time: coloured replies, sticker checks,
+            // mention avatars, quick share button.
+            var chatAppearance: [Bool]
+            // Regram port: message id in the status line, spoilers shown without a tap.
+            var regramChat: [Bool]
+            // "Hide AI features": the bubbles drop the summary button and any open summary.
+            var hidesAIFeatures: Bool
+            // "Show hidden admin badges": the author line falls back to the standard badge for a blank title.
+            var showsHiddenAdminBadges: Bool
+        }
+        let messageFilterSettings: Signal<MessageFilterSettingsFingerprint, NoError> = forkExtrasSettings(accountManager: context.sharedContext.accountManager)
+        |> map { settings -> MessageFilterSettingsFingerprint in
+            BananaForwardCountSettings.enabled = settings.showChannelForwardCount
+            // Read by the bubble nodes at layout time; project it before the history re-emits.
+            ForkChannelPostReactionsSettings.hidden = settings.hideChannelPostReactions
+            // Read when the entries are built; project it before the history re-emits.
+            ForkServiceMessageSettings.hidden = settings.hideServiceMessages
+            // Summaries are read by the bubble nodes at layout time; project it before the history re-emits.
+            ForkAIFeaturesSettings.hidden = settings.hideAIButton
+            ForkAdminTitles.showsHiddenBadges = settings.showHiddenAdminBadges
+            // The sticker nodes read the shape at layout time; project it before the history re-emits.
+            BananaMediaTweaks.setStickerShape(settings.stickerShape)
+            applyForkChatAppearanceSettings(settings)
+            return MessageFilterSettingsFingerprint(
+                hideAds: settings.hideAds,
+                hideBlockedMessages: settings.hideBlockedMessages,
+                regexEnabled: settings.regexMessageFiltersEnabled,
+                regexCaseInsensitive: settings.regexMessageFiltersCaseInsensitive,
+                regexPatterns: settings.regexMessageFilterPatterns,
+                showChannelForwardCount: settings.showChannelForwardCount,
+                showMessageSeconds: settings.showMessageSeconds,
+                wideChannelPosts: settings.wideChannelPosts,
+                stickerSizePercent: settings.stickerSizePercent,
+                hideStickerStatus: settings.hideStickerStatus,
+                pollResultsBeforeVoting: settings.pollResultsBeforeVoting,
+                hideReactionsBar: settings.hideReactionsBar,
+                hideChannelPostReactions: settings.hideChannelPostReactions,
+                hideServiceMessages: settings.hideServiceMessages,
+                hidePaidReactions: settings.hidePaidReactions,
+                hideViaBot: settings.hideViaBot,
+                accentColorSaturation: settings.accentColorSaturation,
+                deletedMessageMark: settings.deletedMessageMark,
+                editedMessageMark: settings.editedMessageMark,
+                showOriginalForwardDate: settings.showOriginalForwardDate,
+                showSensitiveContent: settings.showSensitiveContent,
+                replyDecorations: [settings.hideStickerReplyColors, settings.hideStickerReplyEmoji, settings.hideStickerReplyBackground, settings.hidePremiumReplyEmoji],
+                stickerShape: settings.stickerShape,
+                chatAppearance: [settings.disableColoredReplies, settings.hideStickerChecks, settings.mentionAvatars, settings.hideShareButton],
+                regramChat: [settings.showMessageId, settings.autoRevealSpoilers],
+                hidesAIFeatures: settings.hideAIButton,
+                showsHiddenAdminBadges: settings.showHiddenAdminBadges
+            )
+        }
+        |> distinctUntilChanged
+        // SharedAccountContext already projects hot flags / regex compiles on settings change.
+        // Here we only re-emit the latest history when the fingerprint changes — no per-update
+        // Atomic writes or regex re-apply on every scroll/media history tick.
+        let historyViewUpdateForFilters = historyViewUpdate
+        historyViewUpdate = combineLatest(historyViewUpdateForFilters, messageFilterSettings)
+        |> map { update, _ -> (ChatHistoryViewUpdate, Int, ChatHistoryLocationInput?, ClosedRange<Int32>?, Set<MessageId>) in
+            return update
+        }
+        // Coalesce blocked-list page loads: switchToLatest cancels prior delayed emissions so a
+        // 200-peer fetch does not rebuild every open history 20 times.
+        //
+        // Use the current snapshot immediately for each history subscription. Waiting for it
+        // can let a subsequent history update replace the initial scroll before the list sees it.
+        let blockedPeersUpdates = deferred {
+            let isFirstRevision = Atomic(value: true)
+            return ForkBlockedPeersFilter.updates
+            |> mapToSignal { revision -> Signal<UInt64, NoError> in
+                if isFirstRevision.swap(false) {
+                    return .single(revision)
+                }
+                return .single(revision)
+                |> delay(0.25, queue: Queue.mainQueue())
+            }
+        }
+        let historyViewUpdateForBlocked = historyViewUpdate
+        historyViewUpdate = combineLatest(
+            historyViewUpdateForBlocked,
+            blockedPeersUpdates
+        )
+        |> map { update, _ -> (ChatHistoryViewUpdate, Int, ChatHistoryLocationInput?, ClosedRange<Int32>?, Set<MessageId>) in
+            return update
+        }
                 
         let startTime = CFAbsoluteTimeGetCurrent()
         var measure_isFirstTime = true
@@ -2083,7 +2292,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             contentSettings |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_contentSettings")
         ) |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_firstChatHistoryTransition")).startStrict(next: { [weak self] update, chatPresentationData, selectedMessages, updatingMedia, networkType, preferredStoryHighQuality, animatedEmojiAndGiftStickers, additionalAnimatedEmojiStickers, customChannelDiscussionReadState, customThreadOutgoingReadState, availableReactions, availableMessageEffects, savedMessageTags, defaultReaction, accountPeer, accountCountry, suggestAudioTranscription, promises, topicAuthorId, translationState, maxReadStoryId, recommendedChannels, audioTranscriptionTrial, chatThemes, deviceContactsNumbers, contentSettings in
             let (animatedEmojiStickers, premiumGiftStickers, tonGiftStickers) = animatedEmojiAndGiftStickers
-            let (historyAppearsCleared, pendingUnpinnedAllMessages, pendingRemovedMessages, currentlyPlayingMessageIdAndType, scrollToMessageId, chatHasBots, allAdMessages) = promises
+            let (historyAppearsCleared, pendingUnpinnedAllMessages, pendingRemovedMessages, currentlyPlayingMessageIdAndType, scrollToMessageId, chatHasBots, allAdMessages, shadowBanState) = promises
             
             if measure_isFirstTime {
                 measure_isFirstTime = false
@@ -2338,7 +2547,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
                 self?.holdsReadsForSender.set(holdsReadsForSender)
                 
-                let associatedData = extractAssociatedData(chatLocation: chatLocation, view: view, automaticDownloadNetworkType: networkType, preferredStoryHighQuality: preferredStoryHighQuality, animatedEmojiStickers: animatedEmojiStickers, additionalAnimatedEmojiStickers: additionalAnimatedEmojiStickers, premiumGiftStickers: premiumGiftStickers, tonGiftStickers: tonGiftStickers, subject: subject, currentlyPlayingMessageId: currentlyPlayingMessageIdAndType?.0, isCopyProtectionEnabled: isCopyProtectionEnabled, availableReactions: availableReactions, availableMessageEffects: availableMessageEffects, savedMessageTags: savedMessageTags, defaultReaction: defaultReaction.0, areStarReactionsEnabled: defaultReaction.1, isPremium: isPremium, alwaysDisplayTranscribeButton: alwaysDisplayTranscribeButton, accountPeer: accountPeer, topicAuthorId: topicAuthorId, hasBots: chatHasBots, translateToLanguage: translateToLanguage?.toLang, maxReadStoryId: maxReadStoryId, recommendedChannels: recommendedChannels, audioTranscriptionTrial: audioTranscriptionTrial, chatThemes: chatThemes, deviceContactsNumbers: deviceContactsNumbers, isInline: !rotated, showSensitiveContent: contentSettings.ignoreContentRestrictionReasons.contains("sensitive"), isSuspiciousPeer: isSuspiciousPeer, accountCountry: accountCountry)
+                let associatedData = extractAssociatedData(chatLocation: chatLocation, view: view, automaticDownloadNetworkType: networkType, preferredStoryHighQuality: preferredStoryHighQuality, animatedEmojiStickers: animatedEmojiStickers, additionalAnimatedEmojiStickers: additionalAnimatedEmojiStickers, premiumGiftStickers: premiumGiftStickers, tonGiftStickers: tonGiftStickers, subject: subject, currentlyPlayingMessageId: currentlyPlayingMessageIdAndType?.0, isCopyProtectionEnabled: isCopyProtectionEnabled, availableReactions: availableReactions, availableMessageEffects: availableMessageEffects, savedMessageTags: savedMessageTags, defaultReaction: defaultReaction.0, areStarReactionsEnabled: defaultReaction.1, isPremium: isPremium, alwaysDisplayTranscribeButton: alwaysDisplayTranscribeButton, accountPeer: accountPeer, topicAuthorId: topicAuthorId, hasBots: chatHasBots, translateToLanguage: translateToLanguage?.toLang, maxReadStoryId: maxReadStoryId, recommendedChannels: recommendedChannels, audioTranscriptionTrial: audioTranscriptionTrial, chatThemes: chatThemes, deviceContactsNumbers: deviceContactsNumbers, isInline: !rotated, showSensitiveContent: (contentSettings.ignoreContentRestrictionReasons.contains("sensitive") || ForkSensitiveContentSettings.enabled), isSuspiciousPeer: isSuspiciousPeer, accountCountry: accountCountry)
                 
                 var includeEmbeddedSavedChatInfo = false
                 if case let .replyThread(message) = chatLocation, message.peerId == context.account.peerId, !rotated {
@@ -2369,7 +2578,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
                                 
                 let previousChatHistoryEntriesForViewState = chatHistoryEntriesForViewState.with({ $0 })
-                let (filteredEntries, updatedChatHistoryEntriesForViewState) = chatHistoryEntriesForView(
+                let (filteredEntries, updatedChatHistoryEntriesForViewState, ArenaHiddenCount) = chatHistoryEntriesForView(
                     currentState: previousChatHistoryEntriesForViewState,
                     context: context,
                     location: chatLocation,
@@ -2388,6 +2597,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     skipViewOnceMedia: mode != .bubbles,
                     pendingUnpinnedAllMessages: pendingUnpinnedAllMessages,
                     pendingRemovedMessages: pendingRemovedMessages,
+                    shadowBan: mode == .bubbles ? shadowBanState : nil,
+                    hideServiceMessages: mode == .bubbles && ForkServiceMessageSettings.hidden,
                     associatedData: associatedData,
                     updatingMedia: updatingMedia,
                     customChannelDiscussionReadState: customChannelDiscussionReadState,
@@ -2399,7 +2610,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     pinToTopStableId: pinToTopStableId
                 )
                 let lastHeaderId = filteredEntries.last.flatMap { listMessageDateHeaderId(timestamp: $0.index.timestamp) } ?? 0
-                let processedView = ChatHistoryView(originalView: view, filteredEntries: filteredEntries, associatedData: associatedData, lastHeaderId: lastHeaderId, id: id, locationInput: update.2, ignoreMessagesInTimestampRange: update.3, ignoreMessageIds: update.4)
+                let processedView = ChatHistoryView(originalView: view, filteredEntries: filteredEntries, associatedData: associatedData, lastHeaderId: lastHeaderId, id: id, locationInput: update.2, ignoreMessagesInTimestampRange: update.3, ignoreMessageIds: update.4, ArenaHiddenCount: ArenaHiddenCount)
                 let previousValueAndVersion = previousView.swap((processedView, update.1, selectedMessages, allAdMessages.version))
                 let _ = chatHistoryEntriesForViewState.swap(updatedChatHistoryEntriesForViewState)
                 let previous = previousValueAndVersion?.0
@@ -2409,8 +2620,14 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     assert(update.1 >= previousVersion)
                 }
                                 
+                var transitionType = type
                 if scrollPosition == nil, let originalScrollPosition = originalScrollPosition {
                     switch originalScrollPosition {
+                    case .unread where previous?.id != id:
+                        // Other inputs can still hold back the first transition until a newer
+                        // view arrives. Apply the initial unread position once for this location.
+                        updatedScrollPosition = originalScrollPosition
+                        transitionType = .Initial(fadeIn: false)
                     case let .index(subject, position, _, _, highlight, displayLink, setupReply):
                         if case .upperBound = subject.index {
                             if let previous = previous, previous.filteredEntries.isEmpty {
@@ -2434,7 +2651,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     reason = ChatHistoryViewTransitionReason.InteractiveChanges
                     updatedScrollPosition = nil
                 } else {
-                    switch type {
+                    switch transitionType {
                         case let .Initial(fadeIn):
                             reason = ChatHistoryViewTransitionReason.Initial(fadeIn: fadeIn)
                         case let .Generic(genericType):
@@ -2645,6 +2862,17 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     }
                 }
                 
+                // Fork: "Stay at the latest message after a refresh". A reload keeps the previously visible item stationary; when
+                // the list sat at the newest-message edge, keep following the newest message instead.
+                if let strongSelf = self, strongSelf.context.sharedContext.immediateForkExtrasSettings.stayAtLatestMessageAfterRefresh, updatedScrollPosition == nil, mode == .bubbles, case let .known(offset) = strongSelf.visibleContentOffset(), offset <= 0.9 {
+                    switch reason {
+                    case .Reload, .HoleReload:
+                        updatedScrollPosition = .index(subject: MessageHistoryScrollToSubject(index: .upperBound, quote: nil), position: .top(0.0), directionHint: .Up, animated: false, highlight: false, displayLink: false, setupReply: false)
+                    default:
+                        break
+                    }
+                }
+
                 var rawTransition = preparedChatHistoryViewTransition(from: previous, to: processedView, reason: reason, reverse: reverse, chatLocation: chatLocation, source: source, controllerInteraction: controllerInteraction, scrollPosition: updatedScrollPosition, scrollAnimationCurve: scrollAnimationCurve, initialData: initialData?.initialData, keyboardButtonsMessage: keyboardButtonsMessage, cachedData: initialData?.cachedData, cachedDataMessages: initialData?.cachedDataMessages, readStateData: initialData?.readStateData, flashIndicators: flashIndicators, updatedMessageSelection: previousSelectedMessages != selectedMessages, messageTransitionNode: messageTransitionNode(), allUpdated: !isSavedMusic || forceUpdateAll)
                 if !updatedScrollPositionHolds, let scrollToItem = rawTransition.scrollToItem {
                     rawTransition.scrollToItem = scrollToItem.withHold(.none)
@@ -2693,11 +2921,31 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     
     private func beginReadHistoryManagement() {
         let previousMaxIncomingMessageIndexByNamespace = Atomic<[MessageId.Namespace: MessageIndex]>(value: [:])
-        let readHistory = combineLatest(self.maxVisibleIncomingMessageIndex.get(), self.canReadHistory.get(), self.holdsReadsForSender.get())
+        // Turning Don't Read off gives the chats read only on this device the server's read state back, this one too:
+        // what is on screen has to be read again, though no newer message became visible.
+        let accountPeerId = self.context.account.peerId.toInt64()
+        let ghostLocalReadsRestored: Signal<Int, NoError> = Signal { subscriber in
+            let count = Atomic<Int>(value: 0)
+            subscriber.putNext(0)
+            let observer = NotificationCenter.default.addObserver(forName: ForkGhostModeSettings.ghostLocalReadsRestoredNotification, object: nil, queue: nil, using: { notification in
+                guard (notification.userInfo?["accountPeerId"] as? Int64) == accountPeerId else {
+                    return
+                }
+                subscriber.putNext(count.modify { $0 + 1 })
+            })
+            return ActionDisposable {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+        let lastGhostLocalReadsRestored = Atomic<Int>(value: 0)
+        let readHistory = combineLatest(self.maxVisibleIncomingMessageIndex.get(), self.canReadHistory.get(), self.holdsReadsForSender.get(), ghostLocalReadsRestored)
         
-        self.readHistoryDisposable.set((readHistory |> deliverOnMainQueue).startStrict(next: { [weak self] messageIndex, canRead, holdsReadsForSender in
+        self.readHistoryDisposable.set((readHistory |> deliverOnMainQueue).startStrict(next: { [weak self] messageIndex, canRead, holdsReadsForSender, ghostLocalReadsRestoredCount in
             guard let strongSelf = self else {
                 return
+            }
+            if lastGhostLocalReadsRestored.swap(ghostLocalReadsRestoredCount) != ghostLocalReadsRestoredCount {
+                let _ = previousMaxIncomingMessageIndexByNamespace.swap([:])
             }
             if !canRead || holdsReadsForSender {
                 return
@@ -2735,7 +2983,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     strongSelf.updateReadHistoryActions()
                     strongSelf.messageReadMetricsTracker?.setIsActive(strongSelf.canReadHistoryValue)
 
-                    if strongSelf.canReadHistoryValue && !strongSelf.suspendReadingReactions && !strongSelf.messageIdsScheduledForMarkAsSeen.isEmpty {
+                    if strongSelf.canReadHistoryValue && !strongSelf.suspendReadingReactions && !(strongSelf.context.sharedContext.immediateExperimentalUISettings.skipReadHistory || strongSelf.ghostSuppressesReads) && !strongSelf.messageIdsScheduledForMarkAsSeen.isEmpty {
                         let messageIds = strongSelf.messageIdsScheduledForMarkAsSeen
                         strongSelf.messageIdsScheduledForMarkAsSeen.removeAll()
                         context?.account.viewTracker.updateMarkMentionsSeenForMessageIds(messageIds: messageIds)
@@ -3533,6 +3781,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
             }
             
+            if historyView.ArenaHiddenCount > 0 {
+                messageIdsWithUnseenPersonalMention.append(contentsOf: ArenaHiddenUnseenMentions(historyView, indexRange: indexRange))
+            }
+
             if !messageIdsWithViewCount.isEmpty {
                 self.messageProcessingManager.add(messageIdsWithViewCount.map { MessageAndThreadId(messageId: $0, threadId: nil) })
             }
@@ -3688,6 +3940,16 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         })
         
         if let loaded = displayedRange.visibleRange, let firstEntry = historyView.filteredEntries.first, let lastEntry = historyView.filteredEntries.last {
+            // Shadow-banned messages are not entries: anchor on the window's real edges, or loading stalls behind 22+ of them,
+            // and grow the window with them, or a hidden run of 45+ (at the bottom too) yields windows with nothing visible.
+            var earlierAnchorIndex = firstEntry.index
+            var laterAnchorIndex = lastEntry.index
+            if historyView.ArenaHiddenCount > 0 {
+                earlierAnchorIndex = historyView.originalView.entries.first?.index ?? earlierAnchorIndex
+                laterAnchorIndex = historyView.originalView.entries.last?.index ?? laterAnchorIndex
+            }
+            let windowCount = TelegramShadowBan.historyWindowCount(historyMessageCount, hiddenCount: historyView.ArenaHiddenCount)
+
             var mathesFirst = false
             if loaded.firstIndex <= 5 {
                 var firstHasGroups = false
@@ -3729,16 +3991,16 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             }
             
             if mathesFirst && historyView.originalView.laterId != nil {
-                let locationInput: ChatHistoryLocation = .Navigation(index: .message(lastEntry.index), anchorIndex: .message(lastEntry.index), count: historyMessageCount, highlight: false)
+                let locationInput: ChatHistoryLocation = .Navigation(index: .message(laterAnchorIndex), anchorIndex: .message(laterAnchorIndex), count: windowCount, highlight: false)
                 if self.chatHistoryLocationValue?.content != locationInput {
                     self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
                 }
             } else if mathesFirst, historyView.originalView.laterId == nil, !historyView.originalView.holeLater, let chatHistoryLocationValue = self.chatHistoryLocationValue, !chatHistoryLocationValue.isAtUpperBound, historyView.originalView.anchorIndex != .upperBound {
                 if self.chatHistoryLocationValue == historyView.locationInput {
-                    self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Navigation(index: .upperBound, anchorIndex: .upperBound, count: historyMessageCount, highlight: false), id: self.takeNextHistoryLocationId())
+                    self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Navigation(index: .upperBound, anchorIndex: .upperBound, count: windowCount, highlight: false), id: self.takeNextHistoryLocationId())
                 }
             } else if mathesLast {
-                let locationInput: ChatHistoryLocation = .Navigation(index: .message(firstEntry.index), anchorIndex: .message(firstEntry.index), count: historyMessageCount, highlight: false)
+                let locationInput: ChatHistoryLocation = .Navigation(index: .message(earlierAnchorIndex), anchorIndex: .message(earlierAnchorIndex), count: windowCount, highlight: false)
                 if historyView.originalView.earlierId != nil {
                     if self.chatHistoryLocationValue?.content != locationInput {
                         self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
@@ -4093,6 +4355,58 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private func updateMaxVisibleReadIncomingMessageIndex(_ index: MessageIndex) {
         self.maxVisibleIncomingMessageIndex.set(index)
     }
+
+    /// Every message of the loaded window is hidden by the shadow ban: load the next window instead of showing «no messages».
+    /// Returns false when nothing is left to load, so the chat really has no visible messages.
+    private func ArenaLoadPastHiddenWindow(_ historyView: ChatHistoryView) -> Bool {
+        let originalView = historyView.originalView
+        guard let firstEntry = originalView.entries.first, let lastEntry = originalView.entries.last else {
+            return false
+        }
+        let canLoadEarlier = originalView.earlierId != nil || originalView.holeEarlier
+        let canLoadLater = originalView.laterId != nil || originalView.holeLater
+        guard let direction = self.ArenaHiddenWindowWalk.next(canLoadEarlier: canLoadEarlier, canLoadLater: canLoadLater) else {
+            return false
+        }
+        let anchorIndex = direction == .earlier ? firstEntry.index : lastEntry.index
+        let windowCount = TelegramShadowBan.historyWindowCount(historyMessageCount, hiddenCount: originalView.entries.count)
+        let locationInput: ChatHistoryLocation = .Navigation(index: .message(anchorIndex), anchorIndex: .message(anchorIndex), count: windowCount, highlight: false)
+        if self.chatHistoryLocationValue?.content != locationInput {
+            self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
+        }
+        return true
+    }
+
+    /// Shadow-banned messages after the newest read one, up to the next visible message, are never on screen: count them as
+    /// read, or the chat keeps an unread badge for them.
+    private func ArenaReadIndexPastHiddenMessages(_ index: MessageIndex) -> MessageIndex {
+        guard let historyView = (self.listView.opaqueTransactionState as? ChatHistoryTransactionOpaqueState)?.historyView, historyView.ArenaHiddenCount > 0 else {
+            return index
+        }
+        // Called on every scroll frame, and windows grow with hidden messages: compute once per history view and index.
+        let viewKey = ObjectIdentifier(historyView.originalView)
+        let windowEnd = historyView.originalView.entries.last?.index
+        if let cache = self.ArenaReadIndexCache, cache.view == viewKey, cache.windowEnd == windowEnd, cache.index == index {
+            return cache.result
+        }
+        var visibleIndices: [MessageIndex] = []
+        for entry in historyView.filteredEntries {
+            switch entry {
+            case let .MessageEntry(message, _, _, _, _, _):
+                if message.adAttribute == nil {
+                    visibleIndices.append(message.index)
+                }
+            case let .MessageGroupEntry(_, messages, _):
+                visibleIndices.append(contentsOf: messages.map { $0.0.index })
+            default:
+                break
+            }
+        }
+        visibleIndices.sort()
+        let result = TelegramShadowBan.readIndexPastHidden(index, visibleIndices: visibleIndices, windowIndices: historyView.originalView.entries.map(\.index))
+        self.ArenaReadIndexCache = (viewKey, windowEnd, index, result)
+        return result
+    }
     
     private func enqueueHistoryViewTransition(_ transition: ChatHistoryListViewTransition) {
         var transition = transition
@@ -4173,6 +4487,15 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.hasActiveTransition = true
         let transition = self.enqueuedHistoryViewTransitions.removeFirst()
 
+        let accessibilityNavigationTargetMessageId = UIAccessibility.isVoiceOverRunning ? self.controllerInteraction.accessibilityNavigationTargetMessageId : nil
+        var accessibilityFocusedMessageId: MessageId?
+        if UIAccessibility.isVoiceOverRunning {
+            self.forEachVisibleMessageItemNode { itemNode in
+                if accessibilityFocusedMessageId == nil, itemNode.accessibilityContainsFocus(), let item = itemNode.item {
+                    accessibilityFocusedMessageId = item.content.firstMessage.id
+                }
+            }
+        }
         // Record live arrivals before creating their content nodes. Loading another history
         // window (including a reply jump) must never look like a newly received transfer.
         if case .InteractiveChanges = transition.reason,
@@ -4418,6 +4741,25 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
 
         let completion: (Bool, ListViewDisplayedItemRange) -> Void = { [weak self] wasTransformed, visibleRange in
             if let strongSelf = self {
+                if let scrollToItem = transition.scrollToItem {
+                    // Built inside the autoclosure: walking every visible node and joining a
+                    // string per item is not something to pay for on an applied transition when
+                    // logging is off.
+                    let visibleMessageSummary: () -> String = {
+                        var visibleMessages: [String] = []
+                        strongSelf.forEachVisibleMessageItemNode { itemNode in
+                            if let item = itemNode.item {
+                                // Through the backend: `itemNode.frame` is list-space only on ListViewImpl.
+                                let minY = strongSelf.listView.itemNodeFrame(itemNode)?.minY ?? 0.0
+                                visibleMessages.append("\(Int(minY)):\(item.message.index)")
+                            }
+                        }
+                        return visibleMessages.joined(separator: ",")
+                    }
+                    if ForkInstrumentation.isEnabled {
+                        Logger.shared.log("ChatUnreadPosition", "list-applied peer=\(String(describing: strongSelf.chatLocation.peerId)) targetListIndex=\(scrollToItem.index) targetPosition=\(scrollToItem.position) reason=\(transition.reason) visibleRange=\(visibleRange) visibleMessages=\(visibleMessageSummary())")
+                    }
+                }
                 strongSelf.currentAppliedDeleteAnimationCorrelationIds.removeAll()
                 
                 var newIncomingReactions: [MessageId: (value: MessageReaction.Reaction, isLarge: Bool)] = [:]
@@ -4493,7 +4835,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
                 
                 strongSelf.historyView = transition.historyView
-                
+                if let newestEntryIndex = transition.historyView.filteredEntries.last?.index, newestEntryIndex != strongSelf.ArenaHiddenWindowWalkProgressIndex {
+                    // New visible messages: the walk past hidden ones starts over. Back at the same place it keeps its steps,
+                    // so a hidden run too long for the windows to bridge can't make the list reload forever.
+                    strongSelf.ArenaHiddenWindowWalkProgressIndex = newestEntryIndex
+                    strongSelf.ArenaHiddenWindowWalk = TelegramShadowBan.HiddenWindowWalk()
+                }
+
                 let loadState: ChatHistoryNodeLoadState
                 var alwaysHasMessages = false
                 if case .custom = strongSelf.source {
@@ -4507,6 +4855,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 } else if let historyView = strongSelf.historyView {
                     if historyView.filteredEntries.isEmpty {
                         if historyView.originalView.isLoading {
+                            loadState = .loading(false)
+                        } else if historyView.ArenaHiddenCount > 0, strongSelf.ArenaLoadPastHiddenWindow(historyView) {
                             loadState = .loading(false)
                         } else if let firstEntry = historyView.originalView.entries.first {
                             var emptyType = ChatHistoryNodeLoadState.EmptyType.generic
@@ -4578,7 +4928,22 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                         f(loadState, isAnimated)
                     }
                 }
-                
+
+                if transition.historyView.ArenaHiddenCount > 0 && !transition.historyView.filteredEntries.isEmpty {
+                    // A hidden message can arrive without changing the list, and then no scroll callback reads it:
+                    // at the bottom of the chat everything up to the newest message is read.
+                    if strongSelf.isScrollAtBottomPosition && transition.historyView.originalView.laterId == nil && !transition.historyView.originalView.holeLater, let lastIndex = transition.historyView.originalView.entries.last?.index {
+                        strongSelf.updateMaxVisibleReadIncomingMessageIndex(lastIndex)
+                    }
+                    // The displayed-range pass then consumes its unseen mention. Force it only when the list didn't change:
+                    // a transaction that did reports its new range itself, and the 10 s refresh timer covers the rest.
+                    if transition.insertItems.isEmpty && transition.deleteItems.isEmpty && transition.updateItems.isEmpty {
+                        Queue.mainQueue().justDispatch { [weak self] in
+                            self?.listView.updateVisibleItemRange(force: true)
+                        }
+                    }
+                }
+
                 var hasAnyMessages = false
                 var hasAtLeast3Messages = false
                 var hasPlentyOfMessages = false
@@ -4768,6 +5133,32 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     }
                 }
                 strongSelf.hasActiveTransition = false
+
+                if let accessibilityNavigationTargetMessageId {
+                    var didRestoreAccessibilityNavigationTarget = false
+                    strongSelf.forEachVisibleMessageItemNode { itemNode in
+                        if let item = itemNode.item, item.content.contains(where: { $0.0.id == accessibilityNavigationTargetMessageId }) {
+                            didRestoreAccessibilityNavigationTarget = true
+                            if strongSelf.controllerInteraction.accessibilityNavigationTargetMessageId == accessibilityNavigationTargetMessageId {
+                                strongSelf.controllerInteraction.accessibilityNavigationTargetMessageId = nil
+                            }
+                            itemNode.restoreAccessibilityFocus()
+                        }
+                    }
+                    if !didRestoreAccessibilityNavigationTarget, let accessibilityFocusedMessageId {
+                        strongSelf.forEachVisibleMessageItemNode { itemNode in
+                            if let item = itemNode.item, item.content.contains(where: { $0.0.id == accessibilityFocusedMessageId }) {
+                                itemNode.restoreAccessibilityFocus()
+                            }
+                        }
+                    }
+                } else if let accessibilityFocusedMessageId {
+                    strongSelf.forEachVisibleMessageItemNode { itemNode in
+                        if let item = itemNode.item, item.content.contains(where: { $0.0.id == accessibilityFocusedMessageId }) {
+                            itemNode.restoreAccessibilityFocus()
+                        }
+                    }
+                }
                 
                 if let previousCloneView {
                     previousCloneView.transform = strongSelf.view.transform
@@ -4996,7 +5387,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.historyDisposable.set(nil)
     }
     
-    private func updateReadHistoryActions() {
+    func updateReadHistoryActions() {
         let canRead = self.canReadHistoryValue && self.isScrollAtBottomPosition
         
         if canRead != (self.interactiveReadActionDisposable != nil) {
@@ -5006,7 +5397,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     self.interactiveReadActionDisposable = nil
                 }
             } else if self.interactiveReadActionDisposable == nil {
-                if !self.context.sharedContext.immediateExperimentalUISettings.skipReadHistory && !self.context.account.isSupportUser {
+                if !(self.context.sharedContext.immediateExperimentalUISettings.skipReadHistory || self.ghostSuppressesReads) && !self.context.account.isSupportUser {
                     if case let .peer(peerId) = self.chatLocation {
                         self.interactiveReadActionDisposable = self.context.engine.messages.installInteractiveReadMessagesAction(peerId: peerId, threadId: nil)
                     } else if case let .replyThread(replyThread) = self.chatLocation, (replyThread.isForumPost || replyThread.isMonoforumPost) {
@@ -5024,6 +5415,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
             } else if self.interactiveReadReactionsDisposable == nil {
                 if case let .peer(peerId) = self.chatLocation {
+                    // Seeing reactions and poll votes on the account's own messages is never a read receipt (it is
+                    // readMessageContents on its own message), so Don't Read leaves it alone: suppressing it left the
+                    // reactions button's counter on screen for good.
                     if !self.context.sharedContext.immediateExperimentalUISettings.skipReadHistory {
                         let visibleMessageRange = self.visibleMessageRange
                         self.interactiveReadReactionsDisposable = context.engine.messages.installInteractiveReadReactionsAction(peerId: peerId, getVisibleRange: {

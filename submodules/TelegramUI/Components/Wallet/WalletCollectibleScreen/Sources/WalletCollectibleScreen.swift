@@ -156,6 +156,7 @@ private final class WalletCollectibleActionComponent: Component {
             transition: ComponentTransition
         ) -> CGSize {
             self.component = component
+            let fontSize: CGFloat = 17.0
             let size = CGSize(width: availableSize.width, height: 58.0)
             self.backgroundView.backgroundColor = component.theme.list.itemModalBlocksBackgroundColor
             transition.setFrame(view: self.backgroundView, frame: CGRect(origin: .zero, size: size))
@@ -188,7 +189,7 @@ private final class WalletCollectibleActionComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: component.title,
-                        font: Font.medium(11.0),
+                        font: Font.medium(floor(fontSize * 11.0 / 17.0)),
                         textColor: component.theme.list.itemAccentColor
                     )),
                     horizontalAlignment: .center,
@@ -270,7 +271,7 @@ private final class WalletCollectibleHeaderButtonComponent: Component {
         }
 
         func update(component: WalletCollectibleHeaderButtonComponent, availableSize: CGSize, transition: ComponentTransition) -> CGSize {
-            self.component = component
+            let fontSize: CGFloat = 17.0
             let bounds = CGRect(origin: .zero, size: availableSize)
             self.backgroundView.update(size: bounds.size, cornerRadius: 16.0, isDark: true, tintColor: .init(kind: .custom(style: .default, color: component.buttonColor)), isInteractive: true, transition: transition)
             transition.setFrame(view: self.backgroundView, frame: bounds)
@@ -294,7 +295,7 @@ private final class WalletCollectibleHeaderButtonComponent: Component {
             let titleSize = self.title.update(
                 transition: transition,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.regular(11.0), textColor: .white)),
+                    text: .plain(NSAttributedString(string: component.title, font: Font.regular(floor(fontSize * 11.0 / 17.0)), textColor: .white)),
                     horizontalAlignment: .center,
                     maximumNumberOfLines: 1
                 )),
@@ -328,15 +329,17 @@ private final class WalletCollectibleTraitValueComponent: Component {
     let theme: PresentationTheme
     let value: String
     let rarity: String
+    let fontSize: CGFloat
 
-    init(theme: PresentationTheme, value: String, rarity: String) {
+    init(theme: PresentationTheme, value: String, rarity: String, fontSize: CGFloat) {
         self.theme = theme
         self.value = value
         self.rarity = rarity
+        self.fontSize = fontSize
     }
 
     static func ==(lhs: WalletCollectibleTraitValueComponent, rhs: WalletCollectibleTraitValueComponent) -> Bool {
-        return lhs.theme === rhs.theme && lhs.value == rhs.value && lhs.rarity == rhs.rarity
+        return lhs.theme === rhs.theme && lhs.value == rhs.value && lhs.rarity == rhs.rarity && lhs.fontSize == rhs.fontSize
     }
 
     final class View: UIView {
@@ -356,12 +359,13 @@ private final class WalletCollectibleTraitValueComponent: Component {
         }
 
         func update(component: WalletCollectibleTraitValueComponent, availableSize: CGSize, transition: ComponentTransition) -> CGSize {
+            let fontSize = component.fontSize
             let valueSize = self.value.update(
                 transition: transition,
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: component.value,
-                        font: Font.regular(15.0),
+                        font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                         textColor: component.theme.list.itemPrimaryTextColor
                     )),
                     maximumNumberOfLines: 1
@@ -374,7 +378,7 @@ private final class WalletCollectibleTraitValueComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(
                         string: component.rarity,
-                        font: Font.regular(11.0),
+                        font: Font.regular(floor(fontSize * 11.0 / 17.0)),
                         textColor: component.theme.list.itemAccentColor
                     )),
                     maximumNumberOfLines: 1
@@ -1093,9 +1097,10 @@ private final class WalletCollectibleContentComponent: Component {
             theme: PresentationTheme,
             strings: PresentationStrings,
             dateTimeFormat: PresentationDateTimeFormat,
-            displaysOwner: Bool
+            displaysOwner: Bool,
+            fontSize: CGFloat
         ) -> [TableComponent.Item] {
-            let ownerFont = Font.monospace(15.0)
+            let ownerFont = Font.monospace(floor(fontSize * 15.0 / 17.0))
             let ownerAddress = component.context.walletContext?.stateValue.walletAddress ?? ""
             let ownerText = NSMutableAttributedString()
             var ownerIndex = ownerAddress.startIndex
@@ -1133,7 +1138,8 @@ private final class WalletCollectibleContentComponent: Component {
                         content: AnyComponent(WalletCollectibleTraitValueComponent(
                             theme: theme,
                             value: model.value,
-                            rarity: model.rarity
+                            rarity: model.rarity,
+                            fontSize: fontSize
                         )),
                         action: { [weak self] in
                             self?.openGiftVariants(attributeKey: "model")
@@ -1147,7 +1153,8 @@ private final class WalletCollectibleContentComponent: Component {
                         content: AnyComponent(WalletCollectibleTraitValueComponent(
                             theme: theme,
                             value: backdrop.value,
-                            rarity: backdrop.rarity
+                            rarity: backdrop.rarity,
+                            fontSize: fontSize
                         )),
                         action: { [weak self] in
                             self?.openGiftVariants(attributeKey: "backdrop")
@@ -1161,7 +1168,8 @@ private final class WalletCollectibleContentComponent: Component {
                         content: AnyComponent(WalletCollectibleTraitValueComponent(
                             theme: theme,
                             value: symbol.value,
-                            rarity: symbol.rarity
+                            rarity: symbol.rarity,
+                            fontSize: fontSize
                         )),
                         action: { [weak self] in
                             self?.openGiftVariants(attributeKey: "symbol")
@@ -1181,7 +1189,7 @@ private final class WalletCollectibleContentComponent: Component {
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.Gift_Unique_Issued("\(issuedString)/\(totalString)").string,
-                            font: Font.regular(15.0),
+                            font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                             textColor: theme.list.itemPrimaryTextColor
                         )),
                         maximumNumberOfLines: 1
@@ -1195,7 +1203,8 @@ private final class WalletCollectibleContentComponent: Component {
                             content: AnyComponent(WalletCollectibleTraitValueComponent(
                                 theme: theme,
                                 value: "~\(formatCurrencyAmount(valueAmount, currency: valueCurrency))",
-                                rarity: strings.Gift_Unique_LearnMore
+                                rarity: strings.Gift_Unique_LearnMore,
+                                fontSize: fontSize
                             )),
                             action: { [weak self] in
                                 self?.openValue()
@@ -1215,7 +1224,7 @@ private final class WalletCollectibleContentComponent: Component {
             transition: ComponentTransition
         ) -> CGSize {
             let environment = environment[EnvironmentType.self].value
-            self.component = component
+            let fontSize: CGFloat = 17.0
             self.environment = environment
             self.componentState = state
             if self.configuredAddress != component.collectible.address {
@@ -1322,8 +1331,8 @@ private final class WalletCollectibleContentComponent: Component {
                 self.wearButton.view?.isHidden = true
                 self.sellButton.view?.isHidden = true
 
-                let titleFont = Font.bold(20.0)
-                let numberFont = headerGift.number < 1000 ? titleFont : Font.bold(15.0)
+                let titleFont = Font.bold(floor(fontSize * 20.0 / 17.0))
+                let numberFont = headerGift.number < 1000 ? titleFont : Font.bold(floor(fontSize * 15.0 / 17.0))
                 let titleString = NSMutableAttributedString(string: headerGift.title + " ", font: titleFont, textColor: .white)
                 titleString.append(NSAttributedString(string: "#" + formatCollectibleNumber(headerGift.number, dateTimeFormat: environment.dateTimeFormat), font: numberFont, textColor: vibrantColor))
                 let titleSize = self.giftTitle.update(
@@ -1458,7 +1467,7 @@ private final class WalletCollectibleContentComponent: Component {
                         component: AnyComponent(BalancedTextComponent(
                             text: .plain(NSAttributedString(
                                 string: description,
-                                font: Font.regular(15.0),
+                                font: Font.regular(floor(fontSize * 15.0 / 17.0)),
                                 textColor: theme.actionSheet.secondaryTextColor,
                                 paragraphAlignment: .center
                             )),
@@ -1573,7 +1582,7 @@ private final class WalletCollectibleContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(TableComponent(
                         theme: theme,
-                        items: self.giftTableItems(component: component, theme: theme, strings: environment.strings, dateTimeFormat: environment.dateTimeFormat, displaysOwner: !isDuo)
+                        items: self.giftTableItems(component: component, theme: theme, strings: environment.strings, dateTimeFormat: environment.dateTimeFormat, displaysOwner: !isDuo, fontSize: fontSize)
                     )),
                     environment: {},
                     containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 1000.0)
@@ -1618,7 +1627,7 @@ private final class WalletCollectibleContentComponent: Component {
                                 selected: displayed
                             ))),
                             AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: environment.strings.Wallet_Collectible_AlsoShowInMyGifts, font: Font.regular(15.0), textColor: theme.list.itemPrimaryTextColor))
+                                text: .plain(NSAttributedString(string: environment.strings.Wallet_Collectible_AlsoShowInMyGifts, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor))
                             )))
                         ], spacing: 10.0)),
                         effectAlignment: .center,
@@ -1670,14 +1679,14 @@ private final class WalletCollectibleContentComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
                     ),
                     content: AnyComponentWithIdentity(id: "OK", component: AnyComponent(Text(
                         text: environment.strings.Common_OK,
-                        font: Font.semibold(17.0),
+                        font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                         color: theme.list.itemCheckColors.foregroundColor
                     ))),
                     action: { [weak self] in
@@ -1873,7 +1882,7 @@ private final class WalletCollectibleSheetComponent: CombinedComponent {
                         animateOut: animateOut,
                         screenSize: context.availableSize
                     )),
-                    style: .glass,
+                    style: .legacy,
                     backgroundColor: .color(context.component.collectible.kind == .gift ? environment.theme.list.modalPlainBackgroundColor : environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

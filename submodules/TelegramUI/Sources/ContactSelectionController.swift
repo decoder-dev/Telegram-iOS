@@ -125,9 +125,7 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
         
         self.presentationData = params.updatedPresentationData?.initial ?? params.context.sharedContext.currentPresentationData.with { $0 }
         
-        var glass = false
         if case .glass = params.style {
-            glass = true
             self.presentationData = self.presentationData.withUpdated(theme: self.presentationData.theme.withModalBlocksBackground())
         }
         
@@ -176,16 +174,10 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
         
         self.title = self.titleProducer(self.presentationData.strings)
         
-        if glass {
-        } else {
-            self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
-        }
+        self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
         
         if self.multipleSelection == .always {
-            if glass {
-            } else {
-                self.navigationItem.rightBarButtonItem = UIBarButtonItem(image: PresentationResourcesRootController.navigationCompactSearchIcon(self.presentationData.theme), style: .plain, target: self, action: #selector(self.beginSearch))
-            }
+            self.navigationItem.rightBarButtonItem = UIBarButtonItem(image: PresentationResourcesRootController.navigationCompactSearchIcon(self.presentationData.theme), style: .plain, target: self, action: #selector(self.beginSearch))
         } else if self.multipleSelection == .possible {
             self.navigationItem.rightBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Select, style: .plain, target: self, action: #selector(self.beginSelection))
         }
@@ -553,8 +545,6 @@ class ContactSelectionControllerImpl: ViewController, ContactSelectionController
     }
 }
 
-private let searchBarFont = Font.regular(17.0)
-
 final class ContactsSearchNavigationContentNode: NavigationBarContentNode {
     private var presentationData: PresentationData
     
@@ -563,8 +553,9 @@ final class ContactsSearchNavigationContentNode: NavigationBarContentNode {
     init(presentationData: PresentationData, dismissSearch: @escaping () -> Void, updateSearchQuery: @escaping (String) -> Void) {
         self.presentationData = presentationData
         
-        self.searchBar = SearchBarNode(theme: SearchBarNodeTheme(theme: presentationData.theme, hasSeparator: false), presentationTheme: presentationData.theme, strings: presentationData.strings, fieldStyle: .modern)
-        self.searchBar.placeholderString = NSAttributedString(string: presentationData.strings.Common_Search, font: searchBarFont, textColor: presentationData.theme.rootController.navigationSearchBar.inputPlaceholderTextColor)
+        let contentFontSize = presentationData.listsFontSize.baseDisplaySize
+        self.searchBar = SearchBarNode(theme: SearchBarNodeTheme(theme: presentationData.theme, hasSeparator: false), presentationTheme: presentationData.theme, strings: presentationData.strings, fieldStyle: .modern, contentFontSize: contentFontSize)
+        self.searchBar.placeholderString = NSAttributedString(string: presentationData.strings.Common_Search, font: Font.regular(contentFontSize), textColor: presentationData.theme.rootController.navigationSearchBar.inputPlaceholderTextColor)
         
         super.init()
         
@@ -609,7 +600,9 @@ final class ContactsSearchNavigationContentNode: NavigationBarContentNode {
     
     func updatePresentationData(_ presentationData: PresentationData) {
         self.presentationData = presentationData
-        self.searchBar.updateThemeAndStrings(theme: SearchBarNodeTheme(theme: presentationData.theme, hasSeparator: false), presentationTheme: presentationData.theme, strings: presentationData.strings)
+        let contentFontSize = presentationData.listsFontSize.baseDisplaySize
+        self.searchBar.updateThemeAndStrings(theme: SearchBarNodeTheme(theme: presentationData.theme, hasSeparator: false), presentationTheme: presentationData.theme, strings: presentationData.strings, contentFontSize: contentFontSize)
+        self.searchBar.placeholderString = NSAttributedString(string: presentationData.strings.Common_Search, font: Font.regular(contentFontSize), textColor: presentationData.theme.rootController.navigationSearchBar.inputPlaceholderTextColor)
     }
 }
 

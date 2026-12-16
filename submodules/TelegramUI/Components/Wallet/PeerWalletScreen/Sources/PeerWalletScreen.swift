@@ -556,7 +556,7 @@ private final class PeerWalletOverlayComponent: Component {
                     return AnyComponent(BalancedTextComponent(
                         text: .plain(NSAttributedString(
                             string: noticeString,
-                            font: Font.semibold(17.0),
+                            font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                             textColor: color,
                             paragraphAlignment: .center
                         )),
@@ -582,6 +582,7 @@ private final class PeerWalletOverlayComponent: Component {
             }
             let cardHeightLimit = max(1.0, buttonTop - 24.0 - cardTopLimit)
             let cardWidth = min(430.0, max(1.0, contentWidth - 44.0), cardHeightLimit * 370.0 / 220.0)
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let cardSize = self.card.update(
                 transition: transition,
                 component: AnyComponent(WalletCardComponent(
@@ -590,6 +591,7 @@ private final class PeerWalletOverlayComponent: Component {
                     fiatCurrency: state.fiatCurrency,
                     fiatRate: state.fiatRate,
                     dateTimeFormat: environment.dateTimeFormat,
+                    fontSize: fontSize,
                     name: state.peer.debugDisplayTitle.uppercased(),
                     address: state.address ?? "",
                     isVisible: environment.isVisible,
@@ -657,7 +659,7 @@ private final class PeerWalletOverlayComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
+                        style: .legacy,
                         color: buttonColor,
                         foreground: buttonForegroundColor,
                         pressedColor: buttonColor.withMultipliedAlpha(0.9),
@@ -665,7 +667,7 @@ private final class PeerWalletOverlayComponent: Component {
                     ),
                     content: AnyComponentWithIdentity(id: "send", component: AnyComponent(Text(
                         text: isOwnWallet ? environment.strings.Wallet_Transaction_OpenWallet : (showsWalletInfo ? environment.strings.Wallet_HowDoesItWork : environment.strings.Wallet_SendMoney),
-                        font: Font.semibold(17.0),
+                        font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
                         color: buttonForegroundColor
                     ))),
                     isEnabled: isOwnWallet || showsWalletInfo || (component.context.walletContext != nil && state.card != nil),

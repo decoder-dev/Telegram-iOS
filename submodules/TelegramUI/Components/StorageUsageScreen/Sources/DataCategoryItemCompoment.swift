@@ -20,19 +20,22 @@ private final class SubItemComponent: Component {
     let isIncoming: Bool
     let value: Int64
     let hasNext: Bool
+    let fontSize: CGFloat
     
     init(
         theme: PresentationTheme,
         strings: PresentationStrings,
         isIncoming: Bool,
         value: Int64,
-        hasNext: Bool
+        hasNext: Bool,
+        fontSize: CGFloat
     ) {
         self.theme = theme
         self.strings = strings
         self.isIncoming = isIncoming
         self.value = value
         self.hasNext = hasNext
+        self.fontSize = fontSize
     }
     
     static func ==(lhs: SubItemComponent, rhs: SubItemComponent) -> Bool {
@@ -46,6 +49,9 @@ private final class SubItemComponent: Component {
             return false
         }
         if lhs.value != rhs.value {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -152,9 +158,10 @@ private final class SubItemComponent: Component {
                 fractionString = ""
             }*/
             
+            let rowFontSize = component.fontSize
             let labelSize = self.label.update(
                 transition: transition,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: dataSizeString(Int(component.value), formatting: DataSizeStringFormatting(strings: component.strings, decimalSeparator: ".")), font: Font.regular(17.0), textColor: component.theme.list.itemSecondaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: dataSizeString(Int(component.value), formatting: DataSizeStringFormatting(strings: component.strings, decimalSeparator: ".")), font: Font.regular(rowFontSize), textColor: component.theme.list.itemSecondaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
@@ -162,7 +169,7 @@ private final class SubItemComponent: Component {
             
             let titleValueSize = self.titleValue.update(
                 transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: fractionString, font: Font.regular(17.0), textColor: component.theme.list.itemSecondaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: fractionString, font: Font.regular(rowFontSize), textColor: component.theme.list.itemSecondaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
@@ -170,12 +177,12 @@ private final class SubItemComponent: Component {
             
             let titleSize = self.title.update(
                 transition: transition,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: component.isIncoming ? component.strings.DataUsage_MediaDirectionIncoming : component.strings.DataUsage_MediaDirectionOutgoing, font: Font.regular(17.0), textColor: component.theme.list.itemPrimaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: component.isIncoming ? component.strings.DataUsage_MediaDirectionIncoming : component.strings.DataUsage_MediaDirectionOutgoing, font: Font.regular(rowFontSize), textColor: component.theme.list.itemPrimaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
             
-            let height: CGFloat = 52.0
+            let height = max(52.0, PresentationLayoutMetrics.minimumInteractiveSize, titleSize.height + 20.0)
             
             let titleFrame = CGRect(origin: CGPoint(x: leftInset, y: floor((height - titleSize.height) / 2.0)), size: titleSize)
             let titleValueFrame = CGRect(origin: CGPoint(x: titleFrame.maxX + 4.0, y: floor((height - titleValueSize.height) / 2.0)), size: titleValueSize)
@@ -241,6 +248,7 @@ final class DataCategoryItemComponent: Component {
     let category: DataCategoriesComponent.CategoryData
     let isExpanded: Bool
     let hasNext: Bool
+    let fontSize: CGFloat
     let action: ((DataUsageScreenComponent.Category) -> Void)?
     
     init(
@@ -249,6 +257,7 @@ final class DataCategoryItemComponent: Component {
         category: DataCategoriesComponent.CategoryData,
         isExpanded: Bool,
         hasNext: Bool,
+        fontSize: CGFloat,
         action: ((DataUsageScreenComponent.Category) -> Void)?
     ) {
         self.theme = theme
@@ -256,6 +265,7 @@ final class DataCategoryItemComponent: Component {
         self.category = category
         self.isExpanded = isExpanded
         self.hasNext = hasNext
+        self.fontSize = fontSize
         self.action = action
     }
     
@@ -273,6 +283,9 @@ final class DataCategoryItemComponent: Component {
             return false
         }
         if lhs.hasNext != rhs.hasNext {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -446,9 +459,10 @@ final class DataCategoryItemComponent: Component {
                 fractionString = ""
             }
             
+            let rowFontSize = component.fontSize
             let labelSize = self.label.update(
                 transition: transition,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: dataSizeString(Int(component.category.size), formatting: DataSizeStringFormatting(strings: component.strings, decimalSeparator: ".")), font: Font.regular(17.0), textColor: component.theme.list.itemSecondaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: dataSizeString(Int(component.category.size), formatting: DataSizeStringFormatting(strings: component.strings, decimalSeparator: ".")), font: Font.regular(rowFontSize), textColor: component.theme.list.itemSecondaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
@@ -456,7 +470,7 @@ final class DataCategoryItemComponent: Component {
             
             let titleValueSize = self.titleValue.update(
                 transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: fractionString, font: Font.regular(17.0), textColor: component.theme.list.itemSecondaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: fractionString, font: Font.regular(rowFontSize), textColor: component.theme.list.itemSecondaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
@@ -464,12 +478,12 @@ final class DataCategoryItemComponent: Component {
             
             let titleSize = self.title.update(
                 transition: transition,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: component.category.title, font: Font.regular(17.0), textColor: component.theme.list.itemPrimaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: component.category.title, font: Font.regular(rowFontSize), textColor: component.theme.list.itemPrimaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: availableWidth, height: 100.0)
             )
             
-            var height: CGFloat = 52.0
+            var height = max(52.0, PresentationLayoutMetrics.minimumInteractiveSize, titleSize.height + 20.0)
             
             let titleFrame = CGRect(origin: CGPoint(x: leftInset, y: floor((height - titleSize.height) / 2.0)), size: titleSize)
             let titleValueFrame = CGRect(origin: CGPoint(x: titleFrame.maxX + 4.0, y: floor((height - titleValueSize.height) / 2.0)), size: titleValueSize)
@@ -558,7 +572,8 @@ final class DataCategoryItemComponent: Component {
                             strings: component.strings,
                             isIncoming: item.isIncoming,
                             value: item.value,
-                            hasNext: i != items.count - 1
+                            hasNext: i != items.count - 1,
+                            fontSize: component.fontSize
                         )),
                         environment: {},
                         containerSize: CGSize(width: availableSize.width, height: 1000.0)
