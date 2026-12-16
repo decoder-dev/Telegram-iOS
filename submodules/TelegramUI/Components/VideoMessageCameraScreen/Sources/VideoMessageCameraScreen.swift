@@ -2221,6 +2221,12 @@ public class VideoMessageCameraScreen: ViewController {
                 return zoomResult
             }
 
+            var passesToInputPanel = false
+            if let controller = self.controller, let layout = self.validLayout {
+                let insets = layout.insets(options: .input)
+                passesToInputPanel = videoMessageCameraPassesTouchToInputPanel(y: point.y, layoutHeight: layout.size.height, bottomInset: max(insets.bottom, layout.additionalInsets.bottom), inputPanelFrame: controller.inputPanelFrame.0, hasInputNode: controller.inputPanelFrame.1)
+            }
+
             if let resultPreviewView = self.resultPreviewView, !self.isComponentControl(result) {
                 if videoMessageCameraPreviewClaimsTouch(point: self.view.convert(point, to: resultPreviewView), bounds: resultPreviewView.bounds, overInputPanel: passesToInputPanel) {
                     return resultPreviewView

@@ -242,6 +242,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     let contentContainerNode: ChatNodeContainer
     let contentDimNode: ASDisplayNode
     let backgroundNode: WallpaperBackgroundNode
+    private let ownsBackgroundNode: Bool
     private var bananaSnowView: BananaSnowView?
     var historyNode: ChatHistoryListNodeImpl
     var blurredHistoryNode: ASImageNode?

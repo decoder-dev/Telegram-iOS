@@ -675,6 +675,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             insets.bottom = max(inputHeight, insets.bottom)
         }
         
+        let additionalBottomInset: CGFloat = layout.size.width > 320.0 ? 80.0 : 10.0
         let titleInset: CGFloat = layout.size.width > 320.0 ? 18.0 : 0.0
         self.updateNotice()
         self.titleNode.attributedText = NSAttributedString(string: self.account == nil ? self.strings.Login_NewNumber : authorizationPhoneEntryBrandTitle, font: Font.bold(UIFont.preferredFont(forTextStyle: .title1).pointSize), textColor: self.theme.list.itemPrimaryTextColor, paragraphAlignment: .center)
