@@ -2896,9 +2896,11 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     )
                 }
             }
-            let searchLocations: [SearchMessagesLocation]
-            if key == .globalPosts {
-                searchLocations = [SearchMessagesLocation.general(scope: .globalPosts(allowPaidStars: approvedGlobalPostQueryState?.price), groupId: nil, tags: nil, minDate: nil, maxDate: nil, folderId: nil, communityId: nil)]
+            let allSearchLocations: [SearchMessagesLocation]
+            if peersFilter.contains(.onlyLocationResults), case let .savedMessagesChats(parentPeerId) = location {
+                allSearchLocations = [.peer(peerId: parentPeerId, fromId: nil, tags: tagMask, reactions: nil, threadId: nil, minDate: nil, maxDate: nil)]
+            } else if key == .globalPosts {
+                allSearchLocations = [SearchMessagesLocation.general(scope: .globalPosts(allowPaidStars: approvedGlobalPostQueryState?.price), groupId: nil, tags: nil, minDate: nil, maxDate: nil, folderId: nil, communityId: nil)]
             } else if let options {
                 if case let .forum(peerId) = location {
                     allSearchLocations = [.peer(peerId: peerId, fromId: nil, tags: tagMask, reactions: nil, threadId: nil, minDate: options.date?.0, maxDate: options.date?.1), .general(scope: .everywhere, groupId: nil, tags: tagMask, minDate: options.date?.0, maxDate: options.date?.1, folderId: nil, communityId: communityId)]

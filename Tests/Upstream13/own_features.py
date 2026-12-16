@@ -296,6 +296,14 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
             subprocess.run(['swiftc', str(source), '-o', str(binary)], check=True, timeout=120)
             subprocess.run([str(binary)], check=True, timeout=30)
 
+    def test_search_locations_are_built_before_filtering(self):
+        source = read('submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift')
+        block = source.split('let allSearchLocations: [SearchMessagesLocation]', 1)[1].split('let finalQuery = query ?? ""', 1)[0]
+        self.assertIn('case let .savedMessagesChats(parentPeerId)', block)
+        self.assertIn('searchLocations = allSearchLocations.filter', block)
+        self.assertIn('searchLocations = allSearchLocations', block)
+        self.assertLess(block.index('allSearchLocations ='), block.index('searchLocations ='))
+
     def test_message_saving_store_imports_postbox_types_directly(self):
         store = read('submodules/TelegramUIPreferences/Sources/MessageSavingStore.swift')
         self.assertIn('\nimport Postbox\n', store)

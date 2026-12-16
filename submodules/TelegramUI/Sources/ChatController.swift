@@ -7092,9 +7092,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     chatTheme = nil
                 }
 
-                var presentationData = presentationData
-                var useDarkAppearance = presentationData.theme.overallDarkAppearance
-
                 // The chat's look: one rule with the profile's chat tabs (`resolveChatLook`), or its host's.
                 let resolution = externalLook.flatMap { ChatLookResolution(look: $0, chatTheme: nil, useDarkAppearance: $0.theme.overallDarkAppearance) } ?? resolveChatLook(ChatLookInputs(
                     base: ChatLook(theme: presentationData.theme, wallpaper: presentationData.chatWallpaper, bubbleCorners: presentationData.chatBubbleCorners),
