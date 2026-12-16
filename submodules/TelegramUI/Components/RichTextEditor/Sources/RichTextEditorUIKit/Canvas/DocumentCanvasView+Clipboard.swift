@@ -108,11 +108,11 @@ extension DocumentCanvasView {
         let isHostCopy = !hostCopyPasteboardTypes.isEmpty && pb.contains(pasteboardTypes: hostCopyPasteboardTypes)
         let paragraphSpacing: RTFImport.ParagraphSpacing = isHostCopy ? .ignored : .blankLinesBetweenBodyParagraphs
         if let data = pb.data(forPasteboardType: "public.rtf"),
-           let frag = RTFConversion.fragment(fromRTF: data), !frag.blocks.isEmpty {
+           let frag = RTFConversion.fragment(fromRTF: data, paragraphSpacing: paragraphSpacing), !frag.blocks.isEmpty {
             return frag
         }
         if let data = pb.data(forPasteboardType: "com.apple.flat-rtfd"),
-           let frag = RTFConversion.fragment(fromRTF: data), !frag.blocks.isEmpty {
+           let frag = RTFConversion.fragment(fromRTF: data, paragraphSpacing: paragraphSpacing), !frag.blocks.isEmpty {
             return frag
         }
         if let s = pb.string, !s.isEmpty {

@@ -36,25 +36,30 @@ class ForkIntegration(unittest.TestCase):
         body = source[source.index('    func fragment(fromPasteboard'):source.index('    /// A multi-paragraph fragment')]
         fixture = r'''import Foundation
 struct Document { var blocks: [String] }
-protocol TextPasteboard { var string: String? { get }; func data(forPasteboardType: String) -> Data? }
+protocol TextPasteboard { var string: String? { get }; func data(forPasteboardType: String) -> Data?; func contains(pasteboardTypes: [String]) -> Bool }
 struct Pasteboard: TextPasteboard {
     var string: String?
     var values: [String: Data] = [:]
     func data(forPasteboardType type: String) -> Data? { values[type] }
+    func contains(pasteboardTypes: [String]) -> Bool { pasteboardTypes.contains { values[$0] != nil } }
 }
 enum DocumentCodec {
     static func decode(_ data: Data) throws -> Document {
         Document(blocks: data == Data("rich".utf8) ? ["rich"] : [])
     }
 }
+enum RTFImport { enum ParagraphSpacing { case ignored, blankLinesBetweenBodyParagraphs } }
 enum RTFConversion {
-    static func fragment(fromRTF data: Data) -> Document? {
+    static var lastSpacing: RTFImport.ParagraphSpacing?
+    static func fragment(fromRTF data: Data, paragraphSpacing: RTFImport.ParagraphSpacing) -> Document? {
+        lastSpacing = paragraphSpacing
         if data == Data("valid".utf8) { return Document(blocks: ["formatted"]) }
         return data.isEmpty ? Document(blocks: []) : nil
     }
 }
 class DocumentCanvasView {
     static let richTextFragmentUTI = "rich"
+    let hostCopyPasteboardTypes = ["host"]
     func plainTextFragment(_ text: String) -> Document { Document(blocks: [text]) }
 ''' + body + r'''}
 let view = DocumentCanvasView()
@@ -66,6 +71,9 @@ for type in ["rich", "public.rtf", "com.apple.flat-rtfd"] {
 }
 precondition(view.fragment(fromPasteboard: Pasteboard(string: text, values: ["rich": Data("rich".utf8)]))?.blocks == ["rich"])
 precondition(view.fragment(fromPasteboard: Pasteboard(string: text, values: ["rich": Data(), "public.rtf": Data("valid".utf8)]))?.blocks == ["formatted"])
+precondition(RTFConversion.lastSpacing == .blankLinesBetweenBodyParagraphs)
+precondition(view.fragment(fromPasteboard: Pasteboard(string: text, values: ["host": Data(), "public.rtf": Data("valid".utf8)]))?.blocks == ["formatted"])
+precondition(RTFConversion.lastSpacing == .ignored)
 precondition(view.fragment(fromPasteboard: Pasteboard(string: nil)) == nil)
 precondition(view.fragment(fromPasteboard: Pasteboard(string: "")) == nil)
 print("Actual clipboard reader: empty/invalid rich fallback and representation priority passed")
@@ -219,6 +227,9 @@ final class Atomic<T> {
     func with<R>(_ f: (T) -> R) -> R { lock.lock(); defer { lock.unlock() }; return f(value) }
     func swap(_ next: T) -> T { lock.lock(); defer { lock.unlock() }; let old = value; value = next; return old }
 }
+#if os(Linux)
+extension URL { func startAccessingSecurityScopedResource() -> Bool { false } }
+#endif
 enum NoError: Error {}
 struct ICloudFileDescription { let fileName: String }
 final class Subscriber<T> {
