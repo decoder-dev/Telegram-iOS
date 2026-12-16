@@ -2,6 +2,7 @@
 import pathlib
 import re
 import unittest
+import importlib.util
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -11,6 +12,15 @@ def source(path):
 
 
 class MergeRecoveryTests(unittest.TestCase):
+    def test_webrtc_compatibility_check_detects_namespace_change(self):
+        spec = importlib.util.spec_from_file_location("webrtc_compat", ROOT / "Tests/Upstream13/webrtc_compat.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        engine = "rtc::make_ref_counted rtc::NetworkMonitorFactory"
+        self.assertTrue(module.incompatibilities(engine, "namespace webrtc {"))
+        self.assertFalse(module.incompatibilities(engine, "namespace rtc {"))
+        self.assertFalse(module.incompatibilities("webrtc::make_ref_counted", "namespace webrtc {"))
+
     def test_audio_session_types_have_one_definition(self):
         sources = ROOT / "submodules/TelegramAudio/Sources"
         files = list(sources.glob("*.swift"))
