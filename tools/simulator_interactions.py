@@ -759,10 +759,8 @@ def file_sheet(sim):
 
 
 def offline_dictation_prompt(sim):
-    x, y, width, height = frame(sim.wait("attachment control", ATTACHMENT))
-    sim.tap_at(x + width + 30, y + height / 2)
-    draft = "Draft for offline dictation"
-    sim.type_append(INPUT, draft)
+    seeded_editor = lambda node: INPUT(node) and has_text("A short draft")(node)
+    draft = sim.wait("seeded multiline draft", seeded_editor).get("AXValue")
     x, y, width, height = frame(sim.wait("attachment control next to the draft", ATTACHMENT))
     sim.hold_at(x + width / 2, y + height / 2)
     sim.wait("offline dictation action", has_label("Start Dictation"))
@@ -848,7 +846,7 @@ SIGNED_IN_TESTS = (
     (mini_app_navigation, "chat:user:1001:mini-app"),
     (news_feed, "chats"),
     (archive_gestures, "chats"),
-    (offline_dictation_prompt, "chat:user:1001:ai-composer"),
+    (offline_dictation_prompt, "chat:user:1001:keyboard"),
     (individual_chat_lock, "chats"),
 )
 
