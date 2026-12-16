@@ -11,6 +11,12 @@ def source(path):
 
 
 class MergeRecoveryTests(unittest.TestCase):
+    def test_tgvoip_build_has_unique_target_names(self):
+        build = source("submodules/TgVoipWebrtc/BUILD")
+        names = re.findall(r'(?m)^\w+\(\s*\n\s*name\s*=\s*["\']([^"\']+)["\']', build)
+        self.assertTrue(names)
+        self.assertEqual(len(names), len(set(names)), "Duplicate Bazel targets prevent package analysis")
+
     def test_chat_list_sync_has_both_paths(self):
         fetch = source("submodules/TelegramCore/Sources/State/FetchChatList.swift")
         holes = source("submodules/TelegramCore/Sources/State/Holes.swift")
