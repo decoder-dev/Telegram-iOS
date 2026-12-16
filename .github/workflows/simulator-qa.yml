@@ -665,6 +665,7 @@ jobs:
         uses: ./.github/actions/prepare-apple-toolchain
         with:
           toolchain: xcode26
+          allow_older_xcode: 'true'
 
       # A cold simulator build filled the runner's disk before the app could be installed ("No space left on
       # device", 2026-11-05). The build workflow's cleanup, plus toolchains this job never uses; the Xcode the

@@ -4,12 +4,17 @@ inputs:
   toolchain:
     description: xcode26 or xcode27
     required: true
+  allow_older_xcode:
+    description: Allow an older Xcode for diagnostic compilation only
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
     - name: Select Xcode
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
+        ALLOW_OLDER_XCODE: ${{ inputs.allow_older_xcode }}
       shell: bash
       run: |
         set -euo pipefail
@@ -32,12 +37,16 @@ runs:
             [ -n "$CANDIDATE" ] || { echo "::error::No Xcode 26.x found"; exit 1; }
             DEVELOPER_DIR="${CANDIDATE}/Contents/Developer"
             ACTUAL_VERSION="$(DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -version | awk '/^Xcode / { print $2 }')"
-            python3 - "$XCODE_VERSION" "$ACTUAL_VERSION" <<'PY'
+            if [ "$ALLOW_OLDER_XCODE" = "true" ]; then
+              echo "::warning::Diagnostic compilation with Xcode $ACTUAL_VERSION; required version is $XCODE_VERSION"
+            else
+              python3 - "$XCODE_VERSION" "$ACTUAL_VERSION" <<'PY'
         import sys
         version = lambda text: tuple(map(int, text.split('.')))
         if version(sys.argv[2]) < version(sys.argv[1]):
             raise SystemExit(f"Installed Xcode {sys.argv[2]} is older than required {sys.argv[1]}")
         PY
+            fi
             echo "Using Xcode ${ACTUAL_VERSION}"
           fi
         fi
