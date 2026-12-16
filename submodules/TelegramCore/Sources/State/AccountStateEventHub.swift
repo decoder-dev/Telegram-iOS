@@ -228,10 +228,16 @@ final class AccountStateEventHub {
     /// result reaches `notificationMessages` on the queue and is followed there by `completed`, then hands the
     /// events that need no storage read to their pipes.
     func dispatch(_ events: AccountFinalStateEvents, completed: @escaping () -> Void) {
+        // A difference can add and then delete the same message across merged slices.
+        let incomingNotificationIds = notificationMessageCandidates(
+            incoming: events.addedIncomingMessageIds,
+            deleted: events.deletedMessageIds,
+            globalNamespaces: self.postbox.seedConfiguration.globalMessageIdsPeerIdNamespaces
+        )
         let signal = self.postbox.transaction { transaction -> [([Message], PeerGroupId, Bool, MessageHistoryThreadData?)] in
             var messageList: [([Message], PeerGroupId, Bool, MessageHistoryThreadData?)] = []
 
-            for id in events.addedIncomingMessageIds {
+            for id in incomingNotificationIds {
                 let (messages, notify, _, _, threadData) = messagesForNotification(transaction: transaction, id: id, alwaysReturnMessage: false)
                 if !messages.isEmpty {
                     messageList.append((messages, .root, notify, threadData))
@@ -260,7 +266,7 @@ final class AccountStateEventHub {
 
         let _ = (signal
         |> deliverOn(self.queue)).start(next: { [weak self] messages in
-            if let strongSelf = self {
+            if let strongSelf = self, !messages.isEmpty {
                 strongSelf.notificationMessagesPipe.putNext(messages)
             }
         }, completed: {

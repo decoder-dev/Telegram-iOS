@@ -34,7 +34,7 @@ class WiringTests(unittest.TestCase):
                 self.assertNotIn(".title", line)
 
     def test_only_nonempty_local_notification_batches_are_published(self):
-        source = ACCOUNT_STATE_SOURCE.read_text(encoding="utf-8")
+        source = ACCOUNT_STATE_SOURCE.with_name("AccountStateEventHub.swift").read_text(encoding="utf-8")
         start = source.index("let incomingNotificationIds = notificationMessageCandidates(")
         batch = source[start:source.index("let minReactionTimestamp", start)]
         self.assertIn("deleted: events.deletedMessageIds", batch)
