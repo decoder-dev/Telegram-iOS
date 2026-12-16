@@ -1,0 +1,682 @@
+diff --git a/tgcalls/Instance.h b/tgcalls/Instance.h
+index 4658640..61271e8 100644
+--- a/tgcalls/Instance.h
++++ b/tgcalls/Instance.h
+@@ -40,6 +40,7 @@ struct FilePath {
+ struct Proxy {
+ 	std::string host;
+ 	uint16_t port = 0;
++	bool managed = false;
+ 	std::string login;
+ 	std::string password;
+ };
+diff --git a/tgcalls/group/GroupInstanceCustomImpl.cpp b/tgcalls/group/GroupInstanceCustomImpl.cpp
+index f179ff7..63e77d6 100644
+--- a/tgcalls/group/GroupInstanceCustomImpl.cpp
++++ b/tgcalls/group/GroupInstanceCustomImpl.cpp
+@@ -51,6 +51,7 @@
+ #include "api/neteq/default_neteq_factory.h"
+ #include "modules/audio_coding/include/audio_coding_module.h"
+ #include "common_audio/include/audio_util.h"
++#include "group/JokerAudioRecorder.h"
+ #include "modules/rtp_rtcp/source/rtp_util.h"
+ #include "api/environment/environment_factory.h"
+ #include "api/peer_connection_interface.h"
+@@ -935,9 +936,15 @@ public:
+                                const size_t bytes_per_sample,
+                                const size_t num_channels,
+                                const uint32_t samples_per_sec) override {
+-        if (_onCaptureFrame && bytes_per_sample == num_channels * sizeof(int16_t)) {
++        if (bytes_per_sample != num_channels * sizeof(int16_t)) {
++            return;
++        }
++        if (_onCaptureFrame) {
+             _onCaptureFrame(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
+         }
++        if (JokerAudioRecorder::Instance().isSet()) {
++            JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++        }
+     }
+ 
+     virtual void OnRenderData(const void* audio_samples,
+@@ -945,7 +952,13 @@ public:
+                               const size_t bytes_per_sample,
+                               const size_t num_channels,
+                               const uint32_t samples_per_sec) override {
+-        if (!_onPlayoutFrame || bytes_per_sample != num_channels * sizeof(int16_t)) {
++        if (bytes_per_sample != num_channels * sizeof(int16_t)) {
++            return;
++        }
++        if (JokerAudioRecorder::Instance().isSet()) {
++            JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++        }
++        if (!_onPlayoutFrame) {
+             return;
+         }
+         if (samples_per_sec % 100 != 0) {
+@@ -3463,9 +3476,6 @@ private:
+     webrtc::scoped_refptr<WrappedAudioDeviceModule> createAudioDeviceModule() {
+         auto onMutedSpeechActivityDetected = _onMutedSpeechActivityDetected;
+         const auto withFrameObserver = [&](webrtc::scoped_refptr<webrtc::AudioDeviceModule> module) -> webrtc::scoped_refptr<webrtc::AudioDeviceModule> {
+-            if (!_onPlayoutFrame && !_onCaptureFrame) {
+-                return module;
+-            }
+             return webrtc::CreateAudioDeviceWithDataObserver(
+                 module, std::make_unique<AudioDeviceFrameObserver>(_onPlayoutFrame, _onCaptureFrame)
+             );
+diff --git a/tgcalls/group/GroupInstanceImpl.h b/tgcalls/group/GroupInstanceImpl.h
+index f1396ec..1981043 100644
+--- a/tgcalls/group/GroupInstanceImpl.h
++++ b/tgcalls/group/GroupInstanceImpl.h
+@@ -187,6 +187,7 @@ struct GroupInstanceDescriptor {
+     bool isConference{false};
+     std::function<void(int16_t *, size_t, size_t, uint32_t)> onPlayoutFrame;
+     std::function<void(const int16_t *, size_t, size_t, uint32_t)> onCaptureFrame;
++    std::unique_ptr<Proxy> proxy;
+ };
+ 
+ template <typename T>
+diff --git a/tgcalls/group/GroupInstanceReferenceImpl.cpp b/tgcalls/group/GroupInstanceReferenceImpl.cpp
+index a029315..378df19 100644
+--- a/tgcalls/group/GroupInstanceReferenceImpl.cpp
++++ b/tgcalls/group/GroupInstanceReferenceImpl.cpp
+@@ -1,3 +1,5 @@
++#include "modules/audio_device/include/audio_device_data_observer.h"
++#include "group/JokerAudioRecorder.h"
+ #include "group/GroupInstanceReferenceImpl.h"
+ 
+ #include "group/GroupAv1Decision.h"
+@@ -73,6 +75,47 @@
+ #include <set>
+ #include <sstream>
+ 
++namespace {
++
++class JokerAudioDeviceObserverImpl : public webrtc::AudioDeviceDataObserver {
++public:
++    JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual ~JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual void OnCaptureData(const void* audio_samples,
++                               const size_t num_samples,
++                               const size_t bytes_per_sample,
++                               const size_t num_channels,
++                               const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++
++    virtual void OnRenderData(const void* audio_samples,
++                              const size_t num_samples,
++                              const size_t bytes_per_sample,
++                              const size_t num_channels,
++                              const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++};
++
++}  // namespace
++
+ namespace tgcalls {
+ 
+ namespace {
+@@ -634,6 +677,11 @@ public:
+                 return nullptr;
+             }
+             if (result->Init() == 0) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto module = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (module) {
++                    return rtc::make_ref_counted<DefaultWrappedAudioDeviceModule>(module);
++                }
+                 return PlatformInterface::SharedInstance()->wrapAudioDeviceModule(result);
+             } else {
+                 return nullptr;
+@@ -642,6 +690,11 @@ public:
+         if (_createWrappedAudioDeviceModule) {
+             auto result = _createWrappedAudioDeviceModule(taskQueueFactory);
+             if (result) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (moduleWithObserver) {
++                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                }
+                 return result;
+             }
+         }
+diff --git a/tgcalls/group/JokerAudioRecorder.h b/tgcalls/group/JokerAudioRecorder.h
+new file mode 100644
+index 0000000..b7f3861
+--- /dev/null
++++ b/tgcalls/group/JokerAudioRecorder.h
+@@ -0,0 +1,62 @@
++// Joker Mod: global hook for recording the call audio locally.
++// The per-call engines call into JokerAudioRecorder from their audio capture/render paths,
++// and the app installs a single handler to receive the samples (or clears it when not recording).
++// The handler is invoked on the real-time audio thread, so it must be fast (a memcpy at most).
++#pragma once
++
++#include <functional>
++#include <mutex>
++#include <cstdint>
++#include <cstddef>
++
++namespace tgcalls {
++
++class JokerAudioRecorder {
++public:
++    static JokerAudioRecorder &Instance() {
++        static JokerAudioRecorder recorder;
++        return recorder;
++    }
++
++    using Handler = std::function<void(const int16_t *samples, size_t numFrames, uint32_t numChannels, uint32_t samplesPerSec, bool isCapture)>;
++
++    void setHandler(Handler handler) {
++        std::lock_guard<std::mutex> lock(mutex_);
++        handler_ = std::move(handler);
++    }
++
++    void clearHandler() {
++        std::lock_guard<std::mutex> lock(mutex_);
++        handler_ = nullptr;
++    }
++
++    bool isSet() const {
++        std::lock_guard<std::mutex> lock(mutex_);
++        return handler_ != nullptr;
++    }
++
++    void onCapture(const int16_t *samples, size_t numFrames, uint32_t numChannels, uint32_t samplesPerSec) {
++        callHandler(samples, numFrames, numChannels, samplesPerSec, true);
++    }
++
++    void onRender(const int16_t *samples, size_t numFrames, uint32_t numChannels, uint32_t samplesPerSec) {
++        callHandler(samples, numFrames, numChannels, samplesPerSec, false);
++    }
++
++private:
++    void callHandler(const int16_t *samples, size_t numFrames, uint32_t numChannels, uint32_t samplesPerSec, bool isCapture) {
++        Handler handler;
++        {
++            std::lock_guard<std::mutex> lock(mutex_);
++            handler = handler_;
++        }
++        if (handler) {
++            handler(samples, numFrames, numChannels, samplesPerSec, isCapture);
++        }
++    }
++
++    mutable std::mutex mutex_;
++    Handler handler_;
++};
++
++}
+diff --git a/tgcalls/platform/darwin/CustomExternalCapturer.h b/tgcalls/platform/darwin/CustomExternalCapturer.h
+index e539eb2..d51938a 100644
+--- a/tgcalls/platform/darwin/CustomExternalCapturer.h
++++ b/tgcalls/platform/darwin/CustomExternalCapturer.h
+@@ -17,6 +17,10 @@
+ 
+ + (void)passPixelBuffer:(CVPixelBufferRef)pixelBuffer sampleBufferReference:(CMSampleBufferRef)sampleBufferReference rotation:(RTCVideoRotation)rotation toSource:(webrtc::scoped_refptr<webrtc::VideoTrackSourceInterface>)source croppingBuffer:(std::vector<uint8_t> &)croppingBuffer;
+ 
++// Joker: attach the call's local outgoing view sink, like the camera capturer does.
++// The external capturer forwards its raw frames to this sink; without it the local tile never receives a frame.
++- (void)setUncroppedSink:(std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink;
++
+ @end
+ #endif // WEBRTC_IOS
+ #endif
+diff --git a/tgcalls/platform/darwin/CustomExternalCapturer.mm b/tgcalls/platform/darwin/CustomExternalCapturer.mm
+index 55682b4..a50e84a 100644
+--- a/tgcalls/platform/darwin/CustomExternalCapturer.mm
++++ b/tgcalls/platform/darwin/CustomExternalCapturer.mm
+@@ -24,7 +24,25 @@
+ 
+ #include "DarwinVideoSource.h"
+ 
++#include <mutex>
++#include <memory>
++#include "api/video/video_sink_interface.h"
++#include "api/video/video_frame.h"
++
+ static const int64_t kNanosecondsPerSecond = 1000000000;
++static const int64_t kNanosecondsPerMicrosecond = 1000;
++
++// Joker: the local outgoing view sink (set from the call screen via setUncroppedSink:).
++// passPixelBuffer: is a class method and cannot see it, so it lives in one process-global slot
++// (the app only broadcasts to one call at a time), guarded by a mutex.
++static std::mutex &uncroppedSinkMutex() {
++    static std::mutex mutex;
++    return mutex;
++}
++static std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> &uncroppedSinkStorage() {
++    static std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> storage;
++    return storage;
++}
+ 
+ static tgcalls::DarwinVideoTrackSource *getObjCVideoSource(const webrtc::scoped_refptr<webrtc::VideoTrackSourceInterface> nativeSource) {
+     webrtc::VideoTrackSourceProxy *proxy_source =
+@@ -48,6 +66,11 @@ static tgcalls::DarwinVideoTrackSource *getObjCVideoSource(const webrtc::scoped_
+     return self;
+ }
+ 
++- (void)setUncroppedSink:(std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink {
++    std::lock_guard<std::mutex> lock(uncroppedSinkMutex());
++    uncroppedSinkStorage() = sink;
++}
++
+ - (void)dealloc {
+ }
+ 
+@@ -85,6 +108,24 @@ static tgcalls::DarwinVideoTrackSource *getObjCVideoSource(const webrtc::scoped_
+     RTCVideoFrame *videoFrame = [[RTCVideoFrame alloc] initWithBuffer:(id<RTCVideoFrameBuffer>)[rtcPixelBuffer toI420] rotation:rotation timeStampNs:timeStampNs];
+ 
+     getObjCVideoSource(source)->OnCapturedFrame(videoFrame);
++
++    // Joker: mirror the frame to the local outgoing view, like the camera capturer does.
++    std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink;
++    {
++        std::lock_guard<std::mutex> lock(uncroppedSinkMutex());
++        sink = uncroppedSinkStorage();
++    }
++    if (sink) {
++        RTCVideoFrame *localFrame = [[RTCVideoFrame alloc] initWithBuffer:rtcPixelBuffer rotation:rotation timeStampNs:timeStampNs];
++        webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer;
++        buffer = new rtc::RefCountedObject<webrtc::ObjCFrameBuffer>(localFrame.buffer);
++        webrtc::VideoRotation localRotation = static_cast<webrtc::VideoRotation>(rotation);
++        sink->OnFrame(webrtc::VideoFrame::Builder()
++                .set_video_frame_buffer(buffer)
++                .set_rotation(localRotation)
++                .set_timestamp_us(timeStampNs / kNanosecondsPerMicrosecond)
++                .build());
++    }
+ }
+ 
+ @end
+diff --git a/tgcalls/platform/darwin/VideoCapturerInterfaceImpl.mm b/tgcalls/platform/darwin/VideoCapturerInterfaceImpl.mm
+index 1824f6d..aebbacc 100644
+--- a/tgcalls/platform/darwin/VideoCapturerInterfaceImpl.mm
++++ b/tgcalls/platform/darwin/VideoCapturerInterfaceImpl.mm
+@@ -297,6 +297,8 @@
+ #ifdef WEBRTC_IOS
+     if (_videoCameraCapturer) {
+         [_videoCameraCapturer setUncroppedSink:sink];
++    } else if (_customExternalCapturer) {
++        [_customExternalCapturer setUncroppedSink:sink];
+     }
+ #else
+     if (_videoCapturer) {
+diff --git a/tgcalls/v2/ContentNegotiation.cpp b/tgcalls/v2/ContentNegotiation.cpp
+index 8d2bc2f..dabaecf 100644
+--- a/tgcalls/v2/ContentNegotiation.cpp
++++ b/tgcalls/v2/ContentNegotiation.cpp
+@@ -432,6 +432,7 @@ std::unique_ptr<ContentNegotiationContext::NegotiationContents> ContentNegotiati
+             // race condition detected — call initiator wins
+             if (!_isOutgoing) {
+                 _pendingOutgoingOffer.reset();
++                _needNegotiation = true;
+                 return getAnswer(std::move(remoteNegotiationContent));
+             } else {
+                 return nullptr;
+diff --git a/tgcalls/v2/InstanceV2CompatImpl.cpp b/tgcalls/v2/InstanceV2CompatImpl.cpp
+index 1ba965f..a0c1df6 100644
+--- a/tgcalls/v2/InstanceV2CompatImpl.cpp
++++ b/tgcalls/v2/InstanceV2CompatImpl.cpp
+@@ -1,3 +1,5 @@
++#include "modules/audio_device/include/audio_device_data_observer.h"
++#include "group/JokerAudioRecorder.h"
+ #include "v2/InstanceV2CompatImpl.h"
+ 
+ #include "LogSinkImpl.h"
+@@ -72,6 +74,47 @@
+ #include "third-party/json11.hpp"
+ #include "utils/gzip.h"
+ 
++namespace {
++
++class JokerAudioDeviceObserverImpl : public webrtc::AudioDeviceDataObserver {
++public:
++    JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual ~JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual void OnCaptureData(const void* audio_samples,
++                               const size_t num_samples,
++                               const size_t bytes_per_sample,
++                               const size_t num_channels,
++                               const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++
++    virtual void OnRenderData(const void* audio_samples,
++                              const size_t num_samples,
++                              const size_t bytes_per_sample,
++                              const size_t num_channels,
++                              const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++};
++
++}  // namespace
++
+ namespace tgcalls {
+ namespace {
+ 
+@@ -2051,11 +2094,24 @@ private:
+ #endif
+         };
+         const auto check = [&](const webrtc::scoped_refptr<webrtc::AudioDeviceModule> &result) {
+-            return (result && result->Init() == 0) ? result : nullptr;
++            if (!(result && result->Init() == 0)) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)nullptr;
++            }
++            auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++            auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++            if (moduleWithObserver) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++            }
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
+         };
+-        if (_createWrappedAudioDeviceModule) {
++                if (_createWrappedAudioDeviceModule) {
+             auto result = _createWrappedAudioDeviceModule(_taskQueueFactory.get());
+             if (result) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (moduleWithObserver) {
++                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                }
+                 return result;
+             }
+         }
+diff --git a/tgcalls/v2/InstanceV2Impl.cpp b/tgcalls/v2/InstanceV2Impl.cpp
+index df6d4e9..90bd6b1 100644
+--- a/tgcalls/v2/InstanceV2Impl.cpp
++++ b/tgcalls/v2/InstanceV2Impl.cpp
+@@ -1,3 +1,5 @@
++#include "modules/audio_device/include/audio_device_data_observer.h"
++#include "group/JokerAudioRecorder.h"
+ #include "v2/InstanceV2Impl.h"
+ 
+ #include "LogSinkImpl.h"
+@@ -69,6 +71,47 @@
+ #include "utils/gzip.h"
+ #include "v2/CustomParameters.h"
+ 
++namespace {
++
++class JokerAudioDeviceObserverImpl : public webrtc::AudioDeviceDataObserver {
++public:
++    JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual ~JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual void OnCaptureData(const void* audio_samples,
++                               const size_t num_samples,
++                               const size_t bytes_per_sample,
++                               const size_t num_channels,
++                               const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++
++    virtual void OnRenderData(const void* audio_samples,
++                              const size_t num_samples,
++                              const size_t bytes_per_sample,
++                              const size_t num_channels,
++                              const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++};
++
++}  // namespace
++
+ namespace tgcalls {
+ namespace {
+ 
+@@ -2183,11 +2226,24 @@ private:
+ #endif
+         };
+         const auto check = [&](const webrtc::scoped_refptr<webrtc::AudioDeviceModule> &result) {
+-            return (result && result->Init() == 0) ? result : nullptr;
++            if (!(result && result->Init() == 0)) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)nullptr;
++            }
++            auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++            auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++            if (moduleWithObserver) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++            }
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
+         };
+-        if (_createWrappedAudioDeviceModule) {
++                if (_createWrappedAudioDeviceModule) {
+             auto result = _createWrappedAudioDeviceModule(_taskQueueFactory.get());
+             if (result) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (moduleWithObserver) {
++                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                }
+                 return result;
+             }
+         }
+diff --git a/tgcalls/v2/InstanceV2ReferenceImpl.cpp b/tgcalls/v2/InstanceV2ReferenceImpl.cpp
+index 85114ac..179a118 100644
+--- a/tgcalls/v2/InstanceV2ReferenceImpl.cpp
++++ b/tgcalls/v2/InstanceV2ReferenceImpl.cpp
+@@ -1,3 +1,5 @@
++#include "modules/audio_device/include/audio_device_data_observer.h"
++#include "group/JokerAudioRecorder.h"
+ #include "v2/InstanceV2ReferenceImpl.h"
+ 
+ #include "LogSinkImpl.h"
+@@ -79,6 +81,47 @@
+ #include "third-party/json11.hpp"
+ #include "utils/gzip.h"
+ 
++namespace {
++
++class JokerAudioDeviceObserverImpl : public webrtc::AudioDeviceDataObserver {
++public:
++    JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual ~JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual void OnCaptureData(const void* audio_samples,
++                               const size_t num_samples,
++                               const size_t bytes_per_sample,
++                               const size_t num_channels,
++                               const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++
++    virtual void OnRenderData(const void* audio_samples,
++                              const size_t num_samples,
++                              const size_t bytes_per_sample,
++                              const size_t num_channels,
++                              const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++};
++
++}  // namespace
++
+ namespace tgcalls {
+ namespace {
+ 
+@@ -2331,11 +2374,24 @@ private:
+ #endif
+         };
+         const auto check = [&](const webrtc::scoped_refptr<webrtc::AudioDeviceModule> &result) {
+-            return (result && result->Init() == 0) ? result : nullptr;
++            if (!(result && result->Init() == 0)) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)nullptr;
++            }
++            auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++            auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++            if (moduleWithObserver) {
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++            }
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
+         };
+-        if (_createWrappedAudioDeviceModule) {
++                if (_createWrappedAudioDeviceModule) {
+             auto result = _createWrappedAudioDeviceModule(_taskQueueFactory.get());
+             if (result) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (moduleWithObserver) {
++                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                }
+                 return result;
+             }
+         }
+diff --git a/tgcalls/v2wasm/CallCoreHost.cpp b/tgcalls/v2wasm/CallCoreHost.cpp
+index 4c3fd33..08e6098 100644
+--- a/tgcalls/v2wasm/CallCoreHost.cpp
++++ b/tgcalls/v2wasm/CallCoreHost.cpp
+@@ -1,3 +1,5 @@
++#include "modules/audio_device/include/audio_device_data_observer.h"
++#include "group/JokerAudioRecorder.h"
+ #include "v2wasm/CallCoreHost.h"
+ 
+ #include <fstream>
+@@ -42,6 +44,47 @@
+ #include "platform/darwin/iOS/tgcalls_audio_device_module_ios.h"
+ #endif
+ 
++namespace {
++
++class JokerAudioDeviceObserverImpl : public webrtc::AudioDeviceDataObserver {
++public:
++    JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual ~JokerAudioDeviceObserverImpl() {
++    }
++
++    virtual void OnCaptureData(const void* audio_samples,
++                               const size_t num_samples,
++                               const size_t bytes_per_sample,
++                               const size_t num_channels,
++                               const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onCapture(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++
++    virtual void OnRenderData(const void* audio_samples,
++                              const size_t num_samples,
++                              const size_t bytes_per_sample,
++                              const size_t num_channels,
++                              const uint32_t samples_per_sec) override {
++        if (bytes_per_sample != num_channels * 2) {
++            return;
++        }
++        if (!tgcalls::JokerAudioRecorder::Instance().isSet()) {
++            return;
++        }
++        tgcalls::JokerAudioRecorder::Instance().onRender(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec);
++    }
++};
++
++}  // namespace
++
+ namespace tgcalls {
+ 
+ namespace v2wasm_detail {
+@@ -1812,14 +1855,27 @@ webrtc::scoped_refptr<webrtc::AudioDeviceModule> CallCoreHost::createAudioDevice
+ #endif
+     };
+     const auto check = [&](const webrtc::scoped_refptr<webrtc::AudioDeviceModule> &result) {
+-        return (result && result->Init() == 0) ? result : nullptr;
++        if (!(result && result->Init() == 0)) {
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)nullptr;
++        }
++        auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++        auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++        if (moduleWithObserver) {
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++        }
++        return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
+     };
+-    if (_createWrappedAudioDeviceModule) {
+-        auto result = _createWrappedAudioDeviceModule(_taskQueueFactory.get());
+-        if (result) {
+-            return result;
++            if (_createWrappedAudioDeviceModule) {
++            auto result = _createWrappedAudioDeviceModule(_taskQueueFactory.get());
++            if (result) {
++                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
++                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
++                if (moduleWithObserver) {
++                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                }
++                return result;
++            }
+         }
+-    }
+     if (_createAudioDeviceModule) {
+         if (const auto result = check(_createAudioDeviceModule(_taskQueueFactory.get()))) {
+             return result;

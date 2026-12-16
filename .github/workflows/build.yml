@@ -236,11 +236,8 @@ jobs:
 
       - name: Apply vendored tgcalls patch (managed SOCKS5 media routing)
         run: |
-          python3 Tests/Upstream13/webrtc_compat.py
-          cd submodules/TgVoipWebrtc/tgcalls
-          git apply --check ../patches/vless-media-socks.patch
-          git apply ../patches/vless-media-socks.patch
-          python3 ../../../Tests/Upstream13/call_patch.py .
+          echo "M159 managed media routing is not ported. Release builds are blocked."
+          exit 1
 
       - name: Prepare Apple toolchain
         uses: ./.github/actions/prepare-apple-toolchain

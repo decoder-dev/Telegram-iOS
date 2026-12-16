@@ -92,11 +92,15 @@ jobs:
 
       - name: Apply vendored tgcalls patch (managed SOCKS5 media routing)
         run: |
+          if [ "${{ inputs.scope }}" != "compile-only" ]; then
+            echo "M159 managed media routing is not ported. Simulator and release validation are blocked."
+            exit 1
+          fi
           python3 Tests/Upstream13/webrtc_compat.py
           cd submodules/TgVoipWebrtc/tgcalls
-          git apply --check ../patches/vless-media-socks.patch
-          git apply ../patches/vless-media-socks.patch
-          python3 ../../../Tests/Upstream13/call_patch.py .
+          git apply --check ../patches/m159-local-hooks.patch
+          git apply ../patches/m159-local-hooks.patch
+          python3 ../../../Tests/Upstream13/m159_hooks.py .
 
       - name: Prepare Apple toolchain
         uses: ./.github/actions/prepare-apple-toolchain
@@ -657,11 +661,15 @@ jobs:
 
       - name: Apply vendored tgcalls patch (managed SOCKS5 media routing)
         run: |
+          if [ "${{ inputs.scope }}" != "compile-only" ]; then
+            echo "M159 managed media routing is not ported. Simulator and release validation are blocked."
+            exit 1
+          fi
           python3 Tests/Upstream13/webrtc_compat.py
           cd submodules/TgVoipWebrtc/tgcalls
-          git apply --check ../patches/vless-media-socks.patch
-          git apply ../patches/vless-media-socks.patch
-          python3 ../../../Tests/Upstream13/call_patch.py .
+          git apply --check ../patches/m159-local-hooks.patch
+          git apply ../patches/m159-local-hooks.patch
+          python3 ../../../Tests/Upstream13/m159_hooks.py .
 
       - name: Prepare Apple toolchain
         uses: ./.github/actions/prepare-apple-toolchain
@@ -713,7 +721,7 @@ jobs:
             --overrideXcodeVersion \
             --bazelUserRoot="$BAZEL_USER_ROOT" \
             --cacheDir="$BAZEL_CACHE_DIR" \
-            build --continueOnError \
+            build \
             --configurationPath=build-system/sideload-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --buildNumber=10000 \
