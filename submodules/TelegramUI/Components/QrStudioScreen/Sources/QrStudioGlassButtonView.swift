@@ -68,6 +68,28 @@ final class QrStudioGlassButtonView: UIView {
 
         self.touchView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapped)))
     }
+    
+    override var isAccessibilityElement: Bool {
+        get {
+            return self.accessibilityLabel != nil
+        } set(value) {
+        }
+    }
+    
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get {
+            return .button
+        } set(value) {
+        }
+    }
+    
+    override func accessibilityActivate() -> Bool {
+        guard let action = self.action else {
+            return false
+        }
+        action(self.glass)
+        return true
+    }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")

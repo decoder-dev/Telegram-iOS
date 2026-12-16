@@ -6,6 +6,7 @@ import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
 import AccountContext
+import ProfileScreen
 import ContactListUI
 import CallListUI
 import ChatListUI
@@ -26,6 +27,7 @@ import LocalMediaResources
 import ImageCompression
 import TextFormat
 import MediaEditor
+import MediaEditorBottomControls
 import PeerInfoScreen
 import PeerInfoStoryGridScreen
 import TelegramUIPreferences
@@ -180,7 +182,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     public func getContactsController() -> ViewController? {
-        return self.contactsController
+        if let contactsController = self.contactsController, let rootTabController = self.rootTabController, rootTabController.controllers.contains(where: { $0 === contactsController }) {
+            return contactsController
+        }
+        return self.pushedContactsController
     }
     
     public func getChatsController() -> ViewController? {
@@ -234,9 +239,17 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.currentShowContactsTab = self.context.sharedContext.immediateForkExtrasSettings.showContactsTab
         let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings, contentFontSize: self.presentationData.listsFontSize.baseDisplaySize)
         tabBarController.navigationPresentation = .master
-        let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild)
+        // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
+        tabBarController.swipesBetweenTabsDisabled = { [weak self] in
+            guard let self else {
+                return false
+            }
+            return self.context.getAppConfigValue("ios_killswitch_disable_tab_swipe") != nil
+        }
+        let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild, isSideList: false)
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
             chatListController.tabBarItem.badgeValue = sharedContext.switchingData.chatListBadge
+            chatListController.tabBarItem.accessibilityValue = sharedContext.switchingData.chatListBadgeAccessibilityValue
         }
         let callListController = CallListController(context: self.context, mode: .tab)
         // Created even when hidden, like the calls tab: `updateRootControllers` shows and hides it.
@@ -255,10 +268,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         if showCallsTab {
             controllers.append(callListController)
         }
-        controllers.append(chatListController)
         if showNewsTab {
             controllers.append(newsController)
         }
+        controllers.append(chatListController)
         
         var restoreSettignsController: (ViewController & SettingsController)?
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
@@ -266,7 +279,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         }
         restoreSettignsController?.updateContext(context: self.context)
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
-            sharedContext.switchingData = (nil, nil, nil)
+            sharedContext.switchingData = (nil, nil, nil, nil)
         }
         
         let accountSettingsController = PeerInfoScreenImpl(context: self.context, updatedPresentationData: nil, peerId: self.context.account.peerId, avatarInitiallyExpanded: false, isOpenedFromChat: false, reactionSourceMessageId: nil, callMessages: [], isSettings: true, settingsSharedData: self.settingsSharedData)
@@ -292,7 +305,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             let generator = UIImpactFeedbackGenerator(style: .medium)
             generator.impactOccurred()
         }
-        accountSettingsController.parentController = self
         controllers.append(accountSettingsController)
                 
         let initialIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
@@ -343,10 +355,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         if showCallsTab {
             controllers.append(self.callListController!)
         }
-        controllers.append(self.chatListController!)
         if showNewsTab, let newsController = self.newsController {
             controllers.append(newsController)
         }
+        controllers.append(self.chatListController!)
         controllers.append(self.accountSettingsController!)
         
         let selected = rootTabController.currentController
@@ -468,6 +480,71 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             }
         }
     }
+
+    private func openRootChatCamera(parentController: ViewController) {
+        let context = self.context
+        var hasActiveCall = false
+        if let callManager = context.sharedContext.callManager, callManager.hasActiveCall {
+            hasActiveCall = true
+        }
+        guard let modes = chatCameraModes(isPhotoBanned: false, isVideoBanned: false, hasActiveCall: hasActiveCall) else {
+            return
+        }
+        let options = chatCameraSessionOptions(entry: .shortcut, isEditingMessage: false)
+        let parameters = ChatCameraFlowParameters(
+            camera: ChatCameraParams(
+                allowPhoto: modes.allowPhoto,
+                allowVideo: modes.allowVideo,
+                isSingleShot: options.isSingleShot,
+                hasAudio: modes.hasAudio,
+                saveCapturedMedia: false,
+                recognizedQRCode: { _ in
+                    return false
+                }
+            ),
+            peer: nil,
+            isEditingMessage: false,
+            mediaGrouping: options.mediaGrouping,
+            initialCaption: NSAttributedString(),
+            hasSchedule: false,
+            getCaptionPanelView: {
+                return nil
+            },
+            presentSchedulePicker: { _ in
+            },
+            presentTimerPicker: { _ in
+            }
+        )
+        let camera = makeChatCameraScreen(context: context, parameters: parameters, completion: { [weak parentController] _, messages, _, _, _, _, _, completion in
+            if let parentController {
+                parentController.present(context.sharedContext.makeShareScreen(context: context, params: ShareControllerParams(subject: .fromExternal(1, { peerIds, _, _, _, account, _ in
+                    guard let account = account as? ShareControllerAppAccountContext else {
+                        return .single(.done)
+                    }
+                    return messages
+                    |> `catch` { _ -> Signal<[LegacyAssetPickerEnqueueMessage], ShareControllerError> in
+                        return .single([])
+                    }
+                    |> mapToSignal { messages -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                        let resultSignals = peerIds.map({ peerId in
+                            return enqueueMessages(account: account.context.account, peerId: peerId, messages: messages.map { $0.message })
+                            |> castError(ShareControllerError.self)
+                            |> mapToSignal { _ -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                                return .complete()
+                            }
+                        })
+                        return combineLatest(resultSignals)
+                        |> mapToSignal { _ -> Signal<ShareControllerExternalStatus, ShareControllerError> in
+                            return .complete()
+                        }
+                        |> then(.single(ShareControllerExternalStatus.done))
+                    }
+                }), showInChat: nil, externalShare: false)), in: .window(.root))
+            }
+            completion()
+        })
+        parentController.push(camera)
+    }
     
     public func openAppIcon() {
         guard let rootTabController = self.rootTabController else {
@@ -476,7 +553,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         self.popToRoot(animated: false)
         
-        if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === self.accountSettingsController }) {
             rootTabController.selectedIndex = index
         }
         
@@ -528,6 +605,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         var presentImpl: ((ViewController) -> Void)?
         var returnToCameraImpl: (() -> Void)?
+        var makeEditorBottomHandoffImpl: (() -> CameraScreenEditorBottomHandoff?)?
+        var editorReturnTargetsImpl: (() -> CameraScreenEditorReturnTargets?)?
         var resetCollageImpl: (() -> Void)?
         var dismissCameraImpl: (() -> Void)?
         var showDraftTooltipImpl: (() -> Void)?
@@ -625,6 +704,12 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 } else {
                     transitionIn = .camera
                 }
+                let cameraBottomHandoff = transitionIn.flatMap { transitionIn -> CameraScreenEditorBottomHandoff? in
+                    if case .camera = transitionIn {
+                        return makeEditorBottomHandoffImpl?()
+                    }
+                    return nil
+                }
                 
                 let controller = MediaEditorScreenImpl(
                     context: context,
@@ -702,6 +787,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 controller.collageDraftSaved = {
                     resetCollageImpl?()
                 }
+                if let cameraBottomHandoff {
+                    controller.cameraBottomHandoff = mediaEditorBottomControlsHandoff(cameraBottomHandoff)
+                    controller.cameraBottomHandBack = {
+                        return editorReturnTargetsImpl?().flatMap(mediaEditorBottomControlsHandBack)
+                    }
+                    controller.cameraPreviewFrame = cameraBottomHandoff.previewFrame
+                    controller.cameraReturnPreviewFrame = {
+                        return editorReturnTargetsImpl?()?.previewFrame
+                    }
+                }
                 controller.cancelled = { showDraftTooltip in
                     if showDraftTooltip {
                         showDraftTooltipImpl?()
@@ -725,6 +820,12 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         }
         dismissCameraImpl = { [weak cameraController] in
             cameraController?.dismiss(animated: false)
+        }
+        makeEditorBottomHandoffImpl = { [weak cameraController] in
+            return cameraController?.makeEditorBottomHandoff()
+        }
+        editorReturnTargetsImpl = { [weak cameraController] in
+            return cameraController?.editorReturnTargets()
         }
         returnToCameraImpl = { [weak cameraController] in
             if let cameraController {
@@ -829,7 +930,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 return
             }
             
-            var chatListController: ChatListControllerImpl?
+            var chatListController: ChatListController?
             
             if externalState.isPeerArchived {
                 let proceedWithArchive: () -> Void = {
@@ -890,7 +991,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 })
                 return
             } else {
-                chatListController = self.chatListController as? ChatListControllerImpl
+                chatListController = self.chatListController
                 if !externalState.isForcedTarget {
                     externalState.transitionOut = chatListController?.storyCameraTransitionOut()
                 }
@@ -920,7 +1021,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             }
         }
         
-        if let _ = self.chatListController as? ChatListControllerImpl {
+        if self.chatListController != nil {
             var index: Int32 = 0
             let groupingId = Int32.random(in: 2000000 ..< Int32.max)
             for result in results {
@@ -1051,6 +1152,13 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             }
             self.pushViewController(contacts, animated: true)
         }
+        
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === self.accountSettingsController }) {
+            rootTabController.selectedIndex = index
+        }
+        let contactsController = ContactsController(context: self.context, mode: .navigation)
+        self.pushedContactsController = contactsController
+        self.pushViewController(contactsController)
     }
         
     public func openSettings(edit: Bool) {
@@ -1069,7 +1177,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
     
-        if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === self.accountSettingsController }) {
             rootTabController.selectedIndex = index
         }
         

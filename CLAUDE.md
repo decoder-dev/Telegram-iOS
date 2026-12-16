@@ -1,6 +1,9 @@
 # CLAUDE.md
 
-This file provides guidance to AI assistants when working with code in this repository.
+This file provides guidance to AI assistants when working with code in this repository. It holds what applies
+anywhere in the codebase: building, testing, driving the simulators, and the rules any change can trip. Each
+subsystem's own notes are in a `CLAUDE.md` beside its code, which Claude Code loads when files under that directory
+are read; "Subsystem guides" below lists them. **Put a new subsystem's notes there, not here.**
 
 ## Build
 
@@ -21,7 +24,19 @@ Add `--continueOnError` after `build` (forwards to bazel's `--keep_going`) when 
 
 The build needs `TELEGRAM_CODESIGNING_GIT_PASSWORD` in the environment. It is set in `~/.zshrc` but Claude Code's bash tool does NOT source shell config by default. Prefix build commands with `source ~/.zshrc 2>/dev/null;` to pick it up.
 
-**Running tests.** `Make.py test` runs Bazel test targets (same config + codesigning as `build`, forced `debug_sim_arm64`). It accepts `--target <label>` (added 2026-06-19; default `Tests/AllTests`) so a single `ios_unit_test` can run in isolation, e.g.:
+**Running tests.** `Make.py test` runs Bazel tests (same config + codesigning as `build`, forced `debug_sim_arm64`), iOS
+and host (macOS) tests in one bazel run that builds only tests and runs every one even after another failed. With no
+option it runs every test of the workspace (`--suite all`: `//...` but what `.bazelignore` leaves out, vendored trees
+with Bazel files of their own and symlinked second copies of packages; wildcards skip `manual` tests), about 80 minutes
+on a warm cache, 40 of them `ComposerHarnessTests`.
+`--suite sync` runs state sync's: both TelegramCore targets (old path and Lean core path), the Lean
+core's proofs (which every app build checks too) and `#guard`s and the Lean runtime's tests, about 30
+minutes, mostly the two TelegramCore targets side by side. **Every change to state sync or the Lean core runs it**
+(`Sources/State/`, `TelegramCore/SyncCore/`, `Tests/StateSync/`, `third-party/lean-runtime/`); no CI job does. The suites
+are `TEST_SUITES` in `Make.py`; a suite runs four tests at a time (`TEST_SUITE_JOBS`), since more at once timed tests
+out and filled the disk, and those tagged `exclusive` (timed checks that broke beside other tests) alone after the rest.
+`--target <label>` runs one test instead (or one package's, `//<package>:all`); repeated, it runs several side by
+side in one bazel run, e.g.:
 
 ```sh
 source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
@@ -48,33 +63,96 @@ upstream is not a substitute for the cap. `//third-party/webrtc:neteq_normal_tes
 WebRTC fork) is another; its header gives the ASan flags it needs. They follow a plain `CHECK_TRUE` + `main()` pattern, are listed
 explicitly in `submodules/TgVoipWebrtc/BUILD` (group sources are not globbed), and must be added to the
 `exclude:` list in `tgcalls/Package.swift` so SwiftPM does not compile their `main()`. The first run compiles
-WebRTC for the host (~2.5 min); later runs take seconds. Note the binary is version-stamped and
-arch-suffixed (`bazel-9.2.0-darwin-arm64` since 2026-09-14, was `bazel-8.4.2-darwin-arm64`), not the
-bare `bazel-8.4.2` the tgcalls CLAUDE.md names; `versions.json` is the single pin.
+WebRTC for the host (~2.5 min); later runs take seconds. The binary is version-stamped and
+arch-suffixed (`bazel-9.2.0-darwin-arm64`), not the bare `bazel-8.4.2` the tgcalls CLAUDE.md names; `versions.json`
+is the single pin.
 
-`//submodules/MetalEngine:MetalPipelineCacheTests` (added 2026-10-01) is the first host `swift_test`, run
-the same way (`… bazel-9.2.0-darwin-arm64 test //submodules/MetalEngine:MetalPipelineCacheTests`; one test
-via `--test_filter=MetalPipelineCacheTests/<name>`, comma lists are not supported). It compiles only
-`MetalPipelineCache.swift` + `MetalBinaryArchiveSerialization.swift` and runs on the Mac's GPU, because
-the simulator has no binary archives (serializing fails an assertion there). It pins an **Apple bug**: a
-`MTLBinaryArchive.serialize(to:)` whose final file move fails does not throw — Metal frees the error on
-the compiler's reply thread and the caller crashes retaining it (device crash on iOS 26.3, reproduced on
-macOS 27). `MetalBinaryArchiveSerialization` hooks that one `NSFileManager` call to keep the error alive;
-the target sets `NSZombieEnabled` so a regression fails deterministically.
+Host `swift_test`s run the same way (`… bazel-9.2.0-darwin-arm64 test //submodules/MetalEngine:MetalPipelineCacheTests`; one test
+via `--test_filter=MetalPipelineCacheTests/<name>`, comma lists are not supported): `MetalPipelineCacheTests` (runs
+on the Mac's GPU), `//submodules/MTProtoRustEngine:MTProtoRustEngineMappingTests`,
+`//submodules/UrlWhitelist:UrlWhitelistTests`, `//submodules/MosaicLayout:MosaicLayoutTests` (the album mosaic engine),
+`//third-party/widget-sandbox:WidgetSandboxIntlTests`,
+`//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine:ChatInputDictationEngineTests` (tinyasr + tinylid with
+their real models: the dictation's language choice, coordinator and replayed clips),
+`//submodules/TelegramUI/Components/StreamingTextReveal:StreamingTextRevealTests` (the streamed-message reveal pace),
+`//Tests/WatchAppModel:WatchAppModelTests` (the embedded watch app's message model, `Telegram/CLAUDE.md`),
+`//submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2ModelTests` (chat list v2's rules),
+`//submodules/TelegramUI/Components/MediaEditor/StoryCaptionsModel:StoryCaptionsModelTests` (story captions' phrasing and wrapping),
+`//submodules/TelegramAudio:AudioSessionConcurrencyPolicyTests` (the concurrent audio session's policy).
 
-`//submodules/UrlWhitelist:UrlWhitelistTests` (added 2026-10-06) is a host `swift_test` like
-`MTProtoRustEngineMappingTests`, run the same way. It pins `externalUrlWithLoginPart`, the check that
-makes opening a link with a login part in front of its host ask first: in
-`https://telegram.org∕test∕@evil.org` the `∕` (U+2215) is not a slash, so `telegram.org∕test∕` is a user
-name and the link opens evil.org. The check runs in the external-URL opener (`openExternalUrlImpl`),
-which every external link leaves through, including the openers that never ask about anything (admin
-log, Instant View), and its parse is the opener's own (`canonicalExternalUrl`, now in `UrlWhitelist`).
-The prompts in `openUserGeneratedUrl` and `TextLinkHandling` also flag such links. Every prompt, and
-the title of every long-press link menu (`displayUrlRevealingLoginPart`; Copy still copies the link as
-written), shows the address without the login part, and accepting a prompt records the address
-(`noteLoginPartConfirmed`) so the opener does not ask a second time. The check stays out of `parseUrl`,
-whose `concealed` flag also makes the shared-links list title a link with its whole address instead of
-its host.
+**App-side `ios_unit_test` targets**, each run via `--target` (what each one pins, and what app code can and cannot do
+in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submodules/TextFormat:TextFormatTests`,
+`//submodules/Postbox:PostboxTests` (add new Postbox regression tests under `submodules/Postbox/Tests/`),
+`//submodules/TelegramCallsUI:TelegramCallsUITests`, `//submodules/TelegramVoip:TelegramVoipTests`,
+`//submodules/TelegramAudio:TelegramAudioTests`,
+`//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests`,
+`//submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode:ChatMessageTextBubbleContentNodeTests`,
+`//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests`,
+`//submodules/TelegramUI/Components/PeerInfo/ProfileModel:ProfileModelTests`,
+`//submodules/TelegramUI/Components/PeerInfo/ProfileMotion:ProfileMotionTests`,
+`//Telegram/NotificationService:NotificationServiceTests`, `//Telegram:IntentsExtensionTests`,
+`//Telegram:WidgetExtensionTests`,
+`//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests`,
+`//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests`, `//submodules/GalleryUI:GalleryUITests`,
+`//submodules/MediaPlayer:UniversalMediaPlayerTests`,
+`//submodules/UndoUI:UndoUITests`, `//submodules/SearchBarNode:SearchBarNodeTests`,
+`//submodules/AttachmentUI:AttachmentUITests`,
+`//submodules/WebUI:WebUITests`,
+`//submodules/UrlHandling:UrlHandlingTests`,
+`//submodules/ListSectionHeaderNode:ListSectionHeaderNodeTests`,
+`//submodules/ShareItems:ShareItemsTests`,
+`//submodules/ContactsPeerItem:ContactsPeerItemTests`,
+`//submodules/ContactListUI:ContactListUITests`,
+`//submodules/PeerInfoUI:PeerInfoUITests`,
+`//submodules/TelegramUI/Components/ChatControllerInteraction:ChatControllerInteractionTests`,
+`//submodules/ReactionSelectionNode:ReactionContextGeometryTests`,
+`//submodules/TelegramUI/Components/ContextControllerImpl:ContextControllerImplTests`,
+`//submodules/PasswordSetupUI:PasswordSetupUITests`,
+`//submodules/ItemListUI:ItemListUITests`,
+`//submodules/ItemListPeerActionItem:ItemListPeerActionItemTests`,
+`//submodules/LegacyMediaPickerUI:LegacyMediaPickerUITests`,
+`//submodules/TelegramUI/Components/ChatTitleView:ChatTitleViewTests`,
+`//submodules/TelegramUI/Components/Chat/ChatEmptyNode:ChatEmptyNodeTests`,
+`//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests`,
+`//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests`,
+`//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests`,
+`//submodules/TelegramUI/Components/Stories/StoryContainerScreen:StoryContainerScreenTests`,
+`//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests`,
+`//submodules/TelegramUI/Components/PeerInfo/PeerInfoRatingComponent:PeerInfoRatingComponentTests`,
+`//submodules/TelegramUI/Components/LegacyMessageInputPanel:LegacyMessageInputPanelTests`,
+`//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests`,
+`//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests`,
+`//submodules/TelegramUI/Components/MediaGrid:MediaGridAccessibilityTests`,
+`//submodules/SparseItemGrid:SparseItemGridTests`,
+`//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests`,
+`//submodules/TelegramPresentationData:TelegramPresentationDataTests`,
+`//submodules/TranslateUI:TranslateUITests`,
+`//submodules/TelegramUI/Components/TextProcessingScreen:TextProcessingScreenTests`,
+`//submodules/TelegramUI/Components/ShareScreen:ShareScreenTests`,
+`//submodules/TelegramUI/Components/Chat/ChatCompanion:ChatCompanionTests`,
+`//submodules/TelegramUI/Components/GlassBackgroundComponent:GlassBackgroundComponentTests`,
+`//submodules/TelegramUI/Components/Chat/ChatSideListPanel:ChatSideListPanelTests`,
+`//submodules/TelegramUI/Components/PeerInfo/AccountPeerContextItem:AccountPeerContextItemTests`,
+`//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent:StoryFooterPanelComponentTests`,
+`//submodules/TelegramUI/Components/MediaScrubberComponent:MediaScrubberComponentTests`,
+`//submodules/TelegramUI/Components/ChatList/ChatListV2ListHost:ChatListV2ListHostTests`,
+`//submodules/TelegramUI/Components/MotionBake:MotionBakeTests` (a layer subtree recorded onto a flight: the chat list's and
+News's headers),
+`//submodules/TelegramUI/Components/ListViewItemCoreListHost:ListViewItemCoreListHostTests`,
+`//submodules/MtProtoKit:MtProtoKitTests` (also `swift test` in `submodules/MtProtoKit` on macOS), and the targets the
+subsystem guides name. `PresentationStrings` cannot be built in a test process (it asserts without the app bundle's
+`PresentationStrings.data`), so keep a decision under test strings-free. The RichTextEditor SwiftPM package keeps its
+own suite (`swift test` / `Scripts/iostest.sh`). Most modules still have no tests.
+
+### Verification runs: minutes, and no release build for compiler crashes
+
+A change is verified with the debug build and the tests, not with a local `release_sim_arm64`, `-Osize`/WMO or
+`release_arm64` build whose only purpose is to catch a release-only compiler crash (such as the SimplifyCFG one
+below): CI's release build catches those, and a local one costs 15-25 minutes. Build release locally when the change
+is itself release-only: the framework export lists (a new extension, app library or framework; `Telegram/CLAUDE.md`),
+per-module `-O` code or anything measured at release optimization (size, timing), or a signed build for a device.
+Gates are sized to finish in minutes (seed counts of hundreds, not thousands; a 20-run loop only for an ordering
+change), and anything that needs no iOS runs natively on the Mac.
 
 `//submodules/LegacyMediaPickerUI:LegacyMediaPickerUITests` (ported from upstream 13.1.3) is an app-side
 `ios_unit_test`, run via `--target`. It pins `DocumentPickerPresentation`: a Files picker that the system drops
@@ -87,19 +165,13 @@ host over the chat finishes as a cancellation instead of taking every touch.
 
 ```sh
 K3=4483DD69-685A-4FE1-89BE-65F992C271F2   # iPhone 18 Pro K3 (use the dedicated K-sims, not the shared default)
-# The K-sims were RECREATED by the Xcode 27 update (2026-09-15), which removed every simulator:
-# they are iPhone 18 Pro now, on new UDIDs. K1=03A7DA9C-1832-49B8-9858-2F54F2FB5A04, K2=E643A78E-DB62-4DA4-9F54-BD0836F434AF.
+# K1=03A7DA9C-1832-49B8-9858-2F54F2FB5A04, K2=E643A78E-DB62-4DA4-9F54-BD0836F434AF (both iPhone 18 Pro).
 BUNDLE=ph.telegra.Telegraph
-# Fresh build output. Go through `bazel-bin`, which bazel repoints at
-# the LAST BUILD's configuration. Do NOT `find` under `bazel-out`: it keeps one directory per
-# configuration you have ever built, so `… | head -1` can hand you a stale *device* archive. That copies
-# fine and then refuses to launch ("request was denied by service delegate (SBMainWorkspace)"), which
-# reads like a crash rather than an arch mismatch — and `lipo -archs` does not disambiguate, since device
-# and simulator arm64 slices both report plain `arm64`.
-# SOURCE THE .ipa, NOT `Telegram_archive-root/`. The archive-root directory is only rewritten when
-# the packaging step actually re-runs; on a cache-hit incremental build it is left behind holding a
-# PREVIOUS build's binaries, and nothing about it looks stale (see the note below). The .ipa is
-# rewritten every build and carries a real mtime.
+# Fresh build output: go through `bazel-bin`, which bazel repoints at the LAST build's configuration.
+# Never `find` under `bazel-out`: it keeps every configuration ever built, so `… | head -1` can return a
+# stale *device* archive, which copies fine and then refuses to launch ("request was denied by service
+# delegate (SBMainWorkspace)"); `lipo -archs` can't tell device from simulator arm64.
+# Source the .ipa, never `Telegram_archive-root/` (see below): the .ipa is rewritten every build.
 STAGE=$(mktemp -d)
 unzip -q -o bazel-bin/Telegram/Telegram.ipa -d "$STAGE"
 SRC="$STAGE/Payload/Telegram.app"
@@ -109,27 +181,17 @@ DEST="$(xcrun simctl get_app_container "$K3" "$BUNDLE" app)"   # installed bundl
 [ -x "$SRC/Telegram" ] || { echo "no fresh bundle at SRC=$SRC — aborting"; exit 1; }
 xcrun simctl terminate "$K3" "$BUNDLE" 2>/dev/null            # terminate before replacing the running binary
 rm -rf "$DEST" && cp -Rp "$SRC" "$DEST"                        # replace bundle in place; data container untouched
+rm -rf "$STAGE"   # every staging left behind keeps ~580 MB in $TMPDIR
 xcrun simctl launch "$K3" "$BUNDLE"
 ```
 
 The sim ignores code signing, so the unsigned bundle runs fine.
 
 **`Telegram_archive-root/` goes stale silently — do not install from it.** It is written by the
-Make.py wrapper's post-build packaging, which only re-runs when the packaging action itself is not a
-cache hit. After an incremental build (`Build completed successfully, 21 total actions`, ~30s) the
-directory is simply left as it was, still holding a PREVIOUS build's binaries, while
-`bazel-bin/Telegram/Telegram.ipa` *is* rewritten. Demonstrated 2026-08-20: one build produced an
-archive-root framework and an .ipa framework with different md5s, the archive-root one still
-containing symbols from source that had already been reverted.
-
-There is no cheap way to eyeball the staleness, which is what makes it dangerous:
-- **mtime cannot detect it.** Bazel stamps a reproducible `Jan 1 1980` on everything under
-  archive-root, so the stale copy and a fresh one look identical.
-- The stale bundle launches and behaves normally — it is simply *older code*. The failure mode is
-  "I am debugging behaviour that is not in the source I am reading", which can burn an entire
-  investigation before anyone suspects the bundle. It did exactly that once already.
-
-So the recipe above unzips the `.ipa` instead. If you ever do copy from archive-root, verify first:
+Make.py wrapper's post-build packaging, which re-runs only when the packaging action is not a cache hit, so after an
+incremental build it still holds a PREVIOUS build's binaries while `bazel-bin/Telegram/Telegram.ipa` is rewritten.
+Nothing shows it: bazel stamps `Jan 1 1980` on everything there (mtime is useless), and the stale bundle launches and
+behaves normally, as older code than the source you are reading. If you ever do copy from archive-root, verify first:
 `md5 -q .../Telegram_archive-root/Payload/Telegram.app/Frameworks/TelegramUIFramework.framework/TelegramUIFramework`
 against the same path unzipped out of the `.ipa`, and treat a mismatch as stale.
 
@@ -142,7 +204,22 @@ whole-`.app` copy to avoid version skew.)
 
 Do **not** fall back to `cliclick` / `osascript` / `screencapture -R` for this. Those need macOS Accessibility and Screen Recording privileges that the terminal running Claude Code does not have (`cliclick` reports "Accessibility privileges not enabled"; `screencapture -R` fails with "could not create image from rect"), and with several K-sims booted at once there is no way to identify the right Simulator window anyway. `xcrun simctl io <udid> screenshot` **does** work without extra privileges and is fine for a passive look, but it cannot drive anything.
 
-If the `mcp__XcodeBuildMCP__*` tools are absent from a session's tool list (it has happened — the server is configured but its tools weren't exposed), say so and hand the interactive checks to the user rather than attempting the privilege-blocked fallbacks.
+If the `mcp__XcodeBuildMCP__*` tools are absent from a session's tool list (the server can be configured without its tools being exposed), say so and hand the interactive checks to the user rather than attempting the privilege-blocked fallbacks.
+
+**Simulators get slow with time and need periodic restarts.** After hours of use (installs, test runs, recordings) a
+simulator's input path slows down: on 2026-11-16 every axe event on K2 took about a second, so a scripted 60 Hz drag
+arrived as one move per second and a "fling" as a slow drag, while nothing on screen looked wrong. Restart it
+(`xcrun simctl shutdown <udid>; xcrun simctl boot <udid>`, after checking that nobody is using it) before gesture or
+timing checks and whenever a single `axe touch` takes more than a fraction of a second (`time axe touch …`), and read a
+gesture check's recorded frames, not only where the content came to rest.
+
+### Streaming a connected device's log
+
+Telegram's log files (app and call logs) live in the app group container, which `xcrun devicectl device copy from`
+cannot read (it allows only `Library`, `Documents` and `tmp`). A debug build launched with `TG_LOG_TO_CONSOLE=1` prints
+the app log and the calls' WebRTC log to stdout instead, which `devicectl` streams:
+`xcrun devicectl device process launch --console --terminate-existing --device <udid> -e '{"TG_LOG_TO_CONSOLE":"1"}'
+ph.telegra.Telegraph > log.txt` (debug builds only: `AppDelegate`, `installConsoleCallLogSinkIfRequested`).
 
 ### Visual features and animations: verify from recorded frames
 
@@ -150,124 +227,21 @@ Any visual change, and always an animated one, is verified by recording the simu
 a green build: [`AGENTS.md`](AGENTS.md), "Visual features and animations" (`simctl io recordVideo`, then
 `tools/animation_sheet.py` for labelled frame sheets, per-frame numbers and per-element tracks in points).
 
-### CI builds in tart VMs (and why every download needs a checksum)
+**Never animate a text view's size.** A text that changes inside an animated update gets its new bounds at once, and
+only its position animates, about an anchor point at the edge it is aligned to. `VStack` and `HStack` animate their
+children's bounds, so such a text must not sit in one. The technique and where ComponentFlow does it for you:
+[`AGENTS.md`](AGENTS.md), "Animated text: anchor it, never animate its size".
 
-GitLab CI (`.gitlab-ci.yml`) builds, uploads to TestFlight and verifies in tart VMs on the runner host:
-`Make.py vm-build` / `vm-deploy-testflight` / `vm-ipa-diff` (`build-system/Make/TartBuild.py`), each in an ephemeral
-clone of `macos-<macos>-xcode-<xcode>` from `versions.json` (uploads use `deploy_xcode`). One VM runs per host
-(an flock at `~/.telegram-build/vm-build.lock`); CI passes `--waitForLock` so a second job queues instead of failing.
-gitlab-runner runs as a launchd service whose PATH has no Homebrew, so `tart` is resolved via `TART_PATH`, PATH, then
-the Homebrew locations. The bazel cache is bazel-remote on the runner host (`TELEGRAM_BAZEL_CACHE_HOST`); the guest
-reaches it through tart's NAT at the host's LAN address or the gateway (`grpc://@auto:9092`).
+### CI builds and external downloads
 
-**Every external download must carry a checksum.** Make.py points both `--remote_cache` and
-`--experimental_remote_downloader` at bazel-remote, so bazel asks bazel-remote to fetch each archive and waits for the
-whole download under the 60s `--remote_timeout`. bazel-remote serves an archive from its store only when the request
-names its sha256; without one it re-downloads it from the internet on every build (the repository cache needs the
-checksum too, and each ephemeral VM starts with an empty one). On the runner's link (~300-400 KB/s from
-static.rust-lang.org) a large archive misses the deadline: the build log fills with
-`Remote Cache: DEADLINE_EXCEEDED … remote_addr=…:9092`, the guest sits idle, and after the retries
-`--experimental_remote_downloader_local_fallback` (`.bazelrc`) downloads it again inside the VM. It reads like the VM
-cannot reach the cache; it can (`curl http://<cache>:8080/status` from the guest answers in milliseconds), and the
-tell is bazel-remote holding an outbound connection to the archive's host. This happened with the Rust toolchain:
-rules_rust 0.74.0 knows checksums only up to Rust 1.98.0, so `MODULE.bazel` supplies 1.98.1's in
+GitLab CI (`.gitlab-ci.yml`) builds, uploads to TestFlight and verifies in tart VMs on the runner host; how they run,
+lock and reach the bazel cache is `build-system/Make/CLAUDE.md`. **Every external download must carry a checksum.**
+bazel-remote serves an archive from its store only when the request names its sha256; without one every ephemeral VM
+downloads it again from the internet and misses the 60s `--remote_timeout` (the build log fills with
+`Remote Cache: DEADLINE_EXCEEDED`, which reads like the VM cannot reach the cache). rules_rust 0.74.0 knows checksums
+only up to Rust 1.98.0, so `MODULE.bazel` supplies 1.98.1's in
 `rust.toolchain(sha256s = …)`. **Bumping the Rust version means updating that dict** (each archive's checksum is at
 `static.rust-lang.org/dist/<archive>.sha256`), or dropping it once rules_rust's `known_shas.bzl` covers the version.
-
-### Upgrading the vendored FFmpeg
-
-FFmpeg is built from source by the `libffmpeg_build` genrule in `submodules/ffmpeg/BUILD`. Dropping in
-a new `Sources/FFMpeg/ffmpeg-<ver>/` tree needs exactly two edits, both in that file (7.1.1 → 8.1.2,
-done 2026-08-01, was a two-line change):
-
-1. **`FFMPEG_VERSION`** — the only place the version is pinned. `build-ffmpeg-bazel.sh` takes it as
-   `$5` and derives `$SOURCE_DIR/ffmpeg-$FF_VERSION`.
-2. **Prune `ffmpeg_header_paths`** of headers the new release removed. That list doubles as the
-   genrule's declared `outs`, each `cp`'d twice (to `Public/` and `Public/third_party/ffmpeg/`), so a
-   header that no longer exists **hard-fails the build**. 8.x dropped `libavcodec/avfft.h`
-   (deprecated lavc 60.25.100, removed in FFmpeg 8); nothing here uses the avfft API.
-
-Two non-obvious things when surveying for breakage:
-
-- **App consumers are guarded lower-bound only** (`#if LIBAVFORMAT_VERSION_MAJOR >= 59`, and its
-  `< 59` complement), so removed APIs sit in dead branches and majors can climb freely — 8.1.2 is
-  lavc/lavf 62, lavu 60, swr 6. That is why `avcodec_close`, `swr_alloc_set_opts` and
-  `av_get_default_channel_layout` still appear in `FFMpegBinding/Sources/*.m` and
-  `tgcalls/group/{AudioStreamingPart*,VideoStreamingPart}.*` despite being gone from FFmpeg 8.
-- **Don't validate configure component names by grepping `configure`** — it derives them at runtime
-  from `libavformat/allformats.c` and `libavcodec/{allcodecs,parsers,bitstream_filters}.c` /
-  `hwaccels.h` (`extern const FFOutputFormat ff_<name>_muxer;`). Always control-diff the result
-  against the outgoing version, because several names in the flags (`libopus` demuxer/parser, `mp3`
-  parser, `libvpx_vp9` encoder) have always been inert and otherwise read as a fresh regression.
-
-The `pkg-config` shim in `Sources/FFMpeg/` strips version qualifiers and always answers `--exists`,
-so `require_pkg_config "dav1d >= 1.0.0"` cannot fail on version — only the wrapper's compile against
-the vendored headers can. Verification is the full `Make.py build` (there is no isolated smoke
-build); afterwards confirm `bazel-bin/submodules/ffmpeg/Public/libavutil/ffversion.h` actually reports
-the new version rather than trusting a cache hit. Note that a header dropped from the list lingers
-under `bazel-bin/.../Public/` — bazel does not delete undeclared outputs, so check its mtime before
-believing it is live.
-
-### Upgrading the vendored SQLCipher
-
-`submodules/sqlcipher` is the SQLCipher **amalgamation** (one `Sources/sqlite3.c` plus the three
-public headers), not the source tree. Upgraded 4.4.2/SQLite 3.33.0 -> 4.19.0/SQLite 3.53.4 on
-2026-09-22, which picked up the upstream WAL-reset corruption fix (SQLite 3.51.3) that matters
-because the app and the notification extension write and checkpoint the same WAL database.
-
-A SQLCipher release archive does not ship the amalgamation; generate it from the tree:
-
-```sh
-./configure --with-tempstore=yes --enable-fts5 \
-  CFLAGS="-DSQLITE_HAS_CODEC -DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLCIPHER_CRYPTO_CC" \
-  LDFLAGS="-framework Security -framework Foundation"
-make sqlite3.c sqlite3.h     # also copies sqlite3ext.h and ext/session/sqlite3session.h to the root
-```
-
-(needs `/usr/bin/tclsh`; the configure flags do not bake into the amalgamation, every feature is
-still selected by the `-D`s in `BUILD`). Copy `sqlite3.c` to `Sources/` and the three headers to
-`PublicHeaders/sqlcipher/`. Then check `sqlite3.c` for `#define SQLITE_VERSION` and
-`CIPHER_VERSION_NUMBER` rather than trusting the archive name.
-
-Non-obvious points:
-
-- **Since SQLCipher 4.6 `sqlcipher.c` `#error`s** unless `SQLITE_EXTRA_INIT=sqlcipher_extra_init`,
-  `SQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown`, `SQLITE_THREADSAFE` in {1,2} and
-  `SQLITE_TEMP_STORE` in {2,3} are all defined. `BUILD` and `Package.swift` carry them; keep the two
-  in sync.
-- **Keep the amalgamation pristine.** The 2021 copy carried a hand edit that normalised SQLite's
-  `MIN`/`MAX` macros to the `<sys/param.h>` spelling so clang's `-Wambiguous-macro` stayed quiet
-  under `enable_modules`. That is now `-Wno-ambiguous-macro` in `BUILD` instead; do not re-patch.
-- **Behaviour changes that touch `SqliteValueBox`:** `PRAGMA cipher_memory_security = OFF` is a
-  no-op (memory security can only be turned on); `PRAGMA key` on a connection that has already
-  decrypted a page is ignored with a log line, so re-keying means opening a new connection (which
-  the value box already does); a keyless `PRAGMA cipher_plaintext_header_size` is still a silent
-  no-op and only `cipher_default_plaintext_header_size` applies before `PRAGMA key`.
-- The `-W#warnings` suppression is for `"gethostuuid() is disabled."`, which the amalgamation
-  emits on iOS. A `clang -fsyntax-only` pass with the `BUILD` defines is a 1-second smoke check.
-
-**Self-heal policy in `SqliteValueBox`** (2026-09-22, tested in
-`Postbox/Tests/SqliteValueBoxRecoveryPolicyTests.swift`): the app and its extensions share one
-WAL database, so deleting it to recover is only ever done by the owning read-write connection
-(`removeDatabaseOnError` is folded with `!isReadOnly && !isTemporary` in `init`), always as the
-whole `db_sqlite` + `-wal` + `-shm` set (`removeDatabaseFiles`), and never on a transient result.
-`SQLITE_BUSY`/`LOCKED`/`IOERR`/`CANTOPEN`/… from the schema probe are not a verdict about the
-file: the probe returns `.unavailable`, lock contention (`BUSY`/`LOCKED`/`PROTOCOL`) is retried
-exactly once (each attempt already waits the 5 s busy timeout), and then the owner crashes
-without touching files while a non-owner reports no database. The crash is deliberate: the owner's
-`.error` result is mapped to a permanent `.upgrading(0.0)` by `accountWithId`, so returning nil
-would hang the launch screen. Probe results (busy, disk full, I/O) never
-feed a deletion fallback: those clear on relaunch or when space is freed, and deleting the account
-database is not a recovery. The one valve is on a failed `sqlite3_open_v2` (`Database.open`): the
-owner records the failure in `db_sqlite-open-failures` and wipes on the third consecutive one, but
-only for errnos deleting could fix (EISDIR, EIO, unknown); EPERM and EACCES (data protection
-before first unlock), descriptor exhaustion, out of memory and disk full never advance it, and a
-successful open resets it. The same fold gates in-place reencryption
-(`forceEncryptionIfNoSet`): a non-owner never rewrites the live file. Deleting `db_sqlite` alone
-was the mechanism behind repeated "Corrupted DB at step, dropping": the relaunched app shared the
-extension's still-mapped `-shm` with a different WAL file. `.tempkey` creation in `BuildConfig.m`
-is serialized across processes with `flock` on `.tempkey.lock` for the same reason (two generators
-would each key a database with material only one of them persisted).
 
 ## Code Style Guidelines
 - **Naming**: PascalCase for types, camelCase for variables/methods
@@ -285,25 +259,124 @@ would each key a database with material only one of them persisted).
 
 ## RichTextEditor editor & the `ChatInputContent` composer
 
-A from-scratch WYSIWYG rich-text editor (`submodules/TelegramUI/Components/RichTextEditor`) is the native chat-composer backend — by default a **dual-field switch** (the composer uses the legacy input and latches to the native editor only when content becomes legacy-non-representable); the `useInputDecEngine` experimental flag (Debug Settings ▸ "Input V3") forces always-native with the engine editor (iOS 18.4+). "Force Text Field v2" (`forceNewTextInput`, always-native on the legacy editor) was removed 2026-10-15; `ios_rich_input_mode = 1` still gives that. (This inverted the earlier default+`forceLegacyTextInput`-opt-out scheme.) `ChatInputContent` (a TelegramCore-native value model) replaced `NSAttributedString` as the composer currency. The app-side integration — the model and its load-bearing invariants, composer ↔ editor wiring, the formatting-menu / custom-emoji-mention-date / code-block / inline-media round-trips, rich-message send / edit / pending-display, the long-press-Send send-options preview, **media pre-upload** (attached media uploads immediately and is promoted to cloud media, surviving the editor closing and reopening), and draft persistence (local, cross-device media sync, re-login restore) — lives in [`docs/richtext-composer.md`](docs/richtext-composer.md). Editor internals (the TextKit seam, layout) are the editor's own `submodules/TelegramUI/Components/RichTextEditor/CLAUDE.md` — including the **code-block language field + syntax highlighting** (2026-08-25): a code block's language is authored in an always-visible editable line (a second leaf region on the box, so `activeStack` must resolve a box by its PRIMARY region or edits land in the wrong layout), and libprisma highlights code in both editor hosts through a host-provided seam, since the package cannot depend on the highlighter. The renderer half, and the three silent pre-existing defects that had to be fixed before any highlighting was visible, are in [`docs/instantpage-richtext.md`](docs/instantpage-richtext.md). Also **InstantPage V2 layout parity** (2026-08-14): the editor lays text out pixel-identically to the V2 renderer via the host-supplied `RichTextRenderMetrics` contract, and BOTH surfaces (composer + article editor) use the chat-message metrics, so what you type reads like the message sent. Message **rendering** is [`docs/instantpage-richtext.md`](docs/instantpage-richtext.md).
+The from-scratch WYSIWYG rich-text editor (`submodules/TelegramUI/Components/RichTextEditor`, with its own guides) is
+the native chat-composer backend. By default the composer is a **dual-field switch**: the legacy input, latching to the
+native editor only when content becomes legacy-non-representable. `ios_rich_input_mode = 1` makes it always native on
+the legacy editor; Debug Settings ▸ "Input V3" (`useInputDecEngine`, iOS 18.4+) always native on the engine editor.
+`ChatInputContent` (a TelegramCore value model), not `NSAttributedString`, is the composer currency. The app-side
+integration is [`docs/richtext-composer.md`](docs/richtext-composer.md): the model and its invariants, composer ↔ editor
+wiring, the formatting / custom-emoji / mention / date / code-block / inline-media round-trips, rich-message send / edit
+/ pending display, the long-press-Send preview, **media pre-upload** (attached media uploads at once and is promoted to
+cloud media, surviving the editor closing and reopening) and draft persistence (local, cross-device media sync,
+re-login restore). Both editor hosts (composer, article editor) lay text out pixel-identically to the InstantPage V2
+renderer with the chat-message metrics (`RichTextRenderMetrics`), and libprisma highlights code blocks in both through a
+host seam (the package cannot depend on the highlighter). Message rendering:
+[`docs/instantpage-richtext.md`](docs/instantpage-richtext.md).
 
-## Composer harness (`Tests/ComposerHarness`)
+## Subsystem guides
 
-A standalone, loginless Bazel `ios_application` that hosts the **real** chat composer —
-`ChatTextInputPanelNode` → `RichTextEditorChatInputNode` → `RichTextEngineEditorView` — against a
-synthetic `AccountContext` whose only non-stubbed part is a genuine `Account` over a disposable
-Postbox with networking off. It exists so an agent can drive composer operation on a deterministic
-surface and turn each defect into a regression test, without a login and without touching the
-logged-in Telegram on K3.
+A nested guide loads by itself once a file under its directory is read; read it first when planning a change to that
+subsystem from elsewhere.
 
-Its own [`CLAUDE.md`](Tests/ComposerHarness/CLAUDE.md) is the operating manual (build/test/run,
-the scenario registry, the model-dump contract, which test tier a regression belongs in, and the
-simulator-driving hazards).
-Two things to know before using it: **height and inset findings are provisional** (the harness has
-no `ChatControllerNode` keyboard machinery), and **unprovided app-context members trap and name
-themselves** rather than returning a plausible constant.
+- **Embedded watch app** (`--embedWatchApp`): `Telegram/CLAUDE.md`. `Telegram/WatchApp/` is a synced snapshot of
+  `~/build/tgwatch`: never hand-edit it.
+- **InputDec engine and kernel**: this repo owns `RichTextEditor/Sources/RichTextInputDecUpstream/` and
+  `RichTextInputDecObjC/` (edit them here; their own tests are in `RichTextEditor/Host/Engine/`). Guides there and in
+  `Sources/RichTextEngineEditor/` (the "Input V3" editor) and `Sources/RichTextEditorUIKit/InputBackend/`.
+- **TelegramApi** (generated from `swift_scheme.tl`): `submodules/TelegramApi/CLAUDE.md`. Only TelegramCore may
+  `import TelegramApi`; elsewhere it would still compile. The news feed, agent, bot profile widget and page block group
+  APIs sit behind `#if` conditions there ("Parking an API"): at layer 236 the news feed and the bot profile widget are on,
+  the agent and page block groups parked (the server's schema of 2026-11-30, later); News, an agent bot's provider rows
+  and model chip, and a bot's widget page follow them.
+- **Chat history list, send animation, a non-contact's unaccepted chat**: `submodules/TelegramUI/Sources/CLAUDE.md`;
+  the CoreList backend: `submodules/TelegramUI/Components/CoreList/CLAUDE.md`,
+  [`docs/chat/corelist-chat-history-backend.md`](docs/chat/corelist-chat-history-backend.md).
+- **News tab** (its CoreList feeds and header, Compact / Expanded posts):
+  `submodules/TelegramUI/Components/News/CLAUDE.md`.
+- **Opening chats, history fills** (holes, poll gate, forum topics and skeletons, News feed opens, non-member read
+  state): `submodules/TelegramCore/Sources/State/CLAUDE.md`; a post's comments:
+  `submodules/TelegramCore/Sources/TelegramEngine/Messages/CLAUDE.md`.
+- **Account state sync** (`AccountStateManager`, `Sources/State/Sync/`: updates, getDifference, the
+  `differenceTooLong` reset, history fills confirming stored messages; `Tests/StateSync`): the same
+  `submodules/TelegramCore/Sources/State/CLAUDE.md`, and the map [`docs/state-sync.md`](docs/state-sync.md). **The
+  rule is that nothing in it gives up on an error** (logout aside; the guide names today's exceptions), and the
+  notification extension never resets the account.
+- **Lean sync core** (Lean 4 compiled to C and linked into TelegramCore; its proofs, bindings generator, stdlib
+  shaker and vendored runtime): `submodules/TelegramCore/SyncCore/CLAUDE.md`; the design is
+  [`docs/superpowers/specs/2026-10-26-lean-sync-core-design.md`](docs/superpowers/specs/2026-10-26-lean-sync-core-design.md).
+  Every app build checks its proofs and its size budget; the first build downloads the pinned Lean release (562 MB).
+- **Rich-text messages, InstantPage V2**: `submodules/InstantPageUI/CLAUDE.md`,
+  [`docs/instantpage-richtext.md`](docs/instantpage-richtext.md).
+- **Message widgets** (incl. `ChatMessageWidgetBubbleContentNode`):
+  `submodules/TelegramUI/Components/MessageWidget/CLAUDE.md`,
+  [`docs/message-widgets-native-runtime.md`](docs/message-widgets-native-runtime.md),
+  [`Tests/WidgetHarness/CLAUDE.md`](Tests/WidgetHarness/CLAUDE.md). `build-system/Make/QuickJSImportCheck.py` (every
+  `Make.py build`/`test`) confines QuickJS to the widget runtime's backend (`WidgetRuntime/Sources/Engine/QuickJS/`).
+- **Audio session** (`ManagedAudioSession`: the concurrent session, the default, and the stack it replaced, which
+  Debug Settings ▸ "Concurrent Audio Session [Restart App]" or the server's killswitch bring back; the shared route
+  code, the restart after CallKit): `submodules/TelegramAudio/CLAUDE.md`.
+- **Native HLS player** (incl. `TelegramUniversalVideoContent/Sources/HLSNative/`): `submodules/HLSPlayback/CLAUDE.md`.
+- **Broadcast playback** (group-call broadcast, played by the app since it left tgcalls: the controller and its lab):
+  `submodules/BroadcastPlayback/CLAUDE.md`; the app-side player's listener platform inside the group call context:
+  `submodules/TelegramVoip/CLAUDE.md`.
+- **Broadcast audio core** (the C++ player that replaces a call's playout with broadcast audio, and the shared call
+  audio device's mixer): `submodules/TgVoipWebrtc/BroadcastAudio/CLAUDE.md`.
+- **Broadcast decoders** (part headers, listener audio and video decoding for the app-side broadcast player):
+  `submodules/TgVoipWebrtc/BroadcastMedia/CLAUDE.md`.
+- **Broadcast runner** (the new player in the tgcalls testbench): `Tests/BroadcastRunner/CLAUDE.md`.
+- **Rust MTProto engine**: `submodules/MTProtoRustEngine/CLAUDE.md`. **A false logout is the worst outcome there is**:
+  read it before touching logout, permanent-key or authorization code in TelegramCore, MtProtoKit or the engine, and
+  never loosen the gates it lists.
+- **Network telemetry**: `submodules/TelegramCore/Sources/Network/CLAUDE.md`. **WEB proxy carrier**:
+  `submodules/WebProxyTransport/CLAUDE.md`.
+- **Postbox** (`SqliteValueBox` self-heal, shared-media tombstones): `submodules/Postbox/CLAUDE.md`. Upgrading
+  SQLCipher / FFmpeg: `submodules/sqlcipher/CLAUDE.md`, `submodules/ffmpeg/CLAUDE.md`.
+- **CI VMs, CI compiler-crash repro**: `build-system/Make/CLAUDE.md`; xctestrunner patch: `build-system/bazel-patches/`.
+- **Composer harness** (`Tests/ComposerHarness`, a loginless app hosting the real chat composer, for regression
+  tests): [`Tests/ComposerHarness/CLAUDE.md`](Tests/ComposerHarness/CLAUDE.md).
+- **MediaGrid** (`submodules/TelegramUI/Components/MediaGrid`, the layer-based photo grid on CoreList's scroll engine,
+  with its demo app): `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md`.
+- **Framework export lists** (`TelegramUIFramework`, `TelegramCoreFramework` and `WidgetRuntimeFramework` export only
+  what their clients use, in release builds only): `Telegram/CLAUDE.md`. A new extension, app library or framework
+  must be added to the rule's lists or the *release* link fails; nothing may look up the app's own symbols by name at
+  runtime (`dlsym`).
+- **Screen sharing in calls** (ScreenCaptureKit on iOS 27, ReplayKit before; device-only framework, weakly linked):
+  `submodules/TelegramCallsUI/CLAUDE.md`. So are **group call captions**, the UI only so far (scripted text in a debug
+  build launched with `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1`).
+- **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its
+  PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
+  `submodules/MediaPickerUI/CLAUDE.md`.
+- **Chat list v2** (`ChatListV2Screen` on CoreList, hosting the old screen's rows; the server killswitch, the Debug
+  Settings opt-out and the launch latch): `submodules/TelegramUI/Components/ChatList/ChatListV2Screen/CLAUDE.md`. **The
+  default since 2026-11-25**: the server's `ios_killswitch_disable_chat_list_v2` (any value) keeps the old screen for
+  everybody, Debug Settings ▸ "Chat list: legacy screen [Restart App]" for one device.
+- **Profile v2's page scroll** (on CoreList's engine: the pull as its drag mapping, the release rule, the tab
+  hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`. Profile v2 is off by default: Debug
+  Settings ▸ "Profile v2" turns it on (a bot whose profile is its widget page always opens on it).
+- **Settings v2** (the Settings tab on profile v2's page core, its flag, killswitch and launch latch, what it shares
+  with profile v2): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md` ("Settings v2"). Off by
+  default: Debug Settings ▸ "Settings v2 [Restart App]".
+- **Profile Media tab on MediaGrid** (levels 3/5/15, sparse history holes, killswitch):
+  `submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/CLAUDE.md`.
+- **Theme settings and the bubble-free mode** (what older builds read, the per-mode accessors):
+  `submodules/TelegramUIPreferences/CLAUDE.md`.
+- **On-device speech** (dictation and voice-message transcription, aligned with the integration guide
+  `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md` and being aligned with its successor of 2026-11-24,
+  `docs/superpowers/specs/2026-11-24-speech-guide-v2-alignment-design.md`: tinyasr for the languages the server's packs list,
+  tinylid's verdicts and routes, Settings ▸ Data and Storage ▸ Transcription; the models download from
+  `messages.getTranscriptionModels` on use):
+  `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine/CLAUDE.md`, the libraries' `third-party/tinyasr/` and
+  `third-party/tinylid/`.
+- **Chat companion** (Utyan in private chats, its behavior, renderer and asset exporter; off since 2026-11-19, its
+  resources not shipped): `submodules/TelegramUI/Components/Chat/ChatCompanion/CLAUDE.md`.
+- **Story captions** (word-timed subtitles in stories: asset-time timings, one renderer for preview and export, the
+  transcription job, the DEBUG fixture): `submodules/TelegramUI/Components/MediaEditor/CLAUDE.md`.
+- **Smaller ones**: links with a login part (`submodules/UrlWhitelist/`), the code-block highlighter's recursion bound
+  (`third-party/libprisma/`), an Apple Metal binary-archive bug (`submodules/MetalEngine/`), wallpaper soft light
+  (`submodules/GradientBackground/`), app-side tests ([`docs/app-unit-tests.md`](docs/app-unit-tests.md)), VoiceOver
+  screen status and how to check a screen ([`docs/accessibility/voiceover-inventory.md`](docs/accessibility/voiceover-inventory.md)).
 
-## Embedded watch app (`Telegram/WatchApp`)
+## The system ICU: only the SDK's headers are public
 
 A standalone watchOS Telegram client (developed in the separate `~/build/tgwatch` repo) is vendored into this repo at `Telegram/WatchApp/` and can be embedded into the **device** IPA under `Telegram.app/Watch/`. It is built by `xcodebuild` (not Bazel) and codesigned by the Bazel build.
 
@@ -643,7 +716,7 @@ only as a doc comment next to the probe (`IDTextEditorBackendKernelCallPolicy` i
 
 ## iOS 26/27 windows and touch delivery
 
-Three measured facts that are invisible from the code and each cost an investigation
+Three measured facts that are invisible from the code
 ([`docs/ios27-windows-and-touches.md`](docs/ios27-windows-and-touches.md) has the evidence):
 
 - **Never call `+[UIRemoteKeyboardWindow remoteKeyboardWindowForScreen:create:]`** — it traps
@@ -663,9 +736,11 @@ Three measured facts that are invisible from the code and each cost an investiga
 
 ## iPhone Duo layout (reserved corners)
 
-`ContainerViewLayout.reservedCorners` carries iPhone Duo's corner blocks (the status corner: clock, camera) from a
-per-posture table, because the system's own regions are transitional for up to 0.6s after every rotation and fold;
-`safeInsets` stay exactly the system's. The rules, the layout API and how to check a screen are in
+`ContainerViewLayout.reservedCorners` carries iPhone Duo's corner blocks (the status corner: clock, camera), additional
+to `safeInsets`. Both take the system's sizes (occlusion regions, safe area) whenever the system's report fits the
+window's posture; a per-posture table names the posture and stands in with its settled sizes for the up to 0.65s after
+every rotation and fold that the report is transitional (`iPhoneDuoReservedArea`). Never hardcode the island's size: read
+`reservedCorners`. The rules, the layout API and how to check a screen are in
 [`docs/iphone-duo-layout.md`](docs/iphone-duo-layout.md); the all-screens audit is
 [`docs/superpowers/duo-screen-audit-2026-10.md`](docs/superpowers/duo-screen-audit-2026-10.md). None of this shows up
 as a build error:
@@ -678,7 +753,7 @@ as a build error:
   band-centred content, tall sheets that scroll up to the top, panels that grow upward, draggable captions.
 - **Every Duo fix must reduce to the old expression** with equal side insets and no reserved corners, which is also
   why every bug shape is invisible on other devices. Verify on the Duo simulator (deep links + lldb rotation), not by
-  build and review alone: a fix once changed a legacy node while the visible button was another.
+  build and review alone: the node a fix changes may not be the one on screen.
 
 ## Swift 6.4: `[weak]` in a local closure that also captures a `var`
 
@@ -686,42 +761,34 @@ Swift 6.4 (Xcode 27) miscompiles this shape, at `-Onone` as well as `-O`: a clos
 a local `let`, with a `[weak x]`/`[unowned x]` capture list, that **also captures a mutable local** and
 never escapes (only called directly). `MandatoryAllocBoxToStack` moves the capture box to the stack and
 destroys it right after the closure is formed, before the closure is ever called. For an NSObject-derived
-`x` the load then reads a dead slot (on device it had been reused as a `swift_beginAccess` record and
-crashed in `objc_msgSend`; macOS 27 traps "not in the weak references table"); for a native Swift class
-it silently returns nil, so `guard let x else { return }` skips the work. Closures passed straight to a
+`x` the load then reads a dead slot (a crash in `objc_msgSend` on device; macOS 27 traps "not in the weak references
+table"); for a native Swift class it silently returns nil, so `guard let x else { return }` skips the work. Closures passed straight to a
 non-escaping parameter, or a declared `weak var w = x` captured instead, are compiled correctly.
 
 Write such a closure with a strong capture (`{ [self] i in`), which cannot cycle because it never
-escapes. It has bitten twice: `processPollOptionItem` (ComposePollScreen, 2026-09-25) and the
-identical `processTodoItemItem` (ComposeTodoScreen, 2026-10-02, App Store crash on 12.10/35210).
-In a binary the fingerprint is a weak/unowned `…Init` whose stack slot gets `…Destroy`ed before the
-first call to a closure specialized as `Arg[n] = Stack Promoted from Box`; a scan of every binary in
-the 2026-10-02 debug build found no other site.
+escapes (as `processPollOptionItem` in ComposePollScreen and `processTodoItemItem` in ComposeTodoScreen do). In a
+binary the fingerprint is a weak/unowned `…Init` whose stack slot gets `…Destroy`ed before the first call to a closure
+specialized as `Arg[n] = Stack Promoted from Box`.
 
 ## Swift 6.4: SimplifyCFG crash in release builds only
 
 `BorrowUtils.swift:551: Fatal error: cannot get borrow introducers for unknown guaranteed value`,
 in pass `SimplifyCFG` (jump threading), crashes `swift-frontend` at `-Osize` while debug builds of the
-same source compile, so it first shows up on CI. Seen 2026-10-15 in `QrStudioCodePaths.init`: a
-nested function called from loops, with the cross-module-inlined `QrCodeMatrix.isEye(x:y:)` (an
-`&&`/`||` chain reading `self.size` of the borrowed matrix, a struct holding an array). Calling a
-static `QrCodeMatrix.isEye(x:y:size:)` with a local `size` avoids it; removing any other construct of
-the function on its own did not.
+same source compile, so it first shows up on CI. The known trigger, in `QrStudioCodePaths.init`: a nested
+function called from loops, with the cross-module-inlined `QrCodeMatrix.isEye(x:y:)` (an `&&`/`||` chain reading
+`self.size` of the borrowed matrix, a struct holding an array). Calling a static `QrCodeMatrix.isEye(x:y:size:)` with a
+local `size` avoids it; removing other constructs of the function did not.
 
-To reproduce, replay the frontend command from the CI log in the bazel execroot. A single file only
-reproduces with a caller added, because WMO deletes an internal function nothing calls before
-optimizing it. Give the replay its own `-module-cache-path`: the default relative
-`bazel-out/…/_swift_module_cache`, run from the workspace instead of the execroot, writes pcms into
-bazel's shared cache under a second path (the `bazel-out` symlink), and the next build fails with
-"module '_DarwinFoundation1' is defined in both". Delete the hash directory it wrote to recover.
-Also, `Make.py build --target` on a bare `swift_library` builds it for the host (`no such module
-'UIKit'`); a library gets its iOS configuration only through the app's transition.
+Replaying the crashing frontend command from a CI log, without corrupting bazel's module cache:
+`build-system/Make/CLAUDE.md`.
 
 ## Per-module `-O` and pixel loops
 
 Almost every submodule builds `-Onone` under `--configuration=debug_*`. Exactly **two** override it with
 `copts = ["-O"]`: `submodules/GradientBackground` and `submodules/AnimatedStickerNode`. Nothing about a
-call site reveals which side of that line it is on.
+call site reveals which side of that line it is on. (Third-party C/C++ that runs inside a chat layout pass is
+`-O2` in every configuration too: `third-party/quickjs-ng` and twidget's LiteHTML (`OPTIMIZE` in
+`third-party/twidget/BUILD`); `-O0` doubles a message widget's boot.)
 
 This matters whenever per-pixel work is written in Swift. Measured over 1.41 Mpx, the wallpaper
 soft-light blend runs **3.4 ms at `-O` and 1083 ms at `-Onone`** — the same source, a factor of ~300,
@@ -742,187 +809,15 @@ Consequences:
   badly even at `-O`: per-lane element access beat a 32-bit word load 3.3 ms vs 28.6 ms on the same
   kernel. Measure the load shape; do not assume the "vectorized-looking" one wins.
 
-Two things about reimplementing a CoreGraphics operation, both learned the hard way here:
-
-- **CoreGraphics' `.softLight` is not the PDF/CSS soft light.** It omits the `D(Cb)` highlight branch,
-  so it is linear in the source with no kink at 0.5 (verified against a full 256x256 grid). A
-  spec-faithful reimplementation is visibly wrong. `±1/255` is the achievable floor against CG's
-  internal fixed-point rounding — float, double, integer and two-step formulations all cap there.
-- **`vImageScale_ARGB8888` is not CoreGraphics' resampler.** It is ~5.5x faster for the wallpaper's
-  36x80 -> full-screen stretch but moves the composed result by up to 5/255, so that stretch stays on
-  `CGContext.draw`.
-
-And the trap that produced a shipped-and-reverted wrong image: **the wallpaper pattern is transparent.**
-`WallpaperResources.swift` builds it with `DrawingContext(..., clear: true)` and no `opaque:`, over a
-`.clear` background, so its alpha decides which pixels blend at all. Compositing it into an opaque
-buffer silently discards that and leaves untouched regions reading uninitialised memory. Any fixture
-used to validate the compose must use a transparent, premultiplied, **two-colour** pattern — the symbol
-image is tinted white while `customPatternColor` may be black, so "the pattern is monochrome" is false.
-
-## Framework export lists (computed by the build)
-
-`TelegramUIFramework` and `TelegramCoreFramework` export only the symbols their clients use.
-- **`TelegramUIFramework`:** its clients are the app binary and the Share, Notification Content,
-  Broadcast Upload and Notification Service extensions. It exports 194 of 161,496 public
-  symbols in release (214 in debug), which cut it by 13.6 MB (−11.9%).
-- **`TelegramCoreFramework`:** its clients are TelegramUI, the app binary and all six extensions.
-  It exports 5,279 of 39,436 in release, which cut it by 1.4 MB (−9.2%).
-
-Together, `.ipa` −5.4 MB. The symbol tables went, and so did the unused public code they kept alive.
-
-**Release builds only** (`select` on `:debug`): debug builds export everything, so the per-archive
-scans don't run there. A client symbol missing from a list therefore shows up only as a *release*
-link error. The list is computed, never checked in. `framework_exported_symbols` (`Telegram/framework_exported_symbols.bzl`)
-intersects the undefined symbols of the clients' compiled archives with the symbols the
-framework's own archives define. It is then passed through `ios_framework`'s `exported_symbols_lists`.
-Each archive is scanned by its own cached action, so an edit rescans only the archives it
-changed; a full scan of TelegramUI's debug archives takes ~8.5 s.
-There is no cycle: clients *compile* against module interfaces, so the order is client
-compile → list → framework link → client link.
-
-- **A new client of either framework** (an extension, or a library of the app binary) must be
-  added to that rule's `clients`. A missing one fails that client's link with undefined symbols;
-  it never fails at runtime.
-- **A new framework under either framework** (a new entry in its `frameworks`) must be added to
-  that rule's `provided_by_frameworks`. Otherwise its symbols would be listed as exports the framework
-  doesn't define, and `ld` rejects that.
-- **Nothing may look up the app's own symbols by name at runtime** (`dlsym`); there is none today.
-  `NSClassFromString` and Swift type and conformance lookup use runtime metadata, not exports.
-- Count a binary's imports with `xcrun dyld_info -imports`. `nm -u` shows nothing for these
-  chained-fixup binaries.
-
-## TelegramApi: Swift payload structs over table-described storage (table-driven TL, steps 1–5)
-
-`Api.X.Cons_y` is a **`@frozen` Swift struct holding one `TLObject`**. `TLObject` is the only
-Objective-C class in TelegramApi: a hand-written **non-NSObject root** (MRC, `TelegramApiObjC`
-module, `submodules/TelegramApi/ObjC`) with its own reference counting, weak support, and
-table-driven `-dealloc` and description. It carries no ivars of its own beyond a 24-byte header.
-Each payload's fields live in extra bytes allocated by `TLObjectAllocate(info)`, at offsets the
-generator computes (`TLSchemaLayout.storageLayout`):
-- `int32` fields first, then every other field 8-aligned (`int256` is 32 bytes), each group in
-  schema order;
-- then the `uint64_t` presence mask for optional scalars.
-
-The Swift accessors (`@_alwaysEmitIntoClient` + `@inline(__always)`, so they have no symbols)
-load at those offsets, and the initializers and `Api.functions` builders store at them. The
-engine, `-dealloc` and description read the same offsets from the schema table. **No class,
-ivar or runtime name lookup remains.** The blob's image format is documented at the top of
-`build-system/SwiftTL/Sources/SwiftTL/SchemaBlob.swift`.
-
-**The schema is `submodules/TelegramApi/swift_scheme.tl`, and Bazel generates the code from it on
-every build.** The `TelegramApiGenerated` genrule runs the host tool `//build-system/SwiftTL:SwiftTL`
-and declares a fixed file list: `Api0`…`Api43.swift` (`--swift-file-count`, types spread evenly),
-`TLApiSchemaData.m`, and the tests' `SchemaFixtures.swift`/`SchemaAccessorProbes.swift`. Nothing
-generated is checked in for Bazel; changing the schema is the whole change.
-- **SwiftPM reads a locally generated copy** in `Sources/`, `ObjC/` and `Tests/SwiftPMGenerated`
-  (TelegramCore's `Package.swift`, which Telegram-Mac builds, depends on TelegramApi's). It is
-  gitignored (since 2026-10-15; Telegram-Mac ignores it too): `swift_scheme.tl` is the source of
-  truth, so run `submodules/TelegramApi/generate-swiftpm.sh` before a SwiftPM build or
-  `swift test`, and again after the schema or the generator changes. Bazel's globs are
-  non-recursive so it never compiles that copy; keep them so. **Only ever regenerate all three
-  directories together (the script does):** Swift and `TLApiSchemaData.m` from different runs
-  disagree on offsets and corrupt memory silently. Nothing checks the pair at run time (one genrule
-  action or one script run always writes both); `SchemaTableTests.testHashesMatch` and
-  `AccessorProbeTests` catch it in the tests.
-- **No header is generated.** `TLApiTypes.h` and the umbrella header are static, and the counts
-  and hash are `extern const`s defined in the generated `TLApiSchemaData.m`. A generated public
-  header would be on both Bazel's and SwiftPM's include paths, where either copy can shadow the
-  other.
-
-**Parsing, serialization and function calls run in a C engine** (`ObjC/Sources/TLEngine.m`)
-driven by the table. The generated Swift has no `parse_*`/`serialize`/`descriptionFields`
-bodies:
-- `Api.parse` falls through to `tlParseTopLevel`;
-- `serialize` and `descriptionFields` come from shared `TLObjectBacked` extensions
-  (`Sources/TLObjectSupport.swift`);
-- storage access lives in `Sources/TLStorage.swift`.
-
-**The schema table is a zlib-compressed image** (blob v3):
-- `SwiftTL` (`SchemaBlob.swift`) serializes the layout, including every field offset and each
-  constructor's size and presence-mask offset, into a pointer-free image. It is emitted as a
-  `const` byte array in the generated `TLApiSchemaData.m`.
-- `ObjC/Sources/TLSchemaLoader.m` inflates it once, validates it, and builds the
-  `TLTypeInfo`/`TLConstructorInfo`/`TLFieldInfo`/`TLFunctionInfo` structs on the heap. The
-  validation covers every field and mask lying inside its object's storage.
-- Access goes through `TLApiTypeAt`/`TLApiConstructorAt` (ascending id)/`TLApiFunctionAt`/
-  `TLApiFunctionConstructorAt`/`TLApiConstructorWithId`.
-- `TLApiSchemaHash` covers the schema and the layout-algorithm version (`SwiftTL-Storage/1`).
-  At run time it serves only `tlVerifyClientLayout()` (below); the loader validates the image's
-  structure, not its hash. **The 24-byte header size is assumed, not checked** (a user decision): adding an
-  ivar to `TLObject` would shift every field. Don't.
-
-Compiler-invisible rules:
-- **Only TelegramCore depends on TelegramApi.** Bazel `visibility` on both TelegramApi targets
-  admits only `//submodules/TelegramCore`, and TelegramCore's public interface exposes no `Api`
-  types. Tests of TelegramCore's Api conversions live in `//submodules/TelegramCore:TelegramCoreTests`.
-  TelegramCore's 340 files use `internal import TelegramApi`, so the compiler rejects any public
-  TelegramCore declaration that exposes an `Api` type, and importers of TelegramCore no longer load
-  TelegramApi implicitly. Neither guard stops an explicit `import TelegramApi` elsewhere: rules_swift
-  puts every transitive module on the search path (verified: a probe file in TextFormat's tests
-  compiled). So do not add one outside TelegramCore.
-- **TelegramApi's symbols are not exported from `TelegramCoreFramework`.** Nothing outside
-  TelegramCore uses them, so the framework's computed export list (see "Framework export lists")
-  leaves them out. That once took `-unexported_symbol` patterns and cut 1.74 MB, of which 470 KB was
-  dead-stripped code.
-- **`tlFunction` must stay unspecialized** (`@_semantics("optimize.sil.specialize.generic.never")`).
-  Otherwise each of the ~40 result types gets its own closure copy. Check:
-  `nm .build/release/TelegramApi.o | xcrun swift-demangle | grep -c "specialization.*tlFunction"` → 0.
-- **The schema code generator and engine are trusted; there is no per-constructor wire test.**
-  `SchemaGoldenTests` (digests of every fixture recorded from the pre-engine Swift) was removed on
-  2026-10-15: every schema change failed it until the new entries were recorded on a frozen
-  pre-engine generator. `GoldenTests` keeps about 15 hand-written fixtures whose bytes and logger
-  output were recorded pre-engine; never re-record those on the engine.
-- **Unknown constructors are logged with their exact id, even after an earlier field failed.**
-  That requires the engine to stop where the old Swift parser stopped: a primitive's id in an
-  object field consumes the primitive, and a string whose length overruns still skips its
-  padding. `Tests/ParseFailureTests.swift` pins the literal log lines; it was validated against
-  the pre-engine parser, so do not edit its expectations to match new behaviour.
-- **A bytes field's getter returns a new `Buffer` on every access.** Never take a raw pointer
-  from it (`x.field.data`, `x.field.size` inside a `memcpy`); copy with `makeData()` or
-  bind the `Buffer` inside `withExtendedLifetime`. This was a real use-after-free
-  (inline callback button data).
-- **Offsets are baked into Swift and into the table; they must agree.** `AccessorProbeTests`
-  (generated probes) reads every field of every fixture through the Swift accessors and compares
-  it with the table-driven description; since the fixtures are built through the Swift
-  initializers, that also checks construction (Swift offsets) against the table. Change
-  `storageLayout` only together with the layout version in
-  `main.swift`'s hash string.
-- **Accessor offsets are part of TelegramCore's compiled code.** They are
-  `@_alwaysEmitIntoClient`, so a TelegramApi regeneration needs TelegramCore recompiled. Bazel
-  does that. SwiftPM and Xcode incremental builds were seen NOT to recompile a client whose
-  inlined accessor changed. `tlVerifyClientLayout()`, called from `initializedNetwork`, carries the
-  hash as an inlined literal and traps on a stale client. Clean-build clients after regenerating
-  outside Bazel.
-- **`Api` enums print their constructor name only** (`CustomStringConvertible`, from the table),
-  never field values: `"\(value)"` bypasses the logger's redaction. Reflection metadata stays on.
-  Turning it off for TelegramApi in release was measured at −188 KB and kept on by choice. The
-  logger goldens pass either way.
-- **Generated locals are `_tl`-prefixed** (`_tlObject`, `_tlPresent`, `_tlValue`). `tlStore` is
-  generic, so a TL field shadowing an unprefixed local would compile and store the wrong value.
-- **Not NSObject on purpose.** `TLObject` inherits nothing Swift can see, and the payload structs
-  inherit nothing at all, so a TL field named `hash` or `description` is always the field.
-- **Payload fields are read-only.** To change one, construct a new `Cons_y`.
-- **The module is MRC.** SwiftPM compiles ObjC *with* ARC by default, so the SwiftPM targets pass
-  `-fno-objc-arc` (`unsafeFlags`); Bazel uses `copts = ["-fno-objc-arc"]`. `TLObject.m` `#error`s
-  under ARC. `-autorelease` uses `+[NSAutoreleasePool addObject:]`, because `CFAutorelease`
-  recurses and crashes. References stored in payload storage are +1; Swift stores them through
-  `tlStoreReference`.
-- **Logger redaction depends on nested values being Swift enums**
-  (`tlDescriptionFields` maps through `tlTypeRegistry`). `GoldenTests` pins the logger
-  output with redaction on; `Tests/LoggerDescription.swift` is a verbatim copy of
-  `TelegramCore/Sources/State/Serialization.swift` — re-copy it when that file changes.
-- **Foreign reference types (C structs) were tried and rejected**: they need iOS 16.4
-  (metadata kind 0x204), and multi-payload enums leak them on Swift 6.4.
-- Tests: `swift test --package-path submodules/TelegramApi` after `generate-swiftpm.sh` (and
-  `-c release -Xswiftc -enable-testing`), `swift test --package-path build-system/SwiftTL`;
-  Bazel: `Make.py test --target //submodules/TelegramApi:TelegramApiTests`.
+Reimplementing a CoreGraphics operation (CoreGraphics' soft light, `vImageScale_ARGB8888`) and the transparent
+wallpaper pattern that a compose must keep: `submodules/GradientBackground/CLAUDE.md`.
 
 ## Neighbor descriptors
 
 A `ListViewItem` does not see its neighbors. It sees `ListViewItemNeighbors` — two `AnyEquatable`
 descriptors that the adjacent items published via `neighborDescriptor`, read through facet protocols
-(`ItemListNeighborFacet`, `HeaderNeighborFacet`, and module-local ones). `previousItem:`/`nextItem:`
-no longer exist on `nodeConfiguredForParams`, `updateNode`, or `ListViewItemNode.layoutForParams`.
+(`ItemListNeighborFacet`, `HeaderNeighborFacet`, and module-local ones); `nodeConfiguredForParams`, `updateNode`
+and `ListViewItemNode.layoutForParams` take no `previousItem:`/`nextItem:`.
 
 **A descriptor must encode everything a neighbor reads.** `ListViewImpl` relayouts a row exactly
 when its `ListViewItemNeighbors` value changes (`ListViewItemNode.appliedNeighbors` vs
@@ -930,26 +825,21 @@ when its `ListViewItemNeighbors` value changes (`ListViewItemNode.appliedNeighbo
 neighbor-dependent behavior, add the fact to the neighbor's payload — never widen the API back to
 passing items.
 
-`neighborDescriptor` has **no default implementation**, deliberately. A conservative default would
-compile everywhere while making un-migrated items force a relayout on every transaction — worse
-than the policy it replaced, and silent. `AnyEquatable.noNeighborInfluence` is the one-line answer
+`neighborDescriptor` has **no default implementation**, deliberately: a conservative default would compile
+everywhere and silently make such items relayout on every transaction. `AnyEquatable.noNeighborInfluence` is the one-line answer
 for items whose neighbors read nothing about them.
 
 `nil` on a side means *no neighbor*; a non-nil descriptor whose facet does not resolve means *a
 neighbor that publishes nothing relevant*. Several items depend on that distinction
 (`ContactsPeerItem` renders `first` and `firstWithHeader` differently).
 
-**Header families.** Most bespoke neighbor logic was a concrete-type cast asking "does this
-neighbor participate in my header runs". That is a `ListViewItemHeaderFamily` tag on
-`HeaderNeighborFacet`; consumers that group with any header-bearing neighbor ignore it, narrow ones
-compare it. This also removes cross-module type coupling — `ContactListActionItem` checks
-`.contactList` rather than importing `ContactsPeerItem`.
+**Header families.** "Does this neighbor take part in my header run" is a `ListViewItemHeaderFamily` tag on
+`HeaderNeighborFacet`, never a concrete-type cast: consumers that group with any header-bearing neighbor ignore it,
+narrow ones compare it (`ContactListActionItem` checks `.contactList` rather than importing `ContactsPeerItem`).
 
-**When migrating a new item, grep for more than `previousItem as?`.** The original sweep found eight
-neighbor reads only after the parameters were deleted, because they used `is <Type>`, helper
-parameters named `(top:bottom:)`, or bare `== nil` presence checks. Note also that `previousItem` is
-an overloaded name in this codebase: `let previousItem = self.item` inside a node's `asyncLayout`
-means the node's *previous item state*, nothing to do with neighbors.
+**Neighbor reads hide behind more than `previousItem as?`**: `is <Type>`, helper parameters named `(top:bottom:)`,
+bare `== nil` presence checks. `previousItem` is also an overloaded name: `let previousItem = self.item` inside a node's
+`asyncLayout` is the node's *previous item state*, nothing to do with neighbors.
 
 Types: `Display/AnyEquatable.swift`, `Display/ListViewItemNeighbors.swift`,
 `ItemListUI/ItemListNeighborFacet.swift`,
@@ -1398,11 +1288,11 @@ Non-obvious:
 
 ## Postbox → TelegramEngine refactor (in progress)
 
-A gradual migration is underway to eliminate direct `import Postbox` from consumer submodules in favor of `TelegramEngine`.
-
-**Historical record:** Wave-by-wave outcomes, the running tally of Postbox-free modules, the full wave-selection guidance, and the `TelegramEngine.Resources` facade inventory (also authoritatively defined in `submodules/TelegramCore/Sources/TelegramEngine/Resources/TelegramEngineResources.swift`) live in [`docs/superpowers/postbox-refactor-log.md`](docs/superpowers/postbox-refactor-log.md). Read that file when you need wave-specific context, a full worked example of a pattern, or the history of a particular module's migration.
-
-See the log for per-wave detail; the current wave count and the list of still-open migration opportunities live in the `project_postbox_refactor_next_wave.md` memory file.
+A gradual migration removes direct `import Postbox` from consumer submodules in favour of `TelegramEngine`, in waves.
+Wave outcomes, the tally of Postbox-free modules, wave-selection guidance, the typealias/wrapper reference and the
+`TelegramEngine.Resources` facade inventory (authoritative: `TelegramEngine/Resources/TelegramEngineResources.swift`) are
+in [`docs/superpowers/postbox-refactor-log.md`](docs/superpowers/postbox-refactor-log.md); the current wave count and the
+open migration candidates are in the `project_postbox_refactor_next_wave.md` memory file.
 
 ### Rules that apply to every wave
 
@@ -1424,49 +1314,13 @@ See the log for per-wave detail; the current wave count and the list of still-op
 
     Tests: `python3 -m unittest discover -s build-system/Make/tests`.
 
-### Engine typealias cheat sheet (existing aliases)
+### Engine typealias cheat sheet, forwarders, `MediaResource` migration
 
-```
-PeerId              → EnginePeer.Id
-MessageId           → EngineMessage.Id
-MessageIndex        → EngineMessage.Index
-MessageTags         → EngineMessage.Tags
-MessageAttribute    → EngineMessage.Attribute
-MessageFlags        → EngineMessage.Flags
-MessageForwardInfo  → EngineMessage.ForwardInfo
-MediaId             → EngineMedia.Id
-PreferencesEntry    → EnginePreferencesEntry
-TempBox             → EngineTempBox
-PinnedItemId        → EngineChatList.PinnedItem.Id
-MemoryBuffer        → EngineMemoryBuffer           (added 2026-04)
-PostboxDecoder      → EnginePostboxDecoder         (added 2026-04)
-PostboxEncoder      → EnginePostboxEncoder         (added 2026-04)
-AdaptedPostboxDecoder → EngineAdaptedPostboxDecoder (added 2026-04)
-ItemCollectionId    → EngineItemCollectionId       (added 2026-04-20)
-FetchResourceSourceType → EngineFetchResourceSourceType (added 2026-04-20)
-FetchResourceError  → EngineFetchResourceError     (added 2026-04-20)
-StoryId             → EngineStoryId                (added 2026-05-02)
-ChatListIndex       → EngineChatListIndex          (added 2026-05-03)
-TempBoxFile         → EngineTempBoxFile            (added 2026-05-03)
-ItemCollectionItemIndex → EngineItemCollectionItemIndex (added 2026-05-03)
-ItemCollectionViewEntryIndex → EngineItemCollectionViewEntryIndex (added 2026-05-03)
-ValueBoxEncryptionParameters → EngineValueBoxEncryptionParameters (added 2026-05-03)
-MessageAndThreadId  → EngineMessageAndThreadId      (added 2026-05-03)
-PeerStoryStats      → EnginePeerStoryStats          (added 2026-05-03)
-MessageHistoryAnchorIndex → EngineMessageHistoryAnchorIndex (added 2026-05-03)
-ChatListTotalUnreadStateCategory → EngineChatListTotalUnreadStateCategory (added 2026-05-03)
-ChatListTotalUnreadStateStats → EngineChatListTotalUnreadStateStats (added 2026-05-03)
-PeerSummaryCounterTags → EnginePeerSummaryCounterTags (added 2026-05-03)
-ChatListTotalUnreadState → EngineChatListTotalUnreadState (added 2026-05-04)
-ItemCacheEntryId    → EngineItemCacheEntryId        (added 2026-05-04)
-HashFunctions       → EngineHashFunctions           (added 2026-05-04 wave 251)
-CachedMediaResourceRepresentationResult → EngineCachedMediaResourceRepresentationResult (added 2026-05-04 wave 265)
-MediaResourceDataFetchResult → EngineMediaResourceDataFetchResult (added 2026-05-04 wave 266)
-MediaResourceDataFetchError → EngineMediaResourceDataFetchError (added 2026-05-04 wave 266)
-MediaResourceStatus → EngineMediaResourceStatus     (added 2026-05-04 wave 272)
-```
-
-The list above is not exhaustive: `grep -rh 'public typealias Engine' submodules/TelegramCore/Sources` lists every alias. Prefer non-`EngineRaw*` ones.
+The typealias cheat sheet (`PeerId` → `EnginePeer.Id`, …), TelegramCore's free-function forwarders and the
+`MediaResource` → `EngineMediaResource` consumer migration are in the refactor log, before its wrapper inventory.
+`grep -rh 'public typealias Engine' submodules/TelegramCore/Sources` lists every alias. Prefer non-`EngineRaw*` ones.
+A `TelegramEngine.<Area>` facade that leaks raw `MediaResource` changes its signature in place to
+`EngineMediaResource`; do **not** add opt-in `EngineMediaResource` overloads beside it.
 
 ### Engine wrapper cheat sheet
 
@@ -1480,29 +1334,7 @@ PeerPresence → EnginePeer.Presence         CombinedPeerReadState → EnginePee
 ChatListTotalUnreadState → EngineTotalReadCounters   PeerGroupId → EngineChatList.Group
 ```
 
-`EngineMedia.init(_:)` has a `preconditionFailure()` for any `Media` class outside its cases. Each TelegramCore media class has a case. An app-side pseudo-media class must conform to `EngineCustomMedia`, and wraps as `.custom`; today that is the three link-preview placeholders in `WallpaperPreviewMedia`. `build-system/Make/PostboxImportCheck.py` enforces this on every `Make.py build`/`test`. It fails on any in-scope class, struct, enum, protocol or extension whose inheritance list names `Media` (or `EngineRawMedia`) anywhere without also naming `EngineCustomMedia`. A grep had missed `: EngineRawMedia` conformers, and that gap let waves 455 and 458 trap on wallpaper, theme and gift link previews.
-
-**Free-function thin forwarders in TelegramCore** (rule 3 allows):
-- `engineFileSize(_ path:, useTotalFileAllocatedSize: Bool = false)` — forwards to Postbox's `fileSize(...)` (added 2026-05-04 wave 268)
-
-**TelegramEngineUnauthorized.resources facade**: `UnauthorizedResources.storeResourceData(id: EngineMediaResource.Id, data:, synchronous:)` — bridges to `account.postbox.mediaBox.storeResourceData` (added 2026-05-04 wave 271)
-
-For the `MediaResource` Postbox protocol, prefer the TelegramCore subtype `TelegramMediaResource` when the consumer's usage allows (note: `EngineMediaResource` is a wrapper **class**, not a typealias, so it is not interchangeable with the protocol).
-
-### MediaResource → EngineMediaResource consumer migration
-
-`EngineMediaResource` is a `final class` in `TelegramCore` wrapping a `MediaResource` value. Unlike the typealiases above it is **not** interchangeable with the protocol, but it does provide wrap/unwrap helpers:
-
-- `EngineMediaResource(rawResource)` — wrap a raw `MediaResource`.
-- `engineResource._asResource()` — unwrap to the raw `MediaResource`.
-- `EngineMediaResource.ResourceData(rawResourceData)` — wrap `MediaResourceData`.
-- `EngineMediaResource.Id(rawMediaResourceId)` — wrap `MediaResourceId`.
-
-**Pattern for facade functions:** when a `TelegramEngine.<Area>` method leaks raw `MediaResource` in its public signature, **change the facade signature in place** to `EngineMediaResource` (and change any closure parameter types the same way). Bridge inside the facade body by calling the existing `_internal_*` function with `engineResource._asResource()` / wrapping raw inputs from inner closures with `EngineMediaResource(rawResource)`. Update all call sites in the same commit. The `_internal_*` function stays on raw `MediaResource` — it is the Postbox-facing layer.
-
-Do **not** add opt-in `EngineMediaResource` overloads alongside raw-`MediaResource` overloads. Duplicate signatures fragment the public API and leave the leak in place forever.
-
-For consumer modules, prefer `EngineMediaResource` as the type in properties, locals, generic arguments and function parameters when the usage is a pure type reference. Do **not** try to use `EngineMediaResource` where a class must conform to `TelegramMediaResource` (Postbox protocol) or override `isEqual(to: MediaResource)` — those remain `import Postbox`.
+`EngineMedia.init(_:)` has a `preconditionFailure()` for any `Media` class outside its cases. Each TelegramCore media class has a case. An app-side pseudo-media class must conform to `EngineCustomMedia`, and wraps as `.custom`; today that is the three link-preview placeholders in `WallpaperPreviewMedia`. `build-system/Make/PostboxImportCheck.py` enforces this on every `Make.py build`/`test`: it fails on any in-scope class, struct, enum, protocol or extension whose inheritance list names `Media` (or `EngineRawMedia`) anywhere without also naming `EngineCustomMedia` (a grep for `: Media` misses `: EngineRawMedia` conformers).
 
 ## tgcalls Testbench
 
@@ -1512,7 +1344,7 @@ This repo includes a tgcalls testbench (CLI tool, Go/Pion SFU, Docker build) lay
 - `submodules/TgVoipWebrtc/tgcalls/tools/cli/CLAUDE.md` — CLI test tool architecture
 - `submodules/TgVoipWebrtc/tgcalls/tools/go_sfu/CLAUDE.md` — Go SFU internals
 - `submodules/TgVoipWebrtc/CLAUDE.md` — tgcalls library internals + macOS/Linux build patches
-- `submodules/TgVoipWebrtc/tgcalls/tgcalls/v2wasm/CLAUDE.md` — pump-boundary call core: `InstanceV2ReferenceImpl`'s control logic behind a C ABI (since Phase 2.5 a PeerConnection-projection contract: SDP munge point, transceiver/parameter/ICE-restart commands, rich stats, and since Phase 2.6 core-owned signaling framing, N named data channels, and audio/ICE config knobs), runnable natively or as a WASM module in the vendored WAMR interpreter. **Ships as call versions `18.0.0` (native core) and `19.0.0` (the same source as wasm embedded in the binary)** so a server-side A/B can measure the substrate alone; the client advertises both and the server reconciles. `customParameters.wasm_core_path` and the filesystem module loader are compiled out of the app (`TGCALLS_ALLOW_EXTERNAL_WASM_CORE`, CLI target only) — never add that define to the `TgVoipWebrtc` objc_library. A second module `variant-core-abi1.wasm` demonstrates behavior changes (fmtp munge, adaptive bitrate cap, periodic ICE restart) shipped as wasm only, CLI-loaded. Design/validation records in `docs/superpowers/specs/2026-07-*-tgcalls-wasm-*`
+- `submodules/TgVoipWebrtc/tgcalls/tgcalls/v2wasm/CLAUDE.md` — pump-boundary call core: `InstanceV2ReferenceImpl`'s control logic behind a C ABI, runnable natively or as a WASM module in the vendored WAMR interpreter. **Ships as call versions `18.0.0` (native core) and `19.0.0` (the same source as wasm embedded in the binary)** so a server-side A/B can measure the substrate alone; the client advertises both and the server reconciles. `customParameters.wasm_core_path` and the filesystem module loader are compiled out of the app (`TGCALLS_ALLOW_EXTERNAL_WASM_CORE`, CLI target only) — never add that define to the `TgVoipWebrtc` objc_library.
 
 Build the test binary from this directory with:
 

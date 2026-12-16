@@ -45,6 +45,9 @@ final class EntityKeyboardTopContainerPanelComponent: Component {
     let overflowHeight: CGFloat
     let topInset: CGFloat
     let height: CGFloat
+    /// iPhone Duo's side strips (`entityKeyboardSideStrips`): the pack rows scroll sideways and are clipped to the
+    /// band inside them, while the background spans the strip.
+    let sideStrips: (left: CGFloat, right: CGFloat)
     let displayBackground: EntityKeyboardComponent.DisplayTopPanelBackground
     let expandsIntoContent: Bool
     
@@ -60,6 +63,7 @@ final class EntityKeyboardTopContainerPanelComponent: Component {
         self.overflowHeight = overflowHeight
         self.topInset = topInset
         self.height = height
+        self.sideStrips = sideStrips
         self.displayBackground = displayBackground
         self.expandsIntoContent = expandsIntoContent
     }
@@ -75,6 +79,9 @@ final class EntityKeyboardTopContainerPanelComponent: Component {
             return false
         }
         if lhs.topInset != rhs.topInset {
+            return false
+        }
+        if lhs.sideStrips != rhs.sideStrips {
             return false
         }
         if lhs.displayBackground != rhs.displayBackground {
@@ -173,6 +180,8 @@ final class EntityKeyboardTopContainerPanelComponent: Component {
                             panelView = PanelView()
                             self.panelViews[panel.id] = panelView
                             self.addSubview(panelView.view)
+                            // Clipped like the panel itself, so the mirrored icons stay out of a side strip.
+                            panelView.tintContentView.clipsToBounds = true
                             self.tintContentMask.addSubview(panelView.tintContentView)
                         }
                         

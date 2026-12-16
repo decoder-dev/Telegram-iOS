@@ -52,13 +52,26 @@ class WiringTests(unittest.TestCase):
 
     def test_standalone_poll_retries_stale_state_and_lets_too_long_fall_back(self):
         source = ACCOUNT_STATE_SOURCE.read_text(encoding="utf-8")
-        start = source.index("        public func standalonePollDifference()")
-        poll = source[start:source.index("        private func insertProcessEvents", start)]
-        self.assertNotIn("preconditionFailure()", poll)
-        self.assertIn(".single((nil, true))", poll.split("case .differenceTooLong:", 1)[1].split("default:", 1)[0])
-        self.assertIn(".single((nil, false))", poll.split("if state.initialState.state != authorizedState", 1)[1])
-        self.assertIn("return (nil, false)", poll.split("if replayedState != nil", 1)[1])
-        self.assertIn("return isTerminalWithoutDifference", poll)
+        start = source.index("    public func standalonePollDifference()")
+        poll = source[start:source.index("public static func extractIncomingCallUpdate", start)]
+        self.assertIn("impl.standalonePollDifference()", poll)
+
+        # 13.5 moved extension polling into the sync core's explicit queue and outcome model.
+        host = (ROOT / "submodules/TelegramCore/Sources/State/Core/SyncCoreHost.swift").read_text(encoding="utf-8")
+        start = host.index("    func poll(completion:")
+        poll = host[start:host.index("    /// The poll `token`", start)]
+        self.assertIn("self.pollCompletions.append(completion)", poll)
+        self.assertIn("self.feed(.launched)", poll)
+
+        policy = (ROOT / "submodules/TelegramCore/Sources/State/Sync/DifferencePolicy.swift").read_text(encoding="utf-8")
+        self.assertIn("case .notificationExtension:\n            return Int32.max", policy)
+        self.assertIn("case .notificationExtension:\n            return .verifiedKeepingStoredDate", policy)
+        outcomes = (ROOT / "submodules/TelegramCore/Sources/State/Sync/DifferenceOutcome.swift").read_text(encoding="utf-8")
+        for outcome in ["case tooLong(replyPts: Int32)", "case stateChangedMeanwhile", "case replayRejected"]:
+            self.assertIn(outcome, outcomes)
+        executor = (ROOT / "submodules/TelegramCore/Sources/State/Core/SyncCoreExecutors.swift").read_text(encoding="utf-8")
+        self.assertIn("if snapshot.initialState.state != requestedFrom", executor)
+        self.assertIn("return .single(.rejected(found: SyncCoreAccountState(snapshot.initialState.state)))", executor)
 
 
 def run_swift():

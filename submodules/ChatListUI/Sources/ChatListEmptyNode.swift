@@ -1,5 +1,4 @@
 import Foundation
-import LottieSettings
 import UIKit
 import AsyncDisplayKit
 import Display
@@ -18,8 +17,8 @@ import ChatListHeaderComponent
 import ButtonComponent
 import MultilineTextComponent
 
-final class ChatListEmptyNode: ASDisplayNode {
-    enum Subject {
+public final class ChatListEmptyNode: ASDisplayNode {
+    public enum Subject {
         case chats(hasArchive: Bool)
         case archive
         case filter(showEdit: Bool)
@@ -73,7 +72,7 @@ final class ChatListEmptyNode: ASDisplayNode {
         self.subject = subject
         self.isLoading = isLoading
         
-        self.animationNode = DefaultAnimatedStickerNodeImpl(lottieSettings: self.context.lottieRenderingSettings)
+        self.animationNode = DefaultAnimatedStickerNodeImpl()
         
         self.textNode = ImmediateTextNode()
         self.textNode.displaysAsynchronously = false
@@ -102,7 +101,7 @@ final class ChatListEmptyNode: ASDisplayNode {
         
         self.activityIndicator = ActivityIndicator(type: .custom(theme.list.itemAccentColor, 22.0, 1.0, false))
         
-        var buttonIsHidden = false
+        var buttonIsHidden = hidesButton
         let animationName: String
         if case let .filter(showEdit) = subject {
             animationName = "ChatListFilterEmpty"
@@ -247,7 +246,7 @@ final class ChatListEmptyNode: ASDisplayNode {
         }
     }
     
-    func updateIsLoading(_ isLoading: Bool) {
+    public func updateIsLoading(_ isLoading: Bool) {
         if self.isLoading == isLoading {
             return
         }

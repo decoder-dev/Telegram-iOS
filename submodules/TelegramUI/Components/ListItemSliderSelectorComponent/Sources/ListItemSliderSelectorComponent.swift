@@ -343,6 +343,21 @@ public final class ListItemSliderSelectorComponent: Component {
                 }
             }
             
+            var accessibilityValueText: String?
+            switch component.content {
+            case let .discrete(discrete):
+                accessibilityValueText = mainTitleValue ?? (discrete.values.indices.contains(discrete.selectedIndex) ? discrete.values[discrete.selectedIndex] : nil)
+            case let .continuous(continuous):
+                accessibilityValueText = continuous.title
+            }
+            // With a name the slider speaks for the whole item: its stop labels and title are not read on their own.
+            let hidesTexts = component.accessibilityLabel != nil
+            for (_, title) in self.titles {
+                title.view?.accessibilityElementsHidden = hidesTexts
+            }
+            self.mainTitle?.view?.accessibilityElementsHidden = hidesTexts
+            self.secondaryTitle?.view?.accessibilityElementsHidden = hidesTexts
+            
             let sliderSize: CGSize
             switch component.content {
             case let .discrete(discrete):
@@ -364,7 +379,9 @@ public final class ListItemSliderSelectorComponent: Component {
                         useNative: component.preferNative,
                         trackBackgroundColor: component.theme.list.controlSecondaryColor,
                         trackForegroundColor: component.theme.list.itemAccentColor,
-                        minTrackForegroundColor: component.theme.list.itemAccentColor.mixedWith(component.theme.list.itemBlocksBackgroundColor, alpha: 0.6)
+                        minTrackForegroundColor: component.theme.list.itemAccentColor.mixedWith(component.theme.list.itemBlocksBackgroundColor, alpha: 0.6),
+                        accessibilityLabel: component.accessibilityLabel,
+                        accessibilityValue: component.accessibilityLabel != nil ? accessibilityValueText : nil
                     )),
                     environment: {},
                     containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 100.0)
@@ -386,7 +403,9 @@ public final class ListItemSliderSelectorComponent: Component {
                         useNative: component.preferNative,
                         trackBackgroundColor: component.theme.list.controlSecondaryColor,
                         trackForegroundColor: component.theme.list.itemAccentColor,
-                        minTrackForegroundColor: component.theme.list.itemAccentColor.mixedWith(component.theme.list.itemBlocksBackgroundColor, alpha: 0.6)
+                        minTrackForegroundColor: component.theme.list.itemAccentColor.mixedWith(component.theme.list.itemBlocksBackgroundColor, alpha: 0.6),
+                        accessibilityLabel: component.accessibilityLabel,
+                        accessibilityValue: component.accessibilityLabel != nil ? accessibilityValueText : nil
                     )),
                     environment: {},
                     containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 100.0)

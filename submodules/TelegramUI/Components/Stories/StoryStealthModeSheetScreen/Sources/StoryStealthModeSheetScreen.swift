@@ -1,5 +1,4 @@
 import Foundation
-import LottieSettings
 import UIKit
 import Display
 import ComponentFlow
@@ -141,6 +140,8 @@ private final class StoryStealthModeSheetContentComponent: Component {
             let barButtonSize = PresentationLayoutMetrics.minimumInteractiveSize
             
             if remainingCooldownSeconds > 0, self.showCooldownToast {
+                // Narrower on a regular-width layout, centred.
+                let toastBand = toastFrame(CGRect(x: sideInset, y: 0.0, width: availableSize.width - sideInset * 2.0, height: 0.0), metrics: environment.metrics)
                 let toast: ComponentView<Empty>
                 var toastTransition = transition
                 if let current = self.toast {
@@ -158,8 +159,7 @@ private final class StoryStealthModeSheetContentComponent: Component {
                         icon: AnyComponent(LottieComponent(
                             content: LottieComponent.AppBundleContent(name: "anim_infotip"),
                             startingPosition: .begin,
-                            size: CGSize(width: 32.0, height: 32.0),
-                            lottieSettings: component.context.lottieRenderingSettings
+                            size: CGSize(width: 32.0, height: 32.0)
                         )),
                         content: AnyComponent(MultilineTextComponent(
                             text: .markdown(text: environment.strings.Story_StealthMode_ToastCooldownText, attributes: MarkdownAttributes(body: body, bold: bold, link: body, linkAttribute: { _ in nil })),
@@ -167,7 +167,7 @@ private final class StoryStealthModeSheetContentComponent: Component {
                         ))
                     )),
                     environment: {},
-                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: availableSize.height)
+                    containerSize: CGSize(width: toastBand.width, height: availableSize.height)
                 )
                 if let toastView = toast.view {
                     if toastView.superview == nil {
@@ -178,7 +178,7 @@ private final class StoryStealthModeSheetContentComponent: Component {
                             iconView.playOnce()
                         }
                     }
-                    toastTransition.setFrame(view: toastView, frame: CGRect(origin: CGPoint(x: sideInset, y: -sideInset - toastSize.height), size: toastSize))
+                    toastTransition.setFrame(view: toastView, frame: CGRect(origin: CGPoint(x: toastBand.minX, y: -sideInset - toastSize.height), size: toastSize))
                 }
             } else {
                 if let toast = self.toast {
@@ -281,8 +281,7 @@ private final class StoryStealthModeSheetContentComponent: Component {
                             color: environment.theme.list.itemCheckColors.foregroundColor,
                             startingPosition: .begin,
                             size: CGSize(width: 30.0, height: 30.0),
-                            loop: true,
-                            lottieSettings: component.context.lottieRenderingSettings
+                            loop: true
                         )))
                     ], spacing: 4.0)
                 ))

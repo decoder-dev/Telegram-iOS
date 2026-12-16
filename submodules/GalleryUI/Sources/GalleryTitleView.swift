@@ -69,7 +69,10 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
     
     private var content: Content?
     private var titleString: String?
-    
+    /// The room its host last offered (`updateLayout`).
+    private var availableSize: CGSize?
+
+    /// Its host's re-placement (the navigation bar's, or the gallery's that hosts it): its size follows its content.
     public var requestUpdate: ((ContainedViewLayoutTransition) -> Void)?
     
     private var interactionTimer: Foundation.Timer?
@@ -164,17 +167,29 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
         }
 
         self.backgroundContainer.isHidden = (authorNameText?.isEmpty ?? true) && (dateText?.isEmpty ?? true)
+        
+        // VoiceOver: the title is one heading, "author, date", as shown.
+        let accessibilityTitle = [authorNameText, dateText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        self.isAccessibilityElement = !accessibilityTitle.isEmpty
+        self.accessibilityLabel = accessibilityTitle.isEmpty ? nil : accessibilityTitle
+        self.accessibilityTraits = .header
 
         self.titleString = content?.title
 
-        if !self.bounds.isEmpty {
-            let _ = self.updateLayout(availableSize: self.bounds.size, transition: .immediate)
+        // Laid out at once against the room its host last offered (its own bounds are only as wide as its last
+        // content); the host then places it again, its size following the content.
+        if let availableSize = self.availableSize {
+            let _ = self.updateLayout(availableSize: availableSize, transition: .immediate)
+            self.requestUpdate?(.immediate)
         }
     }
-    
+
+    /// Lays the title out against the room its host offers and returns the size it takes (`GalleryTitleLayout`), which
+    /// the host centres.
     public func updateLayout(availableSize: CGSize, transition: ContainedViewLayoutTransition) -> CGSize {
+        self.availableSize = availableSize
         let size = availableSize
-        
+
         let leftInset: CGFloat = 8.0 + 14.0
         let rightInset: CGFloat = 8.0 + 14.0
         
@@ -243,10 +258,10 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
             transition.setFrame(view: self.titleBackground, frame: CGRect(origin: CGPoint(), size: titleBackgroundSize))
             self.titleBackground.update(size: titleBackgroundSize, cornerRadius: titleBackgroundSize.height * 0.5, isDark: true, tintColor: .init(kind: .panel), transition: transition)
             
-            self.titleBackgroundContainer.isHidden = !(self.titleString != nil && self.titleString != "")
+            self.titleBackgroundContainer.isHidden = !isTagShown
         }
-        
-        return availableSize
+
+        return layout.size
     }
     
     public func animateLayoutTransition() {

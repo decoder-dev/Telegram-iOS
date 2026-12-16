@@ -295,7 +295,7 @@ final class NavigationBarTransitionRendererImpl: NavigationBarTransitionRenderer
 }
 
 private func platterSidesEqual(_ lhs: NavigationBarPlatterTransitionView.Side, _ rhs: NavigationBarPlatterTransitionView.Side) -> Bool {
-    return lhs.content == rhs.content && lhs.theme === rhs.theme && lhs.strings === rhs.strings && lhs.leftInset == rhs.leftInset && lhs.rightInset == rhs.rightInset && lhs.trailingButtonsInset == rhs.trailingButtonsInset && lhs.rowFrame == rhs.rowFrame && lhs.leadingPressScale == rhs.leadingPressScale && lhs.leadingPressGlow == rhs.leadingPressGlow && lhs.trailingPressScales == rhs.trailingPressScales && lhs.trailingPressGlows == rhs.trailingPressGlows && lhs.columnFrame == rhs.columnFrame && lhs.hidesColumnButtons == rhs.hidesColumnButtons && lhs.titlePill?.frame == rhs.titlePill?.frame && lhs.titlePill?.signature == rhs.titlePill?.signature
+    return lhs.content == rhs.content && lhs.theme === rhs.theme && lhs.strings === rhs.strings && lhs.leftInset == rhs.leftInset && lhs.rightInset == rhs.rightInset && lhs.trailingButtonsInset == rhs.trailingButtonsInset && lhs.placesLeadingButtonsOnRight == rhs.placesLeadingButtonsOnRight && lhs.rowFrame == rhs.rowFrame && lhs.leadingPressScale == rhs.leadingPressScale && lhs.leadingPressGlow == rhs.leadingPressGlow && lhs.trailingPressScales == rhs.trailingPressScales && lhs.trailingPressGlows == rhs.trailingPressGlows && lhs.columnFrame == rhs.columnFrame && lhs.hidesColumnButtons == rhs.hidesColumnButtons && lhs.titlePill?.frame == rhs.titlePill?.frame && lhs.titlePill?.signature == rhs.titlePill?.signature
 }
 
 /// A bar's title pill for the capsules, at its place in the transition: none when its row is hidden.

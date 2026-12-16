@@ -10,6 +10,7 @@ import WallpaperBackgroundNode
 import ChatMessageItemCommon
 import ContextUI
 import HierarchyTrackingLayer
+import StaticGlassBackground
 
 public class ChatMessageShareButton: ASDisplayNode {
     private let referenceNode: ContextReferenceContentNode
@@ -112,6 +113,7 @@ public class ChatMessageShareButton: ASDisplayNode {
     }
     
     public func update(presentationData: ChatPresentationData, controllerInteraction: ChatControllerInteraction, chatLocation: ChatLocation, subject: ChatControllerSubject?, message: EngineMessage, accountPeerId: EnginePeer.Id, disableComments: Bool = false, isSummarize: Bool = false) -> CGSize {
+        let isGlass = !presentationData.chatBubbleCorners.bubbleMode
         var isReplies = false
         var isNavigate = false
         var replyCount = 0
@@ -200,6 +202,28 @@ public class ChatMessageShareButton: ASDisplayNode {
             
             self.topIconNode.image = updatedIconImage
             self.topIconOffset = updatedIconOffset
+            
+            // VoiceOver: the icon-only button is named by what it does (it was an unlabelled element).
+            var topLabel: String?
+            if isSummarize || message.adAttribute != nil {
+                topLabel = nil
+            } else if case let .customChatContents(contents) = subject, case .hashTagSearch = contents.kind {
+                topLabel = presentationData.strings.SharedMedia_ViewInChat
+            } else if isNavigate {
+                topLabel = presentationData.strings.SharedMedia_ViewInChat
+            } else if case .pinnedMessages = subject {
+                topLabel = presentationData.strings.SharedMedia_ViewInChat
+            } else if isReplies {
+                topLabel = presentationData.strings.Conversation_TitleCommentsEmpty
+            } else if message.id.peerId.isRepliesOrSavedMessages(accountPeerId: accountPeerId) {
+                topLabel = presentationData.strings.SharedMedia_ViewInChat
+            } else {
+                topLabel = presentationData.strings.Conversation_ContextMenuShare
+            }
+            if let topLabel {
+                self.topButton.accessibilityLabel = topLabel
+                self.topButton.accessibilityTraits = .button
+            }
             
             if let updatedBottomIconImage {
                 let bottomButton: HighlightTrackingButtonNode
@@ -297,7 +321,7 @@ public class ChatMessageShareButton: ASDisplayNode {
         if let image = self.topIconNode.image {
             self.topIconNode.frame = CGRect(origin: CGPoint(x: floor((size.width - image.size.width) / 2.0) + self.topIconOffset.x, y: floor((size.width - image.size.width) / 2.0) - (offsetIcon ? 1.0 : 0.0) + self.topIconOffset.y), size: image.size)
         }
-        self.topButton.frame = CGRect(origin: .zero, size: CGSize(width: size.width, height: size.width))
+        self.topButton.frame = CGRect(origin: .zero, size: CGSize(width: size.width, height: chatMessageShareButtonTopButtonHeight(size: size, hasBottomButton: self.bottomButton != nil, isGlass: isGlass)))
         self.containerNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: size.width, height: size.width))
         self.referenceNode.frame = self.containerNode.bounds
         

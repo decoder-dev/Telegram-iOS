@@ -103,3 +103,33 @@ func _internal_applyFetchedChatInputStates(transaction: Transaction, accountPeer
         _internal_updateChatInputState(transaction: transaction, peerId: peerId, threadId: nil, inputState: parsed)
     }
 }
+
+/// A fetched dialog's draft (a chat-list page's, an account reset's, and a `messages.getPeerDialogs` dialog's or a
+/// monoforum dialog's: the truth server's drafts, finding A; owner, 2026-11-05: "Apply it (Recommended)"), with the page's
+/// guard: only a non-empty draft, written only when the chat (or thread) has no local draft or this one is strictly newer
+/// than it, a local clear's time included (`localDraftTimestamp`, finding C').
+///
+/// A chat's own draft (no thread) also carries the chat's AI composer style (`ai_style`), stored whatever the draft is:
+/// the style lives apart from it, and a dialog with no draft has no style either.
+func _internal_applyFetchedDialogDraft(transaction: Transaction, accountPeerId: PeerId, peerId: PeerId, threadId: Int64?, draft apiDraft: Api.DraftMessage?) {
+    if threadId == nil {
+        _internal_storeAiComposeChatStyle(transaction: transaction, peerId: peerId, style: _internal_aiComposeChatStyle(apiDraft: apiDraft))
+    }
+    guard let apiDraft, case .draftMessage = apiDraft, let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft) else {
+        return
+    }
+    let stored: StoredPeerChatInterfaceState?
+    if let threadId {
+        stored = transaction.getPeerChatThreadInterfaceState(peerId, threadId: threadId)
+    } else {
+        stored = transaction.getPeerChatInterfaceState(peerId)
+    }
+    var localTimestamp: Int32?
+    if let data = stored?.data {
+        localTimestamp = (try? AdaptedPostboxDecoder().decode(InternalChatInterfaceState.self, from: data))?.localDraftTimestamp
+    }
+    if let localTimestamp, parsed.timestamp <= localTimestamp {
+        return
+    }
+    _internal_updateChatInputState(transaction: transaction, peerId: peerId, threadId: threadId, inputState: parsed)
+}

@@ -1,5 +1,4 @@
 import Foundation
-import LottieSettings
 import UIKit
 import Display
 import AsyncDisplayKit
@@ -48,6 +47,10 @@ public final class PermissionContentNode: ASDisplayNode {
     private let subtitleNode: ImmediateTextNode
     private let textNode: ImmediateTextNode
     private let actionButton = ComponentView<Empty>()
+    /// The second action (e.g. "Leave as regular group"), a tinted button under the main one; screens without it show the
+    /// privacy policy link instead.
+    private var secondaryButton: ComponentView<Empty>?
+    private let secondaryButtonTitle: String?
     private let footerNode: ImmediateTextNode
     private let privacyPolicyButton: HighlightableButtonNode
 

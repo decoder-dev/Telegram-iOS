@@ -58,13 +58,13 @@ class DonutMediaFeatures(unittest.TestCase):
 
     def test_recent_sticker_limit_is_shared_by_every_writer(self):
         for path, count in [
-            ('submodules/TelegramCore/Sources/State/AccountStateManagementUtils.swift', 1),
             ('submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift', 2),
+            ('submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift', 1),
             ('submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift', 1),
         ]:
             source = read(path)
             self.assertEqual(source.count('removeTailIfCountExceeds: BananaMediaTweaks.recentStickersLimit)'), count, path)
-            self.assertNotRegex(source, r'CloudRecentStickers.*removeTailIfCountExceeds: 20\)')
+            self.assertNotRegex(source, r'CloudRecentStickers.*removeTailIfCountExceeds: (?:20|nil)\)')
 
     def test_only_added_stickers_hides_trending_and_group_pack(self):
         source = read('submodules/TelegramUI/Components/EntityKeyboard/Sources/EmojiPagerContentSignals.swift')

@@ -424,10 +424,9 @@ extension ChatControllerImpl {
                     return
                 }
 
-                guard let controller = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: EnginePeer(peer), mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
-                    return
-                }
-                (self.navigationController as? NavigationController)?.pushViewController(controller)
+                self.context.sharedContext.pushPeerInfoController(context: self.context, peer: EnginePeer(peer), source: self, push: { [weak self] controller in
+                    (self?.navigationController as? NavigationController)?.pushViewController(controller)
+                })
             })))
         }
         

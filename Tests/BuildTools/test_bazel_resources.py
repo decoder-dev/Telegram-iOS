@@ -16,7 +16,12 @@ class BazelResourcesTests(unittest.TestCase):
         source = (ROOT / 'build-system/Make/Make.py').read_text(encoding='utf-8')
         tree = ast.parse(source)
         definition = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'BazelCommandLine')
-        namespace = dict(os=os)
+        # set_configuration now also asks whether the JSC backend is enabled for a build. Keep
+        # that decision explicit in this isolated command-construction test.
+        namespace = dict(os=os, JSCImportCheck=SimpleNamespace(
+            switch_set=lambda _configuration: False,
+            SWITCH_DEFINE='--define=JSC_BACKEND=1',
+        ))
         exec(compile(ast.Module(body=[definition], type_ignores=[]), 'Make.py', 'exec'), namespace)
         command = object.__new__(namespace['BazelCommandLine'])
         command.ci_fast = fast

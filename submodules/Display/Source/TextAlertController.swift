@@ -174,6 +174,7 @@ public final class TextAlertContentNode: AlertContentNode {
     
     private let titleNode: ImmediateTextNode?
     private let textNode: ImmediateTextNode
+    private let textAccessibilityNode: TextAlertTextAccessibilityNode
     
     private let actionNodesSeparator: ASDisplayNode
     private let actionNodes: [TextAlertContentActionNode]
@@ -248,8 +249,8 @@ public final class TextAlertContentNode: AlertContentNode {
         self.textNode.attributedText = text
         self.textNode.displaysAsynchronously = false
         self.textNode.isLayerBacked = false
-        self.textNode.isAccessibilityElement = true
-        self.textNode.accessibilityLabel = text.string
+        self.textNode.isAccessibilityElement = false
+        self.textAccessibilityNode = TextAlertTextAccessibilityNode()
         self.textNode.insets = UIEdgeInsets(top: 1.0, left: 1.0, bottom: 1.0, right: 1.0)
         self.textNode.tapAttributeAction = linkAction
         self.textNode.highlightAttributeAction = { attributes in
@@ -291,6 +292,8 @@ public final class TextAlertContentNode: AlertContentNode {
             self.addSubnode(titleNode)
         }
         self.addSubnode(self.textNode)
+        self.addSubnode(self.textAccessibilityNode)
+        self.updateTextAccessibility()
 
         self.addSubnode(self.actionNodesSeparator)
         
@@ -484,11 +487,13 @@ public final class TextAlertContentNode: AlertContentNode {
             
             let textFrame = CGRect(origin: CGPoint(x: insets.left + floor((contentWidth - textSize.width) / 2.0), y: titleFrame.maxY + spacing), size: textSize)
             transition.updateFrame(node: self.textNode, frame: textFrame.offsetBy(dx: -1.0, dy: -1.0))
+            self.textAccessibilityNode.frame = textFrame
             
             resultSize = CGSize(width: contentWidth + insets.left + insets.right, height: titleSize.height + spacing + textSize.height + actionsHeight + insets.top + insets.bottom)
         } else {
             let textFrame = CGRect(origin: CGPoint(x: insets.left + floor((contentWidth - textSize.width) / 2.0), y: insets.top), size: textSize)
             transition.updateFrame(node: self.textNode, frame: textFrame)
+            self.textAccessibilityNode.frame = textFrame
             
             resultSize = CGSize(width: contentWidth + insets.left + insets.right, height: textSize.height + actionsHeight + insets.top + insets.bottom)
         }

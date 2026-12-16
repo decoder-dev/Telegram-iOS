@@ -28,9 +28,11 @@ public func presentTranslateScreen(
     var useSystemTranslation = false
     switch translationConfiguration.manual {
     case .system:
+        #if !targetEnvironment(macCatalyst)   // the system Translate sheet (translationPresentation) is unavailable in Mac Catalyst
         if #available(iOS 18.0, *) {
             useSystemTranslation = true
         }
+        #endif
     default:
         break
     }
@@ -74,8 +76,10 @@ private func presentSystemTranslateScreen(context: AccountContext, text: String,
             })
         }
     }
+    #endif
 }
 
+#if !targetEnvironment(macCatalyst)
 @available(iOS 18.0, *)
 struct TranslateScreenHostingView: View {
     @State var presented = true
@@ -103,3 +107,4 @@ struct TranslateScreenHostingView: View {
             }
     }
 }
+#endif

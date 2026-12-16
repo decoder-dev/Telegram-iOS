@@ -182,6 +182,7 @@ class ContactListActionItemNode: ListViewItemNode {
         self.highlightedBackgroundNode.isLayerBacked = true
         
         self.activateArea = AccessibilityAreaNode()
+        self.activateArea.accessibilityTraits = .button
         
         super.init(layerBacked: false)
         

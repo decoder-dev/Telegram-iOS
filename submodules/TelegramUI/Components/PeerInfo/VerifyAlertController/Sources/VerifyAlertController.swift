@@ -1,147 +1,40 @@
 import Foundation
 import UIKit
 import SwiftSignalKit
-import AsyncDisplayKit
 import Display
 import TelegramCore
 import TelegramPresentationData
 import AccountContext
 import ComponentFlow
-import MultilineTextComponent
-import MultilineTextWithEntitiesComponent
-import BalancedTextComponent
-import TextFieldComponent
-import ComponentDisplayAdapters
-import TextFormat
+import AlertComponent
+import AlertMultilineInputFieldComponent
 import PremiumPeerShortcutComponent
 
-private final class VerifyAlertContentNode: AlertContentNode {
-    private let context: AccountContext
-    private var theme: AlertControllerTheme
-    private var presentationTheme: PresentationTheme
-    private let strings: PresentationStrings
-    private let title: String
-    private let text: String
-    private let peer: EnginePeer
-    private let verifierSettings: BotVerifierSettings
-    private let verifierIcon: TelegramMediaFile?
-    private let hasInput: Bool
-    
-    private let titleView = ComponentView<Empty>()
-    private let textView = ComponentView<Empty>()
-    private let shortcut = ComponentView<Empty>()
-    
-    private let state = ComponentState()
-    
-    private let inputBackgroundNode = ASImageNode()
-    private let inputField = ComponentView<Empty>()
-    private let inputFieldExternalState = TextFieldComponent.ExternalState()
-    private let inputPlaceholderView = ComponentView<Empty>()
-    
-    private let actionNodesSeparator: ASDisplayNode
-    private let actionNodes: [TextAlertContentActionNode]
-    private let actionVerticalSeparators: [ASDisplayNode]
-    
-    private let disposable = MetaDisposable()
-    
-    private var validLayout: CGSize?
-    
-    private let hapticFeedback = HapticFeedback()
-    
-    var present: (ViewController) -> () = { _ in }
-    
-    var complete: (() -> Void)? {
-        didSet {
-//            self.inputFieldNode.complete = self.complete
-        }
-    }
-    
-    override var dismissOnOutsideTap: Bool {
-        return self.isUserInteractionEnabled
-    }
-    
-    init(context: AccountContext, theme: AlertControllerTheme, presentationTheme: PresentationTheme, strings: PresentationStrings, actions: [TextAlertAction], title: String, text: String, peer: EnginePeer, verifierSettings: BotVerifierSettings, verifierIcon: TelegramMediaFile?, hasInput: Bool) {
+/// The peer's capsule (avatar, verification mark, name), centered in the alert.
+private final class VerifyAlertPeerComponent: Component {
+    typealias EnvironmentType = AlertComponentEnvironment
+
+    let context: AccountContext
+    let peer: EnginePeer
+    let icon: TelegramMediaFile?
+
+    init(context: AccountContext, peer: EnginePeer, icon: TelegramMediaFile?) {
         self.context = context
-        self.theme = theme
-        self.presentationTheme = presentationTheme
-        self.strings = strings
-        self.title = title
-        self.text = text
         self.peer = peer
-        self.verifierSettings = verifierSettings
-        self.verifierIcon = verifierIcon
-        self.hasInput = hasInput
-        
-        self.actionNodesSeparator = ASDisplayNode()
-        self.actionNodesSeparator.isLayerBacked = true
-        
-        self.actionNodes = actions.map { action -> TextAlertContentActionNode in
-            return TextAlertContentActionNode(theme: theme, action: action)
-        }
-        
-        var actionVerticalSeparators: [ASDisplayNode] = []
-        if actions.count > 1 {
-            for _ in 0 ..< actions.count - 1 {
-                let separatorNode = ASDisplayNode()
-                separatorNode.isLayerBacked = true
-                actionVerticalSeparators.append(separatorNode)
-            }
-        }
-        self.actionVerticalSeparators = actionVerticalSeparators
-        
-        super.init()
-        
-        self.inputBackgroundNode.displaysAsynchronously = false
-        self.inputBackgroundNode.image = generateStretchableFilledCircleImage(diameter: 16.0, color: presentationTheme.actionSheet.inputHollowBackgroundColor, strokeColor: presentationTheme.actionSheet.inputBorderColor, strokeWidth: UIScreenPixel)
-        
-        self.addSubnode(self.actionNodesSeparator)
-        
-        if self.hasInput {
-            self.addSubnode(self.inputBackgroundNode)
-        }
-        
-        for actionNode in self.actionNodes {
-            self.addSubnode(actionNode)
-        }
-        
-        for separatorNode in self.actionVerticalSeparators {
-            self.addSubnode(separatorNode)
-        }
-                
-        self.updateTheme(theme)
-        
-        self.state._updated = { [weak self] transition, _ in
-            guard let self, let _ = self.validLayout else {
-                return
-            }
-            self.requestLayout?(transition.containedViewLayoutTransition)
-        }
-    }
-    
-    deinit {
-        self.disposable.dispose()
-    }
-    
-    var textAndEntities: (String, [MessageTextEntity]) {
-        let text = self.inputFieldExternalState.text.string
-        let entities = generateChatInputTextEntities(self.inputFieldExternalState.text)
-        return (text, entities)
+        self.icon = icon
     }
 
-    override func updateTheme(_ theme: AlertControllerTheme) {
-        self.theme = theme
-        
-        self.actionNodesSeparator.backgroundColor = theme.separatorColor
-        for actionNode in self.actionNodes {
-            actionNode.updateTheme(theme)
+    static func ==(lhs: VerifyAlertPeerComponent, rhs: VerifyAlertPeerComponent) -> Bool {
+        if lhs.context !== rhs.context {
+            return false
         }
-        for separatorNode in self.actionVerticalSeparators {
-            separatorNode.backgroundColor = theme.separatorColor
+        if lhs.peer != rhs.peer {
+            return false
         }
-        
-        if let size = self.validLayout {
-            _ = self.updateLayout(size: size, transition: .immediate)
+        if lhs.icon?.fileId != rhs.icon?.fileId {
+            return false
         }
+        return true
     }
     
     override func updateLayout(size: CGSize, transition: ContainedViewLayoutTransition) -> CGSize {
@@ -292,20 +185,13 @@ private final class VerifyAlertContentNode: AlertContentNode {
                     backspaceKeyAction: nil
                 )),
                 environment: {},
-                containerSize: CGSize(width: inputWidth, height: 270.0)
+                containerSize: CGSize(width: availableSize.width, height: 32.0)
             )
-            self.inputField.parentState = self.state
-            let inputFieldFrame = CGRect(origin: CGPoint(x: inputInset, y: origin.y), size: inputFieldSize)
-            if let inputFieldView = self.inputField.view as? TextFieldComponent.View {
-                if inputFieldView.superview == nil {
-                    self.view.addSubview(inputFieldView)
+            if let shortcutView = self.shortcut.view {
+                if shortcutView.superview == nil {
+                    self.addSubview(shortcutView)
                 }
-                transition.updateFrame(view: inputFieldView, frame: inputFieldFrame)
-                transition.updateFrame(node: self.inputBackgroundNode, frame: inputFieldFrame)
-                
-                if !hadValidLayout {
-                    inputFieldView.activateInput()
-                }
+                transition.setFrame(view: shortcutView, frame: CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - shortcutSize.width) / 2.0), y: topInset), size: shortcutSize))
             }
             
             let placeholderText: String
@@ -414,130 +300,127 @@ private final class VerifyAlertContentNode: AlertContentNode {
             inputFieldView.deactivateInput()
         }
     }
-    
-    func animateError() {
-        if let inputFieldView = self.inputField.view as? TextFieldComponent.View {
-            inputFieldView.layer.addShakeAnimation()
-        }
 
-        self.hapticFeedback.error()
+    func makeView() -> View {
+        return View(frame: CGRect())
+    }
+
+    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<AlertComponentEnvironment>, transition: ComponentTransition) -> CGSize {
+        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
 }
 
-public func verifyAlertController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, peer: EnginePeer, verifierSettings: BotVerifierSettings, verifierIcon: TelegramMediaFile?, apply: @escaping (String, [MessageTextEntity]) -> Void) -> AlertController {
-    let presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
-    
-    var dismissImpl: ((Bool) -> Void)?
-    var applyImpl: (() -> Void)?
-    
-    let actions: [TextAlertAction] = [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
-        dismissImpl?(true)
-    }), TextAlertAction(type: .defaultAction, title: presentationData.strings.BotVerification_Verify_Verify, action: {
-        dismissImpl?(true)
-        applyImpl?()
-    })]
-    
+private func effectiveUpdatedPresentationData(context: AccountContext, _ updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?) -> (initial: PresentationData, signal: Signal<PresentationData, NoError>) {
+    if let updatedPresentationData {
+        return updatedPresentationData
+    }
+    return (context.sharedContext.currentPresentationData.with { $0 }, context.sharedContext.presentationData)
+}
+
+public func verifyAlertController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, peer: EnginePeer, verifierSettings: BotVerifierSettings, verifierIcon: TelegramMediaFile?, apply: @escaping (String, [MessageTextEntity]) -> Void) -> ViewController {
+    let presentationData = effectiveUpdatedPresentationData(context: context, updatedPresentationData)
+    let strings = presentationData.initial.strings
+
     let title: String
     let text: String
     if case let .user(user) = peer {
         if let _ = user.botInfo {
-            title = presentationData.strings.BotVerification_Verify_Bot_Title
-            text = presentationData.strings.BotVerification_Verify_Bot_Text
+            title = strings.BotVerification_Verify_Bot_Title
+            text = strings.BotVerification_Verify_Bot_Text
         } else {
-            title = presentationData.strings.BotVerification_Verify_User_Title
-            text = presentationData.strings.BotVerification_Verify_User_Text
+            title = strings.BotVerification_Verify_User_Title
+            text = strings.BotVerification_Verify_User_Text
         }
     } else if case let .channel(channel) = peer, case .broadcast = channel.info {
-        title = presentationData.strings.BotVerification_Verify_Channel_Title
-        text = presentationData.strings.BotVerification_Verify_Channel_Text
+        title = strings.BotVerification_Verify_Channel_Title
+        text = strings.BotVerification_Verify_Channel_Text
     } else {
-        title = presentationData.strings.BotVerification_Verify_Group_Title
-        text = presentationData.strings.BotVerification_Verify_Group_Text
+        title = strings.BotVerification_Verify_Group_Title
+        text = strings.BotVerification_Verify_Group_Text
     }
-    
-    let contentNode = VerifyAlertContentNode(context: context, theme: AlertControllerTheme(presentationData: presentationData), presentationTheme: presentationData.theme, strings: presentationData.strings, actions: actions, title: title, text: text, peer: peer, verifierSettings: verifierSettings, verifierIcon: verifierIcon, hasInput: verifierSettings.canModifyDescription)
-    contentNode.complete = {
-        applyImpl?()
-    }
-    applyImpl = { [weak contentNode] in
-        guard let contentNode = contentNode else {
-            return
+
+    let inputState = AlertMultilineInputFieldComponent.ExternalState()
+    var presentImpl: ((ViewController) -> Void)?
+
+    var content: [AnyComponentWithIdentity<AlertComponentEnvironment>] = []
+    content.append(AnyComponentWithIdentity(id: "title", component: AnyComponent(AlertTitleComponent(title: title))))
+    content.append(AnyComponentWithIdentity(id: "text", component: AnyComponent(AlertTextComponent(content: .plain(text)))))
+    content.append(AnyComponentWithIdentity(id: "peer", component: AnyComponent(VerifyAlertPeerComponent(context: context, peer: peer, icon: verifierIcon))))
+
+    if verifierSettings.canModifyDescription {
+        var characterLimit: Int = 70
+        if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["bot_verification_description_length_limit"] as? Double {
+            characterLimit = Int(value)
         }
-        let (text, entities) = contentNode.textAndEntities
-        apply(text, entities)
-    }
-    
-    let controller = AlertController(theme: AlertControllerTheme(presentationData: presentationData), contentNode: contentNode)
-    let presentationDataDisposable = (updatedPresentationData?.signal ?? context.sharedContext.presentationData).start(next: { [weak controller] presentationData in
-        controller?.theme = AlertControllerTheme(presentationData: presentationData)
-    })
-    controller.dismissed = { _ in
-        presentationDataDisposable.dispose()
-    }
-    dismissImpl = { [weak controller] animated in
-        contentNode.deactivateInput()
-        if animated {
-            controller?.dismissAnimated()
+        let placeholder: String
+        if let customDescription = verifierSettings.customDescription {
+            placeholder = customDescription
         } else {
-            controller?.dismiss()
+            placeholder = strings.BotVerification_Verify_Placeholder(verifierSettings.companyName).string
         }
+        content.append(AnyComponentWithIdentity(id: "input", component: AnyComponent(AlertMultilineInputFieldComponent(
+            context: context,
+            placeholder: placeholder,
+            characterLimit: characterLimit,
+            emptyLineHandling: .oneConsecutive,
+            isInitiallyFocused: true,
+            externalState: inputState,
+            present: { c in
+                presentImpl?(c)
+            }
+        ))))
     }
-    
-    contentNode.present = { [weak controller] c in
-        controller?.present(c, in: .window(.root))
+
+    let alertController = AlertScreen(
+        configuration: AlertScreen.Configuration(allowInputInset: true),
+        contentSignal: .single(content),
+        actionsSignal: .single([
+            .init(title: strings.Common_Cancel),
+            .init(title: strings.BotVerification_Verify_Verify, type: .default, action: {
+                let (text, entities) = inputState.textAndEntities
+                apply(text, entities)
+            })
+        ]),
+        updatedPresentationData: presentationData
+    )
+    presentImpl = { [weak alertController] c in
+        alertController?.present(c, in: .window(.root))
     }
-    
-    return controller
+    return alertController
 }
 
-public func removeVerificationAlertController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, peer: EnginePeer, verifierSettings: BotVerifierSettings, verifierIcon: TelegramMediaFile?, completion: @escaping () -> Void) -> AlertController {
-    let presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
-    
-    var dismissImpl: ((Bool) -> Void)?
-    var applyImpl: (() -> Void)?
-    
-    let actions: [TextAlertAction] = [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
-        dismissImpl?(true)
-    }), TextAlertAction(type: .defaultDestructiveAction, title: presentationData.strings.BotVerification_Remove_Remove, action: {
-        dismissImpl?(true)
-        applyImpl?()
-    })]
-    
-    let title = presentationData.strings.BotVerification_Remove_Title
+public func removeVerificationAlertController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, peer: EnginePeer, verifierSettings: BotVerifierSettings, verifierIcon: TelegramMediaFile?, completion: @escaping () -> Void) -> ViewController {
+    let presentationData = effectiveUpdatedPresentationData(context: context, updatedPresentationData)
+    let strings = presentationData.initial.strings
+
     let text: String
     if case let .user(user) = peer {
         if let _ = user.botInfo {
-            text = presentationData.strings.BotVerification_Remove_Bot_Text
+            text = strings.BotVerification_Remove_Bot_Text
         } else {
-            text = presentationData.strings.BotVerification_Remove_User_Text
+            text = strings.BotVerification_Remove_User_Text
         }
     } else if case let .channel(channel) = peer, case .broadcast = channel.info {
-        text = presentationData.strings.BotVerification_Remove_Channel_Text
+        text = strings.BotVerification_Remove_Channel_Text
     } else {
-        text = presentationData.strings.BotVerification_Remove_Group_Text
+        text = strings.BotVerification_Remove_Group_Text
     }
-    
-    let contentNode = VerifyAlertContentNode(context: context, theme: AlertControllerTheme(presentationData: presentationData), presentationTheme: presentationData.theme, strings: presentationData.strings, actions: actions, title: title, text: text, peer: peer, verifierSettings: verifierSettings, verifierIcon: verifierIcon, hasInput: false)
-    applyImpl = {
-        completion()
-    }
-    
-    let controller = AlertController(theme: AlertControllerTheme(presentationData: presentationData), contentNode: contentNode)
-    let presentationDataDisposable = (updatedPresentationData?.signal ?? context.sharedContext.presentationData).start(next: { [weak controller] presentationData in
-        controller?.theme = AlertControllerTheme(presentationData: presentationData)
-    })
-    controller.dismissed = { _ in
-        presentationDataDisposable.dispose()
-    }
-    dismissImpl = { [weak controller] animated in
-        if animated {
-            controller?.dismissAnimated()
-        } else {
-            controller?.dismiss()
-        }
-    }
-    contentNode.present = { [weak controller] c in
-        controller?.present(c, in: .window(.root))
-    }
-    return controller
+
+    let content: [AnyComponentWithIdentity<AlertComponentEnvironment>] = [
+        AnyComponentWithIdentity(id: "title", component: AnyComponent(AlertTitleComponent(title: strings.BotVerification_Remove_Title))),
+        AnyComponentWithIdentity(id: "text", component: AnyComponent(AlertTextComponent(content: .plain(text)))),
+        AnyComponentWithIdentity(id: "peer", component: AnyComponent(VerifyAlertPeerComponent(context: context, peer: peer, icon: verifierIcon)))
+    ]
+
+    return AlertScreen(
+        configuration: AlertScreen.Configuration(),
+        contentSignal: .single(content),
+        actionsSignal: .single([
+            .init(title: strings.Common_Cancel),
+            .init(title: strings.BotVerification_Remove_Remove, type: .defaultDestructive, action: {
+                completion()
+            })
+        ]),
+        updatedPresentationData: presentationData
+    )
 }

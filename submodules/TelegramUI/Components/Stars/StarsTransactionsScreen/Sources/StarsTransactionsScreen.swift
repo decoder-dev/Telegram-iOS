@@ -25,6 +25,7 @@ import ItemListUI
 import StarsWithdrawalScreen
 import PremiumDiamondComponent
 import StatisticsUI
+import PresentationDataUtils
 import EdgeEffect
 
 private let initialSubscriptionsDisplayedLimit: Int32 = 3
@@ -78,6 +79,20 @@ final class StarsTransactionsScreenComponent: Component {
     }
     
     private final class ScrollViewImpl: UIScrollView {
+        /// VoiceOver: the content top to bottom (the transactions container starts at the top of the content).
+        var accessibilityOrder: (() -> [UIView])?
+        
+        override var accessibilityElements: [Any]? {
+            get {
+                if let accessibilityOrder = self.accessibilityOrder {
+                    return accessibilityOrder().filter { $0.superview === self }
+                }
+                return super.accessibilityElements
+            } set(value) {
+                super.accessibilityElements = value
+            }
+        }
+        
         override func touchesShouldCancel(in view: UIView) -> Bool {
             return true
         }
@@ -155,7 +170,6 @@ final class StarsTransactionsScreenComponent: Component {
         private var incomingTransactionsContext: StarsTransactionsContext?
         private var outgoingTransactionsContext: StarsTransactionsContext?
         
-        private var cachedChevronImage: (UIImage, PresentationTheme)?
                 
         override init(frame: CGRect) {
             self.scrollContainerView = UIView()
@@ -182,6 +196,20 @@ final class StarsTransactionsScreenComponent: Component {
             self.addSubview(self.scrollView)
             
             self.scrollView.addSubview(self.scrollContainerView)
+            self.scrollView.accessibilityOrder = { [weak self] in
+                guard let self else {
+                    return []
+                }
+                return [
+                    self.starView.view,
+                    self.descriptionView.view,
+                    self.proceedsView.view,
+                    self.balanceView.view,
+                    self.earnStarsSection.view,
+                    self.subscriptionsView.view,
+                    self.scrollContainerView
+                ].compactMap { $0 }
+            }
 
             self.topEdgeEffectView.alpha = 0.0
             self.topEdgeEffectView.isUserInteractionEnabled = false
@@ -557,6 +585,8 @@ final class StarsTransactionsScreenComponent: Component {
             if let titleView = self.titleView.view {
                 if titleView.superview == nil {
                     if let navigationBar = environment.controller()?.navigationBar {
+                        // The page title ("Telegram Stars", "Gram Balance").
+                        titleView.accessibilityTraits = .header
                         navigationBar.customOverBackgroundContentView.insertSubview(titleView, at: 0)
                     }
                 }
@@ -759,24 +789,7 @@ final class StarsTransactionsScreenComponent: Component {
                     theme: environment.theme,
                     style: .legacy,
                     header: nil,
-                    footer: component.starsContext.ton ? AnyComponent(MultilineTextComponent(
-                        text: .plain(balanceInfoString),
-                        maximumNumberOfLines: 0,
-                        highlightColor: environment.theme.list.itemAccentColor.withAlphaComponent(0.1),
-                        highlightInset: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: -8.0),
-                        highlightAction: { attributes in
-                            if let _ = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] {
-                                return NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)
-                            } else {
-                                return nil
-                            }
-                        },
-                        tapAction: { [weak self] attributes, _ in
-                            if let controller = self?.controller?() as? StarsTransactionsScreen, let navigationController = controller.navigationController as? NavigationController {
-                                component.context.sharedContext.openExternalUrl(context: component.context, urlContext: .generic, url: component.starsContext.ton ? environment.strings.Ton_WithdrawViaFragment_Info_URL : environment.strings.Stars_BotRevenue_Withdraw_Info_URL, forceExternal: false, presentationData: presentationData, navigationController: navigationController, dismissInput: {})
-                            }
-                        }
-                    )) : nil,
+                    footer: nil,
                     items: [AnyComponentWithIdentity(id: 0, component: AnyComponent(
                         StarsBalanceComponent(
                             theme: environment.theme,
@@ -784,8 +797,8 @@ final class StarsTransactionsScreenComponent: Component {
                             dateTimeFormat: environment.dateTimeFormat,
                             count: self.starsState?.balance ?? StarsAmount.zero,
                             currency: component.starsContext.ton ? .ton : .stars,
-                            rate: nil,
-                            actionTitle: component.starsContext.ton ? environment.strings.Ton_WithdrawViaFragment : (withdrawAvailable ? environment.strings.Stars_Intro_BuyShort : environment.strings.Stars_Intro_Buy),
+                            rate: component.starsContext.ton ? self.revenueState?.usdRate : nil,
+                            actionTitle: component.starsContext.ton ? environment.strings.Ton_Withdraw : (withdrawAvailable ? environment.strings.Stars_Intro_BuyShort : environment.strings.Stars_Intro_Buy),
                             actionAvailable: (!premiumConfiguration.areStarsDisabled && !premiumConfiguration.isPremiumDisabled) && (!component.starsContext.ton || tonWithdrawAvailable),
                             actionIsEnabled: true,
                             actionIcon: component.starsContext.ton ? nil : PresentationResourcesItemList.itemListRoundTopupIcon(environment.theme),
@@ -1344,9 +1357,9 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
                     }
                 } else {
                     if let inviteHash = subscription.inviteHash {
-                        self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: nil, navigateDisposable: self.navigateDisposable, controller: self, action: .tap, itemLink: .url(url: "https://t.me/+\(inviteHash)", concealed: false))
+                        self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: nil, navigateDisposable: self.navigateDisposable, controller: self, action: .tap, itemLink: .url(url: "https://t.me/+\(inviteHash)", concealed: false), sourceView: nil, sourceRect: nil)
                     } else if let invoiceSlug = subscription.invoiceSlug {
-                        self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: nil, navigateDisposable: self.navigateDisposable, controller: self, action: .tap, itemLink: .url(url: "https://t.me/$\(invoiceSlug)", concealed: false))
+                        self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: nil, navigateDisposable: self.navigateDisposable, controller: self, action: .tap, itemLink: .url(url: "https://t.me/$\(invoiceSlug)", concealed: false), sourceView: nil, sourceRect: nil)
                     }
                 }
             })
@@ -1395,19 +1408,7 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
             }
             
             if self.starsContext.ton {
-                let _ = (context.engine.peers.checkStarsRevenueWithdrawalAvailability()
-                |> deliverOnMainQueue).start(error: { [weak self] error in
-                    guard let self else {
-                        return
-                    }
-                    let controller = revenueWithdrawalController(context: context, peerId: context.account.peerId, initialError: error, present: { [weak self] c, _ in
-                        self?.present(c, in: .window(.root))
-                    }, completion: { url in
-                        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: true, presentationData: presentationData, navigationController: nil, dismissInput: {})
-                    })
-                    self.present(controller, in: .window(.root))
-                })
+                self.withdrawTonToWallet()
             } else {
                 let controller = self.context.sharedContext.makeStarsStatisticsScreen(context: context, peerId: context.account.peerId, revenueContext: self.starsRevenueStatsContext)
                 self.push(controller)
@@ -1553,6 +1554,75 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
                 componentView.scrollToTop()
             }
         }
+    }
+    
+    /// Withdraws the whole available TON revenue straight to the user's Gram Wallet, falling back to the Fragment
+    /// flow when the server has not enabled direct withdrawal for this user.
+    private func withdrawTonToWallet() {
+        // The server withdraws the whole balance available to withdraw, which can be less than the balance shown.
+        let _ = (self.starsRevenueStatsContext.state
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { [weak self] state in
+            guard let self, let amount = state.stats?.balances.availableBalance.amount.value, amount > 0 else {
+                return
+            }
+            self.confirmTonWalletWithdrawal(amount: amount)
+        })
+    }
+    
+    private func confirmTonWalletWithdrawal(amount: Int64) {
+        let context = self.context
+        let controller = tonRevenueWalletWithdrawalConfirmationController(context: context, amount: amount, commit: { [weak self] in
+            guard let self else {
+                return
+            }
+            let _ = (context.engine.peers.checkStarsRevenueWithdrawalAvailability()
+            |> deliverOnMainQueue).start(error: { [weak self] error in
+                guard let self else {
+                    return
+                }
+                let controller = tonRevenueWalletWithdrawalController(context: context, initialError: error, present: { [weak self] c, a in
+                    self?.present(c, in: .window(.root), with: a)
+                }, completion: { [weak self] result in
+                    self?.tonWalletWithdrawalFinished(result)
+                })
+                self.present(controller, in: .window(.root))
+            })
+        })
+        self.present(controller, in: .window(.root))
+    }
+    
+    private func tonWalletWithdrawalFinished(_ result: TonRevenueWalletWithdrawalResult) {
+        let context = self.context
+        switch result {
+        case .sent, .outcomeUnknown:
+            // The pending withdrawal and the new balance come from the server; `updateStarsRevenueStatus` follows too.
+            self.starsContext.load(force: true)
+            self.starsRevenueStatsContext.reload()
+            if case .outcomeUnknown = result {
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                self.present(textAlertController(context: context, title: nil, text: presentationData.strings.Ton_WithdrawToWallet_OutcomeUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+            }
+        case .unavailable:
+            self.withdrawTonViaFragment()
+        }
+    }
+    
+    private func withdrawTonViaFragment() {
+        let context = self.context
+        let _ = (context.engine.peers.checkStarsRevenueWithdrawalAvailability()
+        |> deliverOnMainQueue).start(error: { [weak self] error in
+            guard let self else {
+                return
+            }
+            let controller = revenueWithdrawalController(context: context, peerId: context.account.peerId, initialError: error, present: { [weak self] c, _ in
+                self?.present(c, in: .window(.root))
+            }, completion: { url in
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: true, presentationData: presentationData, navigationController: nil, dismissInput: {})
+            })
+            self.present(controller, in: .window(.root))
+        })
     }
     
     required public init(coder aDecoder: NSCoder) {

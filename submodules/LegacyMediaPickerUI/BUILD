@@ -76,3 +76,34 @@ ios_unit_test(
         "//visibility:public",
     ],
 )
+
+swift_library(
+    name = "LegacyMediaPickerUITestsLib",
+    testonly = True,
+    srcs = glob([
+        "Tests/**/*.swift",
+    ]),
+    deps = [
+        ":LegacyMediaPickerUI",
+    ],
+)
+
+# The runner MUST pin a real device/OS: the default runner picks an invalid
+# device and the test process exits 15.
+ios_test_runner(
+    name = "LegacyMediaPickerUITestRunner",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+
+ios_unit_test(
+    name = "LegacyMediaPickerUITests",
+    minimum_os_version = "15.0",
+    runner = ":LegacyMediaPickerUITestRunner",
+    deps = [
+        ":LegacyMediaPickerUITestsLib",
+    ],
+    visibility = [
+        "//visibility:public",
+    ],
+)

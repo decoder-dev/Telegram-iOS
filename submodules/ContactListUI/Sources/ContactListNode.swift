@@ -959,6 +959,7 @@ private struct ContactsListNodeTransition {
     let firstTime: Bool
     let isEmpty: Bool
     let hasOptions: Bool
+    let hasContacts: Bool
     let scrollToItem: ListViewScrollToItem?
     let animation: ContactListAnimation
     let entries: [ContactListNodeEntry]
@@ -1219,6 +1220,10 @@ public final class ContactListNode: ASDisplayNode {
     
     public var contentOffsetChanged: ((ListViewVisibleContentOffset) -> Void)?
     public var contentScrollingEnded: ((ListView) -> Bool)?
+    
+    /// Whether the list shows a contact row (not counting the option and permission rows); nil until its first contents.
+    public private(set) var hasContacts: Bool?
+    public var hasContactsUpdated: ((_ isFirstContents: Bool) -> Void)?
     
     public var activateSearch: (() -> Void)?
     public var openPeer: ((ContactListPeer, ContactListAction, ASDisplayNode?, ContextGesture?) -> Void)?
@@ -2223,8 +2228,7 @@ public final class ContactListNode: ASDisplayNode {
     }
     
     public func updateSelectedChatLocation(_ chatLocation: ChatLocation?, progress: CGFloat, transition: ContainedViewLayoutTransition) {
-        self.interaction?.itemHighlighting.chatLocation = chatLocation
-        self.interaction?.itemHighlighting.progress = progress
+        self.interaction?.itemHighlighting.update(chatLocation: chatLocation, progress: progress)
         
         self.listNode.forEachItemNode { itemNode in
             if let itemNode = itemNode as? ContactsPeerItemNode {
@@ -2298,6 +2302,7 @@ public final class ContactListNode: ASDisplayNode {
             }
             transition.updateFrame(node: indexNode, frame: indexNodeFrame)
             self.indexNode.update(size: indexNodeFrame.size, color: self.presentationData.theme.list.itemAccentColor, sections: indexSections, transition: transition)
+            self.indexNode.accessibilityLabel = self.presentationData.strings.VoiceOver_Common_SectionIndex
         }
         
         if self.multipleSelection {
@@ -2367,6 +2372,7 @@ public final class ContactListNode: ASDisplayNode {
                     self.indexNode.frame = indexNodeFrame
 
                     self.indexNode.update(size: CGSize(width: 20.0, height: layout.size.height - insets.top - insets.bottom), color: self.presentationData.theme.list.itemAccentColor, sections: transition.indexSections, transition: .animated(duration: 0.2, curve: .easeInOut))
+                    self.indexNode.accessibilityLabel = self.presentationData.strings.VoiceOver_Common_SectionIndex
                     self.indexNode.isUserInteractionEnabled = !transition.indexSections.isEmpty
                 }
                 

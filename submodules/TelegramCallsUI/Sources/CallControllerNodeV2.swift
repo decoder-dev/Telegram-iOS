@@ -50,7 +50,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     
     var toggleMute: (() -> Void)?
     var setCurrentAudioOutput: ((AudioSessionOutput) -> Void)?
-    var beginAudioOuputSelection: ((Bool) -> Void)?
+    var beginAudioOuputSelection: ((Bool, UIView?) -> Void)?
     var acceptCall: (() -> Void)?
     var endCall: (() -> Void)?
     var back: (() -> Void)?
@@ -85,6 +85,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var audioLevelDisposable: Disposable?
     private var callRecordingDisposable: Disposable?
     private var audioOutputCheckTimer: Foundation.Timer?
+    /// The last decision logged by `setupAudioOutputForVideoIfNeeded`, which runs every second while video is on, and
+    /// the output it was made for.
+    private var loggedVideoAudioOutputDecision: (decision: CallVideoAudioOutputDecision, output: AudioSessionOutput)?
     
     private var applicationInForegroundDisposable: Disposable?
     
@@ -95,7 +98,13 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var notifyDismissedInteractivelyOnPanGestureApply: Bool = false
     
     private var signalQualityTimer: Foundation.Timer?
-    
+
+    // Debug Settings ▸ "Call video debug controls".
+    private var videoDebugOverlay: CallVideoDebugOverlayView?
+    private var videoDebugStatsLine: String?
+    private var videoDebugStatsDisposable: Disposable?
+    private var videoDebugOverlayArea: CGRect?
+
     init(
         sharedContext: SharedAccountContext,
         presentationData: PresentationData,
@@ -146,7 +155,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             guard let self else {
                 return
             }
-            self.beginAudioOuputSelection?(false)
+            self.beginAudioOuputSelection?(false, self.callScreen.speakerButtonView)
         }
         self.callScreen.videoAction = { [weak self] in
             guard let self else {
@@ -244,6 +253,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             isRemoteAudioMuted: false,
             localVideo: nil,
             remoteVideo: nil,
+            isRemoteVideoPaused: false,
             isRemoteBatteryLow: false,
             isEnergySavingEnabled: !self.sharedContext.energyUsageSettings.fullTranslucency,
             isConferencePossible: false,
@@ -419,8 +429,12 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         case .active:
             switch callState.videoState {
             case .active(let isScreencast, _), .paused(let isScreencast, _):
-                let _ = isScreencast
-                self.call.disableVideo()
+                if isScreencast, let call = self.call as? PresentationCallImpl {
+                    // disableVideo() does nothing while sharing (there is no camera capturer).
+                    call.disableScreencast()
+                } else {
+                    self.call.disableVideo()
+                }
             default:
                 DeviceAccess.authorizeAccess(to: .camera(.videoCall), onlyCheck: true, presentationData: self.presentationData, present: { [weak self] c, a in
                     if let strongSelf = self {
@@ -481,7 +495,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                                 Queue.mainQueue().after(0.1) {
                                     self?.call.switchVideoCamera()
                                 }
-                            })
+                            }, presentCaptureKitPicker: (self.call as? PresentationCallImpl)?.usesScreenCaptureKit == true ? { [weak self] in
+                                (self?.call as? PresentationCallImpl)?.presentScreencastCaptureKitPicker()
+                            } : nil)
                             self.present?(controller)
                             
                             updateLayoutImpl = { [weak controller] layout, navigationBarHeight in
@@ -633,6 +649,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             
             callScreenState.lifecycleState = mappedLifecycleState
             callScreenState.remoteVideo = self.remoteVideo
+            callScreenState.isRemoteVideoPaused = self.remoteVideo != nil && callState.remoteVideoState.isPaused
             callScreenState.localVideo = self.localVideo
             if case .paused = callState.videoState {
                 callScreenState.isLocalVideoPaused = true
@@ -694,13 +711,14 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             return
         }
         if callScreenState.localVideo != nil || callScreenState.remoteVideo != nil {
-            switch currentAudioOutput {
-            case .headphones, .speaker:
-                break
-            case let .port(port) where port.type == .bluetooth || port.type == .wired:
-                break
-            default:
-                self.setCurrentAudioOutput?(.speaker)
+            let availableAudioOutputs = self.availableAudioOutputs ?? []
+            let decision = CallVideoAudioOutputDecision(hasVideo: true, currentOutput: currentAudioOutput, availableOutputs: availableAudioOutputs)
+            if self.loggedVideoAudioOutputDecision?.decision != decision || self.loggedVideoAudioOutputDecision?.output != currentAudioOutput {
+                self.loggedVideoAudioOutputDecision = (decision, currentAudioOutput)
+                Logger.shared.log("CallControllerNodeV2", "video audio output: \(decision); current \(currentAudioOutput.callLogDescription), available [\(availableAudioOutputs.map(\.callLogDescription).joined(separator: ", "))]")
+            }
+            if let output = decision.output {
+                self.setCurrentAudioOutput?(output)
             }
             
             if self.audioOutputCheckTimer == nil {
@@ -712,6 +730,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 })
             }
         } else {
+            self.loggedVideoAudioOutputDecision = nil
             if let audioOutputCheckTimer = self.audioOutputCheckTimer {
                 self.audioOutputCheckTimer = nil
                 audioOutputCheckTimer.invalidate()
@@ -920,7 +939,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 callScreenState.localVideo = nil
                 callScreenState.remoteVideo = nil
             }
-            let interfaceOrientation = layout.metrics.orientation ?? .portrait
+            // Against the device body, which `deviceOrientation` is measured from too (iPhone Duo's inner screen is a
+            // quarter turn from it).
+            let interfaceOrientation = callInterfaceOrientationInDeviceFrame(layout.metrics.orientation ?? .portrait, screenPortrait: layout.deviceMetrics.screenPortraitDeviceOrientation(size: layout.size))
             var callScreenInsets = layout.insets(options: [.statusBar])
             if layout.safeInsets.left != layout.safeInsets.right {
                 // iPhone Duo: the side strip is a safe inset, which `insets(options:)` leaves out. The screen keeps its
@@ -928,13 +949,27 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 callScreenInsets.left = max(callScreenInsets.left, layout.safeInsets.left)
                 callScreenInsets.right = max(callScreenInsets.right, layout.safeInsets.right)
             }
+            // iPhone Duo's inner screen half open, with the fold running across the screen (its portrait): the
+            // call splits at the fold. A fold running top to bottom keeps the whole-screen layout.
+            var fold: CGRect?
+            if let division = layout.division, division.width >= layout.size.width - 1.0, division.height < layout.size.height * 0.5 {
+                fold = division
+            }
             self.callScreen.sideColumnBackButtonFrame = layout.sideColumnNavigationButtonFrame
-            self.callScreen.update(
+            if let videoDebugOverlay = self.videoDebugOverlay {
+                // Under the screen's top row (back button, title), across the band.
+                let sideInset: CGFloat = 16.0
+                self.videoDebugOverlayArea = CGRect(x: callScreenInsets.left + sideInset, y: callScreenInsets.top + 52.0, width: layout.size.width - callScreenInsets.left - callScreenInsets.right - sideInset * 2.0, height: 0.0)
+                self.updateVideoDebugOverlay()
+                self.containerView.bringSubviewToFront(videoDebugOverlay)
+            }
+self.callScreen.update(
                 size: layout.size,
                 insets: callScreenInsets,
                 interfaceOrientation: interfaceOrientation,
                 deviceOrientation: self.deviceOrientation ?? deviceOrientationMatching(interfaceOrientation),
                 screenCornerRadius: layout.deviceMetrics.screenCornerRadius,
+                fold: fold,
                 state: callScreenState,
                 transition: ComponentTransition(transition)
             )

@@ -711,6 +711,9 @@ final class GroupCallNavigationAccessoryPanel: ASDisplayNode {
             isMuted = false
         }
         self.micButtonForegroundNode.update(state: VoiceChatMicrophoneNode.State(muted: isMuted, filled: false, color: UIColor.white), animated: transition.isAnimated)
+        // A tap toggles the microphone: the label names what it does next.
+        self.micButton.accessibilityLabel = isMuted ? self.strings.VoiceChat_Unmute : self.strings.Conversation_Mute
+        self.micButton.accessibilityTraits = [.button]
         
         if isMuted != self.micButtonBackgroundNodeIsMuted {
             self.micButtonBackgroundNodeIsMuted = isMuted
@@ -727,6 +730,10 @@ final class GroupCallNavigationAccessoryPanel: ASDisplayNode {
         self.titleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(floor(self.contentFontSize * 15.0 / 17.0)), textColor: self.theme.chat.inputPanel.primaryTextColor)
         
         self.textNode.attributedText = NSAttributedString(string: text, font: Font.regular(floor(self.contentFontSize * 13.0 / 17.0)), textColor: self.theme.chat.inputPanel.secondaryTextColor)
+        
+        self.tapButton.accessibilityLabel = title
+        self.tapButton.accessibilityValue = text
+        self.tapButton.accessibilityTraits = [.button]
         
         var constrainedWidth = size.width - leftInset - rightInset - 32.0 - joinButtonSize.width - 60.0
         if isScheduled {

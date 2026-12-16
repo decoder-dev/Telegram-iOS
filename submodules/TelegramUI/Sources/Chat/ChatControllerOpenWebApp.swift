@@ -32,6 +32,7 @@ func openWebAppImpl(
     verifyAgeCompletion: ((Int) -> Void)?,
     launchDismissedWithoutConfirmation: (() -> Void)? = nil,
     isOnramp: Bool = false,
+    startAppMode: ResolvedStartAppMode = .generic,
     willOpen: @escaping () -> Void = {},
     opened: @escaping () -> Void = {},
     /// When supplied, the caller renders the loading state itself (an InstantPage V2 button pill
@@ -274,7 +275,7 @@ func openWebAppImpl(
                     webViewSource = .generic
                 }
                 if url.isEmpty {
-                    webViewSignal = context.engine.messages.requestMainWebView(peerId: chatPeer?.id ?? botId, botId: botId, source: webViewSource, themeParams: generateWebAppThemeParams(presentationData.theme))
+                    webViewSignal = context.engine.messages.requestMainWebView(peerId: chatPeer?.id ?? botId, botId: botId, source: webViewSource, themeParams: generateWebAppThemeParams(presentationData.theme), compact: startAppMode == .compact, fullscreen: startAppMode == .fullscreen)
                 } else {
                     webViewSignal = context.engine.messages.requestSimpleWebView(botId: botId, url: url, source: webViewSource, themeParams: generateWebAppThemeParams(presentationData.theme))
                 }
@@ -963,8 +964,8 @@ public extension ChatControllerImpl {
                 parentController: parentController,
                 updatedPresentationData: updatedPresentationData,
                 botPeer: botPeer,
-                chatPeer: nil,
-                threadId: nil,
+                chatPeer: chatPeer,
+                threadId: chatPeer != nil ? threadId : nil,
                 buttonText: "",
                 url: "",
                 simple: true,
@@ -976,6 +977,7 @@ public extension ChatControllerImpl {
                     applyBotStartPayloadFallback()
                 },
                 isOnramp: isOnramp,
+                startAppMode: mode,
                 willOpen: willOpen,
                 opened: opened
             )

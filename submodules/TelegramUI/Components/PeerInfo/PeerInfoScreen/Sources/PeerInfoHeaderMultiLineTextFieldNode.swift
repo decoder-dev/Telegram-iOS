@@ -170,6 +170,18 @@ final class PeerInfoHeaderMultiLineTextFieldNode: ASDisplayNode, PeerInfoHeaderT
         return height
     }
     
+    /// The field, then its clear button (the button's frame starts higher, so by frame it would read first).
+    override var accessibilityElements: [Any]? {
+        get {
+            var elements: [Any] = [self.textNode.textView]
+            if !self.clearButtonNode.isHidden {
+                elements.append(self.clearButtonNode.view)
+            }
+            return elements
+        } set(value) {
+        }
+    }
+    
     func editableTextNodeDidBeginEditing(_ editableTextNode: ASEditableTextNode) {
         self.updateClearButtonVisibility()
     }

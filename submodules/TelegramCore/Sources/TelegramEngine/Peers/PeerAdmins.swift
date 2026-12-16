@@ -124,6 +124,38 @@ public enum UpdateChannelAdminRightsError {
     case generic
     case addMemberError(AddChannelMemberError)
     case adminsTooMuch
+    /// The user is not a member, and the account may not invite them (CHAT_ADMIN_INVITE_REQUIRED).
+    case notMemberCannotInvite
+    /// USER_BLOCKED.
+    case userBlocked
+}
+
+// Maps a channels.editAdmin refusal to the case the admin editor can explain; only unknown errors stay .generic.
+func updateChannelAdminRightsError(errorDescription: String) -> UpdateChannelAdminRightsError {
+    switch errorDescription {
+    case "USER_NOT_MUTUAL_CONTACT":
+        return .addMemberError(.notMutualContact)
+    case "USER_PRIVACY_RESTRICTED":
+        return .addMemberError(.restricted(nil))
+    case "USER_CHANNELS_TOO_MUCH":
+        return .addMemberError(.tooMuchJoined)
+    case "USERS_TOO_MUCH":
+        return .addMemberError(.limitExceeded)
+    case "BOTS_TOO_MUCH":
+        return .addMemberError(.tooMuchBots)
+    case "BOT_GROUPS_BLOCKED":
+        return .addMemberError(.botDoesntSupportGroups)
+    case "USER_KICKED", "CHAT_ADMIN_BAN_REQUIRED":
+        return .addMemberError(.kicked)
+    case "CHAT_ADMIN_INVITE_REQUIRED":
+        return .notMemberCannotInvite
+    case "USER_BLOCKED":
+        return .userBlocked
+    case "ADMINS_TOO_MUCH":
+        return .adminsTooMuch
+    default:
+        return .generic
+    }
 }
 
 // Maps a channels.editAdmin refusal to the case the admin editor can explain; only unknown errors stay .generic.

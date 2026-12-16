@@ -695,18 +695,9 @@ final class VideoRecorder {
             self.fail(.audioInitializationError)
             return
         }
-        let audioInput = AVAssetWriterInput(
-            mediaType: .audio,
-            outputSettings: audioSettings,
-            sourceFormatHint: formatDescription
-        )
-        audioInput.expectsMediaDataInRealTime = true
-        guard assetWriter.canAdd(audioInput) else {
-            self.fail(.audioInitializationError)
-            return
-        }
-        assetWriter.add(audioInput)
-        self.audioInput = audioInput
+
+        self.log?("no audio track for microphone \(inputDescription), rejected [\(rejected.joined(separator: "; "))], \(CameraAudioRoute.current.description)")
+        self.fail(.audioInitializationError)
     }
 
     private func tryStartWriting() {
@@ -718,6 +709,7 @@ final class VideoRecorder {
         }
 
         guard assetWriter.startWriting() else {
+            self.log?("writer did not start: \(assetWriter.error.map { String(describing: $0) } ?? "no error")")
             self.fail()
             return
         }
@@ -878,6 +870,7 @@ final class VideoRecorder {
                 continue
             }
             guard audioInput.append(sample.sampleBuffer) else {
+                self.log?("audio sample not appended: \(self.assetWriter?.error.map { String(describing: $0) } ?? "no error")")
                 self.fail(.audioInitializationError)
                 return
             }

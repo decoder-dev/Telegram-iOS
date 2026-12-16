@@ -26,7 +26,6 @@ swift_library(
         "//submodules/WallpaperResources",
         "//submodules/HexColor",
         "//submodules/MergeLists",
-        "//submodules/ShareController",
         "//submodules/GalleryUI",
         "//submodules/GridMessageSelectionNode",
         "//submodules/SearchUI",
@@ -37,6 +36,9 @@ swift_library(
         "//submodules/TelegramUI/Components/Settings/ThemeAccentColorScreen",
         "//submodules/TelegramUI/Components/PremiumLockButtonSubtitleComponent",
         "//submodules/TelegramUI/Components/Settings/BoostLevelIconComponent",
+        "//submodules/TelegramUI/Components/GlassBackgroundComponent",
+        "//submodules/TelegramUI/Components/EdgeEffect",
+        "//submodules/Components/ComponentDisplayAdapters",
     ],
     visibility = [
         "//visibility:public",

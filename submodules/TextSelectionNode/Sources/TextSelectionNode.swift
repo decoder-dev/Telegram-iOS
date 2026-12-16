@@ -281,6 +281,9 @@ public final class TextSelectionNode: ASDisplayNode {
     
     public private(set) var recognizer: TextSelectionGestureRecognizer?
     private var displayLinkAnimator: DisplayLinkAnimator?
+    private var selectionGeneration: Int = 0
+    private var highlightAreaRequestId: Int = 0
+    private var appliedHighlightAreaRequestId: Int = 0
     
     public var enableCopy: Bool = true
     public var enableLookup: Bool = true
@@ -366,7 +369,8 @@ public final class TextSelectionNode: ASDisplayNode {
                 case .right:
                     updatedRight = stringIndex
                 }
-                if strongSelf.currentRange?.0 != updatedLeft || strongSelf.currentRange?.1 != updatedRight {
+                // A handle dropped onto the other would leave an empty selection: no highlight and no handles to grab.
+                if updatedLeft != updatedRight, strongSelf.currentRange?.0 != updatedLeft || strongSelf.currentRange?.1 != updatedRight {
                     strongSelf.currentRange = (updatedLeft, updatedRight)
                     let updatedRange = NSRange(location: min(updatedLeft, updatedRight), length: max(updatedLeft, updatedRight) - min(updatedLeft, updatedRight))
                     strongSelf.updateSelection(range: updatedRange, animateIn: false)
@@ -618,6 +622,7 @@ public final class TextSelectionNode: ASDisplayNode {
     
     private func updateSelection(range: NSRange?, animateIn: Bool) {
         self.updateRange?(range)
+        self.selectionGeneration += 1
         
         var rects: (rects: [CGRect], start: TextRangeRectEdge, end: TextRangeRectEdge)?
         
@@ -659,7 +664,7 @@ public final class TextSelectionNode: ASDisplayNode {
                 self.highlightAreaNode.addSubnode(highlightOverlay)
             }
             highlightOverlay.frame = self.bounds
-            highlightOverlay.updateRects(rects)
+            highlightOverlay.updateRects(self.drawnHighlightRects(rects))
             if let image = self.leftKnob.image {
                 self.leftKnob.frame = CGRect(origin: CGPoint(x: floor(startEdge.x - image.size.width / 2.0), y: startEdge.y - self.theme.knobDiameter), size: CGSize(width: image.size.width, height: self.theme.knobDiameter + startEdge.height))
                 self.rightKnob.frame = CGRect(origin: CGPoint(x: floor(endEdge.x - image.size.width / 2.0), y: endEdge.y), size: CGSize(width: image.size.width, height: self.theme.knobDiameter + endEdge.height))
@@ -697,6 +702,48 @@ public final class TextSelectionNode: ASDisplayNode {
             self.leftKnob.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.18)
             self.rightKnob.alpha = 0.0
             self.rightKnob.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.18)
+        }
+    }
+    
+    private static let highlightQueue = DispatchQueue(label: "TextSelectionNode.highlight", qos: .userInteractive)
+    
+    private func drawnHighlightRects(_ rects: [CGRect]) -> [CGRect] {
+        guard let area = self.highlightArea?() else {
+            return rects
+        }
+        return rects.filter { $0.intersects(area) }
+    }
+    
+    /// Redraws the highlight for the current `highlightArea`, off the main thread: a host calls it while scrolling.
+    public func updateHighlightArea() {
+        guard let highlightOverlay = self.highlightOverlay, let currentRects = self.currentRects else {
+            return
+        }
+        self.highlightAreaRequestId += 1
+        let requestId = self.highlightAreaRequestId
+        let selectionGeneration = self.selectionGeneration
+        let rects = self.drawnHighlightRects(currentRects)
+        if rects.isEmpty {
+            self.appliedHighlightAreaRequestId = requestId
+            highlightOverlay.updateRects(rects)
+            return
+        }
+        let layout = highlightOverlay.asyncLayout()
+        let color = highlightOverlay.color
+        let innerRadius = highlightOverlay.innerRadius
+        let outerRadius = highlightOverlay.outerRadius
+        let inset = highlightOverlay.inset
+        // One at a time, so that a fling does not allocate several of these bitmaps at once.
+        TextSelectionNode.highlightQueue.async { [weak self, weak highlightOverlay] in
+            let apply = layout(color, rects, innerRadius, outerRadius, inset)
+            DispatchQueue.main.async {
+                // Dropped if the selection changed meanwhile (that redraw is newer) or a later area was already drawn.
+                guard let self, let highlightOverlay, self.highlightOverlay === highlightOverlay, self.selectionGeneration == selectionGeneration, requestId > self.appliedHighlightAreaRequestId else {
+                    return
+                }
+                self.appliedHighlightAreaRequestId = requestId
+                apply()
+            }
         }
     }
     
@@ -813,6 +860,12 @@ public final class TextSelectionNode: ASDisplayNode {
                 self?.cancelSelection()
             }))
         }
+        if let performDelete = self.performDelete {
+            actions.append(ContextMenuAction(content: .text(title: self.strings.Common_Delete, accessibilityLabel: self.strings.Common_Delete), action: { [weak self] in
+                self?.cancelSelection()
+                performDelete(adjustedRange)
+            }))
+        }
         
         let realFullRange = NSRange(location: 0, length: attributedString.length)
         if range != realFullRange {
@@ -821,14 +874,17 @@ public final class TextSelectionNode: ASDisplayNode {
                     return
                 }
                 self.contextMenu?.dismiss()
-                self.setSelection(range: realFullRange, displayMenu: true)
+                // The text as it is now: a host whose text changes under an open menu (a message widget keeps running)
+                // would otherwise get the length it had when the menu appeared.
+                self.setSelection(range: NSRange(location: 0, length: self.textNodeOrView.currentText?.length ?? realFullRange.length), displayMenu: true)
             })
             if self.selectAllAfterCopy {
                 actions.insert(selectAllAction, at: self.enableCopy ? 1 : 0)
             } else {
                 actions.append(selectAllAction)
             }
-        } else if self.enableShare {
+        }
+        if self.enableShare && (range == realFullRange || self.enableShareForPartialSelection) {
             actions.append(ContextMenuAction(content: .text(title: self.strings.Conversation_ContextMenuShare, accessibilityLabel: self.strings.Conversation_ContextMenuShare), action: { [weak self] in
                 self?.performAction(string, .share)
                 self?.cancelSelection()

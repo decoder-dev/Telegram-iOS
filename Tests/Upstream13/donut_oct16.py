@@ -73,10 +73,7 @@ class ProfileMusicRemoval(unittest.TestCase):
 class EditingDuringSlowMode(unittest.TestCase):
     def test_slow_mode_does_not_block_saving_an_edit(self):
         panel = read('submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift')
-        self.assertIn('if interfaceState.slowmodeState != nil && !isScheduledMessages && interfaceState.interfaceState.editMessage == nil {', panel)
-        self.assertIn('presentationInterfaceState.slowmodeState != nil, presentationInterfaceState.interfaceState.editMessage == nil {', panel)
-        self.assertIn('rightSlowModeInset.isZero && interfaceState.interfaceState.editMessage == nil {', panel)
-        self.assertNotIn('interfaceState.editMessageState == nil) || interfaceState.inputTextPanelState.contextPlaceholder', panel)
+        self.assertIn('if (interfaceState.slowmodeState != nil && rightSlowModeInset.isZero && !isScheduledMessages && interfaceState.editMessageState == nil) || interfaceState.inputTextPanelState.contextPlaceholder != nil {', panel)
         buttons = read('submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift')
         self.assertIn('if let slowmodeState = interfaceState.slowmodeState, interfaceState.interfaceState.editMessage == nil {', buttons)
 

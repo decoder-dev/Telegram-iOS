@@ -8,6 +8,8 @@ import TelegramPresentationData
 import SliderComponent
 import ItemListUI
 import PresentationDataUtils
+import ComponentFlow
+import SliderComponent
 
 private let autodownloadSizeValues: [(CGFloat, Int64)] = [
     (0.000, 512 * 1024),
@@ -60,6 +62,8 @@ final class AutodownloadSizeLimitItem: ListViewItem, ItemListItem {
     let sectionId: ItemListSectionId
     let updated: (Int64) -> Void
     let tag: ItemListItemTag?
+    /// VoiceOver name of the slider (the section title above it); its value is `text`.
+    let accessibilityLabel: String?
     
     init(theme: PresentationTheme, listFontSize: CGFloat = 17.0, strings: PresentationStrings, systemStyle: ItemListSystemStyle = .legacy, decimalSeparator: String, text: String, value: Int64, range: Range<Int64>?, sectionId: ItemListSectionId, updated: @escaping (Int64) -> Void, tag: ItemListItemTag? = nil) {
         self.theme = theme
@@ -188,17 +192,11 @@ private final class AutodownloadSizeLimitItemNode: ListViewItemNode, ItemListIte
     }
     
     func asyncLayout() -> (_ item: AutodownloadSizeLimitItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {
-        let currentItem = self.item
         let makeTextLayout = TextNode.asyncLayout(self.textNode)
         let makeMinTextLayout = TextNode.asyncLayout(self.minTextNode)
         let makeMaxTextLayout = TextNode.asyncLayout(self.maxTextNode)
         
         return { [weak self] item, params, neighbors in
-            var themeUpdated = false
-            if currentItem?.theme !== item.theme {
-                themeUpdated = true
-            }
-            
             let contentSize: CGSize
             let insets: UIEdgeInsets
             let separatorHeight = UIScreenPixel
@@ -283,12 +281,30 @@ private final class AutodownloadSizeLimitItemNode: ListViewItemNode, ItemListIte
                     let _ = maxTextApply()
                     strongSelf.maxTextNode.frame = CGRect(origin: CGPoint(x: params.width - params.rightInset - 16.0 - maxTextLayout.size.width, y: 16.0), size: maxTextLayout.size)
                     
-                    if let sliderView = strongSelf.sliderView {
-                        if themeUpdated {
-                            sliderView.backgroundColor = item.theme.list.itemBlocksBackgroundColor
-                            sliderView.backColor = item.theme.list.itemSwitchColors.frameColor
-                            sliderView.trackColor = item.theme.list.itemAccentColor
-                            sliderView.knobImage = PresentationResourcesItemList.knobImage(item.theme)
+                    let sliderSize = strongSelf.slider.update(
+                        transition: .immediate,
+                        component: AnyComponent(
+                            SliderComponent(
+                                content: .continuous(.init(
+                                    value: sliderValue(for: item.value),
+                                    minValue: nil,
+                                    valueUpdated: { [weak self] value in
+                                        self?.item?.updated(sizeValue(for: value))
+                                    }
+                                )),
+                                useNative: true,
+                                trackBackgroundColor: item.theme.list.itemSwitchColors.frameColor,
+                                trackForegroundColor: item.theme.list.itemAccentColor,
+                                accessibilityLabel: item.accessibilityLabel ?? item.text,
+                                accessibilityValue: item.accessibilityLabel == nil ? nil : item.text
+                            )
+                        ),
+                        environment: {},
+                        containerSize: CGSize(width: params.width - params.leftInset - params.rightInset - 15.0 * 2.0, height: 44.0)
+                    )
+                    if let sliderView = strongSelf.slider.view {
+                        if sliderView.superview == nil {
+                            strongSelf.view.addSubview(sliderView)
                         }
                         
                         sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + 15.0, y: 37.0), size: CGSize(width: params.width - params.leftInset - params.rightInset - 15.0 * 2.0, height: 44.0))
@@ -305,13 +321,5 @@ private final class AutodownloadSizeLimitItemNode: ListViewItemNode, ItemListIte
     
     override func animateRemoved(_ currentTimestamp: Double, duration: Double) {
         self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.15, removeOnCompletion: false)
-    }
-    
-    @objc func sliderValueChanged() {
-        guard let sliderView = self.sliderView else {
-            return
-        }
-        let value = sizeValue(for: sliderView.value)
-        self.item?.updated(value)
     }
 }

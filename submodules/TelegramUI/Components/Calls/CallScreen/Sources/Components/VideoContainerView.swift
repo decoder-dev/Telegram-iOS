@@ -64,12 +64,39 @@ private func bodyQuarterTurns(_ orientation: UIDeviceOrientation) -> Int {
     }
 }
 
+/// The interface orientation of a window, measured against the device body instead of its own screen: the interface
+/// orientation whose device equivalent (`deviceOrientationMatching`) is the body position in which the window reads
+/// upright. This is what `resolveCallVideoRotationAngle` takes as `interfaceOrientation`.
+///
+/// `screenPortrait` is the body position in which the screen's own portrait reads upright
+/// (`DeviceMetrics.screenPortraitDeviceOrientation(size:)`). It is portrait wherever a screen's orientation and the
+/// device's are measured from the same position, and the conversion returns `interfaceOrientation` unchanged there. On
+/// iPhone Duo's inner screen it is landscape-left: that screen's portrait interface is the body in landscape-left.
+public func callInterfaceOrientationInDeviceFrame(_ interfaceOrientation: UIInterfaceOrientation, screenPortrait: UIDeviceOrientation) -> UIInterfaceOrientation {
+    var quarterTurns = bodyQuarterTurns(deviceOrientationMatching(interfaceOrientation)) + bodyQuarterTurns(screenPortrait)
+    quarterTurns %= 4
+    let bodyOrientation: UIDeviceOrientation
+    switch quarterTurns {
+    case 1:
+        bodyOrientation = .landscapeLeft
+    case 2:
+        bodyOrientation = .portraitUpsideDown
+    case 3:
+        bodyOrientation = .landscapeRight
+    default:
+        bodyOrientation = .portrait
+    }
+    return interfaceOrientationMatching(bodyOrientation)
+}
+
 /// Resolves the on-screen rotation of a call video frame.
 ///
 /// Two rotations can sit between a frame and the viewer, and every caller passes both:
 ///
 /// - `interfaceOrientation` is how far UIKit turned the drawing surface away from the device
-///   body. Every frame is drawn on that surface, so its rotation is undone for every frame.
+///   body. Every frame is drawn on that surface, so its rotation is undone for every frame. A
+///   window's own interface orientation is measured against its screen, which is not the body on
+///   every screen; callers convert it with `callInterfaceOrientationInDeviceFrame`.
 /// - `deviceOrientation` is how far the body itself is turned away from gravity. A remote frame
 ///   carries the sender's gravity-relative rotation, so the body rotation is undone for it as
 ///   well. A local frame (`followsDeviceOrientation`) is body-relative already and reads upright
@@ -148,8 +175,11 @@ final class VideoContainerView: HighlightTrackingButton {
         var controlsHidden: Bool
         var isMinimized: Bool
         var isAnimatedOut: Bool
+        var isMinimizedCentered: Bool
+        var isPaused: Bool
+        var pausedTitle: String
         
-        init(size: CGSize, insets: UIEdgeInsets, interfaceOrientation: UIInterfaceOrientation, deviceOrientation: UIDeviceOrientation, cornerRadius: CGFloat, controlsHidden: Bool, isMinimized: Bool, isAnimatedOut: Bool) {
+        init(size: CGSize, insets: UIEdgeInsets, interfaceOrientation: UIInterfaceOrientation, deviceOrientation: UIDeviceOrientation, cornerRadius: CGFloat, controlsHidden: Bool, isMinimized: Bool, isAnimatedOut: Bool, isMinimizedCentered: Bool, isPaused: Bool, pausedTitle: String) {
             self.size = size
             self.insets = insets
             self.interfaceOrientation = interfaceOrientation
@@ -158,6 +188,9 @@ final class VideoContainerView: HighlightTrackingButton {
             self.controlsHidden = controlsHidden
             self.isMinimized = isMinimized
             self.isAnimatedOut = isAnimatedOut
+            self.isMinimizedCentered = isMinimizedCentered
+            self.isPaused = isPaused
+            self.pausedTitle = pausedTitle
         }
     }
     
@@ -222,6 +255,16 @@ final class VideoContainerView: HighlightTrackingButton {
     
     let blurredContainerLayer: SimpleLayer
     
+    private var pauseState = PrivateCallVideoPauseState()
+    /// What the last `update` was given; a container going away keeps it while it animates out.
+    var isPaused: Bool {
+        return self.params?.isPaused ?? false
+    }
+    private var pausedOverlayLayer: VideoPausedOverlayLayer?
+    /// A video layer made by a source switch that has had no frame yet: a paused video moved here blurs at once rather
+    /// than showing its stale frame sharp first.
+    private var videoLayerIsNew: Bool = false
+    
     private let shadowContainer: SimpleLayer
     private let topShadowLayer: SimpleLayer
     private let bottomShadowLayer: SimpleLayer
@@ -229,6 +272,7 @@ final class VideoContainerView: HighlightTrackingButton {
     private var params: Params?
     private var videoMetrics: VideoMetrics?
     private var appliedVideoMetrics: VideoMetrics?
+    private var panRecognizer: UIPanGestureRecognizer?
     
     private var highlightedState: Bool = false
     
@@ -257,6 +301,12 @@ final class VideoContainerView: HighlightTrackingButton {
                     guard let self else {
                         return
                     }
+                    self.videoLayerIsNew = false
+                    var pauseEnded = false
+                    if self.pauseState.isDisplayedAsPaused {
+                        self.pauseState.frameReceived()
+                        pauseEnded = !self.pauseState.isDisplayedAsPaused
+                    }
                     var videoMetrics: VideoMetrics?
                     if let currentOutput = self.video?.currentOutput {
                         if let previousVideo = self.videoLayer.video, previousVideo.sourceId != currentOutput.sourceId {
@@ -270,11 +320,14 @@ final class VideoContainerView: HighlightTrackingButton {
                     }
                     self.videoLayer.setNeedsUpdate()
                     
-                    if self.videoMetrics != videoMetrics {
+                    if self.videoMetrics != videoMetrics || pauseEnded {
                         self.videoMetrics = videoMetrics
                         self.update(transition: .easeInOut(duration: 0.2))
                     }
                 }
+                
+                // Another video in this container: its pause comes with the next `update`.
+                self.pauseState = PrivateCallVideoPauseState()
                 
                 if oldValue != nil {
                     self.initiateVideoSourceSwitch(flipAnimationInfo: nil)
@@ -382,7 +435,9 @@ final class VideoContainerView: HighlightTrackingButton {
         }
         self.addTarget(self, action: #selector(self.pressed), for: .touchUpInside)
         
-        self.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:))))
+        let panRecognizer = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
+        self.panRecognizer = panRecognizer
+        self.addGestureRecognizer(panRecognizer)
     }
     
     required init?(coder: NSCoder) {
@@ -648,11 +703,87 @@ final class VideoContainerView: HighlightTrackingButton {
         self.videoLayer.cornerRadius = previousVideoLayer.cornerRadius
         self.videoLayer.blurredLayer.opacity = previousVideoLayer.blurredLayer.opacity
         
-        self.videoContainerLayer.contentsLayer.addSublayer(self.videoLayer)
+        self.videoLayerIsNew = true
+        if let pausedOverlayLayer = self.pausedOverlayLayer {
+            self.videoContainerLayer.contentsLayer.insertSublayer(self.videoLayer, below: pausedOverlayLayer)
+        } else {
+            self.videoContainerLayer.contentsLayer.addSublayer(self.videoLayer)
+        }
         self.blurredContainerLayer.addSublayer(self.videoLayer.blurredLayer)
         
         self.dragPosition = nil
         self.dragPositionAnimatorLink = nil
+    }
+    
+    /// Blurs the video and shows the paused overlay over it while `pauseState` says so.
+    private func updatePausedState(params: Params, contentsSize: CGSize, cornerRadius: CGFloat, transition: ComponentTransition) {
+        let isDisplayedAsPaused = self.pauseState.isDisplayedAsPaused
+        
+        let blurRadius: CGFloat = isDisplayedAsPaused ? (params.isMinimized ? 10.0 : 30.0) : 0.0
+        self.updateVideoBlur(radius: blurRadius, transition: (self.videoLayerIsNew && blurRadius > 0.0) ? .immediate : transition)
+        if blurRadius > 0.0 {
+            self.videoLayerIsNew = false
+        }
+        
+        if isDisplayedAsPaused {
+            let pausedOverlayLayer: VideoPausedOverlayLayer
+            var overlayTransition = transition
+            if let current = self.pausedOverlayLayer {
+                pausedOverlayLayer = current
+            } else {
+                overlayTransition = .immediate
+                pausedOverlayLayer = VideoPausedOverlayLayer()
+                pausedOverlayLayer.opacity = 0.0
+                self.pausedOverlayLayer = pausedOverlayLayer
+                self.videoContainerLayer.contentsLayer.addSublayer(pausedOverlayLayer)
+            }
+            overlayTransition.setFrame(layer: pausedOverlayLayer, frame: CGRect(origin: CGPoint(), size: contentsSize))
+            pausedOverlayLayer.update(size: contentsSize, cornerRadius: cornerRadius, title: params.pausedTitle, isCompact: params.isMinimized, transition: overlayTransition)
+            transition.setAlpha(layer: pausedOverlayLayer, alpha: 1.0)
+        } else if let pausedOverlayLayer = self.pausedOverlayLayer {
+            self.pausedOverlayLayer = nil
+            transition.setAlpha(layer: pausedOverlayLayer, alpha: 0.0, completion: { [weak pausedOverlayLayer] _ in
+                pausedOverlayLayer?.removeFromSuperlayer()
+            })
+        }
+    }
+    
+    /// `ComponentTransition.setBlur` with `inputNormalizeEdges`, and a fade-out that leaves a blur set since in place.
+    private func updateVideoBlur(radius: CGFloat, transition: ComponentTransition) {
+        let layer = self.videoLayer
+        var currentRadius: CGFloat = 0.0
+        if let filters = layer.filters {
+            for filter in filters {
+                if let filter = filter as? NSObject, filter.description.contains("gaussianBlur") {
+                    currentRadius = filter.value(forKey: "inputRadius") as? CGFloat ?? 0.0
+                }
+            }
+        }
+        if currentRadius == radius {
+            return
+        }
+        
+        if radius <= 0.0, case .none = transition.animation {
+            layer.filters = nil
+            return
+        }
+        guard let blurFilter = CALayer.blur() else {
+            return
+        }
+        blurFilter.setValue(radius as NSNumber, forKey: "inputRadius")
+        // Without it the blur fades the picture out towards its edges.
+        blurFilter.setValue(true as NSNumber, forKey: "inputNormalizeEdges")
+        layer.filters = [blurFilter]
+        
+        if case let .curve(duration, curve) = transition.animation {
+            layer.animate(from: currentRadius as NSNumber, to: radius as NSNumber, keyPath: "filters.gaussianBlur.inputRadius", duration: duration, delay: 0.0, curve: curve, removeOnCompletion: true, additive: false, completion: { [weak layer] _ in
+                // A blur set since (the video paused again) stays.
+                guard let layer, radius <= 0.0, let filters = layer.filters, filters.contains(where: { ($0 as? NSObject) === blurFilter }) else {
+                    return
+                }
+                layer.filters = nil
+            })
+        }
     }
     
     private func update(transition: ComponentTransition) {
@@ -662,16 +793,25 @@ final class VideoContainerView: HighlightTrackingButton {
         self.update(previousParams: params, params: params, transition: transition)
     }
     
-    func update(size: CGSize, insets: UIEdgeInsets, interfaceOrientation: UIInterfaceOrientation, deviceOrientation: UIDeviceOrientation, cornerRadius: CGFloat, controlsHidden: Bool, isMinimized: Bool, isAnimatedOut: Bool, transition: ComponentTransition) {
-        let params = Params(size: size, insets: insets, interfaceOrientation: interfaceOrientation, deviceOrientation: deviceOrientation, cornerRadius: cornerRadius, controlsHidden: controlsHidden, isMinimized: isMinimized, isAnimatedOut: isAnimatedOut)
-        if self.params == params {
+    /// - Parameters:
+    ///   - isMinimizedCentered: the minimized video sits at the center of the area `insets` leave and cannot be
+    ///     dragged to a corner (the half-folded screen's lower half).
+    ///   - isPaused: the video is paused on the sender's side: its last frame is blurred, with `pausedTitle` over it,
+    ///     until the first frame after it resumes (`PrivateCallVideoPauseState`).
+    func update(size: CGSize, insets: UIEdgeInsets, interfaceOrientation: UIInterfaceOrientation, deviceOrientation: UIDeviceOrientation, cornerRadius: CGFloat, controlsHidden: Bool, isMinimized: Bool, isAnimatedOut: Bool, isMinimizedCentered: Bool, isPaused: Bool, pausedTitle: String, transition: ComponentTransition) {
+        let wasDisplayedAsPaused = self.pauseState.isDisplayedAsPaused
+        self.pauseState.update(isPaused: isPaused)
+        
+        let params = Params(size: size, insets: insets, interfaceOrientation: interfaceOrientation, deviceOrientation: deviceOrientation, cornerRadius: cornerRadius, controlsHidden: controlsHidden, isMinimized: isMinimized, isAnimatedOut: isAnimatedOut, isMinimizedCentered: isMinimizedCentered, isPaused: isPaused, pausedTitle: pausedTitle)
+        if self.params == params && self.pauseState.isDisplayedAsPaused == wasDisplayedAsPaused {
             return
         }
         
         let previousParams = self.params
         self.params = params
         
-        if let previousParams, previousParams.controlsHidden != params.controlsHidden {
+        self.panRecognizer?.isEnabled = !params.isMinimizedCentered
+        if let previousParams, previousParams.controlsHidden != params.controlsHidden || previousParams.isMinimizedCentered != params.isMinimizedCentered {
             self.dragPosition = nil
             self.dragPositionAnimatorLink = nil
         }
@@ -697,7 +837,11 @@ final class VideoContainerView: HighlightTrackingButton {
             videoIsRotated = true
         }
         
-        let minimizedBoundingSize: CGFloat = params.controlsHidden ? 140.0 : 240.0
+        var minimizedBoundingSize: CGFloat = params.controlsHidden ? 140.0 : 240.0
+        let availableFrame = CGRect(x: params.insets.left, y: params.insets.top, width: max(1.0, params.size.width - params.insets.left - params.insets.right), height: max(1.0, params.size.height - params.insets.top - params.insets.bottom))
+        if params.isMinimizedCentered {
+            minimizedBoundingSize = min(minimizedBoundingSize, availableFrame.width, availableFrame.height)
+        }
         let videoSize = rotatedResolution.aspectFitted(CGSize(width: minimizedBoundingSize, height: minimizedBoundingSize))
         
         let videoResolution = rotatedResolution.aspectFittedOrSmaller(CGSize(width: 1280, height: 1280)).aspectFittedOrSmaller(CGSize(width: videoSize.width * 3.0, height: videoSize.height * 3.0))
@@ -706,7 +850,9 @@ final class VideoContainerView: HighlightTrackingButton {
         let rotatedVideoSize = videoIsRotated ? CGSize(width: videoSize.height, height: videoSize.width) : videoSize
         
         let rotatedVideoFrame: CGRect
-        if applyDragPosition, let dragPosition = self.dragPosition {
+        if params.isMinimizedCentered {
+            rotatedVideoFrame = videoSize.centered(around: availableFrame.center)
+        } else if applyDragPosition, let dragPosition = self.dragPosition {
             rotatedVideoFrame = videoSize.centered(around: dragPosition)
         } else {
             switch self.minimizedPosition {
@@ -897,6 +1043,8 @@ final class VideoContainerView: HighlightTrackingButton {
             })
             
             self.videoLayer.renderSpec = RenderLayerSpec(size: RenderSize(width: Int(videoLayout.rotatedVideoResolution.width), height: Int(videoLayout.rotatedVideoResolution.height)), edgeInset: 2)
+            
+            self.updatePausedState(params: params, contentsSize: videoLayout.effectiveVideoFrame.size, cornerRadius: 18.0, transition: transition)
         } else {
             var rotatedResolution = videoMetrics.resolution
             var videoIsRotated = false
@@ -996,6 +1144,8 @@ final class VideoContainerView: HighlightTrackingButton {
             if !params.isAnimatedOut {
                 self.videoLayer.renderSpec = RenderLayerSpec(size: RenderSize(width: Int(rotatedVideoResolution.width), height: Int(rotatedVideoResolution.height)), edgeInset: 2)
             }
+            
+            self.updatePausedState(params: params, contentsSize: params.size, cornerRadius: 0.0, transition: transition)
         }
         
         self.shadowContainer.masksToBounds = true

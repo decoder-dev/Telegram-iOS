@@ -4,6 +4,7 @@ import AsyncDisplayKit
 import Display
 import ComponentFlow
 import GlassBackgroundComponent
+import BundleIconComponent
 
 public final class GlassBarButtonComponent: Component {
     public enum DisplayState: Equatable {
@@ -81,6 +82,9 @@ public final class GlassBarButtonComponent: Component {
         if lhs.tag !== rhs.tag {
             return false
         }
+        if lhs.accessibility != rhs.accessibility {
+            return false
+        }
         return true
     }
 
@@ -103,6 +107,13 @@ public final class GlassBarButtonComponent: Component {
         private var componentView: ComponentView<Empty>?
         
         private var component: GlassBarButtonComponent?
+        private var inferredAccessibilityLabel: String?
+        
+        /// The source for a context menu this button opens: its glass, which morphs into the menu, or the button itself
+        /// in the generic state.
+        public var menuSourceView: UIView {
+            return self.glassBackgroundView ?? self
+        }
         
         public override init(frame: CGRect) {
             self.containerView = HighlightTrackingButton()
@@ -146,6 +157,14 @@ public final class GlassBarButtonComponent: Component {
                 return
             }
             action(self)
+        }
+        
+        override public func accessibilityActivate() -> Bool {
+            guard let component = self.component, component.isEnabled, let action = component.action else {
+                return false
+            }
+            action(self)
+            return true
         }
         
         @objc private func onTapGesture(_ recognizer: UITapGestureRecognizer) {
@@ -275,6 +294,7 @@ public final class GlassBarButtonComponent: Component {
                 } else {
                     glassBackgroundTransition = .immediate
                     glassBackgroundView = GlassBackgroundView()
+                    glassBackgroundView.morphsIntoContextMenu = true
                     self.glassContainerView.addSubview(glassBackgroundView)
                     self.glassBackgroundView = glassBackgroundView
                     
@@ -292,6 +312,7 @@ public final class GlassBarButtonComponent: Component {
                 } else {
                     glassBackgroundTransition = .immediate
                     glassBackgroundView = GlassBackgroundView()
+                    glassBackgroundView.morphsIntoContextMenu = true
                     self.glassContainerView.addSubview(glassBackgroundView)
                     self.glassBackgroundView = glassBackgroundView
                     

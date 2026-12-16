@@ -8,6 +8,7 @@ import SwiftSignalKit
 import AccountContext
 import TelegramCore
 import ItemListUI
+import PeerInfoData
 
 private final class PeerInfoMemberAccessibilityAction: UIAccessibilityCustomAction {
     let perform: () -> Void

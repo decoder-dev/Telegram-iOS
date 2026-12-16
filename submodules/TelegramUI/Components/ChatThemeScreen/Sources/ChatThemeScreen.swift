@@ -1,5 +1,4 @@
 import Foundation
-import LottieSettings
 import UIKit
 import Display
 import AsyncDisplayKit
@@ -502,7 +501,7 @@ private final class ThemeSettingsThemeItemIconNode : ListViewItemNode {
                         if let current = strongSelf.animatedStickerNode {
                             animatedStickerNode = current
                         } else {
-                            animatedStickerNode = DefaultAnimatedStickerNodeImpl(lottieSettings: item.context.lottieRenderingSettings)
+                            animatedStickerNode = DefaultAnimatedStickerNodeImpl()
                             animatedStickerNode.started = { [weak self] in
                                 self?.emojiImageNode.isHidden = true
                             }
@@ -1625,8 +1624,7 @@ private final class ChatThemeSheetContentComponent: Component {
                             color: component.presentationData.theme.chat.inputPanel.panelControlColor,
                             startingPosition: .end,
                             size: CGSize(width: 28.0, height: 28.0),
-                            playOnce: self.switchThemePlayOnce,
-                            lottieSettings: component.context.lottieRenderingSettings
+                            playOnce: self.switchThemePlayOnce
                         )
                     )),
                     action: { [weak self] _ in

@@ -423,7 +423,8 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                                 }
                                 self.state?.updated()
                             },
-                            animateScale: false
+                            animateScale: false,
+                            accessibility: ComponentAccessibility(label: strings.ScheduleMessage_Time, value: timeString, traits: self.isPickingTime ? .selected : [])
                         )
                     ),
                     environment: {
@@ -519,7 +520,8 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                                     self.isPickingRepeatPeriod = !self.isPickingRepeatPeriod
                                 }
                                 self.state?.updated()
-                            }
+                            },
+                            accessibility: ComponentAccessibility(label: strings.ScheduleMessage_Repeat, value: repeatString, traits: self.isPickingRepeatPeriod ? .selected : [])
                         )
                     ),
                     environment: {
@@ -716,6 +718,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                     component: AnyComponent(
                         MenuComponent(
                             theme: environment.theme,
+                            strings: strings,
                             sourceFrame: timeValueFrame,
                             component: AnyComponent(TimeMenuComponent(
                                 value: self.date ?? Date(),
@@ -772,6 +775,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                     component: AnyComponent(
                         MenuComponent(
                             theme: environment.theme,
+                            strings: strings,
                             sourceFrame: repeatValueFrame,
                             component: AnyComponent(RepeatMenuComponent(
                                 theme: environment.theme,
@@ -915,7 +919,8 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                                 self.state?.updated(transition: .easeInOut(duration: 0.2))
                                 
                                 self.presentSilentPostingTooltip()
-                            }
+                            },
+                            accessibility: ComponentAccessibility(label: strings.Conversation_SendMessage_SendSilently, value: self.isSilentPosting ? strings.VoiceOver_Common_On : strings.VoiceOver_Common_Off)
                         )
                     ),
                     environment: {},
@@ -1350,17 +1355,20 @@ private final class ButtonContentComponent: Component {
 
 private final class MenuComponent: Component {
     let theme: PresentationTheme
+    let strings: PresentationStrings
     let sourceFrame: CGRect
     let component: AnyComponent<Empty>
     let dismiss: () -> Void
 
     init(
         theme: PresentationTheme,
+        strings: PresentationStrings,
         sourceFrame: CGRect,
         component: AnyComponent<Empty>,
         dismiss: @escaping () -> Void
     ) {
         self.theme = theme
+        self.strings = strings
         self.sourceFrame = sourceFrame
         self.component = component
         self.dismiss = dismiss
@@ -1368,6 +1376,9 @@ private final class MenuComponent: Component {
 
     public static func ==(lhs: MenuComponent, rhs: MenuComponent) -> Bool {
         if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.strings !== rhs.strings {
             return false
         }
         if lhs.sourceFrame != rhs.sourceFrame {
@@ -1419,12 +1430,19 @@ private final class MenuComponent: Component {
             transition.animatePosition(view: self.backgroundView, from: component.sourceFrame.center, to: self.backgroundView.center)
             transition.animateScale(view: self.backgroundView, from: 0.2, to: 1.0)
             self.containerView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1)
+            
+            UIAccessibility.post(notification: .screenChanged, argument: self.componentView?.view)
         }
         
         public func animateOut(completion: (() -> Void)? = nil) {
             guard let component = self.component else {
                 return
             }
+            
+            // The menu leaves VoiceOver at once, while it animates out.
+            self.accessibilityViewIsModal = false
+            self.accessibilityElementsHidden = true
+            UIAccessibility.post(notification: .layoutChanged, argument: nil)
             
             let transition = ComponentTransition.spring(duration: 0.3)
             transition.setPosition(view: self.backgroundView, position: component.sourceFrame.center)
@@ -1475,6 +1493,9 @@ private final class MenuComponent: Component {
             self.containerView.update(size: availableSize, isDark: component.theme.overallDarkAppearance, transition: transition)
             
             self.buttonView.frame = CGRect(origin: .zero, size: availableSize)
+            // The backdrop dismisses the menu; while shown, the menu is all VoiceOver reaches of the sheet.
+            self.buttonView.accessibilityLabel = component.strings.VoiceOver_DismissContextMenu
+            self.accessibilityViewIsModal = true
             
             return availableSize
         }
@@ -1627,6 +1648,8 @@ private final class MenuButtonComponent: Component {
                 self.addSubview(self.button)
             }
             self.button.frame = CGRect(origin: .zero, size: size)
+            self.button.accessibilityLabel = component.text
+            self.button.accessibilityTraits = component.isSelected ? [.button, .selected] : .button
             
             return size
         }

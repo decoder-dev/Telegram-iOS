@@ -1,6 +1,7 @@
 """Compatibility checks for the Telegram 13 integration workspace."""
 import hashlib, pathlib, re, subprocess, unittest, shutil, tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+BASE = '44cabf60d403c564b7a91034b5ad15df0acf0b3d'
 class StorageMigration(unittest.TestCase):
  def test_flatbuffer_declarations_are_unique(self):
   for path in (ROOT/'submodules/TelegramCore/FlatSerialization/Models').glob('*.fbs'):
@@ -10,7 +11,7 @@ class StorageMigration(unittest.TestCase):
    self.assertEqual(len(names),len(set(names)),path.name)
  def test_persisted_flatbuffer_union_prefixes(self):
   for path, union in [('submodules/TelegramCore/FlatSerialization/Models/RichText.fbs','RichText_Value'),('submodules/TelegramCore/FlatSerialization/Models/InstantPageBlock.fbs','InstantPageBlock_Value')]:
-   old=subprocess.check_output(['git','show','6fd195d294be0a6f5a831b2de5671250faaecbe8:'+path],cwd=ROOT).decode()
+   old=subprocess.check_output(['git','show',BASE+':'+path],cwd=ROOT).decode()
    new=(ROOT/path).read_text(encoding='utf-8')
    def tags(s):return [x.strip() for x in re.search(r'union '+union+r'\s*\{(.*?)\}',s,re.S)[1].split(',')]
    a,b=tags(old),tags(new)

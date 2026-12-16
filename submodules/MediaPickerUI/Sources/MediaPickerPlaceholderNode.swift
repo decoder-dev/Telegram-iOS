@@ -11,6 +11,7 @@ import TelegramPresentationData
 final class MediaPickerPlaceholderNode: ASDisplayNode {
     enum Content {
         case intro(story: Bool)
+        case qrCodeIntro
         case bannedSendMedia(text: String, canBoost: Bool)
     }
 

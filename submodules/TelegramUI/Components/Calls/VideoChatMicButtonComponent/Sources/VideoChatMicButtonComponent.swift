@@ -1,5 +1,4 @@
 import Foundation
-import LottieSettings
 import UIKit
 import Display
 import ComponentFlow
@@ -297,7 +296,7 @@ public final class VideoChatMicButtonComponent: Component {
         
         override init(frame: CGRect) {
             self.background = UIImageView()
-            self.icon = VoiceChatActionButtonIconNode(isColored: false, lottieSettings: .noAccountFallback)
+            self.icon = VoiceChatActionButtonIconNode(isColored: false)
             
             super.init(frame: frame)
         }
@@ -425,6 +424,12 @@ public final class VideoChatMicButtonComponent: Component {
                 }
             }
             self.isEnabled = isEnabled
+            
+            // VoiceOver reads the action the title names ("Unmute", "Mute", …) and its explanation; the compact
+            // variant hides the title but keeps the meaning.
+            self.accessibilityLabel = titleText
+            self.accessibilityValue = subtitleText
+            self.accessibilityTraits = isEnabled ? [.button] : [.button, .notEnabled]
             
             if component.isCompact {
                 titleText = titleText.lowercased()

@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 import Display
 import TelegramPresentationData
 import LegacyUI
+import TelegramCore
 
 private class DocumentPickerViewController: UIDocumentPickerViewController {
     var forceDarkTheme = false

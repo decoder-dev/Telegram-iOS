@@ -1,5 +1,4 @@
 import Foundation
-import LottieSettings
 import UIKit
 import Display
 import ComponentFlow
@@ -140,7 +139,7 @@ private final class SheetContent: CombinedComponent {
     static var body: Body {
         let qrCode = Child(PlainButtonComponent.self)
         let closeButton = Child(GlassBarButtonComponent.self)
-        let title = Child(Text.self)
+        let title = Child(QrCodeTitleComponent.self)
         let segmentControl = Child(SegmentControlComponent.self)
         let text = Child(BalancedTextComponent.self)
         
@@ -276,7 +275,9 @@ private final class SheetContent: CombinedComponent {
                             shareQrCode(sharedContext: component.sharedContext, subject: effectiveSubject, asImage: true, view: view)
                         }
                     },
-                    animateScale: false
+                    animateScale: false,
+                    // The code's tap shares it, as the "Share QR Code" button under it does; VoiceOver reads that button.
+                    accessibility: ComponentAccessibility(isHidden: true)
                 ),
                 availableSize: CGSize(width: 260.0, height: 260.0),
                 transition: .immediate
@@ -380,6 +381,52 @@ private final class SheetContent: CombinedComponent {
 
             return contentSize
         }
+    }
+}
+
+/// The sheet's title: the drawn text, read by VoiceOver as the sheet's heading.
+private final class QrCodeTitleComponent: Component {
+    let text: String
+    let font: UIFont
+    let color: UIColor
+    
+    init(text: String, font: UIFont, color: UIColor) {
+        self.text = text
+        self.font = font
+        self.color = color
+    }
+    
+    static func ==(lhs: QrCodeTitleComponent, rhs: QrCodeTitleComponent) -> Bool {
+        return lhs.text == rhs.text && lhs.font == rhs.font && lhs.color.isEqual(rhs.color)
+    }
+    
+    final class View: UIView {
+        private let text = ComponentView<Empty>()
+        
+        func update(component: QrCodeTitleComponent, availableSize: CGSize, transition: ComponentTransition) -> CGSize {
+            let size = self.text.update(
+                transition: transition,
+                component: AnyComponent(Text(text: component.text, font: component.font, color: component.color)),
+                environment: {},
+                containerSize: availableSize
+            )
+            if let textView = self.text.view {
+                if textView.superview == nil {
+                    self.addSubview(textView)
+                }
+                textView.frame = CGRect(origin: .zero, size: size)
+                textView.accessibilityTraits = [.staticText, .header]
+            }
+            return size
+        }
+    }
+    
+    func makeView() -> View {
+        return View(frame: .zero)
+    }
+    
+    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+        return view.update(component: self, availableSize: availableSize, transition: transition)
     }
 }
 
@@ -557,6 +604,8 @@ public final class QrCodeScreen: ViewControllerComponentContainer {
         )
         
         self.navigationPresentation = .flatModal
+        // VoiceOver: only the sheet is read while it is up (it may be presented over the window, outside a modal stack).
+        self.blocksBackgroundWhenInOverlay = true
     }
     
     public init(
@@ -577,6 +626,8 @@ public final class QrCodeScreen: ViewControllerComponentContainer {
         )
         
         self.navigationPresentation = .flatModal
+        // VoiceOver: only the sheet is read while it is up (it may be presented over the window, outside a modal stack).
+        self.blocksBackgroundWhenInOverlay = true
     }
         
     required public init(coder aDecoder: NSCoder) {
@@ -676,8 +727,7 @@ private final class QrCodeComponent: Component {
                     transition: .immediate,
                     component: AnyComponent(LottieComponent(
                         content: LottieComponent.AppBundleContent(name: "PlaneLogo"),
-                        loop: true,
-                        lottieSettings: .noAccountFallback
+                        loop: true
                     )),
                     environment: {},
                     containerSize: cutoutFrame.size

@@ -12,6 +12,7 @@ import SwiftSignalKit
 import TelegramCore
 import Display
 import GalleryUI
+import PeerInfoData
 
 final class PeerInfoEditingAvatarNode: ASDisplayNode {
     private let context: AccountContext
@@ -26,6 +27,9 @@ final class PeerInfoEditingAvatarNode: ASDisplayNode {
     var tapped: ((Bool) -> Void)?
         
     var canAttachVideo: Bool = true
+    
+    /// VoiceOver: the avatar as one button over its whole frame (the tap opens the photos).
+    private let accessibilityArea = AccessibilityAreaNode()
     
     init(context: AccountContext) {
         self.context = context
@@ -50,6 +54,28 @@ final class PeerInfoEditingAvatarNode: ASDisplayNode {
         self.avatarNode.isAccessibilityElement = false
     
         self.avatarNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+        
+        self.accessibilityArea.accessibilityTraits = [.button, .image]
+        self.accessibilityArea.activate = { [weak self] in
+            guard let self, let tapped = self.tapped else {
+                return false
+            }
+            tapped(false)
+            return true
+        }
+        self.addSubnode(self.accessibilityArea)
+        self.accessibilityArea.frame = self.avatarNode.frame
+    }
+    
+    override var accessibilityElements: [Any]? {
+        get {
+            return [self.accessibilityArea.view]
+        } set(value) {
+        }
+    }
+    
+    func updateAccessibility(label: String) {
+        self.accessibilityArea.accessibilityLabel = label
     }
     
     @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {

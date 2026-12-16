@@ -40,13 +40,45 @@ class ClassicSurfaces(unittest.TestCase):
     def test_common_controls_and_call_waves_use_flat_color(self):
         surface = read(f'{SURFACES}/GlassBackgroundComponent.swift')
         self.assertIn('transition.setBackgroundColor(view: self.backgroundView, color: tintColor.surfaceColor', surface)
-        self.assertNotIn('UIGlassEffect(', surface)
-        self.assertNotIn('UIGlassContainerEffect(', surface)
+        # Upstream retains glass APIs and demo code in the source tree, but the app's shared surface is
+        # explicitly backed by an opaque themed UIView implementation.
+        self.assertIn('private let backgroundView = ClassicSurfaceView(frame: .zero)', surface)
+        self.assertIn('public static let useCustomGlassImpl = true', surface)
+        self.assertNotIn('UIVisualEffectView(effect: UIGlassEffect', surface)
+        self.assertNotIn('UIVisualEffectView(effect: UIGlassContainerEffect', surface)
         self.assertNotIn('createBackdropLayer()', read(f'{SURFACES}/LegacyGlassView.swift').split('final class ClassicSurfaceView:')[1])
         self.assertNotIn('_UILiquidLensView', read(f'{COMPONENTS}/LiquidLens/Sources/LiquidLensView.swift'))
-        waves = read(f'{COMPONENTS}/LiquidGlassShapes/Sources/LiquidGlassShapesLayer.swift')
-        self.assertIn('self.isFlat ? .flat : .plain', waves)
-        self.assertNotIn('LiquidGlassBackdropLayers(', waves)
+
+        # LiquidGlassShapes remains in the upstream tree for reference, but the app must not compile or start it.
+        call_bar = read('submodules/TelegramCallsUI/Sources/CallStatusBarNode.swift')
+        self.assertIn('private let gradientLayer: CAGradientLayer', call_bar)
+        self.assertNotIn('CallStatusBarWavesLayer', call_bar)
+        self.assertNotIn('layoutGlass(', call_bar)
+        self.assertFalse((ROOT / 'submodules/TelegramCallsUI/Sources/CallStatusBarWavesLayer.swift').exists())
+        self.assertFalse((ROOT / 'submodules/TelegramCallsUI/Sources/CallStatusBarWavesAppearance.swift').exists())
+
+        composer = read('submodules/TelegramUI/Components/ChatTextInputMediaRecordingButton/Sources/ChatTextInputMediaRecordingButton.swift')
+        self.assertIn('VoiceBlobView(', composer)
+        self.assertNotIn('ChatRecordingBlobView', composer)
+        self.assertNotIn('LiquidGlassShapes', composer)
+        for path in ['ChatRecordingBlobView.swift', 'ChatRecordingBlobMotion.swift', 'ChatRecordingBlobKillswitch.swift']:
+            self.assertFalse((ROOT / f'{COMPONENTS}/ChatTextInputMediaRecordingButton/Sources/{path}').exists(), path)
+
+        for path in [
+            'submodules/TelegramCallsUI/Sources/PresentationCall.swift',
+            'submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift',
+            'submodules/TelegramUI/Sources/AppDelegate.swift',
+        ]:
+            source = read(path)
+            self.assertNotIn('import LiquidGlassShapes', source, path)
+            self.assertNotIn('prewarmLiquidGlassShapes', source, path)
+
+        dictation = read('submodules/TelegramUI/Components/Settings/SpeechToTextSettingsScreen/Sources/SpeechToTextAnimationComponent.swift')
+        self.assertIn('VoiceBlobView(', dictation)
+        self.assertNotIn('ChatRecordingBlobView', dictation)
+        dictation_screen = read('submodules/TelegramUI/Components/Settings/SpeechToTextSettingsScreen/Sources/SpeechToTextInfoScreen.swift')
+        self.assertNotIn('ChatRecordingBlobKillswitch', dictation_screen)
+        self.assertNotIn('usesGlassBlob', dictation_screen)
 
     def test_mini_app_custom_header_keeps_classic_controls(self):
         controller = read('submodules/WebUI/Sources/WebAppController.swift')
@@ -57,7 +89,8 @@ class ClassicSurfaces(unittest.TestCase):
 
     def test_action_sheets_and_context_menus_use_classic_appearance(self):
         sheet = read('submodules/Display/Source/ActionSheetItemGroupNode.swift')
-        self.assertIn('groupCornerRadius: CGFloat = 16.0', sheet)
+        self.assertIn('private static let groupCornerRadius: CGFloat = 16.0', sheet)
+        self.assertIn('self.clippingNode.cornerRadius = ActionSheetItemGroupNode.groupCornerRadius', sheet)
         self.assertNotIn('.systemMaterial', sheet)
         menu = read(f'{COMPONENTS}/LensTransition/Sources/LensTransitionContainer.swift')
         self.assertIn('isMorphSupported = false', menu)

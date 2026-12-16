@@ -5,6 +5,34 @@ import Postbox
 import TelegramUIPreferences
 import TelegramCore
 
+/// Neutral: your own messages in quiet gray bubbles.
+public func neutralOutgoingBubbleColor(dark: Bool) -> UInt32 {
+    return dark ? 0x2f2f2f : 0xf4f4f4
+}
+
+/// Only the bubbles are gray: the night half keeps Telegram's blue accent instead of Night's white.
+private let neutralNightAccentColor = UIColor(rgb: 0x3e88f7)
+
+private func makeDefaultNeutralPresentationTheme(dark: Bool, extendingThemeReference: PresentationThemeReference?, serviceBackgroundColor: UIColor?, preview: Bool) -> PresentationTheme {
+    let reference = extendingThemeReference ?? .builtin(dark ? .neutralNight : .neutral)
+    let theme: PresentationTheme
+    if dark {
+        theme = customizeDefaultDarkPresentationTheme(theme: makeDefaultDarkPresentationTheme(extendingThemeReference: reference, preview: preview), editing: true, title: nil, accentColor: neutralNightAccentColor, backgroundColors: [], bubbleColors: [neutralOutgoingBubbleColor(dark: true)], animateBubbleColors: false, wallpaper: .color(0x000000))
+    } else {
+        theme = customizeDefaultDayTheme(theme: makeDefaultDayPresentationTheme(extendingThemeReference: reference, serviceBackgroundColor: serviceBackgroundColor, day: true, preview: preview), editing: true, title: nil, accentColor: nil, outgoingAccentColor: nil, backgroundColors: [], bubbleColors: [neutralOutgoingBubbleColor(dark: false)], animateBubbleColors: false, serviceBackgroundColor: serviceBackgroundColor)
+    }
+    return neutralizedOutgoingColors(theme)
+}
+
+/// Gives your own messages the colors the other side's have: tints derived from a gray bubble are too pale for text,
+/// links and controls. The bubble itself keeps its own fill; read checks take the accent, as on Telegram's light bubbles.
+func neutralizedOutgoingColors(_ theme: PresentationTheme) -> PresentationTheme {
+    let message = theme.chat.message
+    let incoming = message.incoming
+    let outgoing = message.outgoing.withUpdated(primaryTextColor: incoming.primaryTextColor, secondaryTextColor: incoming.secondaryTextColor, linkTextColor: incoming.linkTextColor, linkHighlightColor: incoming.linkHighlightColor, scamColor: incoming.scamColor, textHighlightColor: incoming.textHighlightColor, accentTextColor: incoming.accentTextColor, accentControlColor: incoming.accentControlColor, accentControlDisabledColor: incoming.accentControlDisabledColor, mediaActiveControlColor: incoming.mediaActiveControlColor, mediaInactiveControlColor: incoming.mediaInactiveControlColor, pendingActivityColor: incoming.pendingActivityColor, fileTitleColor: incoming.fileTitleColor, fileDescriptionColor: incoming.fileDescriptionColor, fileDurationColor: incoming.fileDurationColor, mediaPlaceholderColor: incoming.mediaPlaceholderColor, polls: incoming.polls, textSelectionColor: incoming.textSelectionColor, textSelectionKnobColor: incoming.textSelectionKnobColor)
+    return theme.withUpdated(chat: theme.chat.withUpdated(message: message.withUpdated(outgoing: outgoing, outgoingCheckColor: incoming.accentControlColor)))
+}
+
 public func makeDefaultPresentationTheme(reference: PresentationBuiltinThemeReference, extendingThemeReference: PresentationThemeReference? = nil, serviceBackgroundColor: UIColor?, preview: Bool = false) -> PresentationTheme {
     let theme = makeBasePresentationTheme(reference: reference, extendingThemeReference: extendingThemeReference, serviceBackgroundColor: serviceBackgroundColor, preview: preview)
     guard shouldPreserveLiquidDefaults(reference: reference, hasAccent: false, hasOutgoingAccent: false, hasBubbleColors: false, hasExtendingTheme: extendingThemeReference != nil) else {

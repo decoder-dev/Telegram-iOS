@@ -42,6 +42,7 @@ final class ChatRequestInProgressTitlePanelNode: ChatTitleAccessoryPanelNode {
             
             self.titleNode.attributedText = NSAttributedString(string: interfaceState.strings.Channel_NotificationLoading, font: Font.regular(floor(baseDisplaySize * 14.0 / 17.0)), textColor: interfaceState.theme.rootController.navigationBar.primaryTextColor)
         }
+        self.strings = interfaceState.strings
         
         if interfaceState.theme !== self.theme {
             self.theme = interfaceState.theme

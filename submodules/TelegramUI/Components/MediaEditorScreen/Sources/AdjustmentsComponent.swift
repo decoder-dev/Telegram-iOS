@@ -360,10 +360,19 @@ final class AdjustmentsComponent: Component {
                 origin = origin.offsetBy(dx: 0.0, dy: size.height + 8.0)
             }
             
-            let size = CGSize(width: availableSize.width, height: 180.0)
+            let size = CGSize(width: availableSize.width, height: 180.0 + component.bottomInset)
             let contentSize = CGSize(width: availableSize.width, height: origin.y)
             if contentSize != self.scrollView.contentSize {
                 self.scrollView.contentSize = contentSize
+            }
+            let adjustmentBehavior: UIScrollView.ContentInsetAdjustmentBehavior = component.ignoresSafeArea ? .never : .automatic
+            if self.scrollView.contentInsetAdjustmentBehavior != adjustmentBehavior {
+                self.scrollView.contentInsetAdjustmentBehavior = adjustmentBehavior
+            }
+            let insets = UIEdgeInsets(top: 0.0, left: 0.0, bottom: component.bottomContentInset ?? component.bottomInset, right: 0.0)
+            if self.scrollView.contentInset != insets {
+                self.scrollView.contentInset = insets
+                self.scrollView.verticalScrollIndicatorInsets = insets
             }
             transition.setFrame(view: self.scrollView, frame: CGRect(origin: .zero, size: size))
 

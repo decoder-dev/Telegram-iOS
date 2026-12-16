@@ -49,6 +49,65 @@ private final class ContentContainer: UIView {
     }
 }
 
+/// VoiceOver: what a glass view that opts in (`listsShownContentForAccessibility`, the chat input panel's) lists itself.
+/// UIKit walks a visual effect view's content view as it is, so what the glass holds but does not show is in its order:
+/// the input panel's send button scaled out to 0.001 (a 0.04 pt "Send"), its faded-out accessory buttons, the hidden bot
+/// "Start" button. This keeps what the ASDK collector keeps (`_ASDisplayViewAccessiblity.mm`) except its culling to the visible
+/// rect (a glass chip scrolled out of view must stay reachable): shown views (not hidden, alpha at least 0.01, not
+/// `accessibilityElementsHidden`), elements and clipping containers only with a visible size, in reading order (by rows
+/// rather than its strict top-then-left).
+private func glassAccessibilityElements(_ views: [UIView]) -> [Any] {
+    var shown: [(view: UIView, frame: CGRect)] = []
+    for view in views {
+        if view.isHidden || view.alpha < 0.01 || view.accessibilityElementsHidden {
+            continue
+        }
+        // In the glass view's coordinates: the content view fills it from its origin, and converting through the
+        // effect view's internals does not give a usable rect while they have no size yet.
+        let frame = view.frame
+        if view.isAccessibilityElement || view.clipsToBounds {
+            if frame.width < 1.0 || frame.height < 1.0 {
+                continue
+            }
+        }
+        shown.append((view, frame))
+    }
+    // Reading order: rows from the top, each from the left (lines starting at one x from the top). A view joins a row
+    // when they overlap vertically by at least half the shorter height, so a field grown to several lines reads between
+    // the buttons aligned to its last line.
+    let byTop = shown.enumerated().sorted(by: { lhs, rhs in
+        if lhs.element.frame.minY != rhs.element.frame.minY {
+            return lhs.element.frame.minY < rhs.element.frame.minY
+        }
+        return lhs.offset < rhs.offset
+    })
+    var rows: [(minY: CGFloat, maxY: CGFloat, items: [(offset: Int, element: (view: UIView, frame: CGRect))])] = []
+    for item in byTop {
+        let frame = item.element.frame
+        if let last = rows.last {
+            let overlap = min(last.maxY, frame.maxY) - max(last.minY, frame.minY)
+            if overlap >= 0.0 && overlap >= 0.5 * min(frame.height, last.maxY - last.minY) {
+                rows[rows.count - 1] = (min(last.minY, frame.minY), max(last.maxY, frame.maxY), last.items + [item])
+                continue
+            }
+        }
+        rows.append((frame.minY, frame.maxY, [item]))
+    }
+    var result: [Any] = []
+    for row in rows {
+        result.append(contentsOf: row.items.sorted(by: { lhs, rhs in
+            if lhs.element.frame.minX != rhs.element.frame.minX {
+                return lhs.element.frame.minX < rhs.element.frame.minX
+            }
+            if lhs.element.frame.minY != rhs.element.frame.minY {
+                return lhs.element.frame.minY < rhs.element.frame.minY
+            }
+            return lhs.offset < rhs.offset
+        }).map { $0.element.view })
+    }
+    return result
+}
+
 public class GlassBackgroundView: UIView {
     public protocol ContentView: UIView {
         var tintMask: UIView { get }
@@ -254,6 +313,9 @@ public class GlassBackgroundView: UIView {
         
         public enum Kind: Equatable {
             case panel
+            /// UIKit's own regular glass with no tint (`UIGlassEffect(style: .regular)`), as the iOS 27 tab bar
+            /// uses. The custom implementation draws it as `panel`.
+            case untinted
             case clear
             case custom(style: CustomStyle, color: UIColor)
         }
@@ -467,6 +529,22 @@ public class GlassBackgroundView: UIView {
 
     public var transitionView: UIView {
         return self
+    }
+
+    /// The glass's outline in its bounds, in the shape it was last laid out with. The rounding is drawn by the native
+    /// view (`layer.cornerRadius` there, not here), so a context menu that morphs out of this glass takes its outline
+    /// from this.
+    public var outlinePath: UIBezierPath? {
+        guard let shape = self.params?.shape else {
+            return nil
+        }
+        let bounds = self.bounds
+        switch shape {
+        case let .roundedRect(cornerRadius):
+            return UIBezierPath(roundedRect: bounds, cornerRadius: min(cornerRadius, min(bounds.width, bounds.height) * 0.5))
+        case .customRoundedRect:
+            return UIBezierPath(cgPath: GlassBackgroundView.generateRoundedRectPath(rect: bounds, cornerRadii: shape.cornerRadii(for: bounds.size)))
+        }
     }
 
     public var contentView: UIView {
@@ -795,6 +873,8 @@ public final class GlassContextExtractableContainer: UIView, ContextExtractableC
     private struct NormalParams {
         let size: CGSize
         let cornerRadius: CGFloat
+        /// The bottom corners' own radius (a capsule whose bottom button is a rounded square), nil: `cornerRadius`.
+        var bottomCornerRadius: CGFloat?
         let isDark: Bool
         let tintColor: GlassBackgroundView.TintColor
         let isInteractive: Bool
@@ -921,8 +1001,9 @@ public final class GlassContextExtractableContainer: UIView, ContextExtractableC
         self.glassView.frame = self.glassFrameBeforeLending
     }
 
-    public func update(size: CGSize, cornerRadius: CGFloat, isDark: Bool, tintColor: GlassBackgroundView.TintColor, isInteractive: Bool = false, isVisible: Bool = true, transition: ComponentTransition) {
-        let normalParams = NormalParams(size: size, cornerRadius: cornerRadius, isDark: isDark, tintColor: tintColor, isInteractive: isInteractive, isVisible: isVisible)
+    public func update(size: CGSize, cornerRadius: CGFloat, bottomCornerRadius: CGFloat? = nil, isDark: Bool, tintColor: GlassBackgroundView.TintColor, isInteractive: Bool = false, isVisible: Bool = true, transition: ComponentTransition) {
+        var normalParams = NormalParams(size: size, cornerRadius: cornerRadius, isDark: isDark, tintColor: tintColor, isInteractive: isInteractive, isVisible: isVisible)
+        normalParams.bottomCornerRadius = bottomCornerRadius
         self.normalParams = normalParams
         
         if case .normal = self.state {
@@ -938,6 +1019,30 @@ public final class GlassContextExtractableContainer: UIView, ContextExtractableC
         self.applyState(previousState: previousState, transition: transition, completion: completion)
     }
     
+    private func updateNormalGlass(_ normalParams: NormalParams, transition: ComponentTransition) {
+        if let bottomCornerRadius = normalParams.bottomCornerRadius {
+            self.glassView.update(
+                size: normalParams.size,
+                cornerRadii: GlassBackgroundView.CornerRadii(topLeft: normalParams.cornerRadius, topRight: normalParams.cornerRadius, bottomLeft: bottomCornerRadius, bottomRight: bottomCornerRadius),
+                isDark: normalParams.isDark,
+                tintColor: normalParams.tintColor,
+                isInteractive: normalParams.isInteractive,
+                isVisible: normalParams.isVisible,
+                transition: transition
+            )
+        } else {
+            self.glassView.update(
+                size: normalParams.size,
+                cornerRadius: normalParams.cornerRadius,
+                isDark: normalParams.isDark,
+                tintColor: normalParams.tintColor,
+                isInteractive: normalParams.isInteractive,
+                isVisible: normalParams.isVisible,
+                transition: transition
+            )
+        }
+    }
+
     private func applyState(previousState: State?, transition: Transition, completion: ((Bool) -> Void)?) {
         guard let normalParams = self.normalParams else {
             completion?(true)
@@ -979,15 +1084,7 @@ public final class GlassContextExtractableContainer: UIView, ContextExtractableC
                 completion?(completed)
             })
             
-            self.glassView.update(
-                size: normalParams.size,
-                cornerRadius: normalParams.cornerRadius,
-                isDark: normalParams.isDark,
-                tintColor: normalParams.tintColor,
-                isInteractive: normalParams.isInteractive,
-                isVisible: normalParams.isVisible,
-                transition: mappedTransition,
-            )
+            self.updateNormalGlass(normalParams, transition: mappedTransition)
         case let .extracted(size, cornerRadius, extractionState):
             switch extractionState {
             case .animatedOut:
@@ -995,15 +1092,7 @@ public final class GlassContextExtractableContainer: UIView, ContextExtractableC
                     completion?(completed)
                 })
                 
-                self.glassView.update(
-                    size: normalParams.size,
-                    cornerRadius: normalParams.cornerRadius,
-                    isDark: normalParams.isDark,
-                    tintColor: normalParams.tintColor,
-                    isInteractive: normalParams.isInteractive,
-                    isVisible: normalParams.isVisible,
-                    transition: mappedTransition
-                )
+                self.updateNormalGlass(normalParams, transition: mappedTransition)
             case .animatedIn:
                 mappedTransition.setAlpha(view: self.normalContentView, alpha: 0.0, completion: { completed in
                     completion?(completed)

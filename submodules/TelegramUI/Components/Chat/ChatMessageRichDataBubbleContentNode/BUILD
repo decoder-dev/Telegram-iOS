@@ -12,7 +12,6 @@ swift_library(
     deps = [
         "//submodules/TelegramUI/Components/Chat/ChatMessageItemView",
         "//submodules/AsyncDisplayKit",
-        "//submodules/LottieSettings:LottieSettings",
         "//submodules/Display",
         "//submodules/TelegramCore",
         "//submodules/TelegramPresentationData",

@@ -120,6 +120,9 @@ private final class PeerInfoScreenSwitchItemNode: PeerInfoScreenItemNode {
             self.switchNode.isUserInteractionEnabled = false
             if self.lockedButtonNode == nil {
                 let lockedButtonNode = HighlightableButtonNode()
+                // The row's element speaks for the locked switch (and activates as this button does).
+                lockedButtonNode.accessibilityElementsHidden = true
+                lockedButtonNode.isAccessibilityElement = false
                 self.lockedButtonNode = lockedButtonNode
                 self.insertSubnode(lockedButtonNode, aboveSubnode: self.switchNode)
                 lockedButtonNode.addTarget(self, action: #selector(self.lockedButtonPressed), forControlEvents: .touchUpInside)

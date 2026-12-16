@@ -18,6 +18,9 @@ import PeerAvatarGalleryUI
 import PresentationDataUtils
 import LegacyComponents
 import LegacyMediaPickerUI
+import MediaPickerUI
+import PeerInfoData
+import AlertComponent
 
 private func avatarMediaExportSubject(localIdentifier: String) -> Signal<(MediaEditorVideoExport.Subject, Double), UploadPeerPhotoError> {
     return Signal { subscriber in
@@ -99,6 +102,28 @@ public extension PeerInfoScreenImpl {
         completion: @escaping (UIImage?) -> Void = { _ in },
         completedWithUploadingImage: @escaping (UIImage, Signal<PeerInfoAvatarUploadStatus, NoError>) -> UIView? = { _, _ in nil }
     ) {
+        displaySetPhoto(
+            parentController: parentController,
+            context: context,
+            peer: peer,
+            canDelete: canDelete,
+            performDelete: performDelete,
+            options: SetPhotoOptions(forceDark: false, allowsEmojiAvatar: true),
+            completion: completion,
+            completedWithUploadingImage: completedWithUploadingImage
+        )
+    }
+    
+    static func displaySetPhoto(
+        parentController: ViewController,
+        context: AccountContext,
+        peer: EnginePeer,
+        canDelete: Bool?,
+        performDelete: @escaping () -> Void,
+        options: SetPhotoOptions,
+        completion: @escaping (UIImage?) -> Void,
+        completedWithUploadingImage: @escaping (UIImage, Signal<PeerInfoAvatarUploadStatus, NoError>) -> UIView?
+    ) {
         let avatarClipStyle = mediaEditorAvatarClipStyle(peer: peer)
         
         let emojiMarkup: TelegramMediaImage.EmojiMarkup? = nil
@@ -127,9 +152,9 @@ public extension PeerInfoScreenImpl {
         var avatarPickerHolder: Any?
         let _ = avatarPickerHolder
         
-        let (mainController, pickerHolder) = context.sharedContext.makeAvatarMediaPickerScreen(context: context, peerType: PeerType.getType(for: peer), getSourceRect: { return nil }, canDelete: hasDeleteButton, performDelete: {
+        let (mainController, pickerHolder) = avatarMediaPickerController(context: context, peerType: PeerType.getType(for: peer), getSourceRect: { return nil }, canDelete: hasDeleteButton, performDelete: {
             performDelete()
-        }, completion: { [weak parentController] result, transitionView, transitionRect, transitionImage, fromCamera, transitionOut, cancelled in
+        }, isDark: options.forceDark, allowsEmojiAvatar: options.allowsEmojiAvatar, completion: { [weak parentController] result, transitionView, transitionRect, transitionImage, fromCamera, transitionOut, cancelled in
             avatarPickerHolder = nil
             
             guard let parentController else {
@@ -252,7 +277,7 @@ public extension PeerInfoScreenImpl {
                     case let .video(video, coverImage, values, _, _):
                         if let coverImage {
                             resultImage = coverImage
-                            updateProfileVideo(parentController: parentController, context: context, peer: peer, image: coverImage, video: video, values: values, markup: nil, mode: mode, uploadStatus: uploadStatusPromise)
+                            updateProfileVideo(parentController: parentController, context: context, peer: peer, image: coverImage, video: video, values: values, markup: nil, mode: mode, uploadStatus: uploadStatusPromise, splitsExportProgress: options.splitsVideoExportProgress)
                         }
                         commit({})
                     default:
@@ -286,7 +311,7 @@ public extension PeerInfoScreenImpl {
                     navigationController.setViewControllers(viewControllers, animated: false)
                 }*/
             }
-            if mainController is ActionSheetController {
+            if mainController is AlertScreen {
                 parentController.present(mainController, in: .window(.root))
             } else {
                 mainController.navigationPresentation = .flatModal
@@ -352,7 +377,7 @@ public extension PeerInfoScreenImpl {
         updateProfileVideo(parentController: parentController, context: context, peer: peer, image: image, video: video as? MediaEditorScreenImpl.MediaResult.VideoResult, values: values as? MediaEditorValues, markup: markup, mode: .generic, uploadStatus: nil)
     }
         
-    static func updateProfileVideo(parentController: ViewController, context: AccountContext, peer: EnginePeer, image: UIImage, video: MediaEditorScreenImpl.MediaResult.VideoResult?, values: MediaEditorValues?, markup: UploadPeerPhotoMarkup?, mode: PeerInfoAvatarEditingMode, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?) {
+    static func updateProfileVideo(parentController: ViewController, context: AccountContext, peer: EnginePeer, image: UIImage, video: MediaEditorScreenImpl.MediaResult.VideoResult?, values: MediaEditorValues?, markup: UploadPeerPhotoMarkup?, mode: PeerInfoAvatarEditingMode, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?, splitsExportProgress: Bool = false) {
         var uploadVideo = true
         if let _ = markup {
             if let data = context.currentAppConfiguration.with({ $0 }).data, let uploadVideoValue = data["upload_markup_video"] as? Bool, uploadVideoValue {
@@ -374,6 +399,7 @@ public extension PeerInfoScreenImpl {
         let account = context.account
         let context = context
         
+        var exportsVideo = false
         let videoResource: Signal<TelegramMediaResource?, UploadPeerPhotoError>
         if uploadVideo, let video, let values {
             var exportSubject: Signal<(MediaEditorVideoExport.Subject, Double), UploadPeerPhotoError>?
@@ -401,6 +427,7 @@ public extension PeerInfoScreenImpl {
             }
             
             if let exportSubject {
+                exportsVideo = true
                 videoResource = exportSubject
                 |> mapToSignal { exportSubject, duration in
                     return Signal<TelegramMediaResource?, UploadPeerPhotoError> { subscriber in
@@ -458,6 +485,7 @@ public extension PeerInfoScreenImpl {
         }
         
         let peerId = peer.id
+        let splitsUploadProgress = splitsExportProgress && exportsVideo
         let updateAvatarDisposable = MetaDisposable()
         updateAvatarDisposable.set((videoResource
         |> mapToSignal { videoResource -> Signal<UpdatePeerPhotoStatus, UploadPeerPhotoError> in
@@ -470,7 +498,11 @@ public extension PeerInfoScreenImpl {
             case .complete:
                 uploadStatus?.set(.single(.done))
             case let .progress(value):
-                uploadStatus?.set(.single(.progress(value)))
+                if splitsUploadProgress {
+                    uploadStatus?.set(.single(.progress(avatarVideoSplitProgress(.upload(value)))))
+                } else {
+                    uploadStatus?.set(.single(.progress(value)))
+                }
             }
 
             if case .complete = result {
@@ -739,7 +771,7 @@ extension PeerInfoScreenImpl {
                     }
                     
                 }
-                if mainController is ActionSheetController {
+                if mainController is AlertScreen {
                     if let navigationController = self.navigationController, let topController = navigationController.topViewController as? ViewController {
                         topController.present(mainController, in: .window(.root))
                     } else {
@@ -811,23 +843,18 @@ extension PeerInfoScreenImpl {
         }
         
         let presentationData = self.presentationData
-        let actionSheet = ActionSheetController(presentationData: presentationData)
-        let items: [ActionSheetItem] = [
-            ActionSheetButtonItem(title: presentationData.strings.Settings_RemoveConfirmation, color: .destructive, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-                proceed()
-            })
-        ]
-        
-        actionSheet.setItemGroups([
-            ActionSheetItemGroup(items: items),
-            ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
+        let alertController = AlertScreen(
+            title: presentationData.strings.Avatar_RemovePhotoConfirmation_Title,
+            text: "",
+            actions: [
+                .init(title: presentationData.strings.Common_Cancel),
+                .init(title: presentationData.strings.Settings_RemoveConfirmation, type: .defaultDestructive, action: {
+                    proceed()
                 })
-            ])
-        ])
-        (self.navigationController?.topViewController as? ViewController)?.present(actionSheet, in: .window(.root))
+            ],
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
+        (self.navigationController?.topViewController as? ViewController)?.present(alertController, in: .window(.root))
     }
     
     private func setupProfilePhotoUpload(image: UIImage, mode: PeerInfoAvatarEditingMode, indefiniteProgress: Bool) -> LocalFileMediaResource? {
@@ -1377,5 +1404,20 @@ extension PeerInfoScreenImpl {
                 })
             }
         }))
+    }
+}
+
+/// Today's Settings tab accepts a suggested photo from a chat (`SettingsTabScreen`, also adopted by Settings v2).
+extension PeerInfoScreenImpl: SettingsTabScreen {
+    public func acceptSuggestedPhoto(_ image: UIImage, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?) {
+        self.updateProfilePhoto(image, mode: .accept, uploadStatus: uploadStatus)
+    }
+
+    public func acceptSuggestedVideo(_ image: UIImage, video: Any?, values: Any?, markup: UploadPeerPhotoMarkup?, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?) {
+        self.updateProfileVideo(image, video: video as? MediaEditorScreenImpl.MediaResult.VideoResult, values: values as? MediaEditorValues, markup: markup, mode: .accept, uploadStatus: uploadStatus)
+    }
+
+    public func acceptSuggestedLegacyVideo(_ image: UIImage, asset: Any?, adjustments: Any?) {
+        self.oldUpdateProfileVideo(image, asset: asset, adjustments: adjustments as? TGVideoEditAdjustments, mode: .accept)
     }
 }

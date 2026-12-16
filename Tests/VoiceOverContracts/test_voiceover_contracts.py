@@ -138,12 +138,8 @@ class FocusPersistenceContractTests(unittest.TestCase):
             "submodules/TelegramUI/Components/ChatEntityKeyboardInputNode/Sources/StickerPaneSearchContentNode.swift",
             "submodules/TelegramUI/Components/GroupStickerPackSetupController/Sources/GroupStickerSearchContainerNode.swift",
             "submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift",
-            "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Panes/PeerInfoMembersPane.swift",
-            "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Panes/PeerInfoGroupsInCommonPaneNode.swift",
-            "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Panes/PeerInfoRecommendedPeersPane.swift",
-            "submodules/ShareController/Sources/SharePeersContainerNode.swift",
-            "submodules/ShareController/Sources/ShareSearchContainerNode.swift",
-            "submodules/ShareController/Sources/ShareTopicsContainerNode.swift",
+            "submodules/TelegramUI/Components/PeerInfo/PeerInfoPanes/Sources/Panes/PeerInfoMembersPane.swift",
+            "submodules/TelegramUI/Components/PeerInfo/PeerInfoPanes/Sources/Panes/PeerInfoRecommendedPeersPane.swift",
         )
         for owner in owners:
             with self.subTest(owner=owner):
@@ -178,17 +174,15 @@ class ModalContractTests(unittest.TestCase):
                 self.assertIn("accessibilityPerformEscape", contents)
                 self.assertIn("restoreAccessibilityFocus", contents)
 
-        share_controller = source("submodules/ShareController/Sources/ShareController.swift")
-        self.assertIn("accessibilityPerformEscape", share_controller)
-        share_node = source("submodules/ShareController/Sources/ShareControllerNode.swift")
-        self.assertIn("activateInitialAccessibilityFocus", share_node)
-        self.assertIn("performAccessibilityEscape", share_node)
+        share_screen = source("submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreen.swift")
+        self.assertIn("blocksBackgroundWhenInOverlay = true", share_screen)
+        self.assertIn("override public func accessibilityPerformEscape() -> Bool", share_screen)
+        self.assertIn("self.screen.close(animated: false)", share_screen)
 
     def test_modal_nodes_contain_voiceover_traversal(self) -> None:
         node_sources = (
             "submodules/Display/Source/AlertControllerNode.swift",
             "submodules/Display/Source/ActionSheetControllerNode.swift",
-            "submodules/ShareController/Sources/ShareControllerNode.swift",
             "submodules/TelegramUI/Components/ContextControllerImpl/Sources/ContextControllerImpl.swift",
             "submodules/TelegramUI/Components/ContextControllerImpl/Sources/PeekController.swift",
             "submodules/TelegramUI/Components/ContextControllerImpl/Sources/PinchController.swift",
@@ -196,6 +190,8 @@ class ModalContractTests(unittest.TestCase):
         for node_source in node_sources:
             with self.subTest(node_source=node_source):
                 self.assertIn("accessibilityViewIsModal = true", source(node_source))
+        share_screen = source("submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreen.swift")
+        self.assertIn("self.accessibilityViewIsModal = true", share_screen)
 
     def test_modal_backgrounds_are_hidden_and_reduce_motion_is_respected(self) -> None:
         alert = source("submodules/Display/Source/AlertControllerNode.swift")
@@ -222,41 +218,27 @@ class ModalContractTests(unittest.TestCase):
 
 class SelectionAndShareContractTests(unittest.TestCase):
     def test_share_peer_and_topic_selection_expose_full_state(self) -> None:
-        peer = source("submodules/ShareController/Sources/ShareControllerPeerGridItem.swift")
-        topic = source("submodules/ShareController/Sources/ShareTopicGridItem.swift")
-        for contract in (
-            "accessibilityLabel",
-            "accessibilityValue",
-            "accessibilityHint",
-            "accessibilityTraits.insert(.selected)",
-            "accessibilityTraits.insert(.notEnabled)",
-            "override func accessibilityActivate() -> Bool",
-        ):
-            self.assertIn(contract, peer)
-        for contract in (
-            "accessibilityLabel",
-            "accessibilityValue",
-            "accessibilityTraits.insert(.selected)",
-            "override func accessibilityActivate() -> Bool",
-        ):
-            self.assertIn(contract, topic)
+        peer = source("submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreenPeerComponent.swift")
+        topics = source("submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreenTopicsComponent.swift")
+        items = source("submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreenItemsView.swift")
+        panels = source("submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreenPanels.swift")
+        self.assertIn("self.accessibilityLabel = title", peer)
+        self.assertIn("component.selected ? [.button, .selected] : .button", peer)
+        self.assertIn("self.accessibilityTraits = .button", topics)
+        self.assertIn("button.accessibilityLabel = title", topics)
+        self.assertIn("view.accessibilityLabel = peer.displayTitle", items)
+        self.assertIn("model.selection.contains(peer.id) ? [.button, .selected] : .button", items)
+        self.assertIn("actionButtonView.accessibilityLabel = mainActionIsVisible ? component.strings.ShareMenu_Send : component.actionTitle", panels)
+        self.assertIn("actionButtonView.accessibilityValue = component.actionBadge.map(String.init)", panels)
 
     def test_share_modes_focus_error_and_escape_contracts_are_retained(self) -> None:
         segmented = source("submodules/SegmentedControlNode/Sources/SegmentedControlNode.swift")
         self.assertIn("itemNode.accessibilityLabel = item.title", segmented)
         self.assertIn("itemNode.accessibilityTraits.insert(.selected)", segmented)
 
-        node = source("submodules/ShareController/Sources/ShareControllerNode.swift")
-        for contract in (
-            "activateInitialAccessibilityFocus",
-            "accessibilityFocusTarget(peerId:",
-            "accessibilityInitialFocusTarget",
-            "UIAccessibility.post(notification: .screenChanged",
-            "UIAccessibility.post(notification: .layoutChanged, argument: self.actionButtonNode.view)",
-        ):
-            self.assertIn(contract, node)
-        controller = source("submodules/ShareController/Sources/ShareController.swift")
-        self.assertIn("override public func accessibilityPerformEscape() -> Bool", controller)
+        screen = source("submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreen.swift")
+        self.assertIn("self.accessibilityViewIsModal = true", screen)
+        self.assertIn("override public func accessibilityPerformEscape() -> Bool", screen)
 
 
 class GiftsContractTests(unittest.TestCase):

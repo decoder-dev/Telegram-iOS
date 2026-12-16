@@ -60,6 +60,8 @@ private class ColorInputFieldNode: ASDisplayNode, UITextFieldDelegate {
     var isRemovable: Bool = false {
         didSet {
             self.removeButton.isUserInteractionEnabled = self.isRemovable
+            // Shown (alpha 1) only while removable.
+            self.removeButton.accessibilityElementsHidden = !self.isRemovable
         }
     }
 
@@ -103,6 +105,9 @@ private class ColorInputFieldNode: ASDisplayNode, UITextFieldDelegate {
 
         self.removeButton = HighlightableButtonNode()
         self.removeButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Settings/ThemeColorRemoveIcon"), color: theme.chat.inputPanel.inputControlColor), for: .normal)
+        self.removeButton.accessibilityLabel = removeAccessibilityLabel
+        self.removeButton.accessibilityTraits = .button
+        self.removeButton.accessibilityElementsHidden = true
 
         super.init()
 
@@ -364,6 +369,9 @@ private final class ColorSampleItemNode: ASImageNode {
 
         self.isUserInteractionEnabled = true
         self.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+        
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = .button
     }
 
     @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {
@@ -371,8 +379,15 @@ private final class ColorSampleItemNode: ASImageNode {
             self.action()
         }
     }
+    
+    override func accessibilityActivate() -> Bool {
+        self.action()
+        return true
+    }
 
     func update(size: CGSize, color: UIColor, isSelected: Bool) {
+        self.accessibilityTraits = isSelected ? [.button, .selected] : .button
+        
         let state = State(color: color.rgb, size: size, isSelected: isSelected)
         if self.validState != state {
             self.validState = state
@@ -443,6 +458,11 @@ public final class WallpaperColorPanelNode: ASDisplayNode {
         self.addButtonBackgroundNode = ColorPanelGlassBackgroundNode()
         self.addButton = HighlightableButtonNode()
         self.addButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Settings/ThemeColorAddIcon"), color: theme.chat.inputPanel.panelControlColor), for: .normal)
+        
+        self.rotateButton.accessibilityLabel = strings.VoiceOver_MediaEditor_Rotate
+        self.rotateButton.accessibilityTraits = .button
+        self.addButton.accessibilityLabel = strings.VoiceOver_Common_Add
+        self.addButton.accessibilityTraits = .button
 
         self.multiColorFieldNode = ColorInputFieldNode(theme: theme, displaySwatch: false, fontSize: fontSize)
 
@@ -565,6 +585,8 @@ public final class WallpaperColorPanelNode: ASDisplayNode {
                 self.multiColorFieldNode.setColor(self.state.colors[index].color, update: false)
             }
         }
+        // VoiceOver: the hex field edits the selected colour, named as its sample is ("Color 2").
+        self.multiColorFieldNode.textFieldNode.textField.accessibilityLabel = self.strings.VoiceOver_Common_ColorNumber("\((self.state.selection ?? 0) + 1)").string
 
         for i in 0 ..< self.state.colors.count {
             if i < self.sampleItemNodes.count {
@@ -599,6 +621,8 @@ public final class WallpaperColorPanelNode: ASDisplayNode {
         transition.updateFrame(node: self.addButton, frame: addButtonFrame)
         transition.updateAlpha(node: self.addButton, alpha: canAddColors ? 1.0 : 0.0)
         transition.updateSublayerTransformScale(node: self.addButton, scale: canAddColors ? 1.0 : 0.1)
+        // Faded out once no more colours can be added.
+        self.addButton.accessibilityElementsHidden = !canAddColors
 
         func degreesToRadians(_ degrees: CGFloat) -> CGFloat {
             var degrees = degrees
@@ -649,6 +673,7 @@ public final class WallpaperColorPanelNode: ASDisplayNode {
             itemNode.frame = CGRect(origin: CGPoint(x: nextSampleX, y: floor((topPanelHeight - sampleItemSize) / 2.0)), size: CGSize(width: sampleItemSize, height: sampleItemSize))
             nextSampleX += sampleItemSize
             itemNode.update(size: itemNode.bounds.size, color: self.state.colors[i].color, isSelected: self.state.selection == i)
+            itemNode.accessibilityLabel = self.strings.VoiceOver_Common_ColorNumber("\(i + 1)").string
 
             if animateIn {
                 transition.animateTransformScale(node: itemNode, from: 0.1)

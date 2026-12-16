@@ -69,12 +69,24 @@ public struct PresentationChatBubbleCorners: Equatable, Hashable {
     public var auxiliaryRadius: CGFloat
     public var mergeBubbleCorners: Bool
     public var hasTails: Bool
+    // Mirrors PresentationChatBubbleSettings.bubbleMode. Only the app's presentation data carries false: every other
+    // constructor keeps the default, so surfaces outside the chat keep their bubbles.
+    public var bubbleMode: Bool
+    // Mirrors PresentationChatBubbleSettings.serifMessageFont: message text is set in New York.
+    public var serifMessageText: Bool
     
-    public init(mainRadius: CGFloat, auxiliaryRadius: CGFloat, mergeBubbleCorners: Bool, hasTails: Bool = true) {
+    public init(mainRadius: CGFloat, auxiliaryRadius: CGFloat, mergeBubbleCorners: Bool, hasTails: Bool = true, bubbleMode: Bool = true, serifMessageText: Bool = false) {
         self.mainRadius = mainRadius
         self.auxiliaryRadius = auxiliaryRadius
         self.mergeBubbleCorners = mergeBubbleCorners
         self.hasTails = hasTails
+        self.bubbleMode = bubbleMode
+        self.serifMessageText = serifMessageText
+    }
+    
+    /// The corners the app's presentation data takes from the stored settings.
+    public init(settings: PresentationChatBubbleSettings) {
+        self.init(mainRadius: CGFloat(settings.mainRadius), auxiliaryRadius: CGFloat(settings.auxiliaryRadius), mergeBubbleCorners: settings.mergeBubbleCorners, bubbleMode: settings.bubbleMode, serifMessageText: settings.serifMessageFont)
     }
 }
 
@@ -483,6 +495,12 @@ public func currentPresentationDataAndSettings(accountManager: AccountManager<Te
         
         let contactSettings: ContactSynchronizationSettings = internalData.contactSynchronizationSettings?.get(ContactSynchronizationSettings.self) ?? ContactSynchronizationSettings.defaultSettings
         
+        if !themeSettings.chatBubbleSettings.bubbleMode {
+            let autoNightModeTriggered = automaticThemeShouldSwitchNow(AutomaticThemeSwitchParameters(settings: themeSettings.automaticThemeSwitchSetting), systemUserInterfaceStyle: systemUserInterfaceStyle)
+            let presentationData = bubblelessPresentationData(mediaBox: accountManager.mediaBox, themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered, localizationSettings: localizationSettings, nameDisplayOrder: contactSettings.nameDisplayOrder)
+            return InitialPresentationDataAndSettings(presentationData: presentationData, automaticMediaDownloadSettings: automaticMediaDownloadSettings, autodownloadSettings: autodownloadSettings, callListSettings: callListSettings, inAppNotificationSettings: inAppNotificationSettings, mediaInputSettings: mediaInputSettings, mediaDisplaySettings: mediaDisplaySettings, stickerSettings: stickerSettings, chatSettings: chatSettings, experimentalUISettings: experimentalUISettings)
+        }
+        
         let effectiveTheme: PresentationThemeReference
         var preferredBaseTheme: TelegramBaseTheme?
         let parameters = AutomaticThemeSwitchParameters(settings: themeSettings.automaticThemeSwitchSetting)
@@ -628,19 +646,34 @@ private func automaticThemeShouldSwitch(_ settings: AutomaticThemeSwitchSetting,
     }
 }
 
-public func automaticEnergyUsageShouldBeOnNow(settings: MediaAutoDownloadSettings) -> Bool {
-    if settings.energyUsageSettings.activationThreshold <= 4 {
+// The reported UIDevice.batteryLevel (0...1, or -1 when unknown) as a whole percentage: rounded, never truncated,
+// which in Float arithmetic would turn 0.53 into 52.
+public func batteryPercentage(level: Float) -> Int? {
+    if level < 0.0 {
+        return nil
+    }
+    return Int((level * 100.0).rounded())
+}
+
+// Automatic power saving turns on once the reported battery percentage is at or below the threshold. iOS reports the
+// level in 5% steps (a status bar 43% arrives as 0.45), so the setting picks the threshold in 5% steps too
+// (`EnergyUsageBatteryLevelItem`): "When Below 15%", the default, turns on at a reported 15%.
+public func automaticEnergyUsageShouldBeOn(activationThreshold: Int32, batteryLevel: Float) -> Bool {
+    if activationThreshold <= 4 {
         return false
-    } else if settings.energyUsageSettings.activationThreshold >= 96 {
+    } else if activationThreshold >= 96 {
         return true
     } else {
-        let batteryLevel = UIDevice.current.batteryLevel
-        if batteryLevel < 0.0 {
-            return false
+        if let percentage = batteryPercentage(level: batteryLevel) {
+            return percentage <= Int(activationThreshold)
         } else {
-            return batteryLevel <= Float(settings.energyUsageSettings.activationThreshold) / 100.0
+            return false
         }
     }
+}
+
+public func automaticEnergyUsageShouldBeOnNow(settings: MediaAutoDownloadSettings) -> Bool {
+    return automaticEnergyUsageShouldBeOn(activationThreshold: settings.energyUsageSettings.activationThreshold, batteryLevel: UIDevice.current.batteryLevel)
 }
 
 public func automaticEnergyUsageShouldBeOn(settings: MediaAutoDownloadSettings) -> Signal<Bool, NoError> {
@@ -834,6 +867,22 @@ public func updatedPresentationData(accountManager: AccountManager<TelegramAccou
         themeSettings = forkNormalizedThemeSettings(themeSettings)
         
         let contactSettings: ContactSynchronizationSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.contactSynchronizationSettings]?.get(ContactSynchronizationSettings.self) ?? ContactSynchronizationSettings.defaultSettings
+        
+        if !themeSettings.chatBubbleSettings.bubbleMode {
+            return applicationInForeground
+            |> mapToSignal { inForeground -> Signal<PresentationData, NoError> in
+                if inForeground {
+                    return automaticThemeShouldSwitch(themeSettings.automaticThemeSwitchSetting, systemUserInterfaceStyle: systemUserInterfaceStyle)
+                    |> distinctUntilChanged
+                    |> map { autoNightModeTriggered in
+                        let localizationSettings = sharedData.entries[SharedDataKeys.localizationSettings]?.get(LocalizationSettings.self)
+                        return bubblelessPresentationData(mediaBox: accountManager.mediaBox, themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered, localizationSettings: localizationSettings, nameDisplayOrder: contactSettings.nameDisplayOrder)
+                    }
+                } else {
+                    return .complete()
+                }
+            }
+        }
         
         var currentColors = themeSettings.themeSpecificAccentColors[themeSettings.theme.index]
         if let colors = currentColors, colors.baseColor == .theme {

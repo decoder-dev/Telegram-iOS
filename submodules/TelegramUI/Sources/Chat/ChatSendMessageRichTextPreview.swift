@@ -99,8 +99,7 @@ final class ChatSendMessageRichTextPreview: ChatSendMessageContextScreenRichText
             pageBackgroundColor: .clear,
             textCategories: textCategories,
             serif: false,
-            // Matches the bubble this previews: the highlighted-table-cell fill, not an accent tint.
-            codeBlockBackgroundColor: messageTheme.accentControlColor.withMultipliedAlpha(0.1),
+            codeBlockBackgroundColor: codeBlockBackgroundColor,
             linkColor: messageTheme.linkTextColor,
             textHighlightColor: messageTheme.accentTextColor.withMultipliedAlpha(0.1),
             linkHighlightColor: messageTheme.linkTextColor.withMultipliedAlpha(0.1),

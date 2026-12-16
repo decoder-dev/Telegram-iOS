@@ -72,7 +72,7 @@ class DonutGhostFeatures(unittest.TestCase):
             'submodules/TelegramUI/Components/Chat/ChatMessageReplyInfoNode/Sources/ChatMessageReplyInfoNode.swift': 'message.isCopyProtected()) && !ForkProtectedScreenshotSettings.allow',
             'submodules/TelegramUI/Components/Chat/ChatMessageRichDataBubbleContentNode/Sources/ChatMessageRichDataBubbleContentNode.swift': 'item.message.isCopyProtected()) && !ForkProtectedScreenshotSettings.allow',
             'submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift': 'sharedMediaFromForumTopic: self.sharedMediaFromForumTopic) && !ForkProtectedScreenshotSettings.allow)',
-            'submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoPaneContainerNode.swift': 'sharedMediaFromForumTopic: sharedMediaFromForumTopic) && !ForkProtectedScreenshotSettings.allow',
+            'submodules/TelegramUI/Components/PeerInfo/PeerInfoPanes/Sources/PeerInfoPaneContainerNode.swift': 'sharedMediaFromForumTopic: sharedMediaFromForumTopic) && !ForkProtectedScreenshotSettings.allow',
         }
         for path, needle in sites.items():
             self.assertIn(needle, read(path), path)

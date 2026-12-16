@@ -234,12 +234,17 @@ public final class SearchInputPanelComponent: Component {
                 if iconView.superview == nil {
                     iconView.layer.anchorPoint = CGPoint()
                     iconView.isUserInteractionEnabled = false
+                    // The loupe is decoration: the field is a search field.
+                    iconView.accessibilityElementsHidden = true
                     self.insertSubview(iconView, belowSubview: self.textField)
                 }
                 transition.setPosition(view: iconView, position: iconFrame.origin)
                 iconView.bounds = CGRect(origin: CGPoint(), size: iconFrame.size)
             }
             
+            let placeholderText = component.placeholder ?? component.strings.Common_Search
+            // The drawn placeholder is the field's name for VoiceOver; the placeholder text itself is not read again.
+            self.textField.accessibilityLabel = placeholderText
             let placeholderSize = self.placeholder.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
@@ -254,6 +259,7 @@ public final class SearchInputPanelComponent: Component {
                 if placeholderView.superview == nil {
                     placeholderView.layer.anchorPoint = CGPoint()
                     placeholderView.isUserInteractionEnabled = false
+                    placeholderView.accessibilityElementsHidden = true
                     self.insertSubview(placeholderView, belowSubview: self.textField)
                 }
                 transition.setPosition(view: placeholderView, position: placeholderFrame.origin)
@@ -280,7 +286,8 @@ public final class SearchInputPanelComponent: Component {
                         self.setText(text: "", updateState: true)
                     },
                     animateAlpha: false,
-                    animateScale: true
+                    animateScale: true,
+                    accessibility: ComponentAccessibility(label: component.strings.WebSearch_RecentSectionClear)
                 )),
                 environment: {},
                 containerSize: CGSize(width: PresentationLayoutMetrics.minimumInteractiveSize, height: PresentationLayoutMetrics.minimumInteractiveSize)

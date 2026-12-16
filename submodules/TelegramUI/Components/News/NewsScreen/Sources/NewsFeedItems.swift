@@ -1,10 +1,12 @@
 import Foundation
+import Display
 import SwiftSignalKit
 import ComponentFlow
 import AccountContext
 import TelegramCore
 import TelegramPresentationData
-import LocalizedPeerData
+import TelegramUIPreferences
+import CoreList
 import CoreListComponentHost
 import NewsFeedSupport
 import NewsFeedComponents
@@ -22,15 +24,11 @@ func newsFeedMessages(engine: TelegramEngine, ids: Signal<[EngineMessage.Id], No
     return ids
     |> distinctUntilChanged
     |> mapToSignal { ids -> Signal<NewsFeedMessages, NoError> in
-        return engine.data.subscribe(EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Messages.Message.init)))
+        // One view for all the feed's messages, not one per message: the feed's own queue is the main queue, and a
+        // key per message made each load-more's subscribe grow with the feed's length.
+        return engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.Messages(ids: Set(ids)))
         |> map { messages -> NewsFeedMessages in
-            var result: [EngineMessage.Id: EngineMessage] = [:]
-            for (id, message) in messages {
-                if let message {
-                    result[id] = message
-                }
-            }
-            return NewsFeedMessages(ids: ids, messages: result)
+            return NewsFeedMessages(ids: ids, messages: messages)
         }
     }
 }
@@ -43,11 +41,22 @@ struct NewsFeedItemEnvironment {
     /// The list the rows are for: whether they load synchronously as they are built.
     let rowLoading: NewsFeedRowLoading
     let openPost: (EnginePeer, EngineMessage.Id) -> Void
-    /// A post row's swipe actions: the feeds' rows swipe, search results do not (nil). The last argument is the post's
-    /// identity (`newsPostIdentity`).
+    /// A post row's swipe actions: For you's rows swipe both ways (Interesting from the left, Not Interested from the
+    /// right); Added's rows and search results do not swipe (nil). The last argument is the post's identity
+    /// (`newsPostIdentity`).
     let postSwipe: ((EnginePeer, EngineMessage.Id, AnyHashable) -> NewsPostSwipe)?
-    /// The tab's "Post hidden" flow; nil for search results.
+    /// The tab's "Post hidden" flow; nil for Added and search results.
     let feedback: NewsFeedItemFeedback?
+    /// A post row's context menu (a long press): the row, its channel, its messages and identity.
+    let postContextMenu: ((NewsFeedPostComponent.View, ContextGesture, EnginePeer, [EngineMessage], AnyHashable) -> Void)?
+    /// Compact rows, or the expanded posts.
+    let displayMode: NewsFeedDisplayMode
+    /// The content an expanded row needs, per post (its first message and its identity).
+    let expandedContent: ((EngineMessage, AnyHashable) -> NewsFeedPostExpandedContent?)?
+    /// The spoiler photos and videos revealed on this screen (one object for For you, Added and the search).
+    let spoilerReveals: NewsSpoilerReveals
+    /// What a sponsored post's row does (For you's only).
+    let adActions: NewsFeedAdActions?
 }
 
 /// What a tab's rows read from its "Post hidden" flow (spec §3).
@@ -123,7 +132,14 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
             fading = postFading
         }
     }
-    return CoreListComponentItem(identity: identity, component: AnyComponent(NewsFeedPostComponent(
+    // An expanded row's avatar floats over a run of adjacent posts from the same channel, as a group chat's
+    // gutter avatar does: the list draws it as a run attachment, keyed by the channel.
+    var attachedItems: [AnyHashable: CoreListAttachedItem] = [:]
+    let displayMode = environment.displayMode
+    if displayMode == .expanded {
+        attachedItems[AnyHashable(peer.id)] = NewsFloatingAvatarAttachedItem(context: environment.context, theme: presentationData.theme, peer: peer, loading: environment.rowLoading)
+    }
+    return CoreListComponentItem(identity: identity, attachedItems: attachedItems, component: AnyComponent(NewsFeedPostComponent(
         context: environment.context,
         theme: presentationData.theme,
         strings: presentationData.strings,
@@ -145,32 +161,6 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
             }
         }
     )))
-}
-
-/// The posts a feed holds, as the search finds them, and their messages, which their rows are built from.
-struct NewsSearchCorpus {
-    var documents: [NewsSearchDocument] = []
-    var messages: [EngineMessage.Id: EngineMessage] = [:]
-
-    init() {
-    }
-
-    /// The feed's entries whose messages are loaded (`newsPostItem` builds no row for the others).
-    init(entries: [EngineFeedEntry], messages: [EngineMessage.Id: EngineMessage]) {
-        self.messages = messages
-        for entry in newsResolvedEntries(entries, availableMessageIds: Set(messages.keys)) {
-            let resolved = entry.messageIds.compactMap { messages[$0] }
-            guard let first = resolved.first, let peer = newsPostPeer(first) else {
-                continue
-            }
-            self.documents.append(NewsSearchDocument(entry: entry, texts: resolved.map(\.text), channelTitle: peer.compactDisplayTitle))
-        }
-    }
-
-    mutating func append(_ other: NewsSearchCorpus) {
-        self.documents.append(contentsOf: other.documents)
-        self.messages.merge(other.messages, uniquingKeysWith: { _, other in other })
-    }
 }
 
 func newsPlaceholderItems(count: Int, theme: PresentationTheme, rowLayout: NewsSkeletonModelRow, identityPrefix: String) -> [CoreListComponentItem] {

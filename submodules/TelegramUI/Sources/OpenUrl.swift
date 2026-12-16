@@ -19,7 +19,8 @@ import ChatListUI
 import ProxyServerPreviewScreen
 import UrlWhitelist
 import OpenUserGeneratedUrl
-import DebugCompanionScreen
+import DebugSettingsUI
+import MessageWidget
 
 public struct ParsedSecureIdUrl {
     public let peerId: EnginePeer.Id
@@ -509,17 +510,6 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
         return
     }
     
-    if canonicalUrl.scheme?.lowercased() == "tg", canonicalUrl.host?.lowercased() == "companion" {
-        dismissInput()
-        let controller = DebugCompanionScreen(context: context, standalone: navigationController == nil)
-        if let navigationController {
-            navigationController.pushViewController(controller)
-        } else {
-            context.sharedContext.presentGlobalController(controller, nil)
-        }
-        return
-    }
-
     if canonicalUrl.scheme == "mailto" {
         context.sharedContext.applicationBindings.openUrl(url)
         return
@@ -582,6 +572,18 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                 handleResolvedUrl(.settings(.path("debug/crash_reports")))
                 return
             }
+            #if DEBUG
+            if host == "debug", parsedUrl.path == "/widget_profile" {
+                // The bot-profile widget design's debug path (§6.8) for driving a simulator, as Debug Settings ▸ "Open
+                // widget profile page" does: the profile case whose file name starts with `case` (`auto/46`–`48`) shows
+                // on the next bot profile opened.
+                let prefix = URLComponents(url: parsedUrl, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "case" })?.value ?? ""
+                if let item = widgetProfilePageDebugCases().first(where: { $0.name.hasPrefix(prefix) }) {
+                    MessageWidgetProfilePageDebug.setNextOpen(html: item.html)
+                }
+                return
+            }
+            #endif
             if host == "sendgrams" {
                 guard parsedUrl.path.isEmpty || parsedUrl.path == "/",
                       let components = URLComponents(url: parsedUrl, resolvingAgainstBaseURL: false) else {
@@ -836,7 +838,11 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                 case "send_gift":
                     if let recipient = params["to"] {
                         if let id = Int64(recipient) {
-                            handleResolvedUrl(.sendGift(peerId: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id))))
+                            // A user id is positive, as for tg://user: a negative one that does not fit Int32 has no
+                            // Int64 form, which reading the peer traps on.
+                            if id > 0 {
+                                handleResolvedUrl(.sendGift(peerId: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id))))
+                            }
                         } else {
                             let _ = (context.engine.peers.resolvePeerByName(name: recipient, referrer: nil)
                             |> deliverOnMainQueue).start(next: { result in
@@ -858,6 +864,10 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                             }
                             handleResolvedUrl(.createBot(parentBot: peer.id, username: params["username"], title: params["name"]))
                         })
+                    }
+                case "botinvite":
+                    if let username = params["username"] {
+                        convertedUrl = makeTelegramUrl("/botinvite/\(username)")
                     }
                 case "textStyle":
                     if let slug = params["slug"] {

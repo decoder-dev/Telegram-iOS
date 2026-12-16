@@ -49,6 +49,8 @@ final class AvatarGalleryItemFooterContentNode: GalleryFooterContentNode {
         
         self.setMainButton = HighlightableButtonNode()
         self.setMainButton.isHidden = true
+        self.setMainButton.isAccessibilityElement = true
+        self.setMainButton.accessibilityTraits = .button
         
         self.mainNode = ASTextNode()
         self.mainNode.maximumNumberOfLines = 1
@@ -183,7 +185,8 @@ final class AvatarGalleryItemFooterContentNode: GalleryFooterContentNode {
                         return
                     }
                     self.actionButtonPressed()
-                }
+                },
+                accessibilityLabel: self.strings.Gallery_VoiceOver_Share
             ))
         }
 
@@ -196,7 +199,8 @@ final class AvatarGalleryItemFooterContentNode: GalleryFooterContentNode {
                         return
                     }
                     self.deleteButtonPressed()
-                }
+                },
+                accessibilityLabel: self.strings.Gallery_VoiceOver_Delete
             ))
         }
 
@@ -254,8 +258,8 @@ final class AvatarGalleryItemFooterContentNode: GalleryFooterContentNode {
     
     @objc private func deleteButtonPressed() {
         let sourceView: UIView
-        if let buttonPanelView = self.buttonPanel.view as? GlassControlPanelComponent.View, let itemView = buttonPanelView.rightItemView?.itemView(id: AnyHashable("delete")) {
-            sourceView = itemView
+        if let buttonPanelView = self.buttonPanel.view as? GlassControlPanelComponent.View, let rightItemView = buttonPanelView.rightItemView, rightItemView.itemView(id: AnyHashable("delete")) != nil {
+            sourceView = rightItemView.menuSourceView
         } else if let buttonPanelView = self.buttonPanel.view {
             sourceView = buttonPanelView
         } else {

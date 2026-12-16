@@ -130,6 +130,19 @@ final class NewContactScreenComponent: Component {
             self.resolvedPeerDisposable.dispose()
         }
         
+        /// The header reads Close, title, Done before the form; by frame the buttons (higher) would read before the title.
+        override var accessibilityElements: [Any]? {
+            get {
+                let header: [UIView] = [self.cancelButton.view, self.title.view, self.doneButton.view].compactMap { $0 }.filter { $0.superview === self }
+                var elements: [Any] = header
+                for subview in self.subviews where !header.contains(subview) && subview !== self.edgeEffectView {
+                    elements.append(subview)
+                }
+                return elements
+            } set(value) {
+            }
+        }
+        
         func scrollToTop() {
             self.scrollView.setContentOffset(CGPoint(), animated: true)
         }
@@ -336,6 +349,7 @@ final class NewContactScreenComponent: Component {
                     initialText: component.initialData.firstName ?? "",
                     resetText: nil,
                     placeholder: strings.UserInfo_FirstNamePlaceholder,
+                    clearButtonAccessibilityLabel: strings.WebSearch_RecentSectionClear,
                     autocapitalizationType: .sentences,
                     autocorrectionType: .default,
                     returnKeyType: .next,
@@ -357,6 +371,7 @@ final class NewContactScreenComponent: Component {
                     initialText: component.initialData.lastName ?? "",
                     resetText: nil,
                     placeholder: strings.UserInfo_LastNamePlaceholder,
+                    clearButtonAccessibilityLabel: strings.WebSearch_RecentSectionClear,
                     autocapitalizationType: .sentences,
                     autocorrectionType: .default,
                     returnKeyType: .next,
@@ -588,11 +603,12 @@ final class NewContactScreenComponent: Component {
                                 return
                             }
                             if case let .peer(peer, _) = self.resolvedPeer {
-                                if let infoController = component.context.sharedContext.makePeerInfoController(context: component.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                    if let navigationController = component.context.sharedContext.mainWindow?.viewController as? NavigationController {
+                                let context = component.context
+                                context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: self.environment?.controller(), push: { infoController in
+                                    if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
                                         navigationController.pushViewController(infoController)
                                     }
-                                }
+                                })
                             } else {
                                 self.sendInvite()
                             }
@@ -891,6 +907,9 @@ final class NewContactScreenComponent: Component {
                     self.addSubview(titleView)
                 }
                 transition.setFrame(view: titleView, frame: titleFrame)
+                titleView.isAccessibilityElement = true
+                titleView.accessibilityLabel = strings.AddContact_Title
+                titleView.accessibilityTraits = .header
             }
             
             let barButtonSize = CGSize(width: 44.0, height: 44.0)
@@ -912,7 +931,8 @@ final class NewContactScreenComponent: Component {
                             return
                         }
                         controller.dismiss()
-                    }
+                    },
+                    accessibility: ComponentAccessibility(label: strings.Common_Close)
                 )),
                 environment: {},
                 containerSize: barButtonSize
@@ -954,7 +974,8 @@ final class NewContactScreenComponent: Component {
                             controller.complete(result: input)
                         }
                         controller.dismiss()
-                    }
+                    },
+                    accessibility: ComponentAccessibility(label: strings.Common_Done)
                 )),
                 environment: {},
                 containerSize: barButtonSize
@@ -991,23 +1012,29 @@ public class NewContactScreen: ViewControllerComponentContainer {
         fileprivate let lastName: String?
         fileprivate let phoneNumber: String?
         fileprivate let shareViaException: Bool
+        /// A contact card the new contact starts from (a shared vCard): saving to the phone keeps its other fields
+        /// (emails, addresses, links, birthday, organization) under the edited name and number.
+        fileprivate let contactData: DeviceContactExtendedData?
         
         fileprivate init(
             peer: EnginePeer?,
             firstName: String?,
             lastName: String?,
             phoneNumber: String?,
-            shareViaException: Bool
+            shareViaException: Bool,
+            contactData: DeviceContactExtendedData?
         ) {
             self.peer = peer
             self.firstName = firstName
             self.lastName = lastName
             self.phoneNumber = phoneNumber
             self.shareViaException = shareViaException
+            self.contactData = contactData
         }
     }
     
     private let context: AccountContext
+    private let initialData: InitialData
     fileprivate let completion: (EnginePeer?, DeviceContactStableId?, DeviceContactExtendedData?) -> Void
     private var isDismissed: Bool = false
             
@@ -1017,6 +1044,7 @@ public class NewContactScreen: ViewControllerComponentContainer {
         completion: @escaping (EnginePeer?, DeviceContactStableId?, DeviceContactExtendedData?) -> Void
     ) {
         self.context = context
+        self.initialData = initialData
         self.completion = completion
         
         let countriesConfiguration = context.currentCountriesConfiguration.with { $0 }
@@ -1050,7 +1078,8 @@ public class NewContactScreen: ViewControllerComponentContainer {
         firstName: String? = nil,
         lastName: String? = nil,
         phoneNumber: String? = nil,
-        shareViaException: Bool = false
+        shareViaException: Bool = false,
+        contactData: DeviceContactExtendedData? = nil
     ) -> InitialData {
         if case let .user(user) = peer {
             return InitialData(
@@ -1058,7 +1087,8 @@ public class NewContactScreen: ViewControllerComponentContainer {
                 firstName: firstName ?? user.firstName,
                 lastName: lastName ?? user.lastName,
                 phoneNumber: user.phone ?? phoneNumber,
-                shareViaException: shareViaException
+                shareViaException: shareViaException,
+                contactData: contactData
             )
         } else {
             return InitialData(
@@ -1066,7 +1096,8 @@ public class NewContactScreen: ViewControllerComponentContainer {
                 firstName: firstName,
                 lastName: lastName,
                 phoneNumber: phoneNumber,
-                shareViaException: false
+                shareViaException: false,
+                contactData: contactData
             )
         }
     }
@@ -1098,7 +1129,8 @@ public class NewContactScreen: ViewControllerComponentContainer {
         }
         
         if result.syncContactToPhone, let contactDataManager = self.context.sharedContext.contactDataManager {
-            var urls: [DeviceContactUrlData] = []
+            let baseContactData = self.initialData.contactData
+            var urls: [DeviceContactUrlData] = baseContactData?.urls ?? []
             if let peer = result.peer {
                 // Save the peer's @username as the Telegram link (upstream PR #740); without a
                 // username there is no working link to save, so no Telegram URL row.
@@ -1117,9 +1149,19 @@ public class NewContactScreen: ViewControllerComponentContainer {
                 }
             }
             
-            var phoneNumbers: [DeviceContactPhoneNumberData] = []
+            // The card's numbers stay; the edited number leads, replacing the one it was edited from.
+            var phoneNumbers: [DeviceContactPhoneNumberData] = baseContactData?.basicData.phoneNumbers ?? []
             if !result.phoneNumber.isEmpty {
-                phoneNumbers.append(DeviceContactPhoneNumberData(label: defaultContactLabel, value: result.phoneNumber))
+                let editedNumber = formatPhoneNumber(result.phoneNumber)
+                if let initialNumber = self.initialData.phoneNumber, formatPhoneNumber(initialNumber) != editedNumber {
+                    phoneNumbers.removeAll(where: { formatPhoneNumber($0.value) == formatPhoneNumber(initialNumber) })
+                }
+                if let index = phoneNumbers.firstIndex(where: { formatPhoneNumber($0.value) == editedNumber }) {
+                    let existing = phoneNumbers.remove(at: index)
+                    phoneNumbers.insert(existing, at: 0)
+                } else {
+                    phoneNumbers.insert(DeviceContactPhoneNumberData(label: defaultContactLabel, value: result.phoneNumber), at: 0)
+                }
             }
             let composedContactData = DeviceContactExtendedData(
                 basicData: DeviceContactBasicData(
@@ -1127,19 +1169,19 @@ public class NewContactScreen: ViewControllerComponentContainer {
                     lastName: result.lastName,
                     phoneNumbers: phoneNumbers
                 ),
-                middleName: "",
-                prefix: "",
-                suffix: "",
-                organization: "",
-                jobTitle: "",
-                department: "",
-                emailAddresses: [],
+                middleName: baseContactData?.middleName ?? "",
+                prefix: baseContactData?.prefix ?? "",
+                suffix: baseContactData?.suffix ?? "",
+                organization: baseContactData?.organization ?? "",
+                jobTitle: baseContactData?.jobTitle ?? "",
+                department: baseContactData?.department ?? "",
+                emailAddresses: baseContactData?.emailAddresses ?? [],
                 urls: urls,
-                addresses: [],
-                birthdayDate: nil,
-                socialProfiles: [],
-                instantMessagingProfiles: [],
-                note: ""
+                addresses: baseContactData?.addresses ?? [],
+                birthdayDate: baseContactData?.birthdayDate,
+                socialProfiles: baseContactData?.socialProfiles ?? [],
+                instantMessagingProfiles: baseContactData?.instantMessagingProfiles ?? [],
+                note: baseContactData?.note ?? ""
             )
             let _ = (contactDataManager.createContactWithData(composedContactData)
             |> deliverOnMainQueue).start(next: { [weak self] contactIdAndData in

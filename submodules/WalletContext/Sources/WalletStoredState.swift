@@ -27,6 +27,7 @@ struct WalletStoredTransaction: Codable, Equatable, Sendable {
         private enum CodingKeys: String, CodingKey {
             case kind
             case userId
+            case channelId
             case address
             case providerName
             case ownProfile
@@ -49,7 +50,7 @@ struct WalletStoredTransaction: Codable, Equatable, Sendable {
                 )
             case .channel:
                 self = .channel(
-                    id: EnginePeer.Id(try container.decode(Int64.self, forKey: .userId))
+                    id: EnginePeer.Id(try container.decodeIfPresent(Int64.self, forKey: .channelId) ?? container.decode(Int64.self, forKey: .userId))
                 )
             case .telegramGift:
                 self = .telegramGift(ownProfile: try container.decodeIfPresent(Bool.self, forKey: .ownProfile) ?? false)
@@ -116,6 +117,8 @@ struct WalletStoredTransaction: Codable, Equatable, Sendable {
     let commentEncrypted: Bool?
     let currency: WalletContext.Transaction.Currency
     let collectible: WalletContext.Transaction.CollectibleTransfer?
+    let onchainGiftAction: WalletOnchainGiftAction?
+    let stakingAction: WalletStakingAction?
     let status: WalletContext.Transaction.Status
 
     init(_ transaction: WalletContext.Transaction) {
@@ -159,6 +162,8 @@ struct WalletStoredTransaction: Codable, Equatable, Sendable {
         self.commentEncrypted = transaction.commentEncrypted
         self.currency = transaction.currency
         self.collectible = transaction.collectible
+        self.onchainGiftAction = transaction.onchainGiftAction
+        self.stakingAction = transaction.stakingAction
         self.status = transaction.status
     }
 
@@ -206,7 +211,9 @@ struct WalletStoredTransaction: Codable, Equatable, Sendable {
             currency: self.currency,
             collectible: self.collectible,
             status: self.status,
-            kind: self.kind
+            kind: self.kind,
+            onchainGiftAction: self.onchainGiftAction,
+            stakingAction: self.stakingAction
         )
     }
 }

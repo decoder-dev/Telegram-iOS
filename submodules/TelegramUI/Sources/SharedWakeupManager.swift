@@ -121,6 +121,7 @@ public final class SharedWakeupManager {
         self.acquireIdleExtension = acquireIdleExtension
         self.presentationData = presentationData
         
+        #if !targetEnvironment(macCatalyst)
         self.accountSettingsDisposable = (activeAccounts
         |> mapToSignal { activeAccounts -> Signal<Bool, NoError> in
             guard let account = activeAccounts.primary else {
@@ -143,6 +144,7 @@ public final class SharedWakeupManager {
             }
             self.enableBackgroundTasks = isEnabled
         })
+        #endif
         
         self.inForegroundDisposable = (inForeground
         |> deliverOnMainQueue).startStrict(next: { [weak self] value in
@@ -164,8 +166,10 @@ public final class SharedWakeupManager {
                 strongSelf.pendingBackgroundStoryProcessingTaskTimer?.invalidate()
                 strongSelf.pendingBackgroundStoryProcessingTaskTimer = nil
             }
+            #if !targetEnvironment(macCatalyst)
             strongSelf.updateBackgroundProcessingTaskStateFromPendingMediaUploads()
             strongSelf.updateBackgroundProcessingTaskStateFromPendingStoryUploads()
+            #endif
             strongSelf.checkTasks()
         })
         
@@ -187,9 +191,7 @@ public final class SharedWakeupManager {
             guard let mediaManager = mediaManager else {
                 return
             }
-            if !inForeground, let accountAndActive = accountAndActive, !accountAndActive.1 {
-                mediaManager.audioSession.dropAll()
-            }
+            mediaManager.audioSession.dropAll()
         })
         
         self.tasksDisposable = (activeAccounts
@@ -278,6 +280,7 @@ public final class SharedWakeupManager {
             strongSelf.checkTasks()
         })
         
+        #if !targetEnvironment(macCatalyst)
         self.pendingMediaUploadsDisposable = (activeAccounts
         |> deliverOnMainQueue
         |> mapToSignal { _, accounts -> Signal<[PendingMediaUploadKey: Float], NoError> in
@@ -358,6 +361,7 @@ public final class SharedWakeupManager {
             strongSelf.pendingStoryUploadsByKey = pendingStoryUploadsByKey
             strongSelf.updateBackgroundProcessingTaskStateFromPendingStoryUploads()
         })
+        #endif
     }
     
     deinit {
@@ -378,6 +382,8 @@ public final class SharedWakeupManager {
         }
     }
     
+    // Continued-processing tasks for media and story uploads are available only on iOS.
+    #if !targetEnvironment(macCatalyst)
     private func updateBackgroundProcessingTaskStateFromPendingMediaUploads() {
         if !self.enableBackgroundTasks {
             return
@@ -896,6 +902,7 @@ public final class SharedWakeupManager {
             Logger.shared.log("Wakeup", "Story BGTaskScheduler submit error: \(e)")
         }
     }
+    #endif
     
     func allowBackgroundTimeExtension(timeout: Double, extendNow: Bool = false) {
         let shouldCheckTasks = self.allowBackgroundTimeExtensionDeadline == nil
@@ -1177,6 +1184,7 @@ public final class SharedWakeupManager {
                 }
                 account.shouldExplicitelyKeepWorkerConnections.set(.single(tasks.backgroundAudio || tasks.backgroundLocation || tasks.importantTasks.pendingStoryCount != 0 || tasks.importantTasks.pendingMessageCount != 0))
                 account.shouldKeepOnlinePresence.set(.single(primary && self.inForeground))
+                account.applicationInForeground.set(.single(self.inForeground))
                 account.shouldKeepBackgroundDownloadConnections.set(.single(tasks.backgroundDownloads))
             }
             
@@ -1224,6 +1232,7 @@ public final class SharedWakeupManager {
                 })
                 account.shouldBeServiceTaskMaster.set(.single(.never))
                 account.shouldKeepOnlinePresence.set(.single(false))
+                account.applicationInForeground.set(.single(false))
                 account.shouldKeepBackgroundDownloadConnections.set(.single(false))
             }
             

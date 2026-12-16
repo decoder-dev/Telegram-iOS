@@ -30,7 +30,10 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
     
     private let titleNode: ASTextNode
     private let currentOptionNode: ASTextNode
+    private let titleActivateAreaNode: AccessibilityAreaNode
+    private let currentOptionActivateAreaNode: AccessibilityAreaNode
     private let termsNode: ImmediateTextNode
+    private let termsActivateAreaNode: AccessibilityAreaNode
     
     private let firstNameField: TextFieldNode
     private let lastNameField: TextFieldNode
@@ -97,6 +100,11 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
         self.titleNode.displaysAsynchronously = false
         self.titleNode.attributedText = NSAttributedString(string: self.strings.Login_InfoTitle, font: Font.semibold(floor(listFontSize * 28.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor)
         self.titleNode.accessibilityIdentifier = "Auth.SetName.Title"
+        // VoiceOver: the title and the text through area nodes positioned in layout, as on the phone, code and
+        // password screens.
+        self.titleActivateAreaNode = AccessibilityAreaNode()
+        self.titleActivateAreaNode.accessibilityLabel = self.strings.Login_InfoTitle
+        self.titleActivateAreaNode.accessibilityTraits = [.staticText, .header]
 
         self.currentOptionNode = ASTextNode()
         self.currentOptionNode.isUserInteractionEnabled = false
@@ -110,6 +118,9 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
         let body = MarkdownAttributeSet(font: termsFont, textColor: theme.list.itemSecondaryTextColor)
         let link = MarkdownAttributeSet(font: termsFont, textColor: theme.list.itemAccentColor, additionalAttributes: [TelegramTextAttributes.URL: ""])
         self.termsNode.attributedText = parseMarkdownIntoAttributedString(strings.Login_TermsOfServiceLabel.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "]", with: "]()"), attributes: MarkdownAttributes(body: body, bold: body, link: link, linkAttribute: { _ in nil }), textAlignment: .center)
+        
+        // VoiceOver: one link element over the text; activating it opens the Terms of Service, as a tap on the link does.
+        self.termsActivateAreaNode = AccessibilityAreaNode()
         
         self.firstSeparatorNode = ASDisplayNode()
         self.firstSeparatorNode.isLayerBacked = true
@@ -133,6 +144,7 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
         self.firstNameField.textField.keyboardAppearance = theme.rootController.keyboardColor.keyboardAppearance
         self.firstNameField.textField.tintColor = theme.list.itemAccentColor
         self.firstNameField.textField.accessibilityIdentifier = "Auth.SetName.FirstNameField"
+        self.firstNameField.textField.accessibilityLabel = self.strings.UserInfo_FirstNamePlaceholder
 
         self.lastNameField = TextFieldNode()
         self.lastNameField.textField.font = fieldFont
@@ -148,6 +160,7 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
         self.lastNameField.textField.keyboardAppearance = theme.rootController.keyboardColor.keyboardAppearance
         self.lastNameField.textField.tintColor = theme.list.itemAccentColor
         self.lastNameField.textField.accessibilityIdentifier = "Auth.SetName.LastNameField"
+        self.lastNameField.textField.accessibilityLabel = self.strings.UserInfo_LastNamePlaceholder
 
         self.currentPhotoNode = ASImageNode()
         self.currentPhotoNode.isUserInteractionEnabled = false
@@ -163,6 +176,9 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
                 
         self.addPhotoButton.addSubnode(self.currentPhotoNode)
         self.addPhotoButton.allowsGroupOpacity = true
+        // The camera icon (or the chosen photo) has no text: it reads as the action it starts.
+        self.addPhotoButton.accessibilityLabel = self.strings.Settings_SetProfilePhoto
+        self.addPhotoButton.accessibilityTraits = .button
         
         self.proceedNode = SolidRoundedButtonNode(title: self.strings.Login_Continue, theme: SolidRoundedButtonTheme(theme: self.theme), glass: false, height: 50.0, cornerRadius: 50.0 * 0.5)
         self.proceedNode.progressType = .embedded
@@ -247,18 +263,16 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
             layout = layout.withUpdatedInputHeight(previousInputHeight)
         }
         
-        // iPhone Duo: beside a side strip the content keeps to the band between the side insets. With equal
-        // insets (every other phone) it keeps the full width.
-        let insetsDiffer = layout.safeInsets.left != layout.safeInsets.right
-        let bandMinX: CGFloat = insetsDiffer ? layout.safeInsets.left : 0.0
-        let bandWidth: CGFloat = insetsDiffer ? layout.size.width - layout.safeInsets.left - layout.safeInsets.right : layout.size.width
+        // iPhone Duo: beside a side strip the content keeps to the band between the side insets; on the unfolded screen it
+        // is centered on the full width, clear of the strip on both sides (authorizationContentBand). With equal insets
+        // (every other phone) it keeps the full width.
+        let (bandMinX, bandWidth) = authorizationContentBand(layout: layout)
         
         let maximumWidth: CGFloat = min(430.0, bandWidth)
         
-        // The bottom button spans iPhone Duo's side strip; it keeps clear only of a corner block at the bottom.
-        let bottomSideInsets = layout.bottomEdgeSideInsets()
-        let bottomBandMinX: CGFloat = insetsDiffer ? bottomSideInsets.left : 0.0
-        let bottomBandWidth: CGFloat = insetsDiffer ? layout.size.width - bottomSideInsets.left - bottomSideInsets.right : layout.size.width
+        // iPhone Duo: the bottom button keeps to the content's axis (authorizationBottomBand): unfolded it spans the
+        // side strip, clear only of a corner block at the bottom; folded it keeps to the content band.
+        let (bottomBandMinX, bottomBandWidth) = authorizationBottomBand(layout: layout)
         let bottomMaximumWidth: CGFloat = min(430.0, bottomBandWidth)
         
         var insets = layout.insets(options: [.statusBar])

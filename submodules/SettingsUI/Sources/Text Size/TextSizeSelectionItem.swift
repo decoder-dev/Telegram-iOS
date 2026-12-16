@@ -10,6 +10,8 @@ import SliderComponent
 import ItemListUI
 import PresentationDataUtils
 import AppBundle
+import ComponentFlow
+import SliderComponent
 
 func bubbleRadiusSliderValue(_ radius: Int) -> CGFloat {
     return CGFloat(max(4, min(30, radius)) - 4)
@@ -180,10 +182,7 @@ class BubbleSettingsRadiusItemNode: ListViewItemNode, ItemListItemNode {
             var updatedLeftIcon: UIImage?
             var updatedRightIcon: UIImage?
             
-            var themeUpdated = false
             if currentItem?.theme !== item.theme {
-                themeUpdated = true
-                
                 updatedLeftIcon = generateTintedImage(image: UIImage(bundleImageName: "Instant View/SettingsFontMinIcon"), color: item.theme.list.itemPrimaryTextColor)
                 updatedRightIcon = generateTintedImage(image: UIImage(bundleImageName: "Instant View/SettingsFontMaxIcon"), color: item.theme.list.itemPrimaryTextColor)
             }
@@ -289,7 +288,38 @@ class BubbleSettingsRadiusItemNode: ListViewItemNode, ItemListItemNode {
                     strongSelf.leftIconNode.isHidden = !item.displayIcons
                     strongSelf.rightIconNode.isHidden = !item.displayIcons
                     
-                    if let sliderView = strongSelf.sliderView {
+                    let sliderInset: CGFloat = item.displayIcons ? 38.0 : 16.0
+                    let sliderSize = strongSelf.slider.update(
+                        transition: .immediate,
+                        component: AnyComponent(
+                            SliderComponent(
+                                content: .discrete(.init(
+                                    valueCount: 5,
+                                    value: (item.value - 8) / 2,
+                                    markPositions: true,
+                                    valueUpdated: { [weak self] position in
+                                        guard let self, let item = self.item else {
+                                            return
+                                        }
+                                        let value = position * 2 + 8
+                                        if value != item.value {
+                                            item.updated(value)
+                                        }
+                                    }
+                                )),
+                                useNative: true,
+                                trackBackgroundColor: item.theme.list.itemSwitchColors.frameColor,
+                                trackForegroundColor: item.enabled ? item.theme.list.itemAccentColor : item.theme.list.itemDisabledTextColor
+                            )
+                        ),
+                        environment: {},
+                        containerSize: CGSize(width: params.width - params.leftInset - params.rightInset - sliderInset * 2.0, height: 44.0)
+                    )
+                    if let sliderView = strongSelf.slider.view {
+                        if sliderView.superview == nil {
+                            strongSelf.view.insertSubview(sliderView, belowSubview: strongSelf.disabledOverlayNode.view)
+                        }
+                        sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + sliderInset, y: 8.0), size: sliderSize)
                         sliderView.isUserInteractionEnabled = item.enabled
                         sliderView.trackColor = item.enabled ? item.theme.list.itemAccentColor : item.theme.list.itemDisabledTextColor
                         

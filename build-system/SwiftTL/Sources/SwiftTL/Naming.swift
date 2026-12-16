@@ -3,7 +3,8 @@ import Foundation
 private let reservedIdentifiers: [String] = [
     "guard",
     "protocol",
-    "private"
+    "private",
+    "guard"
 ]
 
 extension String {

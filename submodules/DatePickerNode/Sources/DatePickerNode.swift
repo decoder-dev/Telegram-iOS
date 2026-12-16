@@ -363,6 +363,12 @@ public final class DatePickerNode: ASDisplayNode {
     private let previousButtonNode: HighlightableButtonNode
     private let nextButtonNode: HighlightableButtonNode
     
+    /// The day grid as one adjustable VoiceOver element (the day numbers are text nodes): swiping up/down moves the
+    /// selected date a day, as a tap on that day would.
+    private let gridAccessibilityNode: AccessibilityAreaNode
+    /// The height of the shown month's rows, for `gridAccessibilityNode`'s frame.
+    private var currentMonthHeight: CGFloat?
+    
     private var transitionFraction: CGFloat = 0.0
     
     private var validLayout: CGSize?
@@ -504,6 +510,17 @@ public final class DatePickerNode: ASDisplayNode {
         self.timeButtonNode.backgroundColor = theme.segmentedControlTheme.backgroundColor
         self.timeButtonNode.cornerRadius = 18.0
         
+        self.gridAccessibilityNode = AccessibilityAreaNode()
+        self.gridAccessibilityNode.accessibilityLabel = strings.VoiceOver_DatePicker_Date
+        self.gridAccessibilityNode.accessibilityTraits = .adjustable
+        
+        self.monthButtonNode.isAccessibilityElement = true
+        self.monthButtonNode.accessibilityTraits = .button
+        self.previousButtonNode.isAccessibilityElement = true
+        self.previousButtonNode.accessibilityLabel = strings.VoiceOver_DatePicker_PreviousMonth
+        self.nextButtonNode.isAccessibilityElement = true
+        self.nextButtonNode.accessibilityLabel = strings.VoiceOver_DatePicker_NextMonth
+        
         super.init()
         
         self.clipsToBounds = true
@@ -511,6 +528,7 @@ public final class DatePickerNode: ASDisplayNode {
         
         self.addSubnode(self.datePickerBackgroundNode)
         self.datePickerBackgroundNode.addSubnode(self.contentNode)
+        self.datePickerBackgroundNode.addSubnode(self.gridAccessibilityNode)
         
         self.dayNodes.forEach { self.datePickerBackgroundNode.addSubnode($0) }
         
@@ -567,6 +585,38 @@ public final class DatePickerNode: ASDisplayNode {
                 strongSelf.valueUpdated?(date)
             }
         }
+        
+        // A double tap would otherwise land as a tap in the middle of the grid and pick that day.
+        self.gridAccessibilityNode.activate = {
+            return true
+        }
+        self.gridAccessibilityNode.increment = { [weak self] in
+            self?.accessibilityMoveSelectedDay(by: 1)
+        }
+        self.gridAccessibilityNode.decrement = { [weak self] in
+            self?.accessibilityMoveSelectedDay(by: -1)
+        }
+    }
+    
+    /// VoiceOver's increment/decrement on the day grid: selects the day `offset` days from the selected one (or the
+    /// shown month's first day when nothing is selected yet) through the tap's path, so the same limits apply: a day
+    /// outside `minimumDate`...`maximumDate` is not selected. Crossing into another month shows that month.
+    private func accessibilityMoveSelectedDay(by offset: Int) {
+        let targetDate: Date
+        if let date = self.state.date {
+            guard let value = calendar.date(byAdding: .day, value: offset, to: date) else {
+                return
+            }
+            targetDate = value
+        } else {
+            targetDate = self.state.selectedMonth
+        }
+        let month = monthForDate(targetDate)
+        guard self.months.contains(month) else {
+            return
+        }
+        let day = calendar.component(.day, from: targetDate)
+        let _ = self.selectDay(day, inMonth: month)
     }
     
     override public func didLoad() {
@@ -657,44 +707,52 @@ public final class DatePickerNode: ASDisplayNode {
         
         let location = recognizer.location(in: monthNode.view)
         if let day = monthNode.dateAtPoint(location) {
-            let monthComponents = calendar.dateComponents([.month, .year], from: monthNode.month)
-            
-            var dateComponents: DateComponents
-            if let date = self.date {
-                dateComponents = calendar.dateComponents([.hour, .minute, .day, .month, .year], from: date)
-                dateComponents.year = monthComponents.year
-                dateComponents.month = monthComponents.month
-                dateComponents.day = Int(day)
-            } else {
-                dateComponents = DateComponents()
-                dateComponents.year = monthComponents.year
-                dateComponents.month = monthComponents.month
-                dateComponents.day = Int(day)
-                dateComponents.hour = 11
-                dateComponents.minute = 0
-            }
-            
-            if let date = calendar.date(from: dateComponents), date <= self.minimumDate {
-                let minimumDateComponents = calendar.dateComponents([.hour, .minute, .day, .month, .year], from: self.minimumDate)
-                if let hour = minimumDateComponents.hour {
-                    dateComponents.hour = hour + 3
-                }
-            }
-            
-            if let date = calendar.date(from: dateComponents), date > self.maximumDate {
-                let maximumDateComponents = calendar.dateComponents([.hour, .minute, .day, .month, .year], from: self.maximumDate)
-                if let hour = maximumDateComponents.hour {
-                    dateComponents.hour = hour - 1
-                }
-            }
-            
-            if let date = calendar.date(from: dateComponents), date >= self.minimumDate && date < self.maximumDate {
-                let updatedState = State(minDate: self.state.minDate, maxDate: self.state.maxDate, date: date, displayingMonthSelection: self.state.displayingMonthSelection, displayingDateSelection: self.state.displayingDateSelection, displayingTimeSelection: self.state.displayingTimeSelection, selectedMonth: monthNode.month)
-                self.updateState(updatedState, animated: false)
-                
-                self.valueUpdated?(date)
+            let _ = self.selectDay(Int(day), inMonth: monthNode.month)
+        }
+    }
+    
+    /// Selects `day` of `month` (a page's month), keeping the selected time of day, when the result is within the
+    /// limits. Returns whether it was selected.
+    private func selectDay(_ day: Int, inMonth month: Date) -> Bool {
+        let monthComponents = calendar.dateComponents([.month, .year], from: month)
+        
+        var dateComponents: DateComponents
+        if let date = self.date {
+            dateComponents = calendar.dateComponents([.hour, .minute, .day, .month, .year], from: date)
+            dateComponents.year = monthComponents.year
+            dateComponents.month = monthComponents.month
+            dateComponents.day = day
+        } else {
+            dateComponents = DateComponents()
+            dateComponents.year = monthComponents.year
+            dateComponents.month = monthComponents.month
+            dateComponents.day = day
+            dateComponents.hour = 11
+            dateComponents.minute = 0
+        }
+        
+        if let date = calendar.date(from: dateComponents), date <= self.minimumDate {
+            let minimumDateComponents = calendar.dateComponents([.hour, .minute, .day, .month, .year], from: self.minimumDate)
+            if let hour = minimumDateComponents.hour {
+                dateComponents.hour = hour + 3
             }
         }
+        
+        if let date = calendar.date(from: dateComponents), date > self.maximumDate {
+            let maximumDateComponents = calendar.dateComponents([.hour, .minute, .day, .month, .year], from: self.maximumDate)
+            if let hour = maximumDateComponents.hour {
+                dateComponents.hour = hour - 1
+            }
+        }
+        
+        if let date = calendar.date(from: dateComponents), date >= self.minimumDate && date < self.maximumDate {
+            let updatedState = State(minDate: self.state.minDate, maxDate: self.state.maxDate, date: date, displayingMonthSelection: self.state.displayingMonthSelection, displayingDateSelection: self.state.displayingDateSelection, displayingTimeSelection: self.state.displayingTimeSelection, selectedMonth: month)
+            self.updateState(updatedState, animated: false)
+            
+            self.valueUpdated?(date)
+            return true
+        }
+        return false
     }
     
     @objc private func panGesture(_ recognizer: UIPanGestureRecognizer) {
@@ -786,6 +844,7 @@ public final class DatePickerNode: ASDisplayNode {
                     }
                     
                     if i == self.currentIndex {
+                        self.currentMonthHeight = itemHeight
                         self.heightUpdated?(itemHeight)
                     }
                 }
@@ -836,11 +895,18 @@ public final class DatePickerNode: ASDisplayNode {
         transition.updateTransformRotation(node: self.monthArrowNode, angle: self.state.displayingMonthSelection ? CGFloat.pi / 2.0 : 0.0)
         
         self.monthButtonNode.frame = monthTextFrame.inset(by: UIEdgeInsets(top: -6.0, left: -6.0, bottom: -6.0, right: -30.0))
+        self.monthButtonNode.accessibilityLabel = self.monthTextNode.attributedText?.string
+        self.monthButtonNode.accessibilityTraits = self.state.displayingMonthSelection ? [.button, .selected] : .button
         
         self.previousButtonNode.isEnabled = self.currentIndex > 0
         self.previousButtonNode.frame = CGRect(x: size.width - sideInset - self.headerTrailingInset - 54.0, y: monthTextFrame.minY + 1.0, width: 10.0, height: 17.0)
         self.nextButtonNode.isEnabled = self.currentIndex < self.months.count - 1
         self.nextButtonNode.frame = CGRect(x: size.width - sideInset - self.headerTrailingInset - 13.0, y: monthTextFrame.minY + 1.0, width: 10.0, height: 17.0)
+        self.previousButtonNode.accessibilityTraits = self.previousButtonNode.isEnabled ? .button : [.button, .notEnabled]
+        self.nextButtonNode.accessibilityTraits = self.nextButtonNode.isEnabled ? .button : [.button, .notEnabled]
+        // While the month and year wheels are shown the arrows are faded out and the grid is covered.
+        self.previousButtonNode.accessibilityElementsHidden = self.state.displayingMonthSelection
+        self.nextButtonNode.accessibilityElementsHidden = self.state.displayingMonthSelection
         
         let date = self.date ?? Date()
         var t: time_t = Int(date.timeIntervalSince1970)

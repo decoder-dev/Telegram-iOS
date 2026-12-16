@@ -5,10 +5,9 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
-import CallScreen
-import GlassBackgroundComponent
-import AvatarNode
 import TelegramUIPreferences
+import CallScreen
+import AvatarNode
 import AccountContext
 import AnimatedCountLabelNode
 import ComponentFlow
@@ -47,12 +46,11 @@ private class CallStatusBarBackgroundNode: ASDisplayNode {
         case active
         case speaking
     }
-    private let wavesLayer: CallStatusBarWavesLayer
+    private let gradientLayer: CAGradientLayer
     private let initialTimestamp = CACurrentMediaTime()
     
     var audioLevel: Float = 0.0  {
         didSet {
-            self.wavesLayer.updateAudioLevel(CGFloat(self.audioLevel))
             self.updateBreath()
         }
     }
@@ -118,12 +116,6 @@ private class CallStatusBarBackgroundNode: ASDisplayNode {
         }
     }
     
-    var isDarkAppearance: Bool = false {
-        didSet {
-            self.wavesLayer.isDarkAppearance = self.isDarkAppearance
-        }
-    }
-    
     private func updateGradientColors() {
         let targetColors: (UIColor, UIColor)
         switch self.state {
@@ -138,42 +130,27 @@ private class CallStatusBarBackgroundNode: ASDisplayNode {
             case .late:
                 targetColors = (latePurple, latePink)
         }
-        self.wavesLayer.updateColors(targetColors, animated: CACurrentMediaTime() - self.initialTimestamp > 0.1)
-    }
-    
-    private let hierarchyTrackingNode: HierarchyTrackingNode
-    
-    var animationsEnabled: Bool = false {
-        didSet {
-            self.wavesLayer.isFlat = !self.animationsEnabled
-        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(CACurrentMediaTime() - self.initialTimestamp <= 0.1)
+        self.gradientLayer.colors = [targetColors.0.cgColor, targetColors.1.cgColor]
+        CATransaction.commit()
     }
 
     override init() {
-        self.wavesLayer = CallStatusBarWavesLayer(colors: (blue, lightBlue))
-        
-        var updateInHierarchy: ((Bool) -> Void)?
-        self.hierarchyTrackingNode = HierarchyTrackingNode({ value in
-            updateInHierarchy?(value)
-        })
+        self.gradientLayer = CAGradientLayer()
         
         super.init()
         
-        self.addSubnode(self.hierarchyTrackingNode)
-        
         self.isOpaque = false
-        
-        updateInHierarchy = { [weak self] value in
-            if let strongSelf = self {
-                strongSelf.wavesLayer.isInWindow = value
-            }
-        }
+        self.updateGradientColors()
     }
     
     override func didLoad() {
         super.didLoad()
         
-        self.layer.addSublayer(self.wavesLayer)
+        self.gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
+        self.gradientLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
+        self.view.layer.insertSublayer(self.gradientLayer, at: 0)
         self.breathLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
         self.breathLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
         self.breathLayer.opacity = 0.0
@@ -184,12 +161,8 @@ private class CallStatusBarBackgroundNode: ASDisplayNode {
     override func layout() {
         super.layout()
         
-        let wavesFrame = CGRect(origin: CGPoint(), size: CGSize(width: self.bounds.width, height: self.bounds.height + CallStatusBarWavesLayer.bottomOverflow))
-        if self.wavesLayer.frame != wavesFrame {
-            self.wavesLayer.frame = wavesFrame
-            self.wavesLayer.update(barHeight: self.bounds.height)
-            self.breathLayer.frame = self.bounds
-        }
+        self.gradientLayer.frame = self.bounds
+        self.breathLayer.frame = self.bounds
     }
 }
 
@@ -234,9 +207,6 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
     private let avatarRingLayer = CAShapeLayer()
     private var avatarPeerId: EnginePeer.Id?
     
-    /// iOS 26 Liquid Glass capsule that holds the avatar, title and timer, tinted with the theme's call colour. The bar's
-    /// gradient and waves stay behind it, so the glass refracts them.
-    private let glassView = GlassBackgroundView()
     private static let avatarDiameter: CGFloat = 18.0
     private static let avatarSpacing: CGFloat = 6.0
     
@@ -282,11 +252,13 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
         
         super.init()
 
+        // One element for the whole bar; a tap anywhere on it returns to the call (StatusBar's tap gesture).
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = [.button]
+
         self.addSubnode(self.hierarchyTrackingNode)
                 
         self.addSubnode(self.backgroundNode)
-        self.glassView.isUserInteractionEnabled = false
-        self.view.insertSubview(self.glassView, aboveSubview: self.backgroundNode.view)
         self.addSubnode(self.titleNode)
         self.addSubnode(self.subtitleNode)
         self.addSubnode(self.speakerNode)
@@ -312,7 +284,6 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
     public func update(content: Content) {
         if self.currentContent != content {
             self.currentContent = content
-            self.backgroundNode.animationsEnabled = content.sharedContext.energyUsageSettings.fullTranslucency
             if case .call = content {
                 self.backgroundNode.breathingEnabled = content.sharedContext.energyUsageSettings.fullTranslucency
             } else {
@@ -325,7 +296,7 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
     }
     
     public override var bottomOverhang: CGFloat {
-        return CallStatusBarWavesLayer.bottomOverflow
+        return 0.0
     }
     
     public override func update(size: CGSize) {
@@ -396,19 +367,6 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
         self.avatarRingLayer.opacity = Float(0.45 + 0.55 * value)
         self.avatarRingLayer.transform = CATransform3DMakeScale(1.0 + 0.12 * value, 1.0 + 0.12 * value, 1.0)
         CATransaction.commit()
-    }
-    
-    /// Liquid Glass capsule around the avatar, title and timer. It is a little wider than the cluster (tighter on the
-    /// avatar side, where the ring already adds room) and is hidden while a group-call message replaces the title.
-    private func layoutGlass(size: CGSize, verticalOrigin: CGFloat, contentHeight: CGFloat, clusterWidth: CGFloat, hasAvatar: Bool, isHidden: Bool) {
-        let height: CGFloat = 26.0
-        let horizontalPadding: CGFloat = hasAvatar ? 8.0 : 12.0
-        let width = min(size.width - 16.0, clusterWidth + horizontalPadding * 2.0)
-        let frame = CGRect(x: floor((size.width - width) / 2.0), y: verticalOrigin + floor((contentHeight - height) / 2.0), width: width, height: height)
-        let palette = self.presentationData.flatMap { CallScreenPalette(theme: $0.theme) } ?? .classicDay
-        self.glassView.frame = frame
-        self.glassView.update(size: frame.size, cornerRadius: height / 2.0, isDark: true, tintColor: GlassBackgroundView.TintColor(kind: .custom(style: .default, color: palette.statusBarActive[0].withAlphaComponent(0.32))), transition: .immediate)
-        ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut).updateAlpha(layer: self.glassView.layer, alpha: isHidden ? 0.0 : 1.0)
     }
     
     private func update() {
@@ -704,7 +662,6 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
             
             self.backgroundNode.connectingColor = color
             self.backgroundNode.palette = CallScreenPalette(theme: presentationData.theme)
-            self.backgroundNode.isDarkAppearance = presentationData.theme.overallDarkAppearance
             
             if requiresTimer {
                 if self.currentCallTimer == nil {
@@ -791,6 +748,22 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
             self.speakerNode.attributedText = NSAttributedString(string: speakerSubtitle, font: Font.regular(statusBarFontSize), textColor: .white)
         }
         
+        if let presentationData = self.presentationData {
+            self.accessibilityLabel = presentationData.strings.Call_StatusBar(title).string.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if displaySpeakerSubtitle {
+            self.accessibilityValue = speakerSubtitle
+        } else {
+            self.accessibilityValue = segments.map { segment -> String in
+                switch segment {
+                case let .text(_, string):
+                    return string.string
+                case let .number(_, string):
+                    return string.string
+                }
+            }.joined()
+        }
+        
         let spacing: CGFloat = 5.0
         let titleSize = self.titleNode.updateLayout(CGSize(width: 150.0, height: size.height))
         let subtitleSize = self.subtitleNode.updateLayout(size: CGSize(width: 150.0, height: size.height), animated: true)
@@ -807,8 +780,6 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
         let horizontalOrigin: CGFloat = floor((size.width - totalWidth) / 2.0)
         self.layoutAvatar(originX: horizontalOrigin, verticalOrigin: verticalOrigin, contentHeight: contentHeight)
         let titleOriginX = horizontalOrigin + avatarOffset
-        
-        self.layoutGlass(size: size, verticalOrigin: verticalOrigin, contentHeight: contentHeight, clusterWidth: totalWidth, hasAvatar: avatarOffset > 0.0, isHidden: isDisplayingMessage)
         
         let sizeChanged = self.titleNode.frame.size.width != titleSize.width
         

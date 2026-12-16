@@ -360,6 +360,7 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
                 textSelectionKnobColor: accentColor
             ),
             outgoing: chat.message.outgoing.withUpdated(
+                // Reaction pills follow the outgoing text colour, black on a light bubble (the base theme's are white).
                 bubble: chat.message.outgoing.bubble.withUpdated(
                     withWallpaper: chat.message.outgoing.bubble.withWallpaper.withUpdated(
                         fill: outgoingBubbleFillColors,

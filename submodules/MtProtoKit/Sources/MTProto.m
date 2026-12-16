@@ -1428,6 +1428,7 @@ static const NSUInteger MTMaxUnacknowledgedMessageCount = 64;
         {
             int64_t timeFixMessageId = [_sessionInfo generateClientMessageId:NULL];
             int32_t timeFixSeqNo = [_sessionInfo takeSeqNo:false];
+            [_timeFixMessageIds addObject:@(timeFixMessageId)];
             
             int64_t randomId = 0;
             arc4random_buf(&randomId, 8);
@@ -2023,6 +2024,7 @@ static uint32_t parsedBodyConstructor(NSData *data, NSUInteger bodyOffset) {
                         strongSelf->_unthrottleConnectionTimer = nil;
                         [strongSelf requestTransportTransaction];
                     } queue:[MTProto managerQueue].nativeQueue];
+                    [_unthrottleConnectionTimer start];
                 }
             } else {
                 if (currentTransport == _transport) {

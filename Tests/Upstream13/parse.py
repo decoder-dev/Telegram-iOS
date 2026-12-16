@@ -3,7 +3,10 @@ import pathlib
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-files = subprocess.check_output(['git', 'diff', '--name-only', '6fd195d294be0a6f5a831b2de5671250faaecbe8', '--', '*.swift'], cwd=ROOT).decode().splitlines()
+# This integration branch has an explicit snapshot commit as its common base. The former
+# Telegram 13.1 base is not an ancestor after the upstream history was joined.
+BASE = '44cabf60d403c564b7a91034b5ad15df0acf0b3d'
+files = subprocess.check_output(['git', 'diff', '--name-only', BASE, '--', '*.swift'], cwd=ROOT).decode().splitlines()
 files = [f for f in files if f.startswith(('Telegram/', 'submodules/')) and (ROOT / f).is_file()]
 for offset in range(0, len(files), 40):
     subprocess.run(['swiftc', '-frontend', '-parse', *files[offset:offset + 40]], cwd=ROOT, check=True, timeout=120)

@@ -38,6 +38,15 @@ public enum EditorToolKey: Int32, CaseIterable {
     ]
 }
 
+public func mediaEditorAdjustmentToolRange(_ key: EditorToolKey) -> (minValue: Float, maxValue: Float, startValue: Float) {
+    switch key {
+    case .brightness, .contrast, .saturation, .warmth, .highlights, .shadows, .vignette:
+        return (-1.0, 1.0, 0.0)
+    default:
+        return (0.0, 1.0, 0.0)
+    }
+}
+
 public struct VideoPositionChange: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case additional
@@ -233,7 +242,7 @@ public enum MediaCropOrientation: Int32 {
     case left
     case right
     
-    var rotation: CGFloat {
+    public var rotation: CGFloat {
         switch self {
         case .up:
             return 0.0
@@ -246,12 +255,25 @@ public enum MediaCropOrientation: Int32 {
         }
     }
     
-    var isSideward: Bool {
+    public var isSideward: Bool {
         switch self {
         case .left, .right:
             return true
         default:
             return false
+        }
+    }
+    
+    public var rotatedCCW: MediaCropOrientation {
+        switch self {
+        case .up:
+            return .left
+        case .left:
+            return .down
+        case .down:
+            return .right
+        case .right:
+            return .up
         }
     }
 }
@@ -283,6 +305,9 @@ public final class MediaEditorValues: Codable, Equatable, CustomStringConvertibl
             return false
         }
         if lhs.cropOrientation != rhs.cropOrientation {
+            return false
+        }
+        if lhs.cropPerspective != rhs.cropPerspective {
             return false
         }
         if lhs.gradientColors != rhs.gradientColors {
@@ -372,6 +397,9 @@ public final class MediaEditorValues: Codable, Equatable, CustomStringConvertibl
         if lhs.coverDimensions != rhs.coverDimensions {
             return false
         }
+        if lhs.imageDuration != rhs.imageDuration {
+            return false
+        }
         if lhs.nightTheme != rhs.nightTheme {
             return false
         }
@@ -417,6 +445,7 @@ public final class MediaEditorValues: Codable, Equatable, CustomStringConvertibl
         case cropRotation
         case cropMirroring
         case cropOrientation
+        case cropPerspective
         case gradientColors
         case videoTrimRange
         case videoBounce
@@ -605,6 +634,7 @@ public final class MediaEditorValues: Codable, Equatable, CustomStringConvertibl
     public let cropRotation: CGFloat
     public let cropMirroring: Bool
     public let cropOrientation: MediaCropOrientation?
+    public let cropPerspective: MediaEditorCropPerspective
     
     public let gradientColors: [UIColor]?
     
@@ -650,6 +680,8 @@ public final class MediaEditorValues: Codable, Equatable, CustomStringConvertibl
     public let qualityPreset: MediaQualityPreset?
     public let videoMessageEncoding: VideoMessageEncodingProfile?
     
+    public let imageDuration: Double?
+    
     var isStory: Bool {
         return self.qualityPreset == nil
     }
@@ -679,6 +711,7 @@ public final class MediaEditorValues: Codable, Equatable, CustomStringConvertibl
         cropRotation: CGFloat,
         cropMirroring: Bool,
         cropOrientation: MediaCropOrientation?,
+        cropPerspective: MediaEditorCropPerspective,
         gradientColors: [UIColor]?,
         videoTrimRange: Range<Double>?,
         videoBounce: Bool,
@@ -721,6 +754,7 @@ public final class MediaEditorValues: Codable, Equatable, CustomStringConvertibl
         self.cropRotation = cropRotation
         self.cropMirroring = cropMirroring
         self.cropOrientation = cropOrientation
+        self.cropPerspective = cropPerspective
         self.gradientColors = gradientColors
         self.videoTrimRange = videoTrimRange
         self.videoBounce = videoBounce
@@ -771,6 +805,7 @@ public final class MediaEditorValues: Codable, Equatable, CustomStringConvertibl
         self.cropRotation = try container.decode(CGFloat.self, forKey: .cropRotation)
         self.cropMirroring = try container.decode(Bool.self, forKey: .cropMirroring)
         self.cropOrientation = (try container.decodeIfPresent(Int32.self, forKey: .cropOrientation)).flatMap { MediaCropOrientation(rawValue: $0) }
+        self.cropPerspective = try container.decodeIfPresent(MediaEditorCropPerspective.self, forKey: .cropPerspective) ?? .zero
         
         if let gradientColors = try container.decodeIfPresent([DrawingColor].self, forKey: .gradientColors) {
             self.gradientColors = gradientColors.map { $0.toUIColor() }
@@ -849,6 +884,9 @@ public final class MediaEditorValues: Codable, Equatable, CustomStringConvertibl
         try container.encode(self.cropRotation, forKey: .cropRotation)
         try container.encode(self.cropMirroring, forKey: .cropMirroring)
         try container.encodeIfPresent(self.cropOrientation?.rawValue, forKey: .cropOrientation)
+        if !self.cropPerspective.isZero {
+            try container.encode(self.cropPerspective, forKey: .cropPerspective)
+        }
         
         if let gradientColors = self.gradientColors {
             try container.encode(gradientColors.map { DrawingColor(color: $0) }, forKey: .gradientColors)
@@ -1095,6 +1133,10 @@ public final class MediaEditorValues: Codable, Equatable, CustomStringConvertibl
         
         if let cropOrientation = self.cropOrientation {
             components.append("cropOrientation: \(cropOrientation)")
+        }
+        
+        if !self.cropPerspective.isZero {
+            components.append("cropPerspective: \(self.cropPerspective.vertical), \(self.cropPerspective.horizontal)")
         }
         
         if let gradientColors = self.gradientColors, !gradientColors.isEmpty {
@@ -1916,6 +1958,97 @@ private let hasHEVCHardwareEncoder: Bool = {
     return result == noErr
 }()
 
+
+public func mediaEditorNonStoryCanvasSize(originalDimensions: PixelDimensions) -> CGSize {
+    let maxSize = CGSize(width: 1920.0, height: 1920.0)
+    return targetSize(cropSize: originalDimensions.cgSize.aspectFitted(maxSize))
+}
+
+public extension MediaQualityPreset {
+    init(legacyPresetRawValue: UInt32) {
+        switch legacyPresetRawValue {
+        case 0:
+            self = .compressedDefault
+        case 1:
+            self = .compressedVeryLow
+        case 2:
+            self = .compressedLow
+        case 3:
+            self = .compressedMedium
+        case 4:
+            self = .compressedHigh
+        case 5:
+            self = .compressedVeryHigh
+        case 6:
+            self = .animation
+        case 7:
+            self = .videoMessage
+        case 8:
+            self = .profileLow
+        case 9:
+            self = .profile
+        case 10:
+            self = .profileHigh
+        case 11:
+            self = .profileVeryHigh
+        default:
+            self = .compressedMedium
+        }
+    }
+}
+
+public func mediaEditorImageExportDuration(values: MediaEditorValues) -> Double {
+    if let imageDuration = values.imageDuration, imageDuration > 0.0 {
+        return imageDuration
+    }
+    return 5.0
+}
+
+public func chatMediaEditorValues(peerId: EnginePeer.Id, originalDimensions: PixelDimensions, qualityPreset: MediaQualityPreset, videoIsMirrored: Bool = false) -> MediaEditorValues {
+    return MediaEditorValues(
+        peerId: peerId,
+        originalDimensions: originalDimensions,
+        cropOffset: .zero,
+        cropRect: nil,
+        cropScale: 1.0,
+        cropRotation: 0.0,
+        cropMirroring: videoIsMirrored,
+        cropOrientation: nil,
+        cropPerspective: .zero,
+        gradientColors: nil,
+        videoTrimRange: nil,
+        videoBounce: false,
+        videoIsMuted: false,
+        videoIsFullHd: false,
+        videoIsMirrored: videoIsMirrored,
+        videoVolume: 1.0,
+        additionalVideoPath: nil,
+        additionalVideoIsDual: false,
+        additionalVideoMirroringChanges: [],
+        additionalVideoPosition: nil,
+        additionalVideoScale: nil,
+        additionalVideoRotation: nil,
+        additionalVideoPositionChanges: [],
+        additionalVideoTrimRange: nil,
+        additionalVideoOffset: nil,
+        additionalVideoVolume: nil,
+        collage: [],
+        nightTheme: false,
+        drawing: nil,
+        maskDrawing: nil,
+        entities: [],
+        toolValues: [:],
+        audioTrack: nil,
+        audioTrackTrimRange: nil,
+        audioTrackOffset: nil,
+        audioTrackVolume: nil,
+        audioTrackSamples: nil,
+        collageTrackSamples: nil,
+        coverImageTimestamp: nil,
+        coverDimensions: nil,
+        qualityPreset: qualityPreset
+    )
+}
 
 func targetSize(cropSize: CGSize, rotateSideward: Bool = false) -> CGSize {
     let blockSize: CGFloat = 16.0

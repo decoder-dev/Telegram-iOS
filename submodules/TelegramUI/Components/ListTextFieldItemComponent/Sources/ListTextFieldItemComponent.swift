@@ -31,11 +31,14 @@ public final class ListTextFieldItemComponent: Component {
     public let initialText: String
     public let resetText: ResetText?
     public let placeholder: String
+    /// VoiceOver label of the clear button, which shows only an icon (the search bar's "Clear").
+    public let clearButtonAccessibilityLabel: String?
     public let characterLimit: Int?
     public let hasClearButton: Bool
     public let autocapitalizationType: UITextAutocapitalizationType
     public let autocorrectionType: UITextAutocorrectionType
     public let returnKeyType: UIReturnKeyType
+    public let isSecureTextEntry: Bool
     public let contentInsets: UIEdgeInsets
     public let fontSize: CGFloat
     public let updated: ((String) -> Void)?
@@ -49,11 +52,13 @@ public final class ListTextFieldItemComponent: Component {
         initialText: String,
         resetText: ResetText? = nil,
         placeholder: String,
+        clearButtonAccessibilityLabel: String? = nil,
         characterLimit: Int? = nil,
         hasClearButton: Bool = true,
         autocapitalizationType: UITextAutocapitalizationType = .sentences,
         autocorrectionType: UITextAutocorrectionType = .default,
         returnKeyType: UIReturnKeyType = .default,
+        isSecureTextEntry: Bool = false,
         contentInsets: UIEdgeInsets = .zero,
         fontSize: CGFloat = 17.0,
         updated: ((String) -> Void)?,
@@ -66,11 +71,13 @@ public final class ListTextFieldItemComponent: Component {
         self.initialText = initialText
         self.resetText = resetText
         self.placeholder = placeholder
+        self.clearButtonAccessibilityLabel = clearButtonAccessibilityLabel
         self.characterLimit = characterLimit
         self.hasClearButton = hasClearButton
         self.autocapitalizationType = autocapitalizationType
         self.autocorrectionType = autocorrectionType
         self.returnKeyType = returnKeyType
+        self.isSecureTextEntry = isSecureTextEntry
         self.contentInsets = contentInsets
         self.fontSize = fontSize
         self.updated = updated
@@ -95,6 +102,9 @@ public final class ListTextFieldItemComponent: Component {
         if lhs.placeholder != rhs.placeholder {
             return false
         }
+        if lhs.clearButtonAccessibilityLabel != rhs.clearButtonAccessibilityLabel {
+            return false
+        }
         if lhs.characterLimit != rhs.characterLimit {
             return false
         }
@@ -108,6 +118,9 @@ public final class ListTextFieldItemComponent: Component {
             return false
         }
         if lhs.returnKeyType != rhs.returnKeyType {
+            return false
+        }
+        if lhs.isSecureTextEntry != rhs.isSecureTextEntry {
             return false
         }
         if lhs.contentInsets != rhs.contentInsets {
@@ -255,6 +268,9 @@ public final class ListTextFieldItemComponent: Component {
             if self.textField.returnKeyType != component.returnKeyType {
                 self.textField.returnKeyType = component.returnKeyType
             }
+            if self.textField.isSecureTextEntry != component.isSecureTextEntry {
+                self.textField.isSecureTextEntry = component.isSecureTextEntry
+            }
             
             let themeUpdated = component.theme !== previousComponent?.theme
             let fontSizeUpdated = component.fontSize != previousComponent?.fontSize
@@ -301,6 +317,8 @@ public final class ListTextFieldItemComponent: Component {
                 
                 placeholderView.isHidden = !self.currentText.isEmpty
             }
+            // The placeholder is drawn by its own view, not by the field, so the field is labelled with it for VoiceOver.
+            self.textField.accessibilityLabel = component.placeholder.isEmpty ? nil : component.placeholder
             
             transition.setFrame(view: self.textField, frame: CGRect(origin: CGPoint(x: component.contentInsets.left, y: 0.0), size: CGSize(width: availableSize.width - component.contentInsets.left - component.contentInsets.right - textFieldRightInset, height: contentHeight)))
             
@@ -322,7 +340,8 @@ public final class ListTextFieldItemComponent: Component {
                             self.setText(text: "", updateState: true)
                         },
                         animateAlpha: false,
-                        animateScale: true
+                        animateScale: true,
+                        accessibility: listTextFieldClearButtonAccessibility(label: component.clearButtonAccessibilityLabel)
                     )),
                     environment: {},
                     containerSize: CGSize(width: 44.0, height: 44.0)
@@ -383,4 +402,12 @@ public final class ListTextFieldItemComponent: Component {
     public func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
+}
+
+/// The clear button's VoiceOver description: its label when the host gives one (the button shows only an icon).
+func listTextFieldClearButtonAccessibility(label: String?) -> ComponentAccessibility? {
+    guard let label, !label.isEmpty else {
+        return nil
+    }
+    return ComponentAccessibility(label: label)
 }

@@ -138,6 +138,7 @@ private final class PeerInfoScreenActionItemNode: PeerInfoScreenItemNode {
         self.textNode.maximumNumberOfLines = titleFont.pointSize >= PresentationLayoutMetrics.multilineTextThreshold ? 0 : 1
         self.textNode.attributedText = NSAttributedString(string: item.text, font: titleFont, textColor: textColorValue)
         self.activateArea.accessibilityLabel = item.text
+        self.activateArea.applyPeerInfoRowAction(item.action)
         
         let textSize = self.textNode.updateLayout(CGSize(width: max(1.0, width - (leftInset + rightInset)), height: .greatestFiniteMagnitude))
         let height = textSize.height + 32.0

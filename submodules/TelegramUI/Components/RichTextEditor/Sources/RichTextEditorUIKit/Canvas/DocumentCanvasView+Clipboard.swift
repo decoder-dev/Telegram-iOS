@@ -104,6 +104,9 @@ extension DocumentCanvasView {
            let frag = try? DocumentCodec.decode(data), !frag.blocks.isEmpty {
             return frag
         }
+        // RTF the host wrote beside its own copy pastes as written; any other is read as a copied page's.
+        let isHostCopy = !hostCopyPasteboardTypes.isEmpty && pb.contains(pasteboardTypes: hostCopyPasteboardTypes)
+        let paragraphSpacing: RTFImport.ParagraphSpacing = isHostCopy ? .ignored : .blankLinesBetweenBodyParagraphs
         if let data = pb.data(forPasteboardType: "public.rtf"),
            let frag = RTFConversion.fragment(fromRTF: data), !frag.blocks.isEmpty {
             return frag

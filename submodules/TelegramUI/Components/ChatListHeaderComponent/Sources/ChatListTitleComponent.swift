@@ -7,10 +7,13 @@ import TelegramPresentationData
 import AccountContext
 import ChatListTitleView
 import NavigationBarComponent
+import StoryPeerListComponent
 
 /// The chat list's title (`ChatListTitleView`: network status, lock, emoji status) as a row-filling
 /// `NavigationBarComponent` title. While the stories are collapsed into the title (`sideContentFraction` 1), it
-/// slides left to keep clear of the right buttons.
+/// stands between the bar's buttons as the story list's title does (`StoryPeerListTitleLayout`): centred while it is
+/// clear of both sides, else moved toward the middle of the band between them; its text is shortened only when the
+/// band is too narrow for it.
 final class ChatListTitleComponent: Component {
     typealias EnvironmentType = NavigationBarTitleEnvironment
 

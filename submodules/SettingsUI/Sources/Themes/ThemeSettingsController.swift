@@ -14,6 +14,7 @@ import MediaResources
 import WallpaperResources
 
 import AccountContext
+import AlertComponent
 import ContextUI
 import UndoUI
 import PremiumUI
@@ -176,23 +177,23 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
             return 5
         case .textSize:
             return 8
-        case .bubbleSettings:
+        case .textSize:
             return 9
-        case .powerSaving:
+        case .bubbleSettings:
             return 10
-        case .stickersAndEmoji:
+        case .powerSaving:
             return 11
-        case .iconHeader:
+        case .stickersAndEmoji:
             return 12
-        case .iconItem:
+        case .iconHeader:
             return 13
-        case .otherHeader:
+        case .iconItem:
             return 14
-        case .sendWithCmdEnter:
+        case .otherHeader:
             return 15
-        case .showNextMediaOnTap:
+        case .sendWithCmdEnter:
             return 16
-        case .showNextMediaOnTapInfo:
+        case .showNextMediaOnTap:
             return 17
         case .useRecentEmojiInReactions:
             return 18
@@ -405,7 +406,8 @@ private func themeSettingsControllerEntries(
     chatThemes: [PresentationThemeReference],
     animatedEmojiStickers: [String: [StickerPackItem]],
     accountPeer: EnginePeer?,
-    nameColors: PeerNameColors
+    nameColors: PeerNameColors,
+    showsBubbleModeSwitch: Bool
 ) -> [ThemeSettingsControllerEntry] {
     var entries: [ThemeSettingsControllerEntry] = []
     
@@ -492,6 +494,18 @@ public protocol ThemeSettingsController {
 }
 
 private final class ThemeSettingsControllerImpl: ItemListController, ThemeSettingsController {
+}
+
+func themeRemoveConfirmationController(context: AccountContext, presentationData: PresentationData, action: @escaping () -> Void) -> ViewController {
+    return AlertScreen(
+        title: presentationData.strings.Appearance_RemoveThemeAlert_Title,
+        text: presentationData.strings.Appearance_RemoveThemeAlert_Text,
+        actions: [
+            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+            AlertScreen.Action(title: presentationData.strings.Appearance_RemoveTheme, type: .defaultDestructive, action: action)
+        ],
+        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+    )
 }
 
 public func themeSettingsController(context: AccountContext, focusOnItemTag: ThemeSettingsEntryTag? = nil) -> ViewController {
@@ -776,10 +790,7 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                 })))
                 items.append(.action(ContextMenuActionItem(text: presentationData.strings.Appearance_RemoveTheme, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { c, f in
                     c?.dismiss(completion: {
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        var items: [ActionSheetItem] = []
-                        items.append(ActionSheetButtonItem(title: presentationData.strings.Appearance_RemoveThemeConfirmation, color: .destructive, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
+                        presentControllerImpl?(themeRemoveConfirmationController(context: context, presentationData: presentationData, action: {
                             let _ = (cloudThemes.get()
                             |> take(1)
                             |> deliverOnMainQueue).start(next: { themes in
@@ -811,13 +822,7 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                                 
                                 let _ = deleteThemeInteractively(account: context.account, accountManager: context.sharedContext.accountManager, theme: theme.theme).start()
                             })
-                        }))
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                            })
-                        ])])
-                        presentControllerImpl?(actionSheet, nil)
+                        }), nil)
                     })
                 })))
             } else {
@@ -1027,10 +1032,7 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                     if cloudThemeExists {
                         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Appearance_RemoveTheme, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { c, f in
                             c?.dismiss(completion: {
-                                let actionSheet = ActionSheetController(presentationData: presentationData)
-                                var items: [ActionSheetItem] = []
-                                items.append(ActionSheetButtonItem(title: presentationData.strings.Appearance_RemoveThemeConfirmation, color: .destructive, action: { [weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
+                                presentControllerImpl?(themeRemoveConfirmationController(context: context, presentationData: presentationData, action: {
                                     let _ = (cloudThemes.get()
                                     |> take(1)
                                     |> deliverOnMainQueue).start(next: { themes in
@@ -1066,13 +1068,7 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                                         
                                         let _ = deleteThemeInteractively(account: context.account, accountManager: context.sharedContext.accountManager, theme: cloudTheme.theme).start()
                                     })
-                                }))
-                                actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
-                                    })
-                                ])])
-                                presentControllerImpl?(actionSheet, nil)
+                                }), nil)
                             })
                         })))
                     }
@@ -1083,6 +1079,8 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         })
     })
 
+    let previousBubbleMode = Atomic<Bool?>(value: nil)
+    
     let signal = combineLatest(
         queue: .mainQueue(),
         context.sharedContext.presentationData,
@@ -1109,8 +1107,12 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         
         let isPremium = peerView.peers[peerView.peerId]?.isPremium ?? false
         
+        let bubbleMode = settings.chatBubbleSettings.bubbleMode
+        
         let themeReference: PresentationThemeReference
-        if presentationData.autoNightModeTriggered {
+        if !bubbleMode {
+            themeReference = bubblelessCarouselSelection(settings: settings, autoNightModeTriggered: presentationData.autoNightModeTriggered)
+        } else if presentationData.autoNightModeTriggered {
             if let _ = settings.theme.emoticon {
                 themeReference = settings.theme
             } else {
@@ -1131,7 +1133,14 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         availableThemes.append(contentsOf: cloudThemes)
         
         var chatThemes = cloudThemes.filter { $0.emoticon != nil }
-        chatThemes.insert(.builtin(.dayClassic), at: 0)
+        if !bubbleMode {
+            chatThemes = bubblelessCarouselThemes(chatThemes: chatThemes)
+        } else {
+            chatThemes.insert(.builtin(.dayClassic), at: 0)
+        }
+        // The hidden rows slide only on the update where the mode flipped.
+        let bubbleModeChanged = previousBubbleMode.swap(bubbleMode).flatMap { $0 != bubbleMode } ?? false
+        let showsBubbleModeSwitch = showsBubbleFreeModeSetting(isBubbleFreeModeAvailable: isBubbleFreeModeAvailable(appConfiguration: context.currentAppConfiguration.with { $0 }), isInUse: !bubbleMode)
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(forkCustomizationSettingsTitle(presentationData.strings)), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: themeSettingsControllerEntries(presentationData: presentationData, presentationThemeSettings: settings, chatSettings: chatSettings, mediaSettings: mediaSettings, forkExtras: forkExtras, themeReference: themeReference, availableThemes: availableThemes, availableAppIcons: availableAppIcons, currentAppIconName: currentAppIconName, isPremium: isPremium, chatThemes: chatThemes, animatedEmojiStickers: animatedEmojiStickers, accountPeer: accountPeer, nameColors: context.peerNameColors), style: .blocks, ensureVisibleItemTag: focusOnItemTag, animateChanges: false)
@@ -1245,9 +1254,9 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         let currentTheme = context.sharedContext.accountManager.transaction { transaction -> (PresentationThemeReference) in
             let settings = transaction.getSharedData(ApplicationSpecificSharedDataKeys.presentationThemeSettings)?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings
             if autoNightModeTriggered {
-                return settings.automaticThemeSwitchSetting.theme
+                return settings.currentModeAutomaticThemeSwitchSetting.theme
             } else {
-                return settings.theme
+                return settings.currentModeTheme
             }
         }
         
@@ -1274,6 +1283,12 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
             }
 
             let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
+                if !current.chatBubbleSettings.bubbleMode {
+                    var updated = current
+                    updated.currentModeTheme = updatedTheme
+                    updated.currentModeAutomaticThemeSwitchSetting.theme = bubblelessAutomaticTheme(afterSelecting: updatedTheme, current: updated.currentModeAutomaticThemeSwitchSetting.theme)
+                    return updated
+                }
                 var updatedAutomaticThemeSwitchSetting = current.automaticThemeSwitchSetting
                 if case let .cloud(info) = updatedTheme, info.theme.settings?.contains(where: { $0.baseTheme == .night || $0.baseTheme == .tinted }) ?? false {
                     updatedAutomaticThemeSwitchSetting.theme = updatedTheme
@@ -1322,9 +1337,9 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         |> deliverOnMainQueue).start(next: { presetWallpaper in
             let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
                 let autoNightModeTriggered = context.sharedContext.currentPresentationData.with { $0 }.autoNightModeTriggered
-                var currentTheme = current.theme
+                var currentTheme = current.currentModeTheme
                 if autoNightModeTriggered {
-                    currentTheme = current.automaticThemeSwitchSetting.theme
+                    currentTheme = current.currentModeAutomaticThemeSwitchSetting.theme
                 }
                 
                 let generalThemeReference: PresentationThemeReference
@@ -1335,8 +1350,8 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                 }
                 
                 currentTheme = generalThemeReference
-                var updatedTheme = current.theme
-                var updatedAutomaticThemeSwitchSetting = current.automaticThemeSwitchSetting
+                var updatedTheme = current.currentModeTheme
+                var updatedAutomaticThemeSwitchSetting = current.currentModeAutomaticThemeSwitchSetting
                 
                 if autoNightModeTriggered {
                     updatedAutomaticThemeSwitchSetting.theme = generalThemeReference
@@ -1348,7 +1363,6 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                     return current
                 }
                 
-                let themePreferredBaseTheme = current.themePreferredBaseTheme
                 var themeSpecificChatWallpapers = current.themeSpecificChatWallpapers
                 var themeSpecificAccentColors = current.themeSpecificAccentColors
                 themeSpecificAccentColors[generalThemeReference.index] = accentColor?.withUpdatedWallpaper(presetWallpaper)
@@ -1364,7 +1378,12 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
                     }
                 }
                 
-                return PresentationThemeSettings(theme: updatedTheme, themePreferredBaseTheme: themePreferredBaseTheme, themeSpecificAccentColors: themeSpecificAccentColors, themeSpecificChatWallpapers: themeSpecificChatWallpapers, useSystemFont: current.useSystemFont, fontSize: current.fontSize, listsFontSize: current.listsFontSize, chatBubbleSettings: current.chatBubbleSettings, automaticThemeSwitchSetting: updatedAutomaticThemeSwitchSetting, largeEmoji: current.largeEmoji, reduceMotion: current.reduceMotion)
+                var updated = current
+                updated.currentModeTheme = updatedTheme
+                updated.currentModeAutomaticThemeSwitchSetting = updatedAutomaticThemeSwitchSetting
+                updated.themeSpecificAccentColors = themeSpecificAccentColors
+                updated.themeSpecificChatWallpapers = themeSpecificChatWallpapers
+                return updated
             }).start()
             
             presentCrossfadeControllerImpl?(true)

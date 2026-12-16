@@ -10,18 +10,6 @@ import Vision
 import ImageBlur
 import Camera
 
-private extension UIInterfaceOrientation {
-   var videoOrientation: AVCaptureVideoOrientation {
-       switch self {
-       case .portraitUpsideDown: return .portraitUpsideDown
-       case .landscapeRight: return .landscapeRight
-       case .landscapeLeft: return .landscapeLeft
-       case .portrait: return .portrait
-       default: return .portrait
-       }
-   }
-}
-
 private class SimpleCapturePreviewLayer: AVCaptureVideoPreviewLayer {
     var didEnterHierarchy: (() -> Void)?
     var didExitHierarchy: (() -> Void)?
@@ -112,6 +100,7 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
     }
 
     private var previewingDisposable: Disposable?
+    private var sceneGeometryObservation: NSKeyValueObservation?
     private let placeholderView = UIImageView()
     private var placeholderGeneration = 0
     
@@ -139,9 +128,25 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
     
     override func layoutSubviews() {
         super.layoutSubviews()
-        
+
         self.updateOrientation()
         self.placeholderView.frame = self.bounds.insetBy(dx: -1.0, dy: -1.0)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+
+        self.sceneGeometryObservation = nil
+        if #available(iOS 16.0, *), let windowScene = self.window?.windowScene {
+            self.sceneGeometryObservation = windowScene.observe(\.effectiveGeometry, options: []) { [weak self] _, _ in
+                Queue.mainQueue().async {
+                    self?.updateOrientation()
+                }
+            }
+        }
+        if self.window != nil {
+            self.updateOrientation()
+        }
     }
     
     func removePlaceholder(delay: Double = 0.0) {
@@ -194,9 +199,22 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
         }
     }
     
+    var sessionQueue: Queue?
+
     var isEnabled: Bool = true {
         didSet {
-            self.videoPreviewLayer.connection?.isEnabled = self.isEnabled
+            let isEnabled = self.isEnabled
+            let layer = self.videoPreviewLayer
+            let apply = {
+                if let connection = layer.connection, connection.isEnabled != isEnabled {
+                    connection.isEnabled = isEnabled
+                }
+            }
+            if let sessionQueue = self.sessionQueue {
+                sessionQueue.async(apply)
+            } else {
+                apply()
+            }
         }
     }
     

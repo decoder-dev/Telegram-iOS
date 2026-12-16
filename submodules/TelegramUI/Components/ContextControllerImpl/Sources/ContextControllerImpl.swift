@@ -1891,6 +1891,7 @@ public final class ContextControllerImpl: ViewController, ContextController, Sta
     }
 
     public var dismissed: (() -> Void)?
+    public var willDismiss: (() -> Void)?
     public var dismissedForCancel: (() -> Void)? {
         didSet {
             self.controllerNode.dismissedForCancel = self.dismissedForCancel
@@ -2122,6 +2123,7 @@ public final class ContextControllerImpl: ViewController, ContextController, Sta
         if !self.wasDismissed {
             self.wasDismissed = true
             
+            self.willDismiss?()
             self.controllerNode.animateOut(result: result, completion: { [weak self] in
                 self?.presentingViewController?.dismiss(animated: false, completion: { [weak self] in
                     self?.restoreAccessibilityFocus()

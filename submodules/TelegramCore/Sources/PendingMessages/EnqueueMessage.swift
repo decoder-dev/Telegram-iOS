@@ -63,9 +63,15 @@ public struct EngineMessageReplyQuote: Codable, Equatable {
     public var richText: [RichText]?
     
     public init(text: String, offset: Int?, entities: [MessageTextEntity], media: Media?, richText: [RichText]? = nil) {
-        self.text = text
+        if text.isEmpty, let richText {
+            let flat = richReplyQuoteTextAndEntities(richText)
+            self.text = flat.text
+            self.entities = entities.isEmpty ? flat.entities : entities
+        } else {
+            self.text = text
+            self.entities = entities
+        }
         self.offset = offset
-        self.entities = entities
         self.media = media
         self.richText = richText
     }
@@ -89,6 +95,13 @@ public struct EngineMessageReplyQuote: Codable, Equatable {
             self.richText = richText.isEmpty ? nil : richText
         } else {
             self.richText = nil
+        }
+        if self.text.isEmpty, let richText = self.richText {
+            let flat = richReplyQuoteTextAndEntities(richText)
+            self.text = flat.text
+            if self.entities.isEmpty {
+                self.entities = flat.entities
+            }
         }
     }
     
@@ -249,6 +262,21 @@ private extension EnqueueMessage {
             return []
         }
     }
+}
+
+/// A forward's local echo of `media` (widget-sandbox v0.2, design §4 call 10): a widget as the copy the server will make
+/// (`TelegramMediaWidget.forwardedCopy`), anything else as it is.
+func forwardedMediaForLocalEcho(_ media: Media) -> Media {
+    if let widget = media as? TelegramMediaWidget {
+        return widget.forwardedCopy()
+    }
+    return media
+}
+
+/// Whether a forward keeps its sender's header even under "hide sender names" (widget-sandbox v0.2, tgw-format.md: a
+/// widget is never forwarded without its author; the server keeps the header): a message with a widget.
+func forwardKeepsSenderHeader(media: [Media]) -> Bool {
+    return media.contains(where: { $0 is TelegramMediaWidget })
 }
 
 func augmentMediaWithReference(_ mediaReference: AnyMediaReference) -> Media {
@@ -585,18 +613,18 @@ private func ephemeralReplyTargetBotPeerId(transaction: Transaction, accountPeer
     guard replySubject.messageId.namespace == Namespaces.Message.EphemeralLocal, replySubject.messageId.id > 0, let replyMessage = transaction.getMessage(replySubject.messageId) else {
         return nil
     }
+    return ephemeralReplyBotPeerId(replyMessage, accountPeerId: accountPeerId)
+}
 
-    if replyMessage.flags.contains(.Incoming) {
-        guard let authorId = replyMessage.author?.id, authorId != accountPeerId else {
-            return nil
-        }
-        return authorId
+/// The `EphemeralLocal` message that `message`, which was not routed as an ephemeral message, replies to: no bot could
+/// be resolved for it (`ephemeralReplyBotPeerId`: the bot is not stored, or the message is gone), so the reply has
+/// nowhere to go and is not sent. Not sent rather than sent without the reply: the user wrote it as an ephemeral reply,
+/// visible to the bot only, and without the reply it would be a normal message, visible to everyone in the chat. The UI
+/// does not offer such a reply; this is the send path's guard.
+func unroutableEphemeralReplyTarget(_ message: EnqueueMessage) -> MessageId? {
+    if case let .message(_, _, _, _, _, replyToMessageId, _, _, _, _) = message, let replyToMessageId, replyToMessageId.messageId.namespace == Namespaces.Message.EphemeralLocal {
+        return replyToMessageId.messageId
     }
-
-    if let attribute = replyMessage.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute, attribute.receiverId != 0 {
-        return PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(attribute.receiverId))
-    }
-
     return nil
 }
 
@@ -729,6 +757,7 @@ private func enqueueEphemeralOutgoingMessage(transaction: Transaction, account: 
     }
     let storeMessage = StoreMessage(id: localId, customStableId: nil, globallyUniqueId: randomId, groupingKey: nil, threadId: threadId, timestamp: timestamp, flags: flags, tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: isWelcomeTemplate ? peerId : account.peerId, text: text, attributes: attributes, media: mediaList)
     let _ = transaction.addMessages([storeMessage], location: .Random)
+    markPendingEphemeralSend(transaction: transaction, peerId: peerId)
 
     return localId
 }
@@ -778,9 +807,11 @@ func opportunisticallyTransformMessageWithMedia(network: Network, postbox: Postb
     |> timeout(2.0, queue: Queue.concurrentDefaultQueue(), alternate: .single(nil))
 }
 
-private func forwardedMessageToBeReuploaded(transaction: Transaction, id: MessageId) -> Message? {
+/// The message a forward of `id` sends again as a new one: a message the server does not know by an id of its own. A
+/// sending copy kept for its Cloud id is the server's message by that id, and is forwarded as it.
+func forwardedMessageToBeReuploaded(transaction: Transaction, id: MessageId) -> Message? {
     if let message = transaction.getMessage(id) {
-        if message.id.namespace != Namespaces.Message.Cloud && !Namespaces.Message.allEphemeral.contains(message.id.namespace) {
+        if forwardSourceId(transaction: transaction, sourceMessage: message) == nil {
             return message
         }
         // AyuForward: cloud messages that cannot use messages.forwardMessages — re-upload as new content.
@@ -1049,7 +1080,7 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
 
 private func enqueuePreparedMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
     let signal: Signal<[(Bool, EnqueueMessage)], NoError>
-    if let transformOutgoingMessageMedia = account.transformOutgoingMessageMedia {
+    if !scheduledBatch, let transformOutgoingMessageMedia = account.transformOutgoingMessageMedia {
         signal = opportunisticallyTransformOutgoingMedia(network: account.network, postbox: account.postbox, transformOutgoingMessageMedia: transformOutgoingMessageMedia, messages: messages, userInteractive: true)
     } else {
         signal = .single(messages.map { (false, $0) })
@@ -1069,6 +1100,8 @@ private func enqueuePreparedMessages(account: Account, peerId: PeerId, messages:
                         resultIds[i] = messageId
                         ephemeralMessageIds.append(messageId)
                     }
+                } else if let replyTargetId = unroutableEphemeralReplyTarget(message) {
+                    Logger.shared.log("EnqueueMessage", "not sending a reply to ephemeral message \(replyTargetId): no bot to send it to")
                 } else {
                     normalMessages.append((transformedMedia, message))
                     normalMessageIndices.append(i)
@@ -1259,7 +1292,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
     // offer stays. A user-scheduled message changes nothing; Ghost's short automatic delay still counts as a reply.
     if endsSuspiciousPeerState {
         transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
-            guard let current = current as? CachedUserData, current.isSuspiciousPeer, var peerStatusSettings = current.peerStatusSettings else {
+            guard let current = current as? CachedUserData, current.isSuspiciousPeer, var peerStatusSettings = current.peerStatusSettings, peerStatusSettings.botInviterId == nil else {
                 return current
             }
             peerStatusSettings.flags.subtract(.suspiciousPeer)
@@ -1561,7 +1594,8 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                                 }
                             }
                         }
-                        attributes.append(ReplyMessageAttribute(messageId: replyToMessageId.messageId, threadMessageId: threadMessageId, quote: quote, isQuote: isQuote, innerSubject: replyToMessageId.innerSubject))
+                        // A reply to a sending copy kept for its Cloud id names that id, which the server knows it by.
+                        attributes.append(ReplyMessageAttribute(messageId: sentMessageReferenceId(transaction: transaction, messageId: replyToMessageId.messageId), threadMessageId: threadMessageId, quote: quote, isQuote: isQuote, innerSubject: replyToMessageId.innerSubject))
                     }
                     if let replyToStoryId = replyToStoryId {
                         attributes.append(ReplyStoryAttribute(storyId: replyToStoryId))
@@ -1795,6 +1829,9 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                             }
                         }
                         
+                        if sourceMessage.media.contains(where: { $0 is TelegramMediaWidget }) {
+                            hideSendersNames = false
+                        }
                         var hidesCaption = false
                         if hideCaptions {
                             for media in sourceMessage.media {
@@ -1806,11 +1843,11 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                             }
                         }
                         
-                        if (sourceMessage.id.namespace == Namespaces.Message.Cloud || Namespaces.Message.allEphemeral.contains(sourceMessage.id.namespace)) && peerId.namespace != Namespaces.Peer.SecretChat {
-                            attributes.append(ForwardSourceInfoAttribute(messageId: sourceMessage.id))
-                        
-                            if sourceMessage.id.namespace == Namespaces.Message.Cloud && peerId == account.peerId {
-                                attributes.append(SourceReferenceMessageAttribute(messageId: sourceMessage.id))
+                        if let sourceId = forwardSourceId(transaction: transaction, sourceMessage: sourceMessage), peerId.namespace != Namespaces.Peer.SecretChat {
+                            attributes.append(ForwardSourceInfoAttribute(messageId: sourceId))
+
+                            if sourceId.namespace == Namespaces.Message.Cloud && peerId == account.peerId {
+                                attributes.append(SourceReferenceMessageAttribute(messageId: sourceId))
                             }
                             
                             attributes.append(contentsOf: forwardedMessageAttributes(requestedAttributes: requestedAttributes, sourceAttributes: sourceMessage.attributes, forwardedMessageIds: forwardedMessageIds))
@@ -1859,7 +1896,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                                 }
                             }
                             
-                            if hideSendersNames {
+                            if hideSendersNames && !forwardKeepsSenderHeader(media: sourceMessage.media) {
                                 
                             } else if sourceMessage.id.namespace == Namespaces.Message.EphemeralLocal {
                                 forwardInfo = StoreMessageForwardInfo(authorId: ephemeralParams?.authorId ?? author.id, sourceId: nil, sourceMessageId: nil, date: sourceMessage.timestamp, authorSignature: nil, psaType: nil, flags: [])
@@ -1958,7 +1995,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                         let localGroupingKey = forwardGroupingKey(grouping: grouping, sourceGroupingKey: sourceMessage.groupingKey, generatedKeys: &localGroupingKeyBySourceKey)
                         
                         var augmentedMediaList = sourceMessage.media.map { media -> Media in
-                            return augmentMediaWithReference(.message(message: MessageReference(sourceMessage), media: media))
+                            return forwardedMediaForLocalEcho(augmentMediaWithReference(.message(message: MessageReference(sourceMessage), media: media)))
                         }
                         
                         if peerId.namespace == Namespaces.Peer.SecretChat {

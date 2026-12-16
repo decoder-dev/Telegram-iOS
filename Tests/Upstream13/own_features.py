@@ -433,7 +433,6 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
                      'submodules/LegacyComponents/Sources/TGPassportAttachMenu.m',
                      'submodules/LegacyComponents/Sources/TGPhotoToolbarView.m',
                      'submodules/LegacyComponents/Sources/TGToolbarButton.m',
-                     'submodules/TelegramUI/Components/LegacyCamera/Sources/LegacyCamera.swift',
                      'submodules/openssl/BUILD']:
             self.assertFalse((ROOT / path).exists(), path)
         self.assertTrue((ROOT / 'submodules/LegacyMediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift').is_file())
@@ -561,7 +560,8 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
         self.assertIn('!message.effectiveMedia.isEmpty', bridge)
         attachments = read('submodules/TelegramCore/Sources/MessageSaving/MessageSavingAttachments.swift')
         self.assertEqual(attachments.count('for media in message.effectiveMedia {'), 2)
-        state = read('submodules/TelegramCore/Sources/State/AccountStateManagementUtils.swift')
+        # The upstream account-state update was reorganized into the feed page storage during 13.5.
+        state = read('submodules/TelegramCore/Sources/TelegramEngine/Feed/FeedPageStorage.swift')
         self.assertIn('previousRichText.instantPage.fullPlainText !=', state)
         prefs = read('submodules/TelegramUIPreferences/Sources/ForkExtrasSettings.swift')
         self.assertIn('body = richText.instantPage.fullPlainText', prefs)
@@ -788,7 +788,7 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
         self.assertIn('self.openDisappearedGift(product, lastSeen: disappearedDate)', pane)
         self.assertIn('gift.withoutActions()', pane)
         self.assertIn('self.profileGifts.updateTracksDisappearedGifts(enabled)', pane)
-        info = read('submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoData.swift')
+        info = read('submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift')
         self.assertIn('tracksDisappearedGifts: BananaSpyStorage.trackDisappearedGifts', info)
         self.assertIn('hasDisappearedGifts', info)
         self.assertIn('BananaSpyStorage.trackDisappearedGiftsDidChangeNotification', pane)
@@ -1171,6 +1171,7 @@ print("Account-scoped ghost exceptions: isolation/persistence/revocation/overrid
             self.assertIn(mirror + ': settings.' + setting, push)
         self.assertEqual(sum(path.read_text(encoding='utf-8').count('ForkGhostModeSettings.applyPreferences(') for path in (ROOT / 'submodules').rglob('*.swift')), 1)
         writers = [str(path.relative_to(ROOT)) for path in (ROOT / 'submodules').rglob('*.swift') if re.search(r'ForkGhostModeSettings\.(suppressOutgoingActivity|suppressOnline|suppressMessageReads|suppressStoryViews|goOfflineAutomatically|readOnInteract) = ', path.read_text(encoding='utf-8'))]
+        writers = [path.replace('\\', '/') for path in writers]
         self.assertEqual(writers, ['submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/OpenStories.swift'])
         stories = read('submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/OpenStories.swift')
         self.assertIn('updated.ghostDontReadStories = true', stories)

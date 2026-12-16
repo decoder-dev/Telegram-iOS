@@ -25,11 +25,13 @@ final class CollapsedQuoteWireProbeTests: XCTestCase {
         return (collapsed, blocks.count, content.isEntityExpressible())
     }
 
-    /// A folded quote is never entity-expressible, so the composer always takes the RICH path for
-    /// one. That is the only path that could carry a fold at all, and it is intact.
-    func test_aFoldedQuoteAlwaysTakesTheRichPath() {
-        XCTAssertFalse(sent(foldedQuote(children: [para("a", "one")])).entityExpressible)
-        XCTAssertFalse(sent(foldedQuote(children: [para("a", "one"), para("b", "two")])).entityExpressible)
+    /// A folded quote of flat text is entity-expressible, so the composer sends it as text + a
+    /// collapsed blockquote entity, whatever its paragraph count. One with an author line is not, and
+    /// takes the rich path through the hops below.
+    func test_aFoldedFlatQuoteTakesTheTextPath() {
+        XCTAssertTrue(sent(foldedQuote(children: [para("a", "one")])).entityExpressible)
+        XCTAssertTrue(sent(foldedQuote(children: [para("a", "one"), para("b", "two")])).entityExpressible)
+        XCTAssertFalse(sent(foldedQuote(children: [para("a", "one")], author: "Ada")).entityExpressible)
     }
 
     /// Preserve the flag across every editor conversion.
@@ -39,9 +41,9 @@ final class CollapsedQuoteWireProbeTests: XCTestCase {
         XCTAssertEqual(sent(foldedQuote(children: [para("a", "one")], author: "Ada")).collapsed, true)
     }
 
-    /// A one-paragraph quote lands on `pageBlockBlockquote`, whose `flags` carry `collapsed` — so
-    /// this shape DOES fold when sent and when re-opened for editing.
-    func test_aSingleParagraphQuoteKeepsAShapeTheWireCanExpress() {
+    /// The quote's block count, which picks its wire constructor, survives the chain: one paragraph
+    /// stays `pageBlockBlockquote`'s shape, two blocks take `pageBlockBlockquoteBlocks`.
+    func test_theClientChainKeepsTheQuotesBlockCount() {
         XCTAssertEqual(sent(foldedQuote(children: [para("a", "one")])).innerBlocks, 1)
         XCTAssertEqual(sent(foldedQuote(children: [para("a", "one")], author: "Ada")).innerBlocks, 1,
                        "an author line rides in the caption and does not change the block count")

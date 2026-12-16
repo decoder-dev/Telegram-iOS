@@ -77,6 +77,7 @@ public enum Camera {
         case none
         case position
         case dualCamera
+        case captureMode
     }
 }
 
@@ -90,9 +91,12 @@ public protocol CameraProtocol: AnyObject {
     func togglePosition()
     func setPosition(_ position: Camera.Position)
     func setDualCameraEnabled(_ enabled: Bool)
+    func setCaptureMode(_ mode: CameraCaptureMode) -> Signal<Void, NoError>
 
+    func setCaptureOrientation(_ orientation: CameraVideoOrientation?)
     func takePhoto() -> Signal<PhotoCaptureResult, NoError>
     func startRecording() -> Signal<CameraRecordingData, CameraRecordingError>
+    func startRecording(captureMode: CameraCaptureMode) -> Signal<CameraRecordingData, CameraRecordingError>
     func stopRecording() -> Signal<VideoCaptureResult, NoError>
 
     func focus(at point: CGPoint, autoFocus: Bool)
@@ -103,6 +107,10 @@ public protocol CameraProtocol: AnyObject {
     func setZoomFactor(_ zoomFactor: CGFloat, rampRate: CGFloat?)
     func setZoomLevel(_ zoomLevel: CGFloat)
     func setZoomDelta(_ zoomDelta: CGFloat)
+    func setZoomScale(_ zoomScale: CGFloat)
+    func beginExposureTargetBiasChange()
+    func setExposureTargetBias(_ bias: CGFloat)
+    func endExposureTargetBiasChange()
     func rampZoom(_ zoomLevel: CGFloat, rate: CGFloat)
     func setTorchActive(_ active: Bool)
 
