@@ -1,6 +1,9 @@
 import Foundation
 import CoreList
 import UIKit
+import Speech
+import DeviceAccess
+import AlertUI
 import AsyncDisplayKit
 import Postbox
 import SwiftSignalKit
@@ -6515,5 +6518,126 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         if let backgroundView {
             self.wrappingNode.contentNode.view.insertSubview(backgroundView, belowSubview: self.inputPanelContainerNode.view)
         }
+    }
+}
+
+extension ChatControllerNode {
+    private var offlineDictationAlertContext: AlertControllerContext {
+        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        return AlertControllerContext(
+            theme: AlertControllerTheme(presentationData: presentationData),
+            themeSignal: self.context.sharedContext.presentationData |> map { AlertControllerTheme(presentationData: $0) }
+        )
+    }
+
+    func openOfflineDictation() {
+        guard let controller = self.controller, let panel = self.textInputPanelNode,
+              controller.audioRecorderValue == nil, self.chatPresentationInterfaceState.interfaceState.mediaDraftState == nil else {
+            return
+        }
+        self.offlineDictation?.cancel()
+        self.offlineDictation = nil
+        let strings = controller.presentationData.strings
+        let alertContext = self.offlineDictationAlertContext
+        let draft = panel.inputTextState
+        let language = panel.effectiveInputLanguage ?? Locale.preferredLanguages.first ?? "en"
+        let showUnavailable: () -> Void = { [weak self, weak controller] in
+            guard let self, let controller, self.view.window != nil else {
+                return
+            }
+            controller.present(textAlertController(alertContext: alertContext, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_Unavailable, actions: [
+                TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
+            ]), in: .window(.root))
+        }
+        controller.present(textAlertController(alertContext: alertContext, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_Explanation, actions: [
+            TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
+            TextAlertAction(type: .defaultAction, title: strings.OfflineDictation_Start, action: { [weak self, weak controller, weak panel] in
+                guard let self, let controller, panel != nil else {
+                    return
+                }
+                DeviceAccess.authorizeAccess(to: .microphone(.audio), presentationData: controller.presentationData, present: { [weak controller] c, a in
+                    controller?.present(c, in: .window(.root), with: a)
+                }, openSettings: { [weak self] in
+                    self?.context.sharedContext.applicationBindings.openSettings()
+                }, { [weak self, weak panel] granted in
+                    guard granted, let self, panel != nil else {
+                        return
+                    }
+                    SFSpeechRecognizer.requestAuthorization { [weak self, weak panel] status in
+                        Queue.mainQueue().async {
+                            guard let self, let panel, self.inputPanelNode === panel, self.view.window != nil,
+                                  UIApplication.shared.applicationState == .active else {
+                                return
+                            }
+                            guard status == .authorized, let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)),
+                                  recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
+                                showUnavailable()
+                                return
+                            }
+                            let _ = (self.context.sharedContext.hasOngoingCall.get()
+                            |> take(1)
+                            |> deliverOnMainQueue).startStandalone(next: { [weak self, weak controller, weak panel] inCall in
+                                guard let self, let controller, let panel, self.inputPanelNode === panel, self.view.window != nil else {
+                                    return
+                                }
+                                if inCall {
+                                    controller.present(textAlertController(alertContext: alertContext, title: strings.Call_CallInProgressTitle, text: strings.Call_RecordingDisabledMessage, actions: [
+                                        TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
+                                    ]), in: .window(.root))
+                                } else {
+                                    self.beginOfflineDictation(recognizer, draft: draft, panel: panel)
+                                }
+                            })
+                        }
+                    }
+                })
+            })
+        ]), in: .window(.root))
+    }
+
+    @available(iOS 13.0, *)
+    private func beginOfflineDictation(_ recognizer: SFSpeechRecognizer, draft: ChatTextInputState, panel: ChatTextInputPanelNode) {
+        guard let controller = self.controller, controller.audioRecorderValue == nil, self.offlineDictation == nil,
+              UIApplication.shared.applicationState == .active else {
+            return
+        }
+        let strings = controller.presentationData.strings
+        let alertContext = self.offlineDictationAlertContext
+        let session = OfflineChatDictation(recognizer: recognizer, completion: { [weak self, weak controller, weak panel] text in
+            guard let self, let controller, let panel else {
+                return
+            }
+            self.offlineDictation = nil
+            guard self.inputPanelNode === panel, self.view.window != nil, panel.inputTextState.content == draft.content else {
+                return
+            }
+            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+                controller.present(textAlertController(alertContext: alertContext, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_NoText, actions: [
+                    TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
+                ]), in: .window(.root))
+                return
+            }
+            let range = draft.selection.nsRange(in: draft.content)
+            let state = draft.replacingFlatRange(range, with: text)
+            self.interfaceInteraction?.updateTextInputStateAndMode { _, _ in (state, .text) }
+            panel.updateInputTextState(state)
+        })
+        self.offlineDictation = session
+        session.start(audioSession: self.context.sharedContext.mediaManager.audioSession, listening: { [weak self, weak controller, weak session] in
+            guard let self, let controller, let session, self.offlineDictation === session else {
+                return
+            }
+            let prompt = textAlertController(alertContext: alertContext, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_Listening, actions: [
+                TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: { [weak self, weak session] in
+                    session?.cancel()
+                    self?.offlineDictation = nil
+                }),
+                TextAlertAction(type: .defaultAction, title: strings.OfflineDictation_Insert, action: { [weak session] in
+                    session?.finish()
+                })
+            ], dismissOnOutsideTap: false)
+            session.prompt = prompt
+            controller.present(prompt, in: .window(.root))
+        })
     }
 }

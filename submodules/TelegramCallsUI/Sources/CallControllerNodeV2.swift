@@ -19,6 +19,8 @@ import MetalEngine
 import DeviceAccess
 import LibYuvBinding
 import TelegramUIPreferences
+import AlertUI
+import PresentationDataUtils
 
 final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
     private struct PanGestureState {
@@ -174,6 +176,34 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             }
             
             self.call.toggleIsMuted()
+        }
+        self.callScreen.recordAction = { [weak self] in
+            guard let self else {
+                return
+            }
+            let rawName = self.callScreenState?.name ?? ""
+            let peerName = (rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rawName == " ") ? "" : rawName
+            if CallRecording.shared.isRecording {
+                CallRecording.shared.stop(accountContext: self.call.context, call: self.call)
+            } else if #available(iOS 15.0, *), let presenter = self.present, self.call is PresentationCallImpl {
+                let strings = self.presentationData.strings
+                let alertContext = AlertControllerContext(
+                    theme: AlertControllerTheme(presentationData: self.presentationData),
+                    themeSignal: self.call.context.sharedContext.presentationData |> map { AlertControllerTheme(presentationData: $0) }
+                )
+                presenter(textAlertController(alertContext: alertContext, title: strings.CallVideoRecording_Title, text: strings.CallVideoRecording_Consent, actions: [
+                    TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
+                    TextAlertAction(type: .genericAction, title: strings.CallVideoRecording_AudioOnly, action: { [weak self] in
+                        guard let self else { return }
+                        CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName)
+                    }),
+                    TextAlertAction(type: .defaultAction, title: strings.CallVideoRecording_Start, action: { [weak self] in
+                        self?.startVideoRecording(peerName: peerName)
+                    })
+                ], actionLayout: .vertical))
+            } else {
+                CallRecording.shared.toggle(accountContext: self.call.context, call: self.call, peerName: peerName)
+            }
         }
         self.callScreen.endCallAction = { [weak self] in
             guard let self else {

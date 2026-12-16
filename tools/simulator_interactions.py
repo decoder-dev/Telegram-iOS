@@ -1,0 +1,951 @@
+"""Exercise the installed Telegram app with simulator touches and accessibility assertions."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import time
+
+
+def descendants(tree):
+    if isinstance(tree, list):
+        for node in tree:
+            yield from descendants(node)
+    elif isinstance(tree, dict):
+        if tree.get("hidden") is not True:
+            yield tree
+            yield from descendants(tree.get("children", []))
+
+
+def has_id(identifier):
+    return lambda node: identifier in (node.get("AXUniqueId"), node.get("AXIdentifier"))
+
+
+def has_label(label, *, prefix=False):
+    return lambda node: (node.get("AXLabel") or "").startswith(label) if prefix else node.get("AXLabel") == label
+
+
+def has_text(text):
+    return lambda node: any(text in str(node.get(key, "")) for key in ("AXLabel", "AXValue", "title"))
+
+
+def frame(node):
+    rect = node.get("frame") or {}
+    return tuple(rect.get(key, 0) for key in ("x", "y", "width", "height"))
+
+
+class Simulator:
+    def __init__(self, udid, bundle_id, axe, output):
+        self.udid = udid
+        self.bundle_id = bundle_id
+        self.axe = str(axe)
+        self.output = output
+        self.appearance = "light"
+
+    @staticmethod
+    def run(command, *, check=True, timeout=60):
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, encoding="utf-8")
+        if check and result.returncode:
+            raise RuntimeError(f"{' '.join(command)}: {result.stderr.strip() or result.stdout.strip()}")
+        return result.stdout.strip()
+
+    def simctl(self, name, *args, check=True, timeout=60):
+        return self.run(["xcrun", "simctl", name, self.udid, *args], check=check, timeout=timeout)
+
+    def input(self, *args, timeout=60):
+        for attempt in range(3):
+            try:
+                return self.run([self.axe, *args, "--udid", self.udid], timeout=timeout)
+            except RuntimeError as error:
+                message = str(error)
+                if "Input stopped. Some input may have been sent" in message:
+                    # The next accessibility assertion checks an input that may have arrived.
+                    print(message, flush=True)
+                    return ""
+                quarantine = re.search(r"delete (.+?\.sock\.quarantine\.json) to allow input again", message)
+                if quarantine is not None and attempt < 2:
+                    quarantine_path = Path(quarantine.group(1))
+                    if quarantine_path.is_file():
+                        quarantine_path.unlink()
+                        print(f"Cleared AXe's stale simulator-input quarantine: {quarantine_path}", flush=True)
+                        time.sleep(0.7)
+                        continue
+                if attempt >= 2 or "The input was refused. No input was sent." not in message:
+                    raise
+                time.sleep(0.7)
+
+    def stop(self):
+        try:
+            self.simctl("terminate", self.bundle_id, check=False, timeout=15)
+        except subprocess.TimeoutExpired as error:
+            print(f"Simulator cleanup timed out: {error}", flush=True)
+
+    def launch(self, *args):
+        self.run(["xcrun", "simctl", "launch", "--terminate-running-process", self.udid, self.bundle_id,
+                  "--ui-test", *args, "--ui-test-skip-permission-prompts"])
+
+    def marker(self, name):
+        data = Path(self.simctl("get_app_container", self.bundle_id, "data"))
+        marker = data / "Documents" / name
+        marker.unlink(missing_ok=True)
+        return marker
+
+    @staticmethod
+    def wait_for_marker(marker, expected, timeout):
+        deadline = time.monotonic() + timeout
+        while not marker.is_file() or marker.read_text(encoding="utf-8") != expected:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{marker.name} did not confirm {expected}")
+            time.sleep(1)
+
+    def seed(self, *, news=False, archive_gestures=False):
+        marker = self.marker("ui-test-login.done")
+        arguments = ["--ui-test-fixture"]
+        if news:
+            arguments.append("--ui-test-seed-news")
+        if archive_gestures:
+            arguments.append("--ui-test-seed-archive-gestures")
+        self.launch(*arguments)
+        self.wait_for_marker(marker, "ok", 180)
+
+    def launch_screen(self, screen, appearance, *launch_arguments):
+        self.appearance = appearance
+        marker = self.marker("ui-test-screen.started")
+        theme = {"light": "day", "dark": "night"}.get(appearance, appearance)
+        extra_arguments = ["--ui-test-reactions"] if screen == "chat:user:1001:keyboard" else []
+        if screen == "chat:user:1001:ai-composer":
+            extra_arguments.append("--ui-test-ai-composer")
+        if screen == "change-phone-payment-required":
+            extra_arguments.append("--ui-test-phone-payment-required")
+        self.launch("--ui-test-keep-data", "--ui-test-theme", theme, "--ui-test-language", "en", "--ui-test-screen", screen,
+                    *extra_arguments, *launch_arguments)
+        self.wait_for_marker(marker, screen, 70)
+
+    def screen(self, timeout=30):
+        return json.loads(self.input("describe-ui", "--minimal-keys", timeout=timeout))
+
+    def wait(self, description, predicate, *, absent=False, bottom=False, timeout=40):
+        deadline = time.monotonic() + timeout
+        last_error = None
+        while True:
+            try:
+                # A nonempty tree distinguishes disappearance from a failed accessibility read.
+                remaining = max(1.0, deadline - time.monotonic())
+                nodes = list(descendants(self.screen(timeout=min(30.0, remaining))))
+                candidates = [node for node in nodes if predicate(node) and frame(node)[2] > 0 and frame(node)[3] > 0]
+                if not absent and candidates:
+                    return max(candidates, key=lambda node: frame(node)[1]) if bottom else candidates[0]
+                if absent and nodes and not candidates:
+                    return None
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+                last_error = error
+            if time.monotonic() >= deadline:
+                expected = "disappear" if absent else "appear"
+                raise AssertionError(f"{description} did not {expected}" + (f": {last_error}" if last_error else ""))
+            time.sleep(0.7)
+
+    def tap(self, description, predicate, *, bottom=False):
+        x, y, width, height = frame(self.wait(description, predicate, bottom=bottom))
+        self.tap_at(x + width / 2, y + height / 2)
+
+    def tap_at(self, x, y):
+        self.input("tap", "-x", str(round(x)), "-y", str(round(y)), "--tap-style", "simulator")
+
+    def type_append(self, input_field, text):
+        before = self.wait("focused input field", input_field).get("AXValue") or ""
+        expected = before + text
+        self.input("type", text)
+        # AXe may have sent a prefix before reporting an interrupted input. Only
+        # send a suffix after reading what was actually inserted in the editor.
+        current = self.wait("text insertion", lambda node: input_field(node)
+                            and (node.get("AXValue") or "") != before, timeout=12).get("AXValue") or ""
+        if current != expected and current.startswith(before) and expected.startswith(current):
+            self.input("type", expected[len(current):])
+        self.wait("complete typed text", lambda node: input_field(node) and node.get("AXValue") == expected)
+
+    def hold_at(self, x, y):
+        self.input("touch", "-x", str(round(x)), "-y", str(round(y)), "--down", "--up", "--delay", "0.72")
+
+    def swipe_back(self, y):
+        self.input("swipe", "--start-x", "4", "--start-y", str(round(y)), "--end-x", "275",
+                   "--end-y", str(round(y)), "--duration", "0.35")
+
+    def snapshot(self, name):
+        self.simctl("io", "screenshot", str(self.output / f"{name}.png"))
+        try:
+            tree = self.screen()
+        except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            (self.output / f"{name}.ax-error.txt").write_text(str(error), encoding="utf-8")
+        else:
+            (self.output / f"{name}.json").write_text(
+                json.dumps(tree, ensure_ascii=False, indent=2), encoding="utf-8",
+            )
+
+    @contextmanager
+    def recording(self, name):
+        movie = self.output / f"{name}.mp4"
+        log_path = self.output / f"{name}.recording.log"
+        def stop(process):
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+        for _ in range(2):
+            with log_path.open("wb") as log:
+                process = subprocess.Popen(
+                    ["xcrun", "simctl", "io", self.udid, "recordVideo", "--codec", "h264", "--force", str(movie)],
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                )
+            deadline = time.monotonic() + 30
+            while process.poll() is None and time.monotonic() < deadline:
+                if b"Recording started" in log_path.read_bytes():
+                    break
+                time.sleep(0.15)
+            else:
+                stop(process)
+                continue
+            break
+        else:
+            raise RuntimeError(f"Recording did not start. See {log_path.name}")
+
+        try:
+            yield
+        finally:
+            stop(process)
+        if not movie.is_file() or movie.stat().st_size == 0:
+            raise AssertionError(f"{movie.name} is empty")
+
+
+SEARCH_OPEN = has_id("search.open")
+SEARCH_FIELD = has_id("search.field")
+INPUT = has_id("chat.input")
+TITLE = has_id("chat.title")
+ACCESSORY_CLOSE = has_id("chat.input.accessory.close")
+ATTACHMENT = has_label("Send media")
+FILE_TAB = has_label("File")
+ALLOW_PHOTOS = has_label("Allow Full Access")
+MARIA = has_label("Мария Козлова", prefix=True)
+PHONE = has_id("Auth.PhoneEntry.PhoneNumberField")
+
+
+def fixture_message(node):
+    return (node.get("AXUniqueId") or "").startswith("message.") and has_text("Жду фотографий с поездки")(node)
+
+
+def open_chat(sim):
+    sim.tap("chat with Мария Козлова", MARIA)
+    sim.wait("chat title", TITLE)
+    sim.wait("chat attachment control", ATTACHMENT)
+    return sim.wait("seeded incoming message", fixture_message)
+
+
+def go_back(sim):
+    sim.tap("Back navigation control", has_label("Back", prefix=True))
+
+
+def phone_entry(sim):
+    sim.launch()
+    sim.wait("country code input", has_id("Auth.PhoneEntry.CountryCodeField"), timeout=45)
+    sim.tap("phone number input", PHONE)
+    sim.input("type", "415")
+    sim.wait("phone number typed", lambda node: PHONE(node) and has_text("415")(node))
+    sim.input("key", "42")  # USB keyboard Backspace
+    sim.wait("phone number corrected", lambda node: PHONE(node) and has_text("41")(node) and not has_text("415")(node))
+
+
+def tabs_and_archive(sim):
+    sim.tap("Contacts tab", has_label("Contacts"), bottom=True)
+    sim.wait("Invite Friends in the Contacts tab", has_label("Invite Friends"))
+    sim.wait("contact Мария Козлова", MARIA)
+    sim.tap("Settings tab", has_label("Settings"), bottom=True)
+    sim.wait("Settings Devices row", has_label("Devices"))
+    sim.tap("Chats tab", has_label("Chats"), bottom=True)
+    sim.tap("Archived Chats", has_label("Archived Chats", prefix=True))
+    archived_conversation = has_label("Заметки о поездке", prefix=True)
+    dismiss_intro = has_label("Got it")
+    archive = sim.wait("archive or first-visit tutorial", lambda node: archived_conversation(node) or dismiss_intro(node))
+    if dismiss_intro(archive):
+        sim.tap("dismiss the archive tutorial", dismiss_intro)
+    sim.wait("archived fixture conversation", archived_conversation)
+    go_back(sim)
+    sim.wait("main chat list after archive", MARIA)
+
+
+def search(sim):
+    sim.tap("search at the top of the chat list", SEARCH_OPEN)
+    field = sim.wait("active search field", SEARCH_FIELD)
+    _, y, _, _ = frame(field)
+    if not 0 < y < 180:
+        raise AssertionError(f"Search is outside the top navigation: y={y}")
+    sim.tap("active search field", SEARCH_FIELD)
+    sim.type_append(SEARCH_FIELD, "BananaGram")
+    sim.wait("query typed in search field", lambda node: SEARCH_FIELD(node) and has_text("BananaGram")(node))
+    sim.wait("local BananaGram result", has_label("Команда BananaGram", prefix=True))
+    sim.tap("clear search", has_id("search.clear"))
+    sim.wait("query cleared", lambda node: SEARCH_FIELD(node) and not has_text("BananaGram")(node))
+    sim.tap("close search", lambda node: has_id("search.cancel")(node) or has_label("Cancel")(node))
+    sim.wait("active search field after closing", SEARCH_FIELD, absent=True)
+    sim.wait("top search placeholder restored", SEARCH_OPEN)
+
+
+def chat_list_overscroll(sim):
+    chat = frame(sim.wait("first-page fixture chat", MARIA))
+    x, y = chat[0] + chat[2] / 2, chat[1] + chat[3] / 2
+    sim.input("swipe", "--start-x", str(round(x)), "--start-y", str(round(y)),
+              "--end-x", str(round(x)), "--end-y", str(round(y + 150)), "--duration", "0.5")
+    edit = frame(sim.wait("chat list Edit button after pulling down", has_label("Edit")))
+    bottom = edit[1] + edit[3]
+    sim.wait("search close to the chat list title after the pull",
+             lambda node: SEARCH_OPEN(node) and bottom - 8 <= frame(node)[1] <= bottom + 32)
+
+
+def direct_sticker_playback(sim):
+    sim.wait("Lottie advances, stays paused and resumes", has_label("Lottie playback verified"))
+    sim.wait("Lottie never advances while paused", has_label("Lottie changed while paused"), absent=True)
+
+
+def change_phone_payment_required(sim):
+    # iOS presents the fee prompt as a system alert. AXe exposes the underlying
+    # app window on some simulator runtimes, so confirm the screen is still the
+    # phone-entry flow, preserve a screenshot, and tap the alert's Cancel action.
+    sim.wait("phone verification explanation", has_text("We will send an SMS with a confirmation code"))
+    sim.simctl("io", "screenshot", str(sim.output / "sms-fee-alert.png"))
+    root = next(descendants(sim.screen()))
+    width, height = frame(root)[2:4]
+    sim.tap_at(width / 2, height * 0.435)
+    sim.wait("existing account still shows its chats", MARIA)
+
+
+def archive_gestures(sim):
+    archive = has_label("Archived Chats", prefix=True)
+    victor = has_label("Виктор Кравцов", prefix=True)
+    edit = frame(sim.wait("chat list Edit button", has_label("Edit")))
+    top = edit[1] + edit[3]
+
+    def visible(predicate):
+        return lambda node: predicate(node) and top < frame(node)[1] < top + 630
+
+    def swipe(start_x, start_y, end_x, end_y, duration):
+        sim.input("swipe", "--start-x", str(round(start_x)), "--start-y", str(round(start_y)),
+                  "--end-x", str(round(end_x)), "--end-y", str(round(end_y)), "--duration", str(duration))
+
+    # Start inside the avatar and the camera's activation zone while the list is stationary.
+    x, y, width, height = frame(sim.wait("visible first chat", visible(MARIA)))
+    time.sleep(0.7)
+    avatar_x, avatar_y = x + 38, y + height / 2
+    swipe(avatar_x, avatar_y, avatar_x, avatar_y - 125, 0.55)
+    sim.wait("list moved upward from the avatar",
+             lambda node: MARIA(node) and frame(node)[1] < y - 36)
+
+    # Return using a vertical drag starting inside the list even when the
+    # first conversation has already scrolled above the navigation bar.
+    return_y = top + 220
+    swipe(x + width / 2, return_y, x + width / 2, return_y + 330, 0.32)
+    sim.wait("archive returned to the top", visible(archive))
+
+    # A full swipe commits the trailing Archive action without assuming it is exposed in AX.
+    x, y, width, height = frame(sim.wait("conversation to archive", visible(victor)))
+    swipe(x + width - 34, y + height / 2, x + 14, y + height / 2, 0.6)
+    sim.wait("archived conversation leaves the main list", visible(victor), absent=True)
+    sim.tap("open archive to verify the conversation moved", visible(archive))
+    archive_contents = lambda node: victor(node) or has_label("Got it")(node)
+    if has_label("Got it")(sim.wait("archived chat or archive introduction", archive_contents)):
+        sim.tap("dismiss the archive introduction", has_label("Got it"))
+    sim.wait("conversation present in the archive", victor)
+    go_back(sim)
+
+    x, y, width, height = frame(sim.wait("archive row to hide", visible(archive)))
+    swipe(x + width - 34, y + height / 2, x + 14, y + height / 2, 0.6)
+    sim.wait("archive row hidden by its swipe action", visible(archive), absent=True)
+    x, y, width, height = frame(sim.wait("first chat with archive hidden", visible(MARIA)))
+    swipe(x + width / 2, y + height / 2, x + width / 2, y + height / 2 + 200, 0.6)
+    sim.wait("hidden archive revealed by pulling down", visible(archive))
+    swipe(x + width / 2, y + height / 2 + 170, x + width / 2, max(top + 10, y - 22), 0.6)
+    sim.wait("temporarily revealed archive hides on scrolling up", visible(archive), absent=True)
+
+
+def chat_profile_and_back(sim):
+    message = open_chat(sim)
+    _, y, _, height = frame(message)
+    sim.tap("chat title opens profile", TITLE)
+    sim.wait("Profile call action", has_label("Call", prefix=True))
+    go_back(sim)
+    sim.wait("chat attachment control after returning from profile", ATTACHMENT)
+    sim.swipe_back(min(y + height / 2, 650))
+    sim.wait("main chat list after swipe back", MARIA)
+    sim.wait("chat title after swipe back", TITLE, absent=True)
+
+
+def profile_music_and_avatar(sim):
+    appearance = sim.appearance
+    music = has_label("Simulator Profile Track QA Artist")
+    call = has_label("Call")
+
+    # The argument domain sets each cover for this launch only. Open the fixture
+    # profile directly so a late AX frame or chat-list tap cannot select the wrong screen.
+    for expanded in (False, True):
+        sim.launch_screen("chat:user:1001:profile", appearance,
+                          "-GhostProfileV2", "YES", "-GhostProfileCover", "YES" if expanded else "NO")
+        identifier = "PeerInfo.ProfileMusic.Expanded" if expanded else "PeerInfo.ProfileMusic"
+        variant = has_id(identifier)
+        music_frame = frame(sim.wait(f"music in {identifier}", lambda node: music(node) and variant(node), timeout=85))
+        call_frame = frame(sim.wait("profile call button", call))
+        if call_frame[1] + call_frame[3] > music_frame[1] + 1:
+            raise AssertionError(f"Profile actions overlap music in {identifier}: {call_frame} and {music_frame}")
+
+
+def saved_chats_and_links(sim):
+    back = frame(sim.wait("Back in the Saved Messages navigation", has_label("Back", prefix=True)))
+    chats_tab = lambda node: has_label("Chats")(node) and frame(node)[1] < 200
+    links_tab = has_label("Links")
+    links = frame(sim.wait("Links tab in Saved Messages", links_tab))
+    if back[1] + back[3] > links[1] + 8:
+        raise AssertionError(f"Saved Messages navigation overlaps the tabs: {back} and {links}")
+    # The neighboring pane can stay loaded one screen-width to the left.
+    visible_chat = lambda node: MARIA(node) and frame(node)[0] + frame(node)[2] > 0
+    sim.wait("saved chat from Мария Козлова", visible_chat)
+    sim.tap("switch Saved Messages to Links", links_tab)
+    sim.wait("saved chat row leaves view in Links", visible_chat, absent=True)
+    sim.tap("switch Saved Messages to Chats", chats_tab)
+    sim.wait("saved chat appears again", visible_chat)
+    go_back(sim)
+    sim.wait("regular chat list after leaving Saved Messages", has_label("Edit"))
+
+
+def without_vpn_settings(sim):
+    status = frame(sim.wait("connection status", has_label("Connection Status"), timeout=85))
+    switch = sim.wait("Connect Without VPN switch", has_label("Connect Without VPN"))
+    switch_frame = frame(switch)
+    if (switch.get("AXValue") or "").lower() != "off":
+        raise AssertionError("Connect Without VPN must be off before the user opts in")
+    if switch_frame[1] < status[1] + status[3] - 2:
+        raise AssertionError(f"Connect Without VPN overlaps the connection status: {switch_frame} vs {status}")
+    manual_proxy = frame(sim.wait("manual proxy switch", has_label("Use Proxy")))
+    if manual_proxy[1] < switch_frame[1] + switch_frame[3]:
+        raise AssertionError("The automatic connection switch must be above the manual proxy controls")
+
+
+def settings_and_saved_messages(sim):
+    sim.wait("Devices in the Settings group", has_label("Devices"))
+    sim.tap("Saved Messages in Settings", has_label("Saved Messages"))
+    sim.wait("Saved Messages opens from Settings", lambda node: INPUT(node) or has_label("Links")(node))
+    go_back(sim)
+    sim.wait("Settings group after returning", has_label("Devices"))
+
+
+def reply_and_cancel(sim):
+    x, y, width, height = frame(open_chat(sim))
+    sim.hold_at(x + width - 28, y + height * 0.62)
+    sim.tap("Reply in the message actions menu", has_label("Reply"))
+    close = frame(sim.wait("close button on the reply row", ACCESSORY_CLOSE))
+    editor = frame(sim.wait("editor beneath the reply row", INPUT))
+    if close[1] + close[3] > editor[1] + 8:
+        raise AssertionError(f"Reply row overlaps the editor: {close} and {editor}")
+    sim.tap("reply editor", INPUT)
+    sim.type_append(INPUT, "Reply draft")
+    draft = lambda node: INPUT(node) and has_text("Reply draft")(node)
+    sim.wait("reply draft typed", draft)
+    sim.tap("clear the reply", ACCESSORY_CLOSE)
+    sim.wait("reply row disappeared", ACCESSORY_CLOSE, absent=True)
+    sim.wait("draft survives clearing the reply", draft)
+
+
+def composer(sim):
+    open_chat(sim)
+    # The editor view is created lazily when the empty input field gets focus.
+    x, y, width, height = frame(sim.wait("attachment control beside the empty input", ATTACHMENT))
+    sim.tap_at(x + width + 30, y + height / 2)
+    sim.type_append(INPUT, "Simulator QAZ")
+    sim.wait("first typed draft", lambda node: INPUT(node) and has_text("Simulator QAZ")(node))
+    sim.input("key", "42")  # USB keyboard Backspace
+    sim.input("key-combo", "--modifiers", "225", "--key", "40")  # Shift+Return inserts a new line
+    sim.type_append(INPUT, "Second line")
+    draft = lambda node: INPUT(node) and has_text("Simulator QA\nSecond line")(node)
+    sim.wait("edited multiline draft", draft)
+    go_back(sim)
+    sim.wait("chat list after saving draft", MARIA)
+    open_chat(sim)
+    sim.wait("draft restored on reopening the chat", draft)
+
+
+def automatic_ai_composer(sim):
+    editor = has_id("chat.ai-editor")
+    fix = has_label("Fix")
+    enable = has_label("Always use in this chat")
+    disable = has_label("Turn off automatic AI editing")
+    send = has_label("Send")
+    attachment = sim.wait("chat attachment control", ATTACHMENT)
+    x, y, width, height = frame(attachment)
+    sim.tap_at(x + width + 30, y + height / 2)
+    detail = " The simulator checks that editing and sending preserve the entire text, including this longer sentence that wraps across three lines."
+    first_draft = "AI first draft." + detail
+    sim.type_append(INPUT, first_draft)
+    sim.tap("AI Editor", editor)
+    sim.tap("Fix grammar", fix)
+    sim.tap("Always use in this chat", enable)
+    sim.tap("Confirm automatic AI editing", has_label("Enable"))
+    sim.wait("Saved style can be removed", disable)
+    sim.snapshot(f"{sim.appearance}-automatic-ai-style-enabled")
+    sim.tap("Apply edited draft", has_label("Apply"))
+    sim.wait("AI output was applied to the composer", lambda node: INPUT(node) and node.get("AXValue") == "Edited: " + first_draft)
+    sim.tap("Send manually edited draft", send, bottom=True)
+    sim.wait("manual AI result sent exactly once", lambda node: not INPUT(node) and has_text("Edited: AI first draft")(node))
+    sim.wait("manual result was not edited again", has_text("Edited: Edited: AI first draft"), absent=True)
+
+    def type_draft(text):
+        x, y, width, height = frame(sim.wait("attachment control", ATTACHMENT))
+        sim.tap_at(x + width + 30, y + height / 2)
+        sim.type_append(INPUT, text)
+
+    def message(text):
+        return lambda node: (node.get("AXUniqueId") or "").startswith("message.") and has_text(text)(node)
+
+    type_draft("AI automatic draft")
+    sim.tap("Send new draft", send, bottom=True)
+    sim.wait("automatically edited message", message("Edited: AI automatic draft"))
+    type_draft("AI offline failure")
+    sim.tap("Send with offline AI", send, bottom=True)
+    original = has_label("Send Original")
+    sim.wait("offline confirmation", original)
+    sim.wait("offline draft was not sent", message("AI offline failure"), absent=True)
+    sim.snapshot(f"{sim.appearance}-automatic-ai-offline")
+    sim.tap("Cancel sending original", has_label("Cancel"))
+    sim.wait("original draft remains", lambda node: INPUT(node) and has_text("AI offline failure")(node))
+    sim.tap("Retry with offline AI", send, bottom=True)
+    sim.tap("Send original explicitly", original)
+    sim.wait("original was sent", message("AI offline failure"))
+
+    type_draft("AI editing disabled." + detail)
+    sim.tap("Reopen AI Editor", editor)
+    sim.tap("Turn off automatic AI editing", disable)
+    sim.wait("saved AI settings removed", disable, absent=True)
+    sim.tap("Close the editor without applying", has_label("Close"))
+    sim.tap("Send with automatic editing disabled", send, bottom=True)
+    sim.wait("message after disabling auto AI", message("AI editing disabled"))
+    sim.wait("no AI output after disabling", message("Edited: AI editing disabled"), absent=True)
+
+
+def sticker_panel_reply(sim):
+    stickers = has_label("Stickers")
+    keyboard = has_label("Keyboard")
+    pack = has_label("QA Pack ", prefix=True)
+
+    def visible_pack(node):
+        x, y, width, height = frame(node)
+        return pack(node) and 24 <= x <= 300 and y > 0 and width > 0 and height > 0
+
+    def wait_for_message_above(description, control):
+        boundary = frame(sim.wait(description, control, bottom=True))[1]
+        sim.wait("last message above the composer", lambda node: fixture_message(node)
+                 and frame(node)[1] >= 0 and frame(node)[1] + frame(node)[3] <= boundary + 6)
+
+    open_chat(sim)
+    sim.tap("open stickers from the composer", stickers, bottom=True)
+    sim.wait("keyboard toggle while stickers are showing", keyboard, bottom=True)
+    sim.wait("compact sticker pack thumbnails", lambda node: visible_pack(node) and frame(node)[3] <= 30)
+    wait_for_message_above("visible attachment control", ATTACHMENT)
+    sim.tap("return to the text keyboard", keyboard, bottom=True)
+
+    x, y, width, height = frame(sim.wait("incoming message after switching back", fixture_message))
+    sim.hold_at(x + width - 28, y + height * 0.62)
+    sim.tap("Reply in the message actions menu", has_label("Reply"))
+    sim.wait("reply is in the composer", ACCESSORY_CLOSE)
+    sim.tap("open stickers while replying", stickers, bottom=True)
+    _, toggle_y, _, toggle_height = frame(sim.wait("keyboard toggle while replying", keyboard, bottom=True))
+    wait_for_message_above("reply strip above the sticker panel", ACCESSORY_CLOSE)
+
+    _, compact_y, _, compact_height = frame(sim.wait("compact pack row while replying", visible_pack))
+    pack_y = str(round(compact_y + compact_height / 2))
+    composer_bottom = toggle_y + toggle_height
+    # The row collapses shortly after a swipe. Read accessibility while the finger is moving.
+    with ThreadPoolExecutor(max_workers=1) as gestures:
+        swipe = gestures.submit(
+            sim.input, "swipe", "--start-x", "270", "--start-y", pack_y,
+            "--end-x", "82", "--end-y", pack_y, "--duration", "8", "--delta", "8",
+        )
+        sim.wait("expanded pack thumbnails below the composer", lambda node: visible_pack(node)
+                 and frame(node)[3] >= 55 and frame(node)[1] >= composer_bottom - 2, timeout=18)
+        swipe.result()
+    sim.wait("keyboard toggle after browsing packs", keyboard, bottom=True)
+    wait_for_message_above("reply strip after browsing packs", ACCESSORY_CLOSE)
+    sim.wait("pack row returns to its compact height", lambda node: visible_pack(node) and frame(node)[3] <= 30)
+    sim.tap("return to text input with the reply active", keyboard, bottom=True)
+    sim.wait("reply stays active after the keyboard switch", ACCESSORY_CLOSE)
+    sim.tap("close the reply", ACCESSORY_CLOSE)
+    sim.wait("reply closed", ACCESSORY_CLOSE, absent=True)
+    sim.tap("reopen stickers after closing the reply", stickers, bottom=True)
+    sim.wait("compact sticker packs after closing the reply", visible_pack)
+
+
+def composer_paste(sim):
+    open_chat(sim)
+    value = "Simulator paste check"
+    subprocess.run(["xcrun", "simctl", "pbcopy", sim.udid], input=value, text=True, check=True, timeout=15)
+    x, y, width, height = frame(sim.wait("attachment control beside the empty composer", ATTACHMENT))
+    sim.tap_at(x + width + 30, y + height / 2)
+    input_x, input_y, input_width, input_height = frame(sim.wait("focused composer", INPUT))
+    sim.hold_at(input_x + min(35, input_width / 2), input_y + input_height / 2)
+    sim.wait("Paste action above the empty composer", has_label("Paste"))
+    sim.tap("paste into the composer", has_label("Paste"))
+    sim.wait("pasted text in the composer", lambda node: INPUT(node) and has_text(value)(node))
+
+
+def news_feed(sim):
+    news_tab = has_label("News")
+    deny_permission = has_label("Don’t Allow")
+    for _ in range(3):
+        control = sim.wait("News tab or first-launch permission prompt", lambda node: news_tab(node) or deny_permission(node))
+        if news_tab(control):
+            break
+        x, y, width, height = frame(control)
+        sim.tap_at(x + width / 2, y + height / 2)
+    sim.tap("open News from the tab bar", news_tab, bottom=True)
+    recommended_post = has_text("Сегодня созвон в 11:00.")
+    sim.wait("For you opens with the recommended post", recommended_post)
+    sim.wait("sample update announcement is absent", has_text("Новости BananaGram"), absent=True)
+    sim.tap("open the Added feed", has_label("Added"))
+    sim.wait("Added shows the subscribed channel post", has_text("Новые идеи для интерфейса"))
+    sim.tap("return to For you", has_label("For you"))
+    sim.wait("recommended post is visible again", recommended_post)
+
+    sim.tap("return to Chats", has_label("Chats"), bottom=True)
+    sim.tap("reopen the preloaded News tab", news_tab, bottom=True)
+    sim.wait("recommended post stays available after reopening News", recommended_post)
+
+
+def chat_list_edit(sim):
+    sim.tap("start editing the chat list", has_label("Edit"))
+    sim.wait("Done in selection mode", has_label("Done"))
+    sim.tap("finish editing the chat list", has_label("Done"))
+    sim.wait("Edit after closing selection mode", has_label("Edit"))
+
+
+def message_actions(sim):
+    message = open_chat(sim)
+    x, y, width, height = frame(message)
+    sim.hold_at(x + width / 2, y + height / 2)
+    sim.wait("Copy in the text selection menu", has_label("Copy"))
+    sim.tap_at(x + width / 2, y - 100)
+    sim.wait("text selection menu dismissed", has_label("Copy"), absent=True)
+
+    # Press the timestamp inside the bubble to open actions for the whole message.
+    sim.hold_at(x + width - 28, y + height * 0.62)
+    sim.wait("Select in the message actions menu", has_label("Select"))
+    sim.tap("Select the message", has_label("Select"))
+    sim.wait("message action menu closed", has_label("Copy"), absent=True)
+    sim.wait("attachment control replaced by selection toolbar", ATTACHMENT, absent=True)
+
+
+def attachment_picker(sim):
+    open_chat(sim)
+    sim.tap("attachment button", ATTACHMENT)
+    def file_source(node):
+        return (node.get("AXLabel") or "").casefold() == "select from files"
+
+    def select_file_tab():
+        choice = sim.wait("File tab or system photo access prompt", lambda node: FILE_TAB(node) or ALLOW_PHOTOS(node))
+        if ALLOW_PHOTOS(choice):
+            grant_photo_access(sim)
+            choice = sim.wait("File tab after granting photo access", FILE_TAB)
+        x, y, width, height = frame(choice)
+        sim.tap_at(x + width / 2, y + height / 2)
+
+    select_file_tab()
+    result = sim.wait("file picker source or system photo access prompt", lambda node: file_source(node) or ALLOW_PHOTOS(node))
+    if ALLOW_PHOTOS(result):
+        grant_photo_access(sim)
+        select_file_tab()
+    sim.wait("file picker source", file_source)
+
+
+def gallery_selection(sim):
+    open_chat(sim)
+    sim.tap("show the attachment gallery", ATTACHMENT)
+    photo = has_id("attachments.select-item")
+    candidate = sim.wait("photo selection control or photo access prompt", lambda node: photo(node) or ALLOW_PHOTOS(node))
+    if ALLOW_PHOTOS(candidate):
+        grant_photo_access(sim)
+    sim.tap("select the fixture photo", photo)
+    counter = has_id("attachments.selected")
+    count_button = frame(sim.wait("gallery counter reads one selected photo",
+                                  lambda node: counter(node) and has_label("1 Selected")(node)))
+    close_button = frame(sim.wait("close attachment gallery", has_label("Close")))
+    if close_button[0] + close_button[2] > count_button[0]:
+        raise AssertionError(f"Gallery counter overlaps Close: {close_button} and {count_button}")
+    sim.wait("gallery send button", has_label("Send"))
+
+
+def long_message_menu_with_keyboard(sim):
+    sim.wait("focused editor with the seeded draft", lambda node: INPUT(node) and has_text("A short draft")(node))
+
+    def edited_message():
+        return frame(sim.wait("outgoing edited fixture message",
+                              lambda node: (node.get("AXUniqueId") or "").startswith("message.") and
+                              has_text("Как идёт работа над новым дизайном")(node)))
+
+    def open_edited_menu():
+        x, y, width, height = edited_message()
+        sim.hold_at(x + width - 28, y + height * 0.62)
+        return frame(sim.wait("message actions above the keyboard", has_label("Reply")))
+
+    x, y, width, height = edited_message()
+    sim.hold_at(x + width * 0.35, y + height * 0.34)
+    sim.wait("Copy in text selection with the keyboard open", has_label("Copy"))
+    sim.tap_at(x + width / 2, max(118, y - 100))
+    sim.wait("dismissed the text selection menu", has_label("Copy"), absent=True)
+
+    reply = open_edited_menu()
+    sim.wait("message actions contain editing", has_label("Edit"))
+    heart = has_id("message-reaction.❤️")
+    reaction = frame(sim.wait("heart in the classic reaction strip", heart))
+    if reaction[1] + reaction[3] > reply[1]:
+        raise AssertionError(f"Reaction strip overlaps Reply: {reaction} and {reply}")
+    sim.tap("select Heart from the offline reaction fixture", heart)
+    sim.wait("reaction tap dismissed the message actions", has_label("Reply"), absent=True)
+
+    reply = open_edited_menu()
+    x = reply[0] + reply[2] / 2
+    y = reply[1] + reply[3] / 2
+    sim.input("swipe", "--start-x", str(round(x)), "--start-y", str(round(y)),
+              "--end-x", str(round(x)), "--end-y", str(round(max(95, y - 180))), "--duration", "0.5")
+    sim.wait("Select remains reachable in the tall message menu", has_label("Select"))
+
+
+def chat_folders(sim):
+    sim.wait("channel in the All folder", has_label("Команда BananaGram", prefix=True))
+    sim.tap("select the Contacts folder", has_label("QA Contacts"))
+    sim.wait("contact in its folder", MARIA)
+    sim.wait("channel excluded from the Contacts folder", has_label("Команда BananaGram", prefix=True), absent=True)
+    sim.tap("return to all chats", has_label("All", prefix=True))
+    sim.wait("channel back in All chats", has_label("Команда BananaGram", prefix=True))
+
+def grant_photo_access(sim):
+    # iOS presents this prompt in SpringBoard, outside Telegram's own window.
+    x, y, width, height = frame(sim.wait("system photo access prompt", ALLOW_PHOTOS))
+    sim.input("touch", "-x", str(round(x + width / 2)), "-y", str(round(y + height / 2)),
+              "--down", "--up", "--delay", "0.05")
+    sim.wait("system photo access prompt dismissed", ALLOW_PHOTOS, absent=True)
+
+
+def mini_app_navigation(sim):
+    more = lambda node: has_label("More")(node) and frame(node)[1] > 150
+    sim.wait("local mini app title", has_label("QA Mini App"))
+    sim.tap("open mini app More", more)
+    reload_page = has_label("Reload Page")
+    sim.tap("reload local mini app page", reload_page)
+    sim.wait("options close after reloading", reload_page, absent=True)
+    sim.tap("close the mini app", has_label("Close"))
+    sim.wait("mini app closes", more, absent=True)
+    sim.wait("chat attachment control after closing the mini app", ATTACHMENT)
+
+
+def file_sheet(sim):
+    first = has_label("Photo or Video")
+    sim.wait("file options sheet", first)
+    sim.wait("iCloud Drive option", has_label("iCloud Drive"))
+    sim.tap("cancel file options", has_label("Cancel"))
+    sim.wait("file options sheet closed", first, absent=True)
+    sim.wait("attachment control after cancelling file options", ATTACHMENT)
+
+
+def offline_dictation_prompt(sim):
+    x, y, width, height = frame(sim.wait("attachment control", ATTACHMENT))
+    sim.tap_at(x + width + 30, y + height / 2)
+    draft = "Draft for offline dictation"
+    sim.type_append(INPUT, draft)
+    x, y, width, height = frame(sim.wait("attachment control next to the draft", ATTACHMENT))
+    sim.hold_at(x + width / 2, y + height / 2)
+    sim.wait("offline dictation action", has_label("Start Dictation"))
+    sim.snapshot(f"{sim.appearance}-offline-dictation-dialog")
+    sim.tap("cancel offline dictation", has_label("Cancel"))
+    sim.wait("dictation prompt dismissed", has_label("Start Dictation"), absent=True)
+    x, y, width, height = frame(sim.wait("attachment control after dismissing dictation", ATTACHMENT))
+    sim.tap_at(x + width + 30, y + height / 2)
+    assert sim.wait("message editor still available", INPUT).get("AXValue") == draft
+
+
+def individual_chat_lock(sim):
+    password = "2584"
+    locked_title = has_label("Locked Chat")
+    set_title = has_label("Set Chat Password")
+    preview = has_text("Жду фотографий с поездки")
+    def is_password_field(node):
+        return node.get("type") in ("TextField", "SecureTextField")
+
+    def hold_chat():
+        x, y, width, height = frame(sim.wait("chat row with the seeded preview", lambda node: MARIA(node) and preview(node), timeout=90))
+        sim.hold_at(x + width / 2, y + height / 2)
+
+    def enter_password(action):
+        sim.tap("focus the secure password field", lambda node: is_password_field(node) and has_text("Password")(node))
+        sim.input("type", password)
+        def masked_length(node):
+            value = node.get("AXValue") or ""
+            if not is_password_field(node):
+                return 0
+            if re.fullmatch(r"[•●*]+", value):
+                return len(value)
+            size = re.fullmatch(r"(\d+) characters?", value)
+            return int(size.group(1)) if size else 0
+        entered = sim.wait("the secure field has masked input", lambda node: masked_length(node) > 0)
+        count = masked_length(entered)
+        if count < len(password):
+            sim.input("type", password[count:])
+        sim.wait("the full password was entered", lambda node: masked_length(node) == len(password))
+        sim.tap(f"confirm with {action}", has_label(action))
+
+    hold_chat()
+    sim.tap("lock the individual chat", has_label("Lock Chat"))
+    sim.wait("prompt to create the shared password", set_title)
+    enter_password("Continue")
+    sim.wait("confirm new chat password", has_label("Confirm Password"))
+    enter_password("Done")
+    sim.wait("chat message preview is redacted", lambda node: MARIA(node) and not preview(node))
+    sim.tap("open the locked chat", MARIA)
+    sim.wait("chat password screen", locked_title)
+    sim.snapshot(f"{sim.appearance}-individual-chat-password")
+    sim.wait("message protected while the lock is shown", fixture_message, absent=True)
+    enter_password("Unlock")
+    sim.wait("message visible after authentication", fixture_message)
+    go_back(sim)
+    sim.tap("reopen chat after leaving", MARIA)
+    sim.wait("password screen returns", locked_title)
+
+
+SIGNED_IN_TESTS = (
+    (tabs_and_archive, "chats"),
+    (chat_list_overscroll, "chats"),
+    (search, "chats"),
+    (saved_chats_and_links, "saved-chats"),
+    (settings_and_saved_messages, "settings"),
+    (without_vpn_settings, "url:tg://settings/data/proxy"),
+    (chat_profile_and_back, "chats"),
+    (profile_music_and_avatar, None),
+    (chat_list_edit, "chats"),
+    (message_actions, "chats"),
+    (reply_and_cancel, "chats"),
+    (file_sheet, "chat:user:1001:file-actions"),
+    (composer, "chats"),
+    (automatic_ai_composer, "chat:user:1001:ai-composer"),
+    (sticker_panel_reply, "chats"),
+    (direct_sticker_playback, "direct-sticker-playback"),
+    (change_phone_payment_required, "change-phone-payment-required"),
+    (composer_paste, "chats"),
+    (long_message_menu_with_keyboard, "chat:user:1001:keyboard"),
+    (gallery_selection, "chats"),
+    (attachment_picker, "chats"),
+    (chat_folders, "chats-folders"),
+    (mini_app_navigation, "chat:user:1001:mini-app"),
+    (news_feed, "chats"),
+    (archive_gestures, "chats"),
+    (offline_dictation_prompt, "chat:user:1001:ai-composer"),
+    (individual_chat_lock, "chats"),
+)
+
+
+def run_test(sim, test, appearance, screen=None):
+    sim.appearance = appearance
+    name = f"{appearance}-{test.__name__.replace('_', '-')}"
+    print(f"RUN {name}", flush=True)
+    started = time.monotonic()
+    failure = None
+    try:
+        with sim.recording(name):
+            if screen:
+                sim.launch_screen(screen, appearance)
+            test(sim)
+            time.sleep(0.35)
+    except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
+        failure = str(error)
+
+    # Finalize the video before asking CoreSimulator for a still from the same display.
+    try:
+        sim.snapshot(name)
+    except (RuntimeError, subprocess.TimeoutExpired) as error:
+        print(f"Snapshot failed for {name}: {error}", flush=True)
+        if failure is None:
+            failure = str(error)
+
+    print(f"{'FAIL ' + failure if failure else 'PASS'} {name}", flush=True)
+    return {"scenario": name, "passed": failure is None, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--udid", required=True)
+    parser.add_argument("--bundle-id", required=True)
+    parser.add_argument("--axe", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--appearance", choices=("both", "light", "dark", "brand"), default="both")
+    parser.add_argument("--scenarios", default="", help="Comma-separated scenario names for a focused rerun")
+    args = parser.parse_args()
+    appearances = {
+        "both": ("light", "dark"),
+        "brand": ("cream", "graphite", "halloween"),
+    }.get(args.appearance, (args.appearance,))
+    signed_in_tests = SIGNED_IN_TESTS
+    run_phone_entry = "light" in appearances
+    if args.scenarios:
+        valid_names = {test.__name__ for test, _ in signed_in_tests}
+        if run_phone_entry:
+            valid_names.add(phone_entry.__name__)
+        names = {name.strip() for name in args.scenarios.split(",")}
+        invalid_names = names - valid_names
+        if invalid_names:
+            parser.error(f"unknown scenarios for {args.appearance}: {', '.join(sorted(invalid_names))}")
+        run_phone_entry = phone_entry.__name__ in names
+        signed_in_tests = tuple((test, screen) for test, screen in signed_in_tests if test.__name__ in names)
+
+    args.output.mkdir(parents=True, exist_ok=True)
+    sim = Simulator(args.udid, args.bundle_id, args.axe, args.output)
+    results = []
+
+    def record_result(result):
+        results.append(result)
+        (args.output / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    try:
+        if run_phone_entry:
+            sim.simctl("ui", "appearance", "light")
+            record_result(run_test(sim, phone_entry, "light"))
+        if signed_in_tests:
+            for appearance in appearances:
+                sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
+                if any(test not in (news_feed, archive_gestures) for test, _ in signed_in_tests):
+                    sim.seed()
+                for test, screen in signed_in_tests:
+                    if test is news_feed:
+                        sim.seed(news=True)
+                    elif test is archive_gestures:
+                        sim.seed(archive_gestures=True)
+                    elif test is individual_chat_lock:
+                        # This workflow boots a disposable simulator. The offline fixture keeps the same
+                        # account ID across themes, so reset its simulator keychain before first-time setup.
+                        if os.environ.get("GITHUB_ACTIONS") == "true":
+                            sim.stop()
+                            sim.simctl("keychain", "reset")
+                        sim.seed()
+                    elif test in (sticker_panel_reply, composer_paste):
+                        # These scenarios depend on the absence of a saved draft.
+                        sim.seed()
+                    record_result(run_test(sim, test, appearance, screen))
+    finally:
+        sim.stop()
+    passed = sum(result["passed"] for result in results)
+    print(f"{passed}/{len(results)} simulator interaction scenarios passed")
+    expected = len(appearances) * len(signed_in_tests) + int(run_phone_entry)
+    return 0 if len(results) == expected and passed == expected else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
