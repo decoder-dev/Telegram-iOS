@@ -173,16 +173,27 @@ final class InstantPageV2AudioContentNode: ASDisplayNode {
     }
 
     func controlTapped() {
-        switch self.fetchStatus {
-        case .Remote, .Paused:
-            self.fetch()
-        case .Fetching where !self.file.isMusic && !self.file.isVoice:
-            self.cancelFetch()
-        case .none, .Local, .Fetching:
-            if self.isPlaying {
-                self.togglePlayPause()
-            } else {
-                self.play()
+        self.perform(InstantPageV2AudioContentNode.tapAction(fetchStatus: self.fetchStatus, isPlaying: self.isPlaying, onBadge: false))
+    }
+
+    enum TapAction: Equatable {
+        case fetch
+        case cancelFetch
+        case play
+        case togglePlayPause
+    }
+
+    // The badge cancels a running download (its ✕) or starts one (its arrow), as a regular music message's
+    // `cacheProgressPressed` does; the rest of the row fetches a remote file and otherwise plays or toggles.
+    static func tapAction(fetchStatus: EngineMediaResourceStatus?, isPlaying: Bool, onBadge: Bool) -> TapAction {
+        if onBadge {
+            switch fetchStatus {
+            case .Fetching:
+                return .cancelFetch
+            case .Remote, .Paused:
+                return .fetch
+            case .none, .Local:
+                break
             }
         }
         switch fetchStatus {

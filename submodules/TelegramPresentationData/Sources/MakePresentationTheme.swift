@@ -359,6 +359,14 @@ public extension PresentationTheme {
     }
 }
 
+public struct ChatLookThemeResources {
+    let mediaBox: MediaBox
+
+    public init(mediaBox: MediaBox) {
+        self.mediaBox = mediaBox
+    }
+}
+
 public func makeBubblelessPresentationTheme(mediaBox: MediaBox, themeSettings: PresentationThemeSettings, autoNightModeTriggered: Bool) -> PresentationTheme {
     let reference: PresentationThemeReference
     var preferredBaseTheme: TelegramBaseTheme?

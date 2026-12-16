@@ -158,13 +158,88 @@ public enum TextAlertContentActionLayout {
     case vertical
 }
 
-private final class TextAlertAccessibilityCustomAction: UIAccessibilityCustomAction {
-    let perform: () -> Void
+/// VoiceOver element over an alert's text: label, `.link` trait, activation (first link) and custom actions (the other
+/// links) are computed in the view's accessibility getters, so nothing runs while no accessibility client asks. The node
+/// only stores the inputs.
+private final class TextAlertTextAccessibilityNode: ASDisplayNode {
+    var text: NSAttributedString?
+    var linkAttribute: NSAttributedString.Key?
+    var open: ((Any) -> Void)?
 
-    init(name: String, target: Any?, selector: Selector, perform: @escaping () -> Void) {
-        self.perform = perform
+    override init() {
+        super.init()
 
-        super.init(name: name, target: target, selector: selector)
+        self.setViewBlock({
+            return TextAlertTextAccessibilityView()
+        })
+    }
+
+    override func didLoad() {
+        super.didLoad()
+
+        (self.view as? TextAlertTextAccessibilityView)?.owner = self
+    }
+
+    func links() -> [AccessibilityTextLink] {
+        guard let text = self.text, let linkAttribute = self.linkAttribute, self.open != nil else {
+            return []
+        }
+        return accessibilityTextLinks(in: text, attribute: linkAttribute)
+    }
+}
+
+private final class TextAlertTextAccessibilityView: UIView {
+    weak var owner: TextAlertTextAccessibilityNode?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        return nil
+    }
+
+    override var isAccessibilityElement: Bool {
+        get {
+            return true
+        } set(value) {
+        }
+    }
+
+    override var accessibilityLabel: String? {
+        get {
+            return self.owner?.text.flatMap { accessibilityDisplayedText($0) }
+        } set(value) {
+        }
+    }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get {
+            return (self.owner?.links().isEmpty ?? true) ? .staticText : [.staticText, .link]
+        } set(value) {
+        }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let owner = self.owner, let open = owner.open, let first = owner.links().first else {
+            return false
+        }
+        open(first.value)
+        return true
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            guard let links = self.owner?.links(), links.count > 1 else {
+                return nil
+            }
+            return links.map { link in
+                return UIAccessibilityCustomAction(name: link.text, actionHandler: { [weak self] _ in
+                    guard let open = self?.owner?.open else {
+                        return false
+                    }
+                    open(link.value)
+                    return true
+                })
+            }
+        } set(value) {
+        }
     }
 }
 
@@ -217,7 +292,38 @@ public final class TextAlertContentNode: AlertContentNode {
                 self.textNode.highlightAttributeAction = nil
                 self.textNode.tapAttributeAction = nil
             }
-            self.updateTextAccessibilityActions()
+            self.updateTextAccessibility()
+        }
+    }
+
+    private func updateTextAccessibility() {
+        self.textAccessibilityNode.text = self.textNode.attributedText
+        if let (attribute, textAttributeAction) = self.textAttributeAction {
+            self.textAccessibilityNode.linkAttribute = attribute
+            self.textAccessibilityNode.open = { value in
+                textAttributeAction(value)
+            }
+        } else if self.textNode.tapAttributeAction != nil {
+            let attribute = NSAttributedString.Key(rawValue: "URL")
+            self.textAccessibilityNode.linkAttribute = attribute
+            self.textAccessibilityNode.open = { [weak self] value in
+                guard let self, let tapAttributeAction = self.textNode.tapAttributeAction, let text = self.textNode.attributedText else {
+                    return
+                }
+                var match: ([NSAttributedString.Key: Any], Int)?
+                text.enumerateAttributes(in: NSRange(location: 0, length: text.length), options: []) { attributes, range, stop in
+                    if let linkValue = attributes[attribute] as? NSObject, linkValue.isEqual(value) {
+                        match = (attributes, range.location)
+                        stop.pointee = true
+                    }
+                }
+                if let (attributes, index) = match {
+                    tapAttributeAction(attributes, index)
+                }
+            }
+        } else {
+            self.textAccessibilityNode.linkAttribute = nil
+            self.textAccessibilityNode.open = nil
         }
     }
     
@@ -314,47 +420,9 @@ public final class TextAlertContentNode: AlertContentNode {
             self.addSubnode(separatorNode)
         }
 
-        self.updateTextAccessibilityActions()
+        self.updateTextAccessibility()
     }
 
-    private func updateTextAccessibilityActions() {
-        guard let attributedText = self.textNode.attributedText, attributedText.length != 0 else {
-            self.textNode.accessibilityCustomActions = nil
-            return
-        }
-
-        var accessibilityActions: [UIAccessibilityCustomAction] = []
-        attributedText.enumerateAttributes(in: NSRange(location: 0, length: attributedText.length), options: []) { [weak self] attributes, range, _ in
-            guard let self else {
-                return
-            }
-            let actionName = attributedText.attributedSubstring(from: range).string.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !actionName.isEmpty else {
-                return
-            }
-
-            if self.textAttributeAction == nil, attributes[NSAttributedString.Key(rawValue: "URL")] != nil, let linkAction = self.linkAction {
-                accessibilityActions.append(TextAlertAccessibilityCustomAction(name: actionName, target: self, selector: #selector(self.performTextAccessibilityAction(_:)), perform: {
-                    linkAction(attributes, range.location)
-                }))
-            }
-            if let (attribute, textAttributeAction) = self.textAttributeAction, let value = attributes[attribute] {
-                accessibilityActions.append(TextAlertAccessibilityCustomAction(name: actionName, target: self, selector: #selector(self.performTextAccessibilityAction(_:)), perform: {
-                    textAttributeAction(value)
-                }))
-            }
-        }
-        self.textNode.accessibilityCustomActions = accessibilityActions.isEmpty ? nil : accessibilityActions
-    }
-
-    @objc private func performTextAccessibilityAction(_ action: UIAccessibilityCustomAction) -> Bool {
-        guard let action = action as? TextAlertAccessibilityCustomAction else {
-            return false
-        }
-        action.perform()
-        return true
-    }
-    
     func setHighlightedItemIndex(_ index: Int?, update: Bool = false) {
         self.highlightedItemIndex = index
         
@@ -433,7 +501,7 @@ public final class TextAlertContentNode: AlertContentNode {
             let attributedStrings = standardTextAlertAttributedStrings(theme: self.theme, title: self.dynamicTypeTitle, text: dynamicTypeText, parseMarkdown: self.dynamicTypeParseMarkdown)
             self.titleNode?.attributedText = attributedStrings.title
             self.textNode.attributedText = attributedStrings.text
-            self.updateTextAccessibilityActions()
+            self.updateTextAccessibility()
         }
         self.requestLayout?(.immediate)
     }

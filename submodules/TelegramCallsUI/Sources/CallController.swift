@@ -48,6 +48,21 @@ extension CallControllerNodeProtocol {
     }
 }
 
+final class CallAudioRouteContextReferenceContentSource: ContextReferenceContentSource {
+    private weak var sourceView: UIView?
+
+    init(sourceView: UIView) {
+        self.sourceView = sourceView
+    }
+
+    func transitionInfo() -> ContextControllerReferenceViewInfo? {
+        guard let sourceView = self.sourceView else {
+            return nil
+        }
+        return ContextControllerReferenceViewInfo(referenceView: sourceView, contentAreaInScreenSpace: mainWindowScreenBounds, actionsPosition: .top)
+    }
+}
+
 func callAudioRouteContextMenuItems(strings: PresentationStrings, availableOutputs: [AudioSessionOutput], currentOutput: AudioSessionOutput?, isMuted: Bool?, selectOutput: @escaping (AudioSessionOutput) -> Void, toggleMute: @escaping () -> Void) -> [ContextMenuItem] {
     var items: [ContextMenuItem] = []
     for output in availableOutputs {

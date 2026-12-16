@@ -289,6 +289,20 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
     }
 }
 
+struct GalleryTitleLayout: Equatable {
+    let size: CGSize
+    let pillFrame: CGRect
+    let tagFrame: CGRect
+
+    init(availableSize: CGSize, pillSize: CGSize, tagSize: CGSize?) {
+        let width = max(pillSize.width, tagSize?.width ?? 0.0)
+        self.size = CGSize(width: width, height: availableSize.height)
+        self.pillFrame = CGRect(origin: CGPoint(x: floor((width - pillSize.width) * 0.5), y: floor((availableSize.height - pillSize.height) * 0.5)), size: pillSize)
+        let tagSize = tagSize ?? CGSize()
+        self.tagFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((width - tagSize.width) * 0.5), y: availableSize.height + 2.0), size: tagSize)
+    }
+}
+
 func galleryHostedTitleFrame(band: CGRect, titleSize: CGSize) -> CGRect {
     return CGRect(origin: CGPoint(x: band.minX + floorToScreenPixels((band.width - titleSize.width) * 0.5), y: band.minY), size: titleSize)
 }
