@@ -81,6 +81,7 @@ final class ChatSendMessageRichTextPreview: ChatSendMessageContextScreenRichText
         let pageHorizontalInset: CGFloat = 9.0
         let isDark = presentationData.theme.overallDarkAppearance
         let messageTheme = presentationData.theme.chat.message.outgoing
+        let codeBlockBackgroundColor = isDark ? UIColor(white: 0.0, alpha: 0.2) : messageTheme.accentControlColor.withMultipliedAlpha(0.1)
         let mainColor = messageTheme.accentTextColor
         let dangerColor = presentationData.theme.contextMenu.destructiveColor
         let successColor = presentationData.theme.list.freeTextSuccessColor

@@ -35,6 +35,7 @@ public final class TypingDraftMessageAttribute: MessageAttribute {
     public let canStop: Bool
     public let keepOnStop: Bool
     public let isStopped: Bool
+    public let blockGroups: [TypingDraftBlockGroup]
 
     public var id: Int64 { self.randomId }
 
@@ -42,7 +43,7 @@ public final class TypingDraftMessageAttribute: MessageAttribute {
         self.init(randomId: id, canStop: canStop, keepOnStop: keepOnStop, isStopped: false)
     }
 
-    public init(randomId: Int64, canStop: Bool, keepOnStop: Bool, isStopped: Bool) {
+    public init(randomId: Int64, canStop: Bool, keepOnStop: Bool, isStopped: Bool, blockGroups: [TypingDraftBlockGroup] = []) {
         self.randomId = randomId
         self.canStop = canStop
         self.keepOnStop = keepOnStop

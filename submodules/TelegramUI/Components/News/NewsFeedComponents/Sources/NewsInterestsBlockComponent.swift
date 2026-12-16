@@ -217,6 +217,7 @@ public final class NewsInterestsBlockComponent: Component {
             var x = sideInset
             var y = titleFrame.maxY + contentSpacing
             var rowHeight: CGFloat = 0.0
+            let maxRowWidth = max(1.0, availableSize.width - sideInset * 2.0)
             var validIds = Set<Int32>()
             var chips: [(view: ComponentView<Empty>, size: CGSize)] = []
             for category in component.categories {

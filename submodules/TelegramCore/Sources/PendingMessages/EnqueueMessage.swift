@@ -1079,6 +1079,12 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
 }
 
 private func enqueuePreparedMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
+    let scheduledBatch = messages.allSatisfy { message in
+        message.attributes.contains { attribute in
+            guard let schedule = attribute as? OutgoingScheduleInfoMessageAttribute else { return false }
+            return schedule.scheduleTime != scheduleWhenOnlineTimestamp
+        }
+    }
     let signal: Signal<[(Bool, EnqueueMessage)], NoError>
     if !scheduledBatch, let transformOutgoingMessageMedia = account.transformOutgoingMessageMedia {
         signal = opportunisticallyTransformOutgoingMedia(network: account.network, postbox: account.postbox, transformOutgoingMessageMedia: transformOutgoingMessageMedia, messages: messages, userInteractive: true)

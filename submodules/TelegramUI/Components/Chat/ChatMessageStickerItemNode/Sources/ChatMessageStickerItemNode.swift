@@ -1929,6 +1929,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
         guard let item = self.item else {
             return
         }
+        let previousContentShift = self.subnodeTransform.m41
         let isSelected = item.controllerInteraction.selectionState.map { $0.selectedIds.contains(item.message.id) }
         self.updateAccessibilityData(ChatMessageAccessibilityData(item: item, isSelected: isSelected))
         

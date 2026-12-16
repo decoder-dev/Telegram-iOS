@@ -306,7 +306,7 @@ final class VisualMediaDurationLayer: CALayer {
 
     func update(duration: Int32, isMin: Bool, fontSize: CGFloat) {
         if isMin {
-            self.contents = visualMediaMinDurationImage.cgImage
+            self.contents = minDurationImage.cgImage
         } else {
             let string = NSAttributedString(string: stringForDuration(duration), font: durationFont(fontSize: fontSize), textColor: .white)
             let bounds = string.boundingRect(with: CGSize(width: 100.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil)

@@ -1223,6 +1223,22 @@ final class MediaEditorScreenComponent: Component {
                     }
                 }
             }
+            let regularBottomControlsGeometry = mediaEditorStoryBottomControlsGeometry(
+                size: availableSize,
+                isTablet: isTablet,
+                statusBarHeight: environment.statusBarHeight,
+                safeBottomInset: environment.safeInsets.bottom,
+                hasStatusIsland: environment.navigationBarTrailingButtonsInset > 0.0,
+                hasReservedCorners: environment.reservedCorners != .none
+            )
+            var sharedBottomControlsGeometry = regularBottomControlsGeometry
+            if mediaEditorStoryBottomControlsAlignWithCameraRow(deviceMetrics: environment.deviceMetrics, isTablet: isTablet, hasReservedCorners: environment.reservedCorners != .none) {
+                sharedBottomControlsGeometry = mediaEditorStoryCameraRowBottomControlsGeometry(size: availableSize, homeIndicatorInset: component.bottomSafeInset)
+                let captionFieldBottomInset: CGFloat = 6.0
+                let captionToBottomControlsSpacing: CGFloat = 16.0
+                let inputPanelBottomOffset: CGFloat = 3.0
+                controlsBottomInset = sharedBottomControlsGeometry.panelFrame.minY - captionToBottomControlsSpacing + captionFieldBottomInset + inputPanelBottomOffset - availableSize.height + environment.safeInsets.bottom
+            }
             let bottomControlsMinY = sharedBottomControlsGeometry.panelFrame.minY
             
             var timeoutValue: String

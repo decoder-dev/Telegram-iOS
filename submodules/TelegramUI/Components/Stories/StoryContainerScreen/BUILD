@@ -31,6 +31,7 @@ swift_library(
         "//submodules/AttachmentUI",
         "//submodules/TelegramUIPreferences",
         "//submodules/MediaPickerUI",
+        "//submodules/TelegramUI/Components/LegacyCamera",
         "//submodules/Camera",
         "//submodules/LegacyMediaPickerUI",
         "//submodules/LocationUI",

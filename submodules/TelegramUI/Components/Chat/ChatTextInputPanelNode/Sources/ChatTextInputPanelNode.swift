@@ -3149,6 +3149,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if additionalSideInsets.right > 0.0 {
             textFieldInsets.right += additionalSideInsets.right / 3.0
         }
+        let voiceDraftFieldInsets = textFieldInsets
         // One slot outside the capsule, 6 pt from it, 8 pt from the panel edge. Mic, send, the
         // stars button and the live-mic button all live in it and never at the same time: stars
         // and live-mic park off-screen as soon as there is text, which is exactly when send takes
@@ -3976,7 +3977,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
-        self.currentTextInputBackgroundWidthOffset = textInputBackgroundWidthOffset
         
         // The typed text in a clear colour, then the placeholder: one line that ends where the field's buttons begin (the
         // search layout's clear button, the send button, the accessory buttons), as the field's own placeholder does.
@@ -4276,6 +4276,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             sendActionButtonsTransition = .immediate
         }
         
+        let mediaActionButtonsHidden = inputHasText || self.extendedSearchLayout || hasMediaDraft || interfaceState.interfaceState.forwardMessageIds != nil || hasSlowmodeButton || isEditingMedia
         let mediaActionButtonsScale: CGFloat = (isAgentLayout && mediaActionButtonsHidden) ? 0.001 : 1.0
         transition.updateTransformScale(node: self.mediaActionButtons, scale: mediaActionButtonsScale)
         mediaActionButtonsTransition.updatePosition(node: self.mediaActionButtons, position: mediaActionButtonsFrame.offsetBy(dx: -mediaActionButtonsOffset.x, dy: -mediaActionButtonsOffset.y).center)
@@ -5810,7 +5811,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             return nil
         }
         let compactBottomSideInset = self.compactBottomSideInset(bottomInset: bottomInset, deviceMetrics: deviceMetrics)
-        let baseWidth = width - (leftInset + compactBottomSideInset) - self.leftMenuInset - (rightInset + compactBottomSideInset) - self.rightSlowModeInset + self.currentTextInputBackgroundWidthOffset - additionalSideInsets.right
+        let baseWidth = width - (leftInset + compactBottomSideInset) - self.leftMenuInset - (rightInset + compactBottomSideInset) - self.rightSlowModeInset - additionalSideInsets.right
         return self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: self.sendActionButtons.bounds.width, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState).textFieldHeight
     }
 

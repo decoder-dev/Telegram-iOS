@@ -117,8 +117,12 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
             rightTextInset += 32.0
         }
         
+        let textLayout = self.textNode.updateLayoutFullInfo(CGSize(width: 10000.0, height: .greatestFiniteMagnitude))
+        let textSize = textLayout.size
+        let textIsRTL = textLayout.trailingLineIsRTL
+        let textWidth = min(textSize.width, constrainedWidth - sideInset - rightTextInset)
         let rowHeight = max(PresentationLayoutMetrics.minimumInteractiveSize, verticalInset * 2.0 + textSize.height)
-        return (CGSize(width: textSize.width + sideInset + rightTextInset, height: rowHeight), { size, transition in
+        return (CGSize(width: textWidth + sideInset + rightTextInset, height: rowHeight), { size, transition in
             let verticalOrigin = floor((size.height - textSize.height) / 2.0)
             let textFrame = CGRect(origin: CGPoint(x: iconSideInset + 40.0, y: verticalOrigin), size: textSize)
             transition.updateFrameAdditive(node: self.textNode, frame: textFrame)

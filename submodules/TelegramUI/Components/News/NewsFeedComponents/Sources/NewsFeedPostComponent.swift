@@ -1144,6 +1144,7 @@ public final class NewsFeedPostComponent: Component {
             // Three lines hold under one character per point of width (the narrowest glyphs are 3.5 pt wide); twice
             // the width leaves room for characters of several UTF-16 units.
             let postText = newsPostText(component: component, fontSize: fontSize, maxLength: Int(textWidth * 2.0))
+            let postTextHasSpoiler = newsTextHasSpoiler(postText)
             let textSize = self.text.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextWithEntitiesComponent(
@@ -1466,7 +1467,7 @@ public final class NewsFeedPostComponent: Component {
             let pixel = 1.0 / UIScreenScale
             let separatorX = component.separatorFromEdge ? NewsPostRowMetrics.sideInset : contentX
             let separator = CGRect(x: separatorX, y: layout.height - pixel, width: max(0.0, width - separatorX - metrics.rightInset), height: pixel)
-            let postText = newsPostText(component: component, maxLength: Int(contentWidth * 2.0))
+            let postText = newsPostText(component: component, fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize, maxLength: Int(contentWidth * 2.0))
             return (CGSize(width: width, height: layout.height), separator, postText)
         }
 

@@ -3240,6 +3240,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                 }
             }
             
+            var sideListInlineAuthor = false
+            if item.interaction.isSideListMode, case let .chat(_, threadInfo, _, _, _, _, _, _, _) = contentData, threadInfo != nil {
+                sideListInlineAuthor = true
+                useInlineAuthorPrefix = true
+            }
             if useInlineAuthorPrefix && !isLastMessageFiltered {
                 if case let .user(author) = messages.last?.author {
                     // A one-to-one chat shows no author for your own message (the regular row doesn't either); the

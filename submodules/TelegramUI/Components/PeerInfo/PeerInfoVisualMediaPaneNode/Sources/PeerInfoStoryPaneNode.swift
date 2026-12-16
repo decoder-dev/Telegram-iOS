@@ -5834,7 +5834,15 @@ private final class BottomActionsPanelComponent: Component {
     
     public final class View: UIView {
         private let edgeEffectView: EdgeEffectView
-        private let panel = ComponentView<Empty>()
+        private var buttons: [UIButton] = []
+
+        @objc private func buttonPressed(_ sender: UIButton) {
+            guard let component = self.component, component.items.indices.contains(sender.tag) else { return }
+            let item = component.items[sender.tag]
+            if item.isEnabled {
+                item.action()
+            }
+        }
         
         private var component: BottomActionsPanelComponent?
         
@@ -5877,60 +5885,36 @@ private final class BottomActionsPanelComponent: Component {
             transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
             self.edgeEffectView.update(content: component.theme.list.plainBackgroundColor, blur: true, alpha: 1.0, rect: edgeEffectFrame, edge: .bottom, edgeSize: edgeEffectFrame.height, transition: transition)
             
-            func makeItem(_ item: Item) -> GlassControlPanelComponent.Item {
-                let foregroundColor: UIColor?
-                switch item.color {
-                case .accent:
-                    foregroundColor = nil
-                case .destructive:
-                    foregroundColor = item.isEnabled ? component.theme.list.itemDestructiveColor : nil
-                }
-                return GlassControlPanelComponent.Item(
-                    items: [GlassControlGroupComponent.Item(
-                        id: item.id,
-                        content: .text(item.title),
-                        foregroundColor: foregroundColor,
-                        action: item.isEnabled ? {
-                            item.action()
-                        } : nil
-                    )],
-                    background: .panel
-                )
+            while self.buttons.count > component.items.count {
+                self.buttons.removeLast().removeFromSuperview()
             }
-            
-            for i in 0 ..< itemsAndSizes.count {
-                let (itemSize, itemView) = itemsAndSizes[i]
-                
-                let itemCenterX: CGFloat = CGFloat(i) * (floor((availableSize.width - sideInset * 2.0) / CGFloat(itemsAndSizes.count - 1)))
-                let itemX: CGFloat
-                if itemsAndSizes.count == 1 {
-                    itemX = floor((availableSize.width - itemSize.width) * 0.5)
-                } else if i == 0 {
-                    itemX = sideInset
-                } else if i == itemsAndSizes.count - 1 {
-                    itemX = availableSize.width - sideInset - itemSize.width
+            let spacing: CGFloat = 8.0
+            let count = component.items.count
+            let availableWidth = max(0.0, size.width - sideInset - component.insets.right - 20.0)
+            let buttonWidth = count > 0 ? max(0.0, (availableWidth - CGFloat(count - 1) * spacing) / CGFloat(count)) : 0.0
+            for (index, item) in component.items.enumerated() {
+                let button: UIButton
+                if index < self.buttons.count {
+                    button = self.buttons[index]
                 } else {
-                    itemX = sideInset + floor(itemCenterX - itemSize.width * 0.5)
+                    button = UIButton(type: .system)
+                    button.addTarget(self, action: #selector(self.buttonPressed(_:)), for: .touchUpInside)
+                    self.buttons.append(button)
+                    self.addSubview(button)
                 }
-                
-                let itemFrame = CGRect(origin: CGPoint(x: itemX, y: 0.0), size: itemSize)
-                
-                if let itemComponenView = itemView.view {
-                    if itemComponenView.superview == nil {
-                        self.addSubview(itemComponenView)
-                    }
-                    let panelItem = component.items[i]
-                    itemComponenView.isAccessibilityElement = true
-                    itemComponenView.accessibilityLabel = panelItem.title
-                    itemComponenView.accessibilityTraits = panelItem.isEnabled ? [.button] : [.button, .notEnabled]
-                    for subview in itemComponenView.subviews {
-                        subview.accessibilityElementsHidden = true
-                    }
-                    itemComponenView.frame = itemFrame
-                }
-                transition.setFrame(view: panelView, frame: panelFrame)
+                button.tag = index
+                button.setTitle(item.title, for: .normal)
+                button.titleLabel?.font = Font.medium(17.0)
+                button.isEnabled = item.isEnabled
+                button.alpha = item.isEnabled ? 1.0 : 0.5
+                button.setTitleColor(item.color == .destructive ? component.theme.list.itemDestructiveColor : component.theme.list.itemAccentColor, for: .normal)
+                button.backgroundColor = component.theme.list.itemBlocksBackgroundColor
+                button.layer.cornerRadius = 10.0
+                button.accessibilityLabel = item.title
+                let frame = CGRect(x: sideInset + CGFloat(index) * (buttonWidth + spacing), y: topInset, width: buttonWidth, height: panelHeight)
+                transition.setFrame(view: button, frame: frame)
             }
-            
+
             return size
         }
     }
