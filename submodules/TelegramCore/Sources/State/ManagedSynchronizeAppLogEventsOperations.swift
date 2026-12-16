@@ -8,34 +8,15 @@ private let appLogEventsBatchLimit = 50
 private let appLogEventsBatchDelay: Double = 30.0
 private let appLogEventsBatchMaxBytes = 256 * 1024
 
-func managedSynchronizeAppLogEventsOperations(postbox: Postbox, network: Network) -> Signal<Void, NoError> {
-    guard ForkTelegramStatisticsSettings.enabled else { return .complete() }
-    let tag: PeerOperationLogTag = OperationLogTags.SynchronizeAppLogEvents
-    let queue = Queue()
-
-    let pending: Signal<[PeerMergedOperationLogEntry], NoError> = postbox.mergedOperationLogView(tag: tag, limit: appLogEventsBatchLimit)
-    |> map { view -> [PeerMergedOperationLogEntry] in
-        return view.entries
-    }
-    |> filter { entries in
-        return !entries.isEmpty
-    }
-    |> take(1)
-
-    let batch: Signal<Void, NoError> = pending
-    |> mapToSignal { entries -> Signal<Void, NoError> in
-        let wait: Signal<Void, NoError>
-        if entries.count >= appLogEventsBatchLimit {
-            wait = .complete()
-        } else {
-            wait = Signal<Void, NoError>.complete() |> delay(appLogEventsBatchDelay, queue: queue)
-        }
-        return wait
-        |> then(
-            postbox.mergedOperationLogView(tag: tag, limit: appLogEventsBatchLimit)
-            |> take(1)
-            |> mapToSignal { view -> Signal<Void, NoError> in
-                return sendAppLogEventsBatch(postbox: postbox, network: network, tag: tag, entries: view.entries)
+func readyAppLogEventsBatch(_ updates: Signal<[PeerMergedOperationLogEntry], NoError>, batchDelay: Double = appLogEventsBatchDelay, clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) -> Signal<[PeerMergedOperationLogEntry], NoError> {
+    return Signal { subscriber in
+        let firstPendingTime = Atomic<TimeInterval?>(value: nil)
+        let queue = Queue()
+        return (updates
+        |> mapToSignal { entries -> Signal<[PeerMergedOperationLogEntry], NoError> in
+            guard !entries.isEmpty else {
+                let _ = firstPendingTime.swap(nil)
+                return .never()
             }
             let now = clock()
             let start = firstPendingTime.modify { $0 ?? now } ?? now
@@ -56,6 +37,7 @@ func managedSynchronizeAppLogEventsOperations(postbox: Postbox, network: Network
 /// with its 30 s delay, which the host ends early at 50 entries or a `.sync`; a send carries the batch from its entry on,
 /// as here (M6b). Otherwise the batches run here.
 func managedSynchronizeAppLogEventsOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
+    guard ForkTelegramStatisticsSettings.enabled else { return .complete() }
     let tag = OperationLogTags.SynchronizeAppLogEvents
     if let stateManager, stateManager.usesLeanSyncCore {
         let loop = syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .appLog, runner: SyncCoreOutboxRunner(pick: .batch(appLogEventsBatchLimit), run: { _, entries, carried, attempt in

@@ -374,7 +374,10 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
     public var createFromScratch: () -> Void = {}
     public var presentFilePicker: () -> Void = {}
     public var openAvatarEditor: () -> Void = {}
+    public var showsAvatarEmojiEntry = true
     public var isFromSystemShare = false
+    /// Opens the round-video preview for a selected video when available.
+    public var openRoundVideoPreview: ((MediaPickerRoundVideoRequest) -> Void)?
     
     private var completed = false {
         didSet {
@@ -436,8 +439,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
     
     var dismissAll: () -> Void = { }
     public var editCover: (CGSize, @escaping (UIImage) -> Void) -> Void = { _, _ in }
-    /// Fork: "Send as round video" opens the chat's round-video screen on the picked video. Nil sends it at once.
-    public var openRoundVideoPreview: ((MediaPickerRoundVideoRequest) -> Void)?
+    public var editCoverInOverlay: ((CGSize, @escaping (UIImage) -> Void, @escaping () -> Void) -> Void)?
     
     private class Node: ViewControllerTracingNode, ASGestureRecognizerDelegate {
         enum DisplayMode {
@@ -469,7 +471,8 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
         fileprivate let topEdgeEffectView: EdgeEffectView
         fileprivate let bottomEdgeEffectView: EdgeEffectView
         
-        fileprivate let cameraWrapperView: UIView
+        fileprivate let cameraWrapperView: MediaPickerCameraWrapperView
+        fileprivate var cameraView: TGAttachmentCameraView?
         
         fileprivate var modernCamera: CameraProtocol?
         fileprivate var modernCameraView: CameraSimplePreviewView?
@@ -902,21 +905,96 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 self.avatarEditorPreviewView = avatarEditorPreviewView
             }
             
-            var useModernCamera = false
-            if case .assets(nil, .default) = controller.subject {
-                // Phase 2: prefer Swift Camera preview in the media picker grid.
-                useModernCamera = true
-            } else if case .assets(nil, let mode) = controller.subject {
-                switch mode {
-                case .createSticker, .createAvatar:
-                    useModernCamera = true
-                default:
-                    break
+            let cameraCellSubject = controller.subject.cameraCellSubject
+            #if targetEnvironment(simulator)
+            let isSimulator = true
+            #else
+            let isSimulator = false
+            #endif
+            let isIpad = LegacyCameraImpl.shared.isIpad
+            let cameraCellBranch = mediaPickerCameraCellBranch(
+                flagOn: controller.context.routesToChatMediaEditorV2(.inlineCameraCell) && controller.preparedCompletion != nil && controller.opensChatCameraWithHolder,
+                subject: cameraCellSubject,
+                isIpad: isIpad,
+                isSimulator: isSimulator
+            )
+            self.cameraCellBranch = cameraCellBranch
+
+            switch cameraCellBranch {
+            case .legacyAttachmentCamera:
+                let enableAnimations = self.controller?.context.sharedContext.energyUsageSettings.fullTranslucency ?? true
+
+                let cameraView = TGAttachmentCameraView(forSelfPortrait: false, videoModeByDefault: controller.bannedSendPhotos != nil && controller.bannedSendVideos == nil)!
+                cameraView.clipsToBounds = true
+                cameraView.removeCorners()
+                cameraView.pressed = { [weak self, weak cameraView] in
+                    if let strongSelf = self, !strongSelf.openingMedia {
+                        strongSelf.dismissInput()
+                        strongSelf.controller?.openCamera?(strongSelf.cameraView)
+
+                        if !enableAnimations {
+                            cameraView?.startPreview()
+                        }
+                    }
                 }
-            }
-            
-            if useModernCamera, !LegacyCameraImpl.shared.isIpad {
-                #if !targetEnvironment(simulator)
+                self.cameraView = cameraView
+
+                if enableAnimations {
+                    cameraView.startPreview()
+                }
+
+                self.gridHost.cameraHostView.addSubview(cameraView)
+                self.gridHost.headerHostNode.addSubnode(self.cameraActivateAreaNode)
+            case .chatCamera:
+                let cameraImpl = LegacyCameraImpl.shared
+                let cameraPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: true, roundVideo: false)
+                cameraPreviewView.resetPlaceholder(front: false)
+                self.modernCameraView = cameraPreviewView
+
+                let tapGestureRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.cameraTapped))
+                cameraPreviewView.addGestureRecognizer(tapGestureRecognizer)
+                self.modernCameraTapGestureRecognizer = tapGestureRecognizer
+
+                let enableAnimations = controller.context.sharedContext.energyUsageSettings.fullTranslucency
+                self.modernCameraHasLivePreview = enableAnimations
+
+                // Without a live preview the session is stopped right after its first frames (the camera starts
+                // itself when created), so the cell keeps its placeholder until the camera is opened.
+                if enableAnimations {
+                    let _ = (cameraPreviewView.isPreviewing
+                    |> filter { $0 }
+                    |> take(1)
+                    |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
+                        self?.modernCameraView?.removePlaceholder(delay: 0.35)
+                    })
+                }
+
+                self.cameraWrapperView.addSubview(cameraPreviewView)
+
+                self.cameraActivateAreaNode.activate = { [weak self] in
+                    self?.cameraTapped()
+                    return true
+                }
+                self.cameraWrapperView.windowChanged = { [weak self] in
+                    self?.updateIsCameraActive()
+                }
+                self.gridHost.headerHostNode.addSubnode(self.cameraActivateAreaNode)
+
+                let camera = cameraImpl.makeCamera(
+                    configuration: Camera.Configuration(
+                        preset: .hd1920x1080,
+                        position: .back,
+                        isDualEnabled: false,
+                        audio: false,
+                        photo: true,
+                        metadata: true,
+                        captureMode: .photo
+                    ),
+                    previewView: cameraPreviewView,
+                    secondaryPreviewView: nil
+                )
+                self.modernCamera = camera
+            case .editorCamera:
                 let cameraImpl = LegacyCameraImpl.shared
                 var cameraPosition: Camera.Position = .back
                 if case .assets(nil, .createAvatar) = controller.subject {
@@ -1136,8 +1214,10 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 guard self.appliedIsCameraActive != isCameraActive else {
                     return
                 }
-                self.appliedIsCameraActive = isCameraActive
-                if isCameraActive {
+            } else if let camera = self.modernCamera, let cameraView = self.modernCameraView {
+                if self.cameraCellBranch == .chatCamera {
+                    self.scheduleChatCameraCaptureUpdate()
+                } else if isCameraActive {
                     cameraView.isEnabled = true
                     camera.startCapture()
                 } else {
@@ -2329,7 +2409,10 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                     if let current = self.placeholderNode {
                         placeholderNode = current
                     } else {
-                        placeholderNode = MediaPickerPlaceholderNode(context: controller.context)
+                        placeholderNode = MediaPickerPlaceholderNode(content: .bannedSendMedia(text: banDescription, canBoost: controller.canBoostToUnrestrict))
+                        placeholderNode.boostPressed = { [weak controller] in
+                            controller?.openBoost()
+                        }
                         self.containerNode.insertSubnode(placeholderNode, aboveSubnode: self.gridContainerNode)
                         self.placeholderNode = placeholderNode
                         
@@ -2528,7 +2611,14 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 if let current = self.placeholderNode {
                     placeholderNode = current
                 } else {
-                    placeholderNode = MediaPickerPlaceholderNode(context: controller.context)
+                    placeholderNode = MediaPickerPlaceholderNode(content: qrCode ? .qrCodeIntro : .intro(story: story))
+                    placeholderNode.settingsPressed = { [weak self] in
+                        self?.controller?.context.sharedContext.applicationBindings.openSettings()
+                    }
+                    placeholderNode.cameraPressed = { [weak self] in
+                        self?.dismissInput()
+                        self?.controller?.openCamera?(nil)
+                    }
                     self.containerNode.insertSubnode(placeholderNode, aboveSubnode: self.gridContainerNode)
                     self.placeholderNode = placeholderNode
                     
@@ -3348,9 +3438,10 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
             let isSelectionButtonVisible = count > 0 && self.controllerNode.currentDisplayMode == .all
             let wasSelectionButtonVisible = self.selectedButtonNode.alpha > 0.0
             transition.updateAlpha(node: self.selectedButtonNode, alpha: isSelectionButtonVisible ? 1.0 : 0.0)
-            transition.updateTransformScale(node: self.selectedButtonNode, scale: isSelectionButtonVisible ? 1.0 : 0.01)
-            self.selectedButtonNode.isUserInteractionEnabled = isSelectionButtonVisible
-            self.selectedButtonNode.view.accessibilityElementsHidden = !isSelectionButtonVisible
+            ContainedViewLayoutTransition.immediate.updateTransformScale(node: self.selectedButtonNode, scale: 1.0)
+            if case let .animated(duration, _) = transition, wasSelectionButtonVisible != isSelectionButtonVisible {
+                ComponentTransition.animateTransientBlur(layer: self.selectedButtonNode.layer, fromRadius: isSelectionButtonVisible ? 8.0 : 0.0, toRadius: isSelectionButtonVisible ? 0.0 : 8.0, duration: duration)
+            }
             
             if self.selectedButtonNode.supernode == nil {
                 self.navigationBar?.additionalContentNode.addSubnode(self.selectedButtonNode)

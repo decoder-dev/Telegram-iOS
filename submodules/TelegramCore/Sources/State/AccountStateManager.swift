@@ -699,85 +699,13 @@ public final class AccountStateManager {
             }
         }
         
-        private func checkChannelOperationsCompletion() {
-            guard let channelOperationsContext = self.currentChannelOperationsContext else {
-                return
-            }
-            if !channelOperationsContext.canComplete {
-                return
-            }
-            if !channelOperationsContext.isInternallyComplete {
-                return
-            }
-            
-            let states = channelOperationsContext.channelResults.sorted(by: { $0.key < $1.key }).map(\.value)
-            if !states.isEmpty {
-                var finalMutableState = states[0]
-                if states.count > 1 {
-                    for i in 1 ..< states.count {
-                        finalMutableState.merge(states[i])
-                    }
-                }
-                
-                let accountManager = self.accountManager
-                let postbox = self.postbox
-                let accountPeerId = self.accountPeerId
-                let mediaBox = self.postbox.mediaBox
-                let network = self.network
-                let auxiliaryMethods = self.auxiliaryMethods
-                let events = channelOperationsContext.events
-                let messagesRemovedContext = self.messagesRemovedContext
-                
-                let _ = (self.postbox.transaction { transaction -> AccountReplayedFinalState? in
-                    if let state = transaction.getState() as? AuthorizedAccountState {
-                        transaction.setState(state.withInvalidatedChannels([]))
-                    }
-                    
-                    let result = try? replayFinalState(
-                        accountManager: accountManager,
-                        postbox: postbox,
-                        accountPeerId: accountPeerId,
-                        mediaBox: mediaBox,
-                        encryptionProvider: network.encryptionProvider,
-                        transaction: transaction,
-                        auxiliaryMethods: auxiliaryMethods,
-                        finalState: AccountFinalState(
-                            state: finalMutableState,
-                            shouldPoll: false,
-                            incomplete: false,
-                            missingUpdatesFromChannels: Set(),
-                            discard: false
-                        ),
-                        removePossiblyDeliveredMessagesUniqueIds: [:],
-                        ignoreDate: false,
-                        skipVerification: true
-                    )
-                    
-                    if let result = result, !result.deletedMessageIds.isEmpty {
-                        messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)
-                        messagesRemovedContext.addIsMessagesDeletedRemotely(ids: result.deletedMessageIds)
-                    }
-                    
-                    return result
-                }
-                |> deliverOn(self.queue)).start(next: { [weak self] finalState in
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    strongSelf.currentChannelOperationsContext = nil
-                    if let finalState = finalState {
-                        var mergedEvents = events
-                        mergedEvents = mergedEvents.union(with: AccountFinalStateEvents(state: finalState))
-                        if !mergedEvents.isEmpty {
-                            strongSelf.insertProcessEvents(mergedEvents)
-                        }
-                    }
-                    strongSelf.currentIsUpdatingValue = false
-                    strongSelf.significantStateUpdateCompletedPipe.putNext(Void())
-                })
-            } else {
-                self.currentChannelOperationsContext = nil
-                let events = channelOperationsContext.events
+        /// Ends a getDifference cycle, however its chain ended, and is the only place isUpdating goes false (spec 3.6).
+        /// A pending channel-reset context takes the events (`ChannelResetCoordinator.endDifferenceChain`); once its
+        /// resets are done (replayed, or none were asked for) the coordinator drops it and the cycle ends here after
+        /// all (`channelResetsEnded`). Without a context the events are queued, isUpdating goes false and
+        /// significantStateUpdateCompleted fires.
+        func finishPollCycle(events: AccountFinalStateEvents) {
+            if !self.channelResetCoordinator.endDifferenceChain(events: events) {
                 if !events.isEmpty {
                     self.insertDispatchEvents(events)
                 }
@@ -807,595 +735,22 @@ public final class AccountStateManager {
                 return
             }
             switch operation.content {
-            case let .pollDifference(_, currentEvents):
-                self.operationTimer?.invalidate()
-                self.currentIsUpdatingValue = true
-                let queue = self.queue
-                let accountManager = self.accountManager
-                let postbox = self.postbox
-                let network = self.network
-                let mediaBox = postbox.mediaBox
-                let accountPeerId = self.accountPeerId
-                let auxiliaryMethods = self.auxiliaryMethods
-                let messagesRemovedContext = self.messagesRemovedContext
-                
-                let signal = postbox.transaction { transaction -> (AuthorizedAccountState?, [(peer: Peer, pts: Int32?)], Bool) in
-                    let state = transaction.getState() as? AuthorizedAccountState
-                    
-                    var disableParallelChannelReset = false
-                    if let appConfig = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self), let data = appConfig.data {
-                        if let _ = data["ios_disable_parallel_channel_reset_v2"] {
-                            disableParallelChannelReset = true
-                        }
-                    }
-                    
-                    var invalidatedChannels: [(peer: Peer, pts: Int32?)] = []
-                    if let state = state, !disableParallelChannelReset {
-                        for record in state.invalidatedChannels {
-                            if record.validityMarker != currentValidityMarker {
-                                if let peer = transaction.getPeer(record.peerId) {
-                                    invalidatedChannels.append((peer, record.pts))
-                                }
-                            }
-                        }
-                    }
-                    
-                    return (state, invalidatedChannels, disableParallelChannelReset)
-                }
-                |> deliverOn(self.queue)
-                |> mapToSignal { [weak self] state, invalidatedChannels, disableParallelChannelReset -> Signal<(difference: Api.updates.Difference?, finalStatte: AccountReplayedFinalState?, skipBecauseOfError: Bool, resetState: Bool), NoError> in
-                    if let state = state, let authorizedState = state.state {
-                        var flags: Int32 = 0
-                        var ptsTotalLimit: Int32?
-                        
-                        if !"".isEmpty {
-                            flags |= 1 << 0
-                            ptsTotalLimit = 1000
-                        }
-                        
-                        flags = 0
-                        ptsTotalLimit = nil
-                        
-                        if let strongSelf = self {
-                            if !invalidatedChannels.isEmpty {
-                                strongSelf.addAsyncResetChannels(peers: invalidatedChannels)
-                            }
-                        }
-                        
-                        let request = network.request(Api.functions.updates.getDifference(flags: flags, pts: authorizedState.pts, ptsLimit: nil, ptsTotalLimit: ptsTotalLimit, date: authorizedState.date, qts: authorizedState.qts, qtsLimit: nil))
-                        |> map(Optional.init)
-                        |> `catch` { error -> Signal<Api.updates.Difference?, MTRpcError> in
-                            if error.errorCode == 406 && error.errorDescription == "AUTH_KEY_DUPLICATED" {
-                                return .single(nil)
-                            } else {
-                                return .fail(error)
-                            }
-                        }
-                        |> retryRequest
-                        
-                        return request
-                        |> mapToSignal { difference -> Signal<(difference: Api.updates.Difference?, finalStatte: AccountReplayedFinalState?, skipBecauseOfError: Bool, resetState: Bool), NoError> in
-                            guard let difference = difference else {
-                                return .single((nil, nil, true, false))
-                            }
-                            switch difference {
-                            case .differenceTooLong:
-                                return .single((nil, nil, false, true))
-                            default:
-                                return initialStateWithDifference(postbox: postbox, difference: difference)
-                                |> mapToSignal { state -> Signal<(difference: Api.updates.Difference?, finalStatte: AccountReplayedFinalState?, skipBecauseOfError: Bool, resetState: Bool), NoError> in
-                                    if state.initialState.state != authorizedState {
-                                        Logger.shared.log("State", "pollDifference initial state \(authorizedState) != current state \(state.initialState.state)")
-                                        return .single((nil, nil, false, false))
-                                    } else {
-                                        return finalStateWithDifference(accountPeerId: accountPeerId, postbox: postbox, network: network, state: state, difference: difference, asyncResetChannels: disableParallelChannelReset ? nil : { peers in
-                                            queue.async {
-                                                self?.addAsyncResetChannels(peers: peers)
-                                            }
-                                        })
-                                        |> deliverOn(queue)
-                                        |> mapToSignal { finalState -> Signal<(difference: Api.updates.Difference?, finalStatte: AccountReplayedFinalState?, skipBecauseOfError: Bool, resetState: Bool), NoError> in
-                                            if !finalState.state.preCachedResources.isEmpty {
-                                                for (resource, data) in finalState.state.preCachedResources {
-                                                    mediaBox.storeResourceData(resource.id, data: data)
-                                                }
-                                            }
-                                            let removePossiblyDeliveredMessagesUniqueIds = self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
-                                            return postbox.transaction { transaction -> (difference: Api.updates.Difference?, finalStatte: AccountReplayedFinalState?, skipBecauseOfError: Bool, resetState: Bool) in
-                                                let startTime = CFAbsoluteTimeGetCurrent()
-                                                do {
-                                                    let replayedState = try replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)
-                                                    let deltaTime = CFAbsoluteTimeGetCurrent() - startTime
-                                                    if deltaTime > 1.0 {
-                                                        Logger.shared.log("State", "replayFinalState took \(deltaTime)s")
-                                                    }
-                                                    
-                                                    if !replayedState.deletedMessageIds.isEmpty {
-                                                        messagesRemovedContext.addIsMessagesDeletedInteractively(ids: replayedState.deletedMessageIds)
-                                                        messagesRemovedContext.addIsMessagesDeletedRemotely(ids: replayedState.deletedMessageIds)
-                                                    }
-                                                    
-                                                    return (difference, replayedState, false, false)
-                                                } catch {
-                                                    // A concurrent state/channel update can invalidate the snapshot.
-                                                    // Retry the difference from current PTS; this is not a reason to
-                                                    // discard the chat list and advance the account to updates.getState.
-                                                    Logger.shared.log("State", "replayFinalState snapshot changed, retrying difference")
-                                                    return (nil, nil, false, false)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        let appliedState = network.request(Api.functions.updates.getState())
-                        |> retryRequest
-                        |> mapToSignal { state in
-                            return postbox.transaction { transaction -> (difference: Api.updates.Difference?, finalStatte: AccountReplayedFinalState?, skipBecauseOfError: Bool, resetState: Bool) in
-                                if let currentState = transaction.getState() as? AuthorizedAccountState {
-                                    switch state {
-                                    case let .state(stateData):
-                                        let (pts, qts, date, seq) = (stateData.pts, stateData.qts, stateData.date, stateData.seq)
-                                        transaction.setState(currentState.changedState(AuthorizedAccountState.State(pts: pts, qts: qts, date: date, seq: seq)))
-                                    }
-                                }
-                                return (nil, nil, false, false)
-                            }
-                        }
-                        return appliedState
-                    }
-                }
-                |> deliverOn(self.queue)
-                
-                let _ = signal.start(next: { [weak self] difference, finalState, skipBecauseOfError, resetState in
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    if resetState {
-                        let _ = (_internal_resetAccountState(postbox: postbox, network: network, accountPeerId: accountPeerId)
-                        |> deliverOn(strongSelf.queue)).start(completed: {
-                            guard let strongSelf = self else {
-                                return
-                            }
-                            if case .pollDifference = strongSelf.operations.removeFirst().content {
-                                strongSelf.startFirstOperation()
-                            }
-                        })
-                    } else {
-                        if case .pollDifference = strongSelf.operations.removeFirst().content {
-                            let events: AccountFinalStateEvents
-                            if let finalState = finalState {
-                                events = currentEvents.union(with: AccountFinalStateEvents(state: finalState))
-                            } else {
-                                events = currentEvents
-                            }
-                            if let difference = difference {
-                                switch difference {
-                                case .differenceSlice:
-                                    strongSelf.addOperation(.pollDifference(strongSelf.getNextId(), events), position: .first)
-                                default:
-                                    if let currentChannelOperationsContext = strongSelf.currentChannelOperationsContext {
-                                        currentChannelOperationsContext.canComplete = true
-                                        currentChannelOperationsContext.events = currentChannelOperationsContext.events.union(with: events)
-                                        
-                                        strongSelf.checkChannelOperationsCompletion()
-                                    } else {
-                                        if !events.isEmpty {
-                                            strongSelf.insertProcessEvents(events)
-                                        }
-                                        strongSelf.currentIsUpdatingValue = false
-                                        strongSelf.significantStateUpdateCompletedPipe.putNext(Void())
-                                    }
-                                }
-                            } else if skipBecauseOfError {
-                                if !events.isEmpty {
-                                    strongSelf.insertProcessEvents(events)
-                                }
-                            } else {
-                                if !events.isEmpty {
-                                    strongSelf.insertProcessEvents(events)
-                                }
-                                strongSelf.replaceOperations(with: .pollDifference(strongSelf.getNextId(), AccountFinalStateEvents()))
-                            }
-                            strongSelf.startFirstOperation()
-                        }
-                    }
-                })
-            case let .collectUpdateGroups(_, timeout):
-                self.operationTimer?.invalidate()
-                let operationTimer = SignalKitTimer(timeout: timeout, repeat: false, completion: { [weak self] in
-                    if let strongSelf = self {
-                        let firstOperation = strongSelf.operations.removeFirst()
-                        if case let .collectUpdateGroups(groups, _) = firstOperation.content {
-                            if timeout.isEqual(to: 0.0) {
-                                strongSelf.addOperation(.processUpdateGroups(groups), position: .first)
-                            } else {
-                                Logger.shared.log("AccountStateManager", "timeout while waiting for updates")
-                                strongSelf.replaceOperations(with: .pollDifference(strongSelf.getNextId(), AccountFinalStateEvents()))
-                            }
-                            strongSelf.startFirstOperation()
-                        } else {
-                            assertionFailure()
-                        }
-                    }
-                }, queue: self.queue)
-                self.operationTimer = operationTimer
-                operationTimer.start()
-            case let .processUpdateGroups(groups):
-                self.operationTimer?.invalidate()
-                let accountManager = self.accountManager
-                let postbox = self.postbox
-                let network = self.network
-                let auxiliaryMethods = self.auxiliaryMethods
-                let accountPeerId = self.accountPeerId
-                let mediaBox = postbox.mediaBox
-                let queue = self.queue
-                let messagesRemovedContext = self.messagesRemovedContext
-                
-                let signal = initialStateWithUpdateGroups(postbox: postbox, groups: groups)
-                |> mapToSignal { [weak self] state -> Signal<(AccountReplayedFinalState?, AccountFinalState), NoError> in
-                    return finalStateWithUpdateGroups(accountPeerId: accountPeerId, postbox: postbox, network: network, state: state, groups: groups, asyncResetChannels: nil)
-                    |> deliverOn(queue)
-                    |> mapToSignal { finalState in
-                        if !finalState.discard && !finalState.state.preCachedResources.isEmpty {
-                            for (resource, data) in finalState.state.preCachedResources {
-                                postbox.mediaBox.storeResourceData(resource.id, data: data)
-                            }
-                        }
-                        
-                        let removePossiblyDeliveredMessagesUniqueIds = self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
-                        
-                        return postbox.transaction { transaction -> AccountReplayedFinalState? in
-                            if finalState.discard {
-                                return nil
-                            } else {
-                                let startTime = CFAbsoluteTimeGetCurrent()
-                                let result = try? replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)
-                                
-                                if let result = result, !result.deletedMessageIds.isEmpty {
-                                    messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)
-                                    messagesRemovedContext.addIsMessagesDeletedRemotely(ids: result.deletedMessageIds)
-                                }
-                                
-                                let deltaTime = CFAbsoluteTimeGetCurrent() - startTime
-                                if deltaTime > 1.0 {
-                                    Logger.shared.log("State", "replayFinalState took \(deltaTime)s")
-                                }
-                                return result
-                            }
-                        }
-                        |> map({ ($0, finalState) })
-                        |> deliverOn(queue)
-                    }
-                }
-                let _ = signal.start(next: { [weak self] replayedState, finalState in
-                    if let strongSelf = self {
-                        if case let .processUpdateGroups(groups) = strongSelf.operations.removeFirst().content {
-                            if let replayedState = replayedState, !finalState.shouldPoll {
-                                let events = AccountFinalStateEvents(state: replayedState)
-                                if !events.isEmpty {
-                                    strongSelf.insertProcessEvents(events)
-                                }
-                                if finalState.incomplete || !finalState.missingUpdatesFromChannels.isEmpty {
-                                    strongSelf.addOperation(.collectUpdateGroups(groups, 2.0), position: .last)
-                                }
-                            } else {
-                                if let replayedState = replayedState {
-                                    let events = AccountFinalStateEvents(state: replayedState)
-                                    if !events.displayAlerts.isEmpty {
-                                        strongSelf.insertProcessEvents(AccountFinalStateEvents(displayAlerts: events.displayAlerts))
-                                    }
-                                }
-                                strongSelf.replaceOperations(with: .pollDifference(strongSelf.getNextId(), AccountFinalStateEvents()))
-                            }
-                            strongSelf.startFirstOperation()
-                        } else {
-                            assertionFailure()
-                        }
-                    }
-                })
+            case let .fetchDifference(_, currentEvents):
+                self.runFetchDifference(currentEvents: currentEvents)
+            case .batchUpdates:
+                self.runBatchUpdates()
+            case .gapWait:
+                self.runGapWait()
+            case let .processBatch(groups):
+                self.runProcessBatch(groups: groups)
             case let .custom(operationId, signal):
-                self.operationTimer?.invalidate()
-                let completed: () -> Void = { [weak self] in
-                    if let strongSelf = self {
-                        let topOperation = strongSelf.operations.removeFirst()
-                        if case .custom(operationId, _) = topOperation.content {
-                            strongSelf.startFirstOperation()
-                        } else {
-                            assertionFailure()
-                        }
-                    }
-                }
-                let _ = (signal |> deliverOn(self.queue)).start(completed: {
-                    completed()
-                })
-            case let .processEvents(operationId, events):
-                self.operationTimer?.invalidate()
-                let completed: () -> Void = { [weak self] in
-                    if let strongSelf = self {
-                        let topOperation = strongSelf.operations.removeFirst()
-                        if case .processEvents(operationId, _) = topOperation.content {
-                            if !events.updatedTypingActivities.isEmpty {
-                                strongSelf.peerInputActivityManager?.transaction { manager in
-                                    for (chatPeerId, peerActivities) in events.updatedTypingActivities {
-                                        for (peerId, activity) in peerActivities {
-                                            if let activity = activity {
-                                                manager.addActivity(chatPeerId: chatPeerId, peerId: peerId, activity: activity)
-                                            } else {
-                                                manager.removeAllActivities(chatPeerId: chatPeerId, peerId: peerId)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if !events.updatedWebpages.isEmpty {
-                                strongSelf.notifyUpdatedWebpages(events.updatedWebpages)
-                            }
-                            if !events.updatedStarsBalance.isEmpty {
-                                strongSelf.notifyUpdatedStarsBalance(events.updatedStarsBalance)
-                            }
-                            if !events.updatedTonBalance.isEmpty {
-                                strongSelf.notifyUpdatedTonBalance(events.updatedTonBalance)
-                            }
-                            if !events.walletTransferUpdates.isEmpty {
-                                strongSelf.walletTransferUpdatesPipe.putNext(events.walletTransferUpdates)
-                            }
-                            if !events.walletTonConnectEvents.isEmpty {
-                                strongSelf.walletTonConnectUpdatesPipe.putNext(events.walletTonConnectEvents)
-                            }
-                            if let updatedWalletState = events.updatedWalletState {
-                                strongSelf.walletStateUpdatesPipe.putNext(updatedWalletState)
-                            }
-                            if !events.updatedStarsRevenueStatus.isEmpty {
-                                strongSelf.notifyUpdatedStarsRevenueStatus(events.updatedStarsRevenueStatus)
-                            }
-                            if !events.updatedStarGiftAuctionState.isEmpty {
-                                strongSelf.notifyUpdatedStarGiftAuctionState(events.updatedStarGiftAuctionState)
-                            }
-                            if !events.updatedStarGiftAuctionMyState.isEmpty {
-                                strongSelf.notifyUpdatedStarGiftAuctionMyState(events.updatedStarGiftAuctionMyState)
-                            }
-                            if let updatedEmojiGameInfo = events.updatedEmojiGameInfo {
-                                strongSelf.updateEmojiGameInfoDisposable.set(strongSelf.postbox.transaction({ transaction in
-                                    updateEmojiGameInfo(transaction: transaction, { _ in return updatedEmojiGameInfo })
-                                }).start())
-                            }
-                            if !events.updatedCalls.isEmpty {
-                                for call in events.updatedCalls {
-                                    strongSelf.callSessionManager?.updateSession(call, completion: { _ in })
-                                }
-                            }
-                            if !events.addedCallSignalingData.isEmpty {
-                                for (id, data) in events.addedCallSignalingData {
-                                    strongSelf.callSessionManager?.addCallSignalingData(id: id, data: data)
-                                }
-                            }
-                            if !events.updatedGroupCallParticipants.isEmpty {
-                                strongSelf.groupCallParticipantUpdatesPipe.putNext(events.updatedGroupCallParticipants)
-                            }
-                            if !events.groupCallMessageUpdates.isEmpty {
-                                strongSelf.groupCallMessageUpdatesPipe.putNext(events.groupCallMessageUpdates)
-                            }
-                            if !events.storyUpdates.isEmpty {
-                                strongSelf.storyUpdatesPipe.putNext(events.storyUpdates)
-                            }
-                            if !events.updatedIncomingThreadReadStates.isEmpty || !events.updatedOutgoingThreadReadStates.isEmpty {
-                                strongSelf.threadReadStateUpdatesPipe.putNext((events.updatedIncomingThreadReadStates, events.updatedOutgoingThreadReadStates))
-                            }
-                            if !events.sentScheduledMessageIds.isEmpty {
-                                strongSelf.sentScheduledMessageIdsPipe.putNext(events.sentScheduledMessageIds)
-                            }
-                            if !events.reportMessageDelivery.isEmpty {
-                                strongSelf.reportMessageDeliveryDisposable.add(_internal_reportMessageDelivery(postbox: strongSelf.postbox, network: strongSelf.network, messageIds: Array(events.reportMessageDelivery), fromPushNotification: false).start())
-                            }
-                            if !events.addedConferenceInvitationMessagesIds.isEmpty {
-                                strongSelf.callSessionManager?.addConferenceInvitationMessages(ids: events.addedConferenceInvitationMessagesIds.map { ($0, nil) })
-                            }
-                            if !events.isContactUpdates.isEmpty {
-                                strongSelf.addIsContactUpdates(events.isContactUpdates)
-                            }
-                            if let updatedMaxMessageId = events.updatedMaxMessageId {
-                                strongSelf.appliedMaxMessageIdPromise.set(.single(updatedMaxMessageId))
-                            }
-                            if let updatedQts = events.updatedQts {
-                                strongSelf.appliedQtsPromise.set(.single(updatedQts))
-                            }
-                            var pollCount = 0
-                            for i in 0 ..< strongSelf.operations.count {
-                                if case let .pollCompletion(pollId, messageIds, subscribers) = strongSelf.operations[i].content {
-                                    pollCount += 1
-                                    var updatedMessageIds = messageIds
-                                    updatedMessageIds.append(contentsOf: events.addedIncomingMessageIds)
-                                    let operation = AccountStateManagerOperation(content: .pollCompletion(pollId, updatedMessageIds, subscribers))
-                                    operation.isRunning = strongSelf.operations[i].isRunning
-                                    strongSelf.operations[i] = operation
-                                }
-                            }
-                            assert(pollCount <= 1)
-                            strongSelf.startFirstOperation()
-                        } else {
-                            assertionFailure()
-                        }
-                    }
-                }
-                
-                if events.delayNotificatonsUntil != nil {
-                    let _ = self.delayNotificatonsUntil.swap(events.delayNotificatonsUntil)
-                }
-                
-                // A difference can add and then delete the same message across merged slices.
-                // Never try to notify for an ID the server has already removed.
-                let incomingNotificationIds = notificationMessageCandidates(
-                    incoming: events.addedIncomingMessageIds,
-                    deleted: events.deletedMessageIds,
-                    globalNamespaces: self.postbox.seedConfiguration.globalMessageIdsPeerIdNamespaces
-                )
-                let signal = self.postbox.transaction { transaction -> [([Message], PeerGroupId, Bool, MessageHistoryThreadData?)] in
-                    var messageList: [([Message], PeerGroupId, Bool, MessageHistoryThreadData?)] = []
-                    
-                    for id in incomingNotificationIds {
-                        let (messages, notify, _, _, threadData) = messagesForNotification(transaction: transaction, id: id, alwaysReturnMessage: false)
-                        if !messages.isEmpty {
-                            messageList.append((messages, .root, notify, threadData))
-                        }
-                    }
-                    var wasScheduledMessages: [Message] = []
-                    for id in events.wasScheduledMessageIds {
-                        if let message = transaction.getMessage(id) {
-                            wasScheduledMessages.append(message)
-                        }
-                    }
-                    if !wasScheduledMessages.isEmpty {
-                        var threadData: MessageHistoryThreadData?
-                        let first = wasScheduledMessages[0]
-                        for attr in first.attributes {
-                            if let attribute = attr as? ReplyMessageAttribute {
-                                if let threadId = attribute.threadMessageId {
-                                    threadData = transaction.getMessageHistoryThreadInfo(peerId: first.id.peerId, threadId: Int64(threadId.id))?.data.get(MessageHistoryThreadData.self)
-                                }
-                            }
-                        }
-                        messageList.append((wasScheduledMessages, .root, true, threadData))
-                    }
-                    return messageList
-                }
-                
-                let _ = (signal
-                |> deliverOn(self.queue)).start(next: { [weak self] messages in
-                    if let strongSelf = self, !messages.isEmpty {
-                        strongSelf.notificationMessagesPipe.putNext(messages)
-                    }
-                }, completed: {
-                    completed()
-                })
-                
-                let timestamp = Int32(Date().timeIntervalSince1970)
-                let minReactionTimestamp = timestamp - 20
-                let reactionEvents = events.addedReactionEvents.compactMap { event -> (reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)? in
-                    if event.timestamp >= minReactionTimestamp {
-                        return (event.reactionAuthor, event.reaction, event.message, event.timestamp)
-                    } else {
-                        return nil
-                    }
-                }
-                self.reactionNotificationsPipe.putNext(reactionEvents)
-                
-                if !events.displayAlerts.isEmpty {
-                    self.displayAlertsPipe.putNext(events.displayAlerts)
-                }
-                
-                if !events.dismissBotWebViews.isEmpty {
-                    self.dismissBotWebViewsPipe.putNext(events.dismissBotWebViews)
-                }
-                
-                if !events.joinChatWebViewDecisions.isEmpty {
-                    self.joinChatWebViewDecisionsPipe.putNext(events.joinChatWebViewDecisions)
-                }
-
-                if !events.externallyUpdatedPeerId.isEmpty {
-                    self.externallyUpdatedPeerIdsPipe.putNext(Array(events.externallyUpdatedPeerId))
-                }
-                
-                if events.authorizationListUpdated {
-                    self.authorizationListUpdatesPipe.putNext(Void())
-                }
-                
-                if !events.deletedMessageIds.isEmpty {
-                    self.deletedMessagesPipe.putNext(events.deletedMessageIds)
-                }
-                
-                if events.updateConfig {
-                    self.updateConfigRequested?()
-                }
-                
-                if events.isPremiumUpdated {
-                    self.isPremiumUpdated?()
-                }
-            case let .pollCompletion(pollId, preMessageIds, preSubscribers):
-                if self.operations.count > 1 {
-                    self.operations.removeFirst()
-                    self.postponePollCompletionOperation(messageIds: preMessageIds, subscribers: preSubscribers)
-                    self.startFirstOperation()
-                } else {
-                    self.operationTimer?.invalidate()
-                    let signal = self.network.request(Api.functions.help.test())
-                    |> deliverOn(self.queue)
-                    let completed: () -> Void = { [weak self] in
-                        if let strongSelf = self {
-                            let topOperation = strongSelf.operations.removeFirst()
-                            if case let .pollCompletion(topPollId, messageIds, subscribers) = topOperation.content {
-                                assert(topPollId == pollId)
-                                
-                                if strongSelf.operations.isEmpty {
-                                    for (_, f) in subscribers {
-                                        f(messageIds)
-                                    }
-                                } else {
-                                    strongSelf.postponePollCompletionOperation(messageIds: messageIds, subscribers: subscribers)
-                                }
-                                strongSelf.startFirstOperation()
-                            } else {
-                                assertionFailure()
-                            }
-                        }
-                    }
-                    let _ = (signal |> deliverOn(self.queue)).start(error: { _ in
-                        completed()
-                    }, completed: {
-                        completed()
-                    })
-                }
-            case let .replayAsynchronouslyBuiltFinalState(finalState, completion):
-                if !finalState.state.preCachedResources.isEmpty {
-                    for (resource, data) in finalState.state.preCachedResources {
-                        self.postbox.mediaBox.storeResourceData(resource.id, data: data)
-                    }
-                }
-                
-                let accountPeerId = self.accountPeerId
-                let accountManager = self.accountManager
-                let postbox = self.postbox
-                let mediaBox = self.postbox.mediaBox
-                let network = self.network
-                let auxiliaryMethods = self.auxiliaryMethods
-                let removePossiblyDeliveredMessagesUniqueIds = self.removePossiblyDeliveredMessagesUniqueIds
-                let messagesRemovedContext = self.messagesRemovedContext
-                let signal = self.postbox.transaction { transaction -> AccountReplayedFinalState? in
-                    let startTime = CFAbsoluteTimeGetCurrent()
-                    let result = try? replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)
-                    let deltaTime = CFAbsoluteTimeGetCurrent() - startTime
-                    if deltaTime > 1.0 {
-                        Logger.shared.log("State", "replayFinalState took \(deltaTime)s")
-                    }
-                    
-                    if let result = result, !result.deletedMessageIds.isEmpty {
-                        messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)
-                        messagesRemovedContext.addIsMessagesDeletedRemotely(ids: result.deletedMessageIds)
-                    }
-                    
-                    return result
-                }
-                |> map({ ($0, finalState) })
-                |> deliverOn(self.queue)
-                
-                let _ = signal.start(next: { [weak self] replayedState, finalState in
-                    if let strongSelf = self {
-                        if case .replayAsynchronouslyBuiltFinalState = strongSelf.operations.removeFirst().content {
-                            if let replayedState = replayedState {
-                                let events = AccountFinalStateEvents(state: replayedState)
-                                if !events.isEmpty {
-                                    strongSelf.insertProcessEvents(events)
-                                }
-                            }
-                            strongSelf.startFirstOperation()
-                        } else {
-                            assertionFailure()
-                        }
-                        completion()
-                    }
-                })
+                self.runCustom(operationId: operationId, signal: signal)
+            case let .dispatchEvents(operationId, events):
+                self.runDispatchEvents(operationId: operationId, events: events)
+            case let .stateBarrier(pollId, preMessageIds, preSubscribers):
+                self.runStateBarrier(pollId: pollId, preMessageIds: preMessageIds, preSubscribers: preSubscribers)
+            case let .replayPrebuilt(finalState, completion):
+                self.runReplayPrebuilt(finalState: finalState, completion: completion)
             }
         }
         
@@ -1410,19 +765,7 @@ public final class AccountStateManager {
             let removePossiblyDeliveredMessagesUniqueIds = self.removePossiblyDeliveredMessagesUniqueIds
             
             let signal = self.postbox.transaction { transaction -> AccountReplayedFinalState? in
-                let startTime = CFAbsoluteTimeGetCurrent()
-                let result = try? replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)
-                
-                if let result = result, !result.deletedMessageIds.isEmpty {
-                    messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)
-                    messagesRemovedContext.addIsMessagesDeletedRemotely(ids: result.deletedMessageIds)
-                }
-                
-                let deltaTime = CFAbsoluteTimeGetCurrent() - startTime
-                if deltaTime > 1.0 {
-                    Logger.shared.log("State", "replayFinalState took \(deltaTime)s")
-                }
-                return result
+                return replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction)
             }
             |> deliverOn(self.queue)
             
@@ -1457,83 +800,48 @@ public final class AccountStateManager {
                     let _ = ptsTotalLimitBox.swap(read.ptsTotalLimit)
                     return (read.state, read.invalidatedChannels, read.recordedChannels, read.disablesParallelChannelReset)
                 }
-            }
-            |> take(1)
-            |> mapToSignal { [weak self] state -> Signal<(difference: Api.updates.Difference?, isTerminalWithoutDifference: Bool), NoError> in
-                if let authorizedState = state.state {
-                    let flags: Int32 = 0
-                    let ptsTotalLimit: Int32? = nil
-                    
-                    let request = network.request(Api.functions.updates.getDifference(flags: flags, pts: authorizedState.pts, ptsLimit: nil, ptsTotalLimit: ptsTotalLimit, date: Int32.max, qts: authorizedState.qts, qtsLimit: nil))
-                    |> map(Optional.init)
-                    |> `catch` { error -> Signal<Api.updates.Difference?, MTRpcError> in
-                        if error.errorCode == 406 && error.errorDescription == "AUTH_KEY_DUPLICATED" {
-                            return .single(nil)
-                        } else {
-                            return .fail(error)
+                |> deliverOn(self.queue)
+                |> mapToSignal { [weak self] state, invalidatedChannels, recordedChannels, disableParallelChannelReset -> Signal<DifferenceOutcome, NoError> in
+                    if let state = state, let authorizedState = state.state {
+                        // pts_total_limit (audit Q14) goes with every getDifference, slices included: a gap larger than the
+                        // limit answers differenceTooLong on the first call (`requestDifference` sends it with flags.0).
+                        let ptsTotalLimit: Int32? = ptsTotalLimitBox.with { $0 }
+
+                        if let strongSelf = self {
+                            if strongSelf.differenceChainLog == nil {
+                                strongSelf.differenceChainLog = DifferenceChainLog(startPts: authorizedState.pts, startTime: CFAbsoluteTimeGetCurrent())
+                            }
+                            strongSelf.differenceChainLog?.noteRequest(pts: authorizedState.pts)
+                            if !invalidatedChannels.isEmpty {
+                                strongSelf.addAsyncResetChannels(peers: invalidatedChannels)
+                            }
                         }
-                    }
-                    |> retryRequest
-                    
-                    return request
-                    |> mapToSignal { difference -> Signal<(difference: Api.updates.Difference?, isTerminalWithoutDifference: Bool), NoError> in
-                        guard let difference = difference else {
-                            return .single((nil, true))
-                        }
-                        switch difference {
-                        case .differenceTooLong:
-                            // The extension can deliver the original push without a full account reset.
-                            Logger.shared.log("State", "standalone poll difference too long, using existing notification content")
-                            return .single((nil, true))
-                        default:
-                            return initialStateWithDifference(postbox: postbox, difference: difference)
-                            |> mapToSignal { state -> Signal<(difference: Api.updates.Difference?, isTerminalWithoutDifference: Bool), NoError> in
-                                if state.initialState.state != authorizedState {
-                                    Logger.shared.log("State", "pollDifference initial state \(authorizedState) != current state \(state.initialState.state)")
-                                    return .single((nil, false))
-                                } else {
-                                    return finalStateWithDifference(accountPeerId: accountPeerId, postbox: postbox, network: network, state: state, difference: difference, asyncResetChannels: nil)
-                                    |> deliverOn(queue)
-                                    |> mapToSignal { finalState -> Signal<(difference: Api.updates.Difference?, isTerminalWithoutDifference: Bool), NoError> in
-                                        if !finalState.state.preCachedResources.isEmpty {
-                                            for (resource, data) in finalState.state.preCachedResources {
-                                                mediaBox.storeResourceData(resource.id, data: data)
-                                            }
-                                        }
-                                        let removePossiblyDeliveredMessagesUniqueIds = self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
-                                        return postbox.transaction { transaction -> (difference: Api.updates.Difference?, isTerminalWithoutDifference: Bool) in
-                                            let startTime = CFAbsoluteTimeGetCurrent()
-                                            let replayedState = try? replayFinalState(
-                                                accountManager: accountManager,
-                                                postbox: postbox,
-                                                accountPeerId: accountPeerId,
-                                                mediaBox: mediaBox,
-                                                encryptionProvider: network.encryptionProvider,
-                                                transaction: transaction,
-                                                auxiliaryMethods: auxiliaryMethods,
-                                                finalState: finalState,
-                                                removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds,
-                                                ignoreDate: true,
-                                                skipVerification: false
-                                            )
-                                            
-                                            if let replayedState = replayedState, !replayedState.deletedMessageIds.isEmpty {
-                                                messagesRemovedContext.addIsMessagesDeletedInteractively(ids: replayedState.deletedMessageIds)
-                                                messagesRemovedContext.addIsMessagesDeletedRemotely(ids: replayedState.deletedMessageIds)
-                                            }
-                                            
-                                            let deltaTime = CFAbsoluteTimeGetCurrent() - startTime
-                                            if deltaTime > 1.0 {
-                                                Logger.shared.log("State", "replayFinalState took \(deltaTime)s")
-                                            }
-                                            
-                                            if replayedState != nil {
-                                                return (difference, false)
-                                            } else {
-                                                return (nil, false)
-                                            }
-                                        }
-                                    }
+                        // The wall time of this request, for the State log.
+                        let requestStartTime = CFAbsoluteTimeGetCurrent()
+
+                        let request = retryingDifferenceRequest(requestDifference(network: network, from: authorizedState, ptsTotalLimit: ptsTotalLimit, policy: policy))
+
+                        return request
+                        |> mapToSignal { answer -> Signal<DifferenceOutcome, NoError> in
+                            if let difference = answer {
+                                logDifferenceAnswer(difference, requestPts: authorizedState.pts, requestStartTime: requestStartTime)
+                            }
+                            return applyDifferenceAnswer(answer, requestedFrom: authorizedState, policy: policy, accountPeerId: accountPeerId, postbox: postbox, network: network, queue: queue, replayer: replayer, asyncResetChannels: disableParallelChannelReset ? nil : { peers in
+                                queue.async {
+                                    self?.addAsyncResetChannels(peers: peers)
+                                }
+                            }, possiblyDeliveredMessagesUniqueIds: {
+                                return self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
+                            })
+                            |> mapToSignal { outcome -> Signal<DifferenceOutcome, NoError> in
+                                // With the parallel reset off, the channels a refused replay recorded are reset in a step
+                                // of their own after the difference (owner, 2026-11-04: "Own inline step (Recommended)").
+                                if recordedChannels.isEmpty {
+                                    return .single(outcome)
+                                }
+                                return resetRecordedChannelsInline(accountPeerId: accountPeerId, postbox: postbox, network: network, replayer: replayer, channels: recordedChannels)
+                                |> map { _ -> DifferenceOutcome in
+                                    return outcome
                                 }
                             }
                         }
@@ -1595,24 +903,45 @@ public final class AccountStateManager {
                         // No inner state: the extension does not bootstrap it (the app's poll does) and reports done.
                         return .single(.noInnerState)
                     }
-                } else {
-                    return .single((nil, true))
                 }
             }
-            |> deliverOn(self.queue)
-            
-            return signal
-            |> map { difference, isTerminalWithoutDifference -> Bool in
-                if let difference = difference {
-                    switch difference {
-                    case .differenceSlice:
-                        return false
-                    default:
-                        return true
+        }
+
+        /// The core path's poll of one channel by the notification extension (`syncCoreStandalonePollChannel`).
+        func standalonePollChannel(peerId: PeerId) -> Signal<Never, NoError> {
+            return self.syncCoreStandalonePollChannel(peerId: peerId)
+        }
+
+        public func standalonePollDifference() -> Signal<Bool, NoError> {
+            if self.core != nil {
+                return self.syncCoreStandalonePoll()
+            }
+            let queue = self.queue
+
+            return self.fetchAndApplyDifference(policy: .notificationExtension)
+            |> mapToSignal { outcome -> Signal<Bool, NoError> in
+                // Done, except after an applied slice: the extension then asks again for the rest of the chain. A
+                // differenceTooLong is done here too (Q3).
+                let result: Bool
+                switch outcome {
+                case .applied(_, isSlice: true):
+                    result = false
+                case .applied(_, isSlice: false), .tooLong, .authKeyDuplicated, .stateChangedMeanwhile, .replayRejected, .noInnerState:
+                    result = true
+                }
+                // Q13: the hop to `queue` is made here, inside the last inner signal, with the value and
+                // the completion in one block. A `deliverOn(queue)` in front of this mapToSignal could
+                // lose the value: after a replay, the chain can complete inline on `queue` (through the
+                // `deliverOn(queue)` after `finalStateWithDifference`) while the result, dispatched there
+                // from the Postbox thread, is still waiting, and the completed subscriber drops it; the
+                // extension then stops paging a differenceSlice early. Here the outer completion cannot
+                // end the signal first, because mapToSignal waits for this inner signal to complete.
+                return Signal { subscriber in
+                    queue.async {
+                        subscriber.putNext(result)
+                        subscriber.putCompletion()
                     }
-                } else {
-                    // A concurrent writer invalidated this snapshot. The caller retries under its deadline.
-                    return isTerminalWithoutDifference
+                    return EmptyDisposable
                 }
             }
         }

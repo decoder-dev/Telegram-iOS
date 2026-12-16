@@ -244,32 +244,16 @@ public class UnauthorizedAccount {
         }
         
         self.stateManager.reset()
-        self.managedDisposables.add(managedAutomaticMtProxy(accountManager: accountManager, network: network).start())
-        // nil until the first real emission — see registerWebProxySidecarReapply.
-        let latestProxySettings = Atomic<ProxySettings?>(value: nil)
-        self.managedDisposables.add((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
-        |> map { sharedData -> ProxySettings in
-            return sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? .defaultSettings
+
+        if !testingEnvironment {
+            // The Lean sync core's key, asked before authorization and recorded for this record's id, which the account
+            // keeps: its first launch, whose store holds no configuration yet, opens on it (`LeanSyncCoreServerKeys`).
+            self.leanSyncCoreKeyDisposable.set(recordLoginLeanSyncCoreKey(accountManager: accountManager, accountId: id, network: network).start())
         }
-        |> distinctUntilChanged).start(next: { settings in
-            let _ = latestProxySettings.swap(settings)
-            applySharedProxySettingsToNetwork(settings: settings, network: network)
-        }))
-        self.managedDisposables.add(registerWebProxySidecarReapply(network: network, currentSettings: {
-            latestProxySettings.with { $0 }
-        }))
-        self.managedDisposables.add(registerVlessManagerReapply(network: network, currentSettings: {
-            latestProxySettings.with { $0 }
-        }))
-        
-        let webSocketTransportIsInitialApply = Atomic<Bool>(value: true)
-        self.managedDisposables.add((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
-        |> map { sharedData -> (Bool, Bool, Bool) in
-            if let settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) {
-                return (true, settings.webSocketFallbackToDirect, settings.effectiveActiveServer != nil)
-            } else {
-                return (true, true, false)
-            }
+
+        self.proxySettingsDisposable.set((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
+        |> map { sharedData -> ProxyServerSettings? in
+            return sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self)?.effectiveActiveServer
         }
         |> distinctUntilChanged(isEqual: { lhs, rhs in
             return lhs == rhs
@@ -411,7 +395,9 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                         
                         let appConfig = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue
                         
-                        return (state, localizationSettings, proxySettings, networkSettingsWithMigrations(transaction: transaction), appConfig)
+                        let useLeanSyncCore = storedUseLeanSyncCore(transaction: transaction, inputs: leanSyncCoreInputs, accountId: id.int64)
+
+                        return (state, localizationSettings, proxySettings, networkSettingsWithMigrations(transaction: transaction), appConfig, useLeanSyncCore)
                     }
                     |> mapToSignal { (accountState, localizationSettings, proxySettings, networkSettings, appConfig, useLeanSyncCore) -> Signal<AccountResult, NoError> in
                         let keychain = makeExclusiveKeychain(id: id, postbox: postbox)
@@ -1644,10 +1630,8 @@ public class Account {
             }
             
             if value {
-                // Named: with more than one account signed in these lines were indistinguishable,
-                // and 500 transitions in one log could not be attributed to either.
-                Logger.shared.log("Account", "Became master (\(peerId))")
-                let data = managedServiceViews(accountPeerId: peerId, network: network, postbox: postbox, stateManager: strongSelf.stateManager, pendingMessageManager: strongSelf.pendingMessageManager)
+                Logger.shared.log("Account", "Became master")
+                let data = managedServiceViews(accountPeerId: peerId, network: network, postbox: postbox, stateManager: strongSelf.stateManager, pendingMessageManager: strongSelf.pendingMessageManager, pendingReferences: strongSelf.viewTracker.pendingMessageReferences)
                 
                 let resetPeerHoles = data.resetPeerHoles
                 strongSelf.resetPeerHoleManagement = { peerId in
@@ -1869,7 +1853,7 @@ public class Account {
     }
     
     private func postSmallLogIfNeeded() {
-        guard ForkTelegramStatisticsSettings.enabled else { return }
+        #if !os(macOS)
         let timestamp = CFAbsoluteTimeGetCurrent()
         if self.lastSmallLogPostTimestamp == nil || self.lastSmallLogPostTimestamp! < timestamp - 30.0 {
             self.lastSmallLogPostTimestamp = timestamp
@@ -2080,7 +2064,7 @@ public func standaloneStateManager(
                     
                     let state = transaction.getState()
 
-                    return (state, localizationSettings, proxySettings, networkSettingsWithMigrations(transaction: transaction))
+                    return (state, localizationSettings, proxySettings, networkSettingsWithMigrations(transaction: transaction), useLeanSyncCore ?? storedUseLeanSyncCore(transaction: transaction, inputs: leanSyncCoreInputs, accountId: id.int64))
                 }
                 |> mapToSignal { accountState, localizationSettings, proxySettings, networkSettings, useLeanSyncCore -> Signal<AccountStateManager?, NoError> in
                     Logger.shared.log("StandaloneStateManager", "Received state")

@@ -500,13 +500,13 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.resetApp.rawValue
         case .experimentsHeader, .keepChatNavigationStack, .skipReadHistory, .alwaysDisplayTyping, .debugRatingLayout, .crashOnSlowQueries, .crashOnMemoryPressure:
             return DebugControllerSection.experiments.rawValue
-        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .forceRLottieBackend, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .liveStreamV2, .experimentalCallMute, .groupCallReferenceEngine, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
+        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .groupCallDredLoss, .callDred, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .speechModels, .deleteLocalTranscriptions, .recordDictationAudio, .sendDictationAudio, .testPasscodeMigration, .concurrentAudioSession:
             return DebugControllerSection.experiments.rawValue
         case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListLegacy, .settingsV2:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
-        case .disableVideoAspectScaling, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo:
+        case .disableVideoAspectScaling, .enableNetworkFramework, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo, .ptsTotalLimitOverride, .useLeanSyncCore, .exportSyncRecording:
             return DebugControllerSection.videoExperiments2.rawValue
         case .versionInfo:
             return DebugControllerSection.appInfo.rawValue
@@ -981,21 +981,20 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     return
                 }
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
-                let actionSheet = ActionSheetController(presentationData: presentationData)
-                actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: DebugLocalizedString.secretChatsLost),
-                    ActionSheetButtonItem(title: DebugLocalizedString.clearDatabase, color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        let databasePath = context.account.basePath + "/postbox/db"
-                        let _ = try? FileManager.default.removeItem(atPath: databasePath)
-                        exit(0)
-                    }),
-                    ]), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                arguments.presentController(actionSheet, nil)
+                let controller = AlertScreen(
+                    configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                    text: "All secret chats will be lost.",
+                    actions: [
+                        .init(title: "Clear Database", type: .defaultDestructive, action: {
+                            let databasePath = context.account.basePath + "/postbox/db"
+                            let _ = try? FileManager.default.removeItem(atPath: databasePath)
+                            exit(0)
+                        }),
+                        .init(title: presentationData.strings.Common_Cancel)
+                    ],
+                    updatedPresentationData: (presentationData, arguments.sharedContext.presentationData)
+                )
+                arguments.presentController(controller, nil)
             })
         case .resetDatabaseAndCache:
             return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.clearDatabaseAndCache, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
@@ -1003,21 +1002,20 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     return
                 }
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
-                let actionSheet = ActionSheetController(presentationData: presentationData)
-                actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: DebugLocalizedString.secretChatsLost),
-                    ActionSheetButtonItem(title: DebugLocalizedString.clearDatabase, color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        let databasePath = context.account.basePath + "/postbox"
-                        let _ = try? FileManager.default.removeItem(atPath: databasePath)
-                        exit(0)
-                    }),
-                    ]), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                arguments.presentController(actionSheet, nil)
+                let controller = AlertScreen(
+                    configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                    text: "All secret chats will be lost.",
+                    actions: [
+                        .init(title: "Clear Database", type: .defaultDestructive, action: {
+                            let databasePath = context.account.basePath + "/postbox"
+                            let _ = try? FileManager.default.removeItem(atPath: databasePath)
+                            exit(0)
+                        }),
+                        .init(title: presentationData.strings.Common_Cancel)
+                    ],
+                    updatedPresentationData: (presentationData, arguments.sharedContext.presentationData)
+                )
+                arguments.presentController(controller, nil)
             })
         case .resetHoles:
             return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.resetHoles, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
@@ -1110,14 +1108,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.resetBiometrics, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 let _ = updatePresentationPasscodeSettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
                     return settings.withUpdatedBiometricsDomainState(nil).withUpdatedShareBiometricsDomainState(nil)
-                }).start()
-            })
-        case let .webViewInspection(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.allowWebViewInspection, value: value, sectionId: self.section, style: .blocks, updated: { value in
-                let _ = updateExperimentalUISettingsInteractively(accountManager: arguments.sharedContext.accountManager, { settings in
-                    var settings = settings
-                    settings.allowWebViewInspection = value
-                    return settings
                 }).start()
             })
         case .resetWebViewCache:
@@ -1398,7 +1388,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 }).start()
             })
         case let .fakeWalletTransfers(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Wallet: fake transfers", value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Wallet: fake transfers", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1407,13 +1397,70 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .forceRLottieBackend(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Lottie: force rlottie", value: value, sectionId: self.section, style: .blocks, updated: { value in
-                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
-                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
-                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
-                        settings.forceRLottieBackend = value
-                        return EnginePreferencesEntry(settings)
+        case .insertWidgetConformanceSet, .insertWidgetGames:
+            let title: String
+            let posts: () -> [EngineLocalWidgetPost]
+            switch self {
+            case .insertWidgetConformanceSet:
+                title = "Insert widget conformance set"
+                posts = widgetConformanceDebugPosts
+            default:
+                title = "Insert widget games"
+                posts = widgetGamesDebugPosts
+            }
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                guard let context = arguments.context else {
+                    return
+                }
+                // Local messages in Saved Messages (My Notes), in the order the test channel posts them; nothing is sent.
+                let posts = posts()
+                if posts.isEmpty {
+                    return
+                }
+                let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
+                let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
+                arguments.presentController(controller, nil)
+                let _ = (context.engine.messages.debugInsertLocalWidgetMessages(peerId: context.account.peerId, posts: posts)
+                |> deliverOnMainQueue).start(completed: {
+                    controller.dismiss()
+                })
+            })
+        case let .runWidgetStressKit(production):
+            // widget-sandbox v0.3.0's renderer stress kit (packages/stress CLIENTS.md): run on a device, with no debugger
+            // attached, low power mode off and the device cool; the run file is offered to share at the end. DEBUG builds
+            // carry the kit; elsewhere the item does nothing.
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: production ? "Run widget stress kit (production)" : "Run widget stress kit (measure)", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                guard let root = widgetStressDebugKitRoot(), let kit = try? MessageWidgetStressKit(root: root), let presenter = arguments.getRootController() else {
+                    return
+                }
+                let controller = MessageWidgetStressViewController(kit: kit, options: MessageWidgetStressRunner.Options(pass: production ? .production : .measure))
+                controller.modalPresentationStyle = .fullScreen
+                controller.onFinish = { [weak controller] url in
+                    let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                    share.completionWithItemsHandler = { [weak controller] _, _, _, _ in
+                        controller?.dismiss(animated: true)
+                    }
+                    controller?.present(share, animated: true)
+                }
+                presenter.present(controller, animated: true)
+            })
+        case .openWidgetProfilePage:
+            // The bot-profile widget design's debug path (§6.8): a conformance case on a page (`auto/46`–`48`, whose
+            // header says `"surface": "profile"`) shows on the next bot profile opened, in place of the server's widget.
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Open widget profile page", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                let cases = widgetProfilePageDebugCases()
+                let present: (String) -> Void = { text in
+                    let controller = textAlertController(sharedContext: arguments.sharedContext, title: "Widget profile page", text: text, actions: [TextAlertAction(type: .genericAction, title: "OK", action: {})])
+                    arguments.presentController(controller, nil)
+                }
+                if cases.isEmpty {
+                    present("No profile cases in this build (WidgetConformance.bundle)")
+                    return
+                }
+                var actions = cases.map { item -> TextAlertAction in
+                    return TextAlertAction(type: .genericAction, title: item.name, action: {
+                        MessageWidgetProfilePageDebug.setNextOpen(html: item.html)
+                        present("Open a bot's profile: it shows \(item.name) before Start, its button inert, once.")
                     })
                 }
                 actions.append(TextAlertAction(type: .defaultAction, title: "Cancel", action: {}))
@@ -1602,18 +1649,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .liveStreamV2(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.liveStreamV2, value: value, sectionId: self.section, style: .blocks, updated: { value in
-                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
-                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
-                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
-                        settings.liveStreamV2 = value
-                        return EnginePreferencesEntry(settings)
-                    })
-                }).start()
-            })
         case let .experimentalCallMute(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: DebugLocalizedString.osMicMute, value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "[WIP] OS mic mute", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -1622,8 +1659,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .groupCallReferenceEngine(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: "Group calls: reference engine", value: value, sectionId: self.section, style: .blocks, updated: { value in
+        case let .groupCallCustomEngine(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Group calls: custom engine", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
@@ -2399,8 +2436,8 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
             useBetaFeatures = context.account.network.useBetaFeatures
         }
         
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(DebugLocalizedString.title), leftNavigationButton: leftNavigationButton, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, networkEngineSettings: networkEngineSettings, hasLegacyAppData: hasLegacyAppData, useBetaFeatures: useBetaFeatures), style: .blocks)
+        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Debug Settings"), leftNavigationButton: leftNavigationButton, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, networkEngineSettings: networkEngineSettings, hasLegacyAppData: hasLegacyAppData, useBetaFeatures: useBetaFeatures, stateSyncDebugSettings: stateSyncDebugSettings, leanSyncCoreSettings: leanSyncCoreSettings, dictationAudio: dictationAudio), style: .blocks)
         
         return (controllerState, (listState, arguments))
     }

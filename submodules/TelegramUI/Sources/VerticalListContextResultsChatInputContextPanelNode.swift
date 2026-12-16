@@ -112,32 +112,24 @@ private enum VerticalListContextResultsChatInputContextPanelEntry: Equatable {
         }
     }
     
-    func item(engine: TelegramEngine, fontSize: CGFloat, actionSelected: @escaping () -> Void, resultSelected: @escaping (ChatContextResult, ASDisplayNode, CGRect) -> Bool) -> ListViewItem {
+    func item(engine: TelegramEngine, strings: PresentationStrings, actionSelected: @escaping () -> Void, resultSelected: @escaping (ChatContextResult, ASDisplayNode, CGRect) -> Bool, widgetHeightReported: @escaping (String, CGFloat) -> Void) -> ListViewItem {
         switch self {
             case let .action(theme, title):
                 return VerticalListContextResultsChatInputPanelButtonItem(theme: theme, title: title, titleFontSize: fontSize, pressed: actionSelected)
             case let .result(_, theme, result):
-                return VerticalListContextResultsChatInputPanelItem(engine: engine, theme: theme, fontSize: fontSize, result: result, resultSelected: resultSelected)
+                return VerticalListContextResultsChatInputPanelItem(engine: engine, theme: theme, result: result, resultSelected: resultSelected)
+            case let .widgetResult(_, theme, result, widget, appearance, reportedHeight):
+                return VerticalListContextResultsChatInputPanelWidgetItem(theme: theme, strings: strings, result: result, widget: widget, appearance: appearance, reportedHeight: reportedHeight, resultSelected: resultSelected, heightReported: widgetHeightReported)
         }
     }
 }
 
-private struct VerticalListContextResultsChatInputContextPanelTransition {
-    let deletions: [ListViewDeleteItem]
-    let insertions: [ListViewInsertItem]
-    let updates: [ListViewUpdateItem]
-}
-
-private func preparedTransition(from fromEntries: [VerticalListContextResultsChatInputContextPanelEntry], to toEntries: [VerticalListContextResultsChatInputContextPanelEntry], engine: TelegramEngine, fontSize: CGFloat, actionSelected: @escaping () -> Void, resultSelected: @escaping (ChatContextResult, ASDisplayNode, CGRect) -> Bool) -> VerticalListContextResultsChatInputContextPanelTransition {
-    let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromEntries, rightList: toEntries)
-
-    let deletions = deleteIndices.map { ListViewDeleteItem(index: $0, directionHint: nil) }
-    let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(engine: engine, fontSize: fontSize, actionSelected: actionSelected, resultSelected: resultSelected), directionHint: nil) }
-    let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(engine: engine, fontSize: fontSize, actionSelected: actionSelected, resultSelected: resultSelected), directionHint: nil) }
-    
-    return VerticalListContextResultsChatInputContextPanelTransition(deletions: deletions, insertions: insertions, updates: updates)
-}
-
+/// The inline bot results as a list (`ChatContextResultCollectionPresentation.list`): CoreList with the chat history's
+/// render-server scrolling (`.keyframe`, the user's call of 2026-10-29), its rows the `ListViewItem`s they were under
+/// `ListViewImpl` (`ListViewItemCoreListItem`). A large top inset places the first result low, a few rows above the
+/// input panel; the rows scroll up into that room and show there, and a short list stacks above the input panel
+/// (`stacksFromBottom`). A row is visible wherever it shows: in that room and under the input panel's glass, not behind
+/// the keyboard (`coveredBottomInset`, `visibleRectInsets`), so a widget result's preview runs exactly then (v0.2 W3).
 final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContextPanelNode {
     /// The glass under the rows starts at the first result's top and stops at the panel's top once that has scrolled
     /// past it. It rides the content on the list's content motion mirror (`backgroundMover`), which repeats the
@@ -206,7 +198,8 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
         // Before the first rows: a pass measures the old placement with the current value.
         self.listView.stacksFromBottom = true
         self.listView.isHidden = true
-        self.listView.view.disablesInteractiveTransitionGestureRecognizer = true
+        self.listView.disablesInteractiveTransitionGestureRecognizer = true
+        self.selectionRecognizer = ListViewItemCoreListSelectionRecognizer(list: self.listView)
         
         self.listMaskView = UIImageView()
         
@@ -308,9 +301,12 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
         self.applyEntries(transition: animated && self.hasAppeared ? .easeInOut(duration: 0.2) : .immediate)
     }
     
-    private func prepareTransition(from: [VerticalListContextResultsChatInputContextPanelEntry]?, to: [VerticalListContextResultsChatInputContextPanelEntry], results: ChatContextResultCollection) {
-        let firstTime = self.currentEntries == nil
-        let transition = preparedTransition(from: from ?? [], to: to, engine: self.context.engine, fontSize: self.fontSize.baseDisplaySize, actionSelected: { [weak self] in
+    /// Hands the entries, the size and the insets to the list in one pass; before the first layout they wait for it.
+    private func applyEntries(transition: CoreListTransition) {
+        guard let (size, leftInset, rightInset, bottomInset) = self.validLayout, let entries = self.currentEntries, let results = self.currentProcessedResults else {
+            return
+        }
+        let actionSelected: () -> Void = { [weak self] in
             // Resolved at tap time: an `.action` entry compares only its title, so a later answer with the same
             // button text keeps this closure, and the captured `results` would carry the old payload or bot.
             if let strongSelf = self, let interfaceInteraction = strongSelf.interfaceInteraction, let results = strongSelf.currentProcessedResults {
@@ -724,10 +720,6 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
     }
     
     override func updateLayout(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, transition: ContainedViewLayoutTransition, interfaceState: ChatPresentationInterfaceState) {
-        self.listView.accessibilityPageScrolledString = { row, count in
-            return interfaceState.strings.VoiceOver_ScrollStatus(row, count).string
-        }
-        let hadValidLayout = self.validLayout != nil
         self.validLayout = (size, leftInset, rightInset, bottomInset)
         
         if self.backgroundIsDark != interfaceState.theme.overallDarkAppearance {

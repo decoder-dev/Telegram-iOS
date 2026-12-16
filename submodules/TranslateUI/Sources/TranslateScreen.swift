@@ -49,6 +49,7 @@ public func presentTranslateScreen(
 }
 
 private func presentSystemTranslateScreen(context: AccountContext, text: String, replaceText: ((String, [MessageTextEntity]) -> Void)?) {
+    #if !targetEnvironment(macCatalyst)
     if #available(iOS 18.0, *), let rootViewController = context.sharedContext.mainWindow?.viewController?.view.window?.rootViewController {
         var dismissImpl: (() -> Void)?
         // The composer's Translate passes `replaceText`: the system sheet then shows Replace with Translation, which

@@ -33,6 +33,7 @@ public final class NavigationSearchComponent: Component {
     }
     
     public let colors: Colors
+    public let style: Style
     public let fontSize: CGFloat
     public let cancel: String
     public let placeholder: String
@@ -44,6 +45,7 @@ public final class NavigationSearchComponent: Component {
     
     public init(
         colors: Colors,
+        style: Style = .legacy,
         fontSize: CGFloat = 17.0,
         cancel: String,
         placeholder: String,
@@ -54,6 +56,7 @@ public final class NavigationSearchComponent: Component {
         updateQuery: @escaping (String) -> Void
     ) {
         self.colors = colors
+        self.style = style
         self.fontSize = fontSize
         self.cancel = cancel
         self.placeholder = placeholder
@@ -69,6 +72,9 @@ public final class NavigationSearchComponent: Component {
             return false
         }
         if lhs.fontSize != rhs.fontSize {
+            return false
+        }
+        if lhs.style != rhs.style {
             return false
         }
         if lhs.cancel != rhs.cancel {
@@ -218,10 +224,27 @@ public final class NavigationSearchComponent: Component {
                     self.button = button
                 }
                 
-                let buttonSize = button.update(
-                    transition: buttonTransition,
-                    component: AnyComponent(Button(
-                        content: AnyComponent(Text(text: component.cancel, font: Font.regular(component.fontSize), color: component.colors.button)),
+                let buttonComponent: AnyComponent<Empty>
+                if isGlass {
+                    buttonComponent = AnyComponent(GlassBarButtonComponent(
+                        size: CGSize(width: fieldHeight, height: fieldHeight),
+                        backgroundColor: nil,
+                        isDark: isDark,
+                        state: .glass,
+                        component: AnyComponentWithIdentity(id: "close", component: AnyComponent(BundleIconComponent(
+                            name: "Navigation/Close",
+                            tintColor: component.colors.foreground
+                        ))),
+                        action: { [weak self] _ in
+                            guard let self, let component = self.component else {
+                                return
+                            }
+                            component.deactivateSearch()
+                        }
+                    ))
+                } else {
+                    buttonComponent = AnyComponent(Button(
+                        content: AnyComponent(Text(text: component.cancel, font: Font.regular(17.0), color: component.colors.button)),
                         action: { [weak self] in
                             guard let self, let component = self.component else {
                                 return

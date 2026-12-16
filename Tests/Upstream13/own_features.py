@@ -931,7 +931,7 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
         self.assertIn('shouldSuppressMessageReads(accountPeerId: stateManager.accountPeerId, peerId: $0.peerId)', queue)
         threads = read('submodules/TelegramCore/Sources/TelegramEngine/Messages/ReplyThreadHistory.swift')
         self.assertIn('shouldSuppressMessageReads(accountPeerId: self.account.peerId, peerId: peerId)', threads)
-        self.assertIn('shouldSuppressMessageReads(accountPeerId: strongSelf.account.peerId, peerId: peerId)', threads)
+        self.assertLess(threads.index('shouldSuppressMessageReads(accountPeerId: self.account.peerId, peerId: peerId)'), threads.index('addPendingThreadRead(transaction: transaction, peerId: peerId, threadId: threadId'))
 
     def test_mass_delete_reports_queued_requests_and_does_not_silently_truncate(self):
         source = read('submodules/ChatListUI/Sources/BananaDeleteOwnMessages.swift')

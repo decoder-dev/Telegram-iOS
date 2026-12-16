@@ -6,10 +6,24 @@ internal import TelegramApi
 
 private let forYouSnapshotLimit = 300
 
-/// One `feed.getForYou` batch, stored and turned into items in server order. nil on a network error.
-private func fetchForYouBatch(account: Account, limit: Int32, refresh: Bool = false) -> Signal<[EngineForYouItem]?, NoError> {
 #if TELEGRAM_NEWS_FEED_API
-    return account.network.request(Api.functions.feed.getForYou(flags: refresh ? (1 << 1) : 0, query: nil, limit: limit))
+/// `refresh` marks a batch the user asked for anew (`ForYouFeedContext.refresh()`), not the next one of a load-more.
+func requestForYouBatch(
+    query: String?,
+    limit: Int32,
+    refresh: Bool,
+    request: (NewsRPC<Api.feed.ForYouFeed>) -> Signal<Api.feed.ForYouFeed, MTRpcError>,
+    store: @escaping (ParsedForYouFeed) -> Signal<[FeedPageMessage], NoError>,
+    onError: @escaping (MTRpcError) -> Void
+) -> Signal<[EngineForYouItem]?, NoError> {
+    var flags: Int32 = 0
+    if query != nil {
+        flags |= 1 << 0
+    }
+    if refresh {
+        flags |= 1 << 1
+    }
+    return request(Api.functions.feed.getForYou(flags: flags, query: query, limit: limit))
     |> map(Optional.init)
     |> `catch` { error -> Signal<Api.feed.ForYouFeed?, NoError> in
         onError(error)
@@ -63,6 +77,7 @@ private func fetchForYouBatch(account: Account, query: String?, limit: Int32, re
         Logger.shared.log("ForYouFeed", "\(requestDescription): \(error.errorDescription ?? "error")")
     })
 #else
+    // Parked (TELEGRAM_NEWS_FEED_API off): an empty batch, nothing sent.
     return .single([])
 #endif
 }
@@ -102,7 +117,7 @@ private final class ForYouFeedContextImpl {
     init(queue: Queue, account: Account, requestsHeld: Bool) {
         self.queue = queue
         self.account = account
-        self.requestHold = FeedRequestHold(isHeld: requestsHeld)
+        self.hold = FeedRequestHold(isHeld: requestsHeld)
         self.pushState()
 
         let entryId = forYouFeedCacheEntryId()
@@ -133,7 +148,7 @@ private final class ForYouFeedContextImpl {
     }
 
     func loadMore() {
-        if self.requestHold.keepIfHeld({ [weak self] in self?.loadMore() }) {
+        if self.hold.keepIfHeld({ [weak self] in self?.loadMore() }) {
             return
         }
         guard self.state.didLoadSnapshot, !self.state.isLoadingMore, !self.state.isRefreshing, !self.state.isExhausted else {
@@ -164,7 +179,7 @@ private final class ForYouFeedContextImpl {
     }
 
     func refresh() {
-        if self.requestHold.keepIfHeld({ [weak self] in self?.refresh() }) {
+        if self.hold.keepIfHeld({ [weak self] in self?.refresh() }) {
             return
         }
         guard self.state.didLoadSnapshot, !self.state.isRefreshing else {
@@ -175,7 +190,7 @@ private final class ForYouFeedContextImpl {
         self.state.isRefreshing = true
         self.state.hasError = false
         self.pushState()
-        self.refreshDisposable.set((fetchForYouBatch(account: self.account, limit: forYouBatchLimit(for: self.state.items), refresh: true)
+        self.refreshDisposable.set((fetchForYouBatch(account: self.account, query: nil, limit: forYouRefreshBatchLimit, refresh: true)
         |> deliverOn(self.queue)).start(next: { [weak self] batch in
             guard let self else {
                 return
@@ -193,7 +208,7 @@ private final class ForYouFeedContextImpl {
     }
 
     func releaseRequests() {
-        self.requestHold.release()
+        self.hold.release()
     }
 
     private func persist() {
@@ -235,6 +250,8 @@ public final class ForYouFeedContext {
         }
     }
 
+    /// `requestsHeld`: the context reads what is stored but sends no request until `releaseRequests()` (News loaded
+    /// before it is shown); what it is asked for meanwhile runs then, in order.
     init(account: Account, requestsHeld: Bool) {
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
@@ -242,6 +259,7 @@ public final class ForYouFeedContext {
         })
     }
 
+    /// Ends the hold `requestsHeld` began. Later calls do nothing.
     public func releaseRequests() {
         self.impl.with { impl in
             impl.releaseRequests()
