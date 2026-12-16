@@ -41,8 +41,9 @@ class WiringTests(unittest.TestCase):
         self.assertIn("for id in incomingNotificationIds", batch)
         self.assertIn("if let strongSelf = self, !messages.isEmpty", batch)
         self.assertIn("strongSelf.notificationMessagesPipe.putNext(messages)", batch)
-        self.assertIn("guard !message.isLocallyDeleted", source)
-        self.assertIn("$0.id != message.id && !$0.isLocallyDeleted", source)
+        state_manager = ACCOUNT_STATE_SOURCE.read_text(encoding="utf-8")
+        self.assertIn("guard !message.isLocallyDeleted", state_manager)
+        self.assertIn("$0.id != message.id && !$0.isLocallyDeleted", state_manager)
 
     def test_foreground_notification_rechecks_deleted_messages_after_lookup(self):
         source = APPLICATION_SOURCE.read_text(encoding="utf-8")
