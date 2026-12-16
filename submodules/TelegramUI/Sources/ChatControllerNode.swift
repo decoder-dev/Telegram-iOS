@@ -2,6 +2,7 @@
 import UIKit
 import Speech
 import DeviceAccess
+import AlertUI
 import AsyncDisplayKit
 import Postbox
 import SwiftSignalKit
@@ -6177,6 +6178,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
 }
 
 extension ChatControllerNode {
+    private var offlineDictationAlertContext: AlertControllerContext {
+        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        return AlertControllerContext(
+            theme: AlertControllerTheme(presentationData: presentationData),
+            themeSignal: self.context.sharedContext.presentationData |> map { AlertControllerTheme(presentationData: $0) }
+        )
+    }
+
     func openOfflineDictation() {
         guard let controller = self.controller, let panel = self.textInputPanelNode,
               controller.audioRecorderValue == nil, self.chatPresentationInterfaceState.interfaceState.mediaDraftState == nil else {
@@ -6185,17 +6194,18 @@ extension ChatControllerNode {
         self.offlineDictation?.cancel()
         self.offlineDictation = nil
         let strings = controller.presentationData.strings
+        let alertContext = self.offlineDictationAlertContext
         let draft = panel.inputTextState
         let language = panel.effectiveInputLanguage ?? Locale.preferredLanguages.first ?? "en"
         let showUnavailable: () -> Void = { [weak self, weak controller] in
             guard let self, let controller, self.view.window != nil else {
                 return
             }
-            controller.present(textAlertController(context: self.context, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_Unavailable, actions: [
+            controller.present(textAlertController(alertContext: alertContext, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_Unavailable, actions: [
                 TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
             ]), in: .window(.root))
         }
-        controller.present(textAlertController(context: self.context, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_Explanation, actions: [
+        controller.present(textAlertController(alertContext: alertContext, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_Explanation, actions: [
             TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
             TextAlertAction(type: .defaultAction, title: strings.OfflineDictation_Start, action: { [weak self, weak controller, weak panel] in
                 guard let self, let controller, panel != nil else {
@@ -6227,7 +6237,7 @@ extension ChatControllerNode {
                                     return
                                 }
                                 if inCall {
-                                    controller.present(textAlertController(context: self.context, title: strings.Call_CallInProgressTitle, text: strings.Call_RecordingDisabledMessage, actions: [
+                                    controller.present(textAlertController(alertContext: alertContext, title: strings.Call_CallInProgressTitle, text: strings.Call_RecordingDisabledMessage, actions: [
                                         TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
                                     ]), in: .window(.root))
                                 } else {
@@ -6248,6 +6258,7 @@ extension ChatControllerNode {
             return
         }
         let strings = controller.presentationData.strings
+        let alertContext = self.offlineDictationAlertContext
         let session = OfflineChatDictation(recognizer: recognizer, completion: { [weak self, weak controller, weak panel] text in
             guard let self, let controller, let panel else {
                 return
@@ -6257,7 +6268,7 @@ extension ChatControllerNode {
                 return
             }
             guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
-                controller.present(textAlertController(context: self.context, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_NoText, actions: [
+                controller.present(textAlertController(alertContext: alertContext, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_NoText, actions: [
                     TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
                 ]), in: .window(.root))
                 return
@@ -6272,7 +6283,7 @@ extension ChatControllerNode {
             guard let self, let controller, let session, self.offlineDictation === session else {
                 return
             }
-            let prompt = textAlertController(context: self.context, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_Listening, actions: [
+            let prompt = textAlertController(alertContext: alertContext, title: strings.OfflineDictation_Title, text: strings.OfflineDictation_Listening, actions: [
                 TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: { [weak self, weak session] in
                     session?.cancel()
                     self?.offlineDictation = nil

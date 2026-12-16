@@ -50,7 +50,7 @@ final class ArchiveUnlockScreen: UIViewController, UITextFieldDelegate {
 
     init(context: AccountContext, subject: Subject, message: String?, confirmTitle: String, resetTitle: String?) {
         self.subject = subject
-        self.subtitleText = message ?? ArchiveLockLocalizedString.lockedSubtitle
+        self.subtitleText = message ?? (subject == .individualChat ? ArchiveLockLocalizedString.individualChatPrompt : ArchiveLockLocalizedString.lockedSubtitle)
         self.confirmTitle = confirmTitle
         self.resetTitle = resetTitle
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }

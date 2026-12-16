@@ -190,27 +190,38 @@ class Simulator:
     def recording(self, name):
         movie = self.output / f"{name}.mp4"
         log_path = self.output / f"{name}.recording.log"
-        with log_path.open("wb") as log:
-            process = subprocess.Popen(
-                ["xcrun", "simctl", "io", self.udid, "recordVideo", "--codec", "h264", "--force", str(movie)],
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            )
+        def stop(process):
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT)
             try:
-                deadline = time.monotonic() + 18
-                while b"Recording started" not in log_path.read_bytes():
-                    if process.poll() is not None or time.monotonic() >= deadline:
-                        raise RuntimeError(f"Recording did not start. See {log_path.name}")
-                    time.sleep(0.15)
-                yield
-            finally:
-                if process.poll() is None:
-                    process.send_signal(signal.SIGINT)
-                try:
-                    process.wait(timeout=20)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+        for _ in range(2):
+            with log_path.open("wb") as log:
+                process = subprocess.Popen(
+                    ["xcrun", "simctl", "io", self.udid, "recordVideo", "--codec", "h264", "--force", str(movie)],
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                )
+            deadline = time.monotonic() + 30
+            while process.poll() is None and time.monotonic() < deadline:
+                if b"Recording started" in log_path.read_bytes():
+                    break
+                time.sleep(0.15)
+            else:
+                stop(process)
+                continue
+            break
+        else:
+            raise RuntimeError(f"Recording did not start. See {log_path.name}")
+
+        try:
+            yield
+        finally:
+            stop(process)
         if not movie.is_file() or movie.stat().st_size == 0:
             raise AssertionError(f"{movie.name} is empty")
 
@@ -764,19 +775,33 @@ def offline_dictation_prompt(sim):
 
 
 def individual_chat_lock(sim):
-    password = "QAchatLock12"
+    password = "2584"
     locked_title = has_label("Locked Chat")
     set_title = has_label("Set Chat Password")
     preview = has_text("Жду фотографий с поездки")
-    password_field = lambda node: node.get("type") in ("TextField", "SecureTextField") and has_text("Password")(node)
+    def is_password_field(node):
+        return node.get("type") in ("TextField", "SecureTextField")
 
     def hold_chat():
         x, y, width, height = frame(sim.wait("chat row with the seeded preview", lambda node: MARIA(node) and preview(node), timeout=90))
         sim.hold_at(x + width / 2, y + height / 2)
 
     def enter_password(action):
-        sim.tap("focus the secure password field", password_field)
+        sim.tap("focus the secure password field", lambda node: is_password_field(node) and has_text("Password")(node))
         sim.input("type", password)
+        def masked_length(node):
+            value = node.get("AXValue") or ""
+            if not is_password_field(node):
+                return 0
+            if re.fullmatch(r"[•●*]+", value):
+                return len(value)
+            size = re.fullmatch(r"(\d+) characters?", value)
+            return int(size.group(1)) if size else 0
+        entered = sim.wait("the secure field has masked input", lambda node: masked_length(node) > 0)
+        count = masked_length(entered)
+        if count < len(password):
+            sim.input("type", password[count:])
+        sim.wait("the full password was entered", lambda node: masked_length(node) == len(password))
         sim.tap(f"confirm with {action}", has_label(action))
 
     hold_chat()
