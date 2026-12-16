@@ -2966,7 +2966,8 @@ allowAv1ScreencastSending:(bool)allowAv1ScreencastSending {
             descriptor.createAudioDeviceModule = nullptr;
             descriptor.createWrappedAudioDeviceModule = nullptr;
         }
-        if (useReferenceImpl) {
+        // The reference group engine does not implement the managed media route.
+        if (useReferenceImpl && !(proxy != nil && proxy.managed)) {
             _instance.reset(new tgcalls::GroupInstanceReferenceImpl(std::move(descriptor)));
         } else {
             _instance.reset(new tgcalls::GroupInstanceCustomImpl(std::move(descriptor)));
