@@ -59,6 +59,8 @@ final class Preview { var isEnabled = true }
 final class Node {
     var modernCamera: Camera?
     var modernCameraView: Preview?
+    var isModernCameraInvalidated = false
+    var chatCameraCaptureState: Bool?
 }
 final class Picker {
     let controllerNode = Node()

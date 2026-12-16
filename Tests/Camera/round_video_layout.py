@@ -54,8 +54,8 @@ assert recording.index('strongSelf.chatDisplayNode.dismissInput()') < recording.
 screen = (root / 'submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift').read_text()
 node_start = screen.index('public class VideoMessageCameraScreen:')
 hit_test = screen[screen.index('override func hitTest(', node_start):screen.index('fileprivate func maybePresentTooltips()')]
-assert hit_test.index('self.zoomControlsView.hitTest(') < hit_test.index('resultPreviewView.bounds.contains(')
-assert 'result === componentView' not in hit_test
+assert hit_test.index('self.zoomControlsView.hitTest(') < hit_test.index('videoMessageCameraPreviewClaimsTouch(')
+assert '!self.isComponentControl(result)' in hit_test
 assert 'controller.inputPanelFrame' not in screen
 zoom_control = screen[screen.index('private final class RoundVideoZoomControl:'):screen.index('// Keep useful zoom reachable')]
 assert 'self.layer.contents = generateImage(' in zoom_control

@@ -4,6 +4,7 @@ import TelegramCore
 import SwiftSignalKit
 import AccountContext
 import ChatListUI
+import TelegramUIPreferences
 
 // One selection shared by the grid, recommendations, folders and search results.
 struct ShareScreenSelection {
@@ -316,15 +317,20 @@ final class ShareScreenState {
             }
         }))
         self.recommendationsDisposable.set((context.engine.peers.recentPeers()
+        |> mapToSignal { recent in
+            return context.account.postbox.transaction { transaction in
+                if case let .peers(peers) = recent {
+                    return peers.map(EnginePeer.init).filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }
+                } else {
+                    return [EnginePeer]()
+                }
+            }
+        }
         |> deliverOnMainQueue).start(next: { [weak self] recent in
             guard let self else { return }
-            if case let .peers(peers) = recent {
-                let recipients = peers.map(EnginePeer.init).filter { canSendMessagesToPeer($0) && $0.id != context.account.peerId }
-                let (bots, others) = Self.splitBotRecipients(recipients)
-                self.recommendations = bots + others
-            } else {
-                self.recommendations = []
-            }
+            let recipients = recent.filter { canSendMessagesToPeer($0) && $0.id != context.account.peerId }
+            let (bots, others) = Self.splitBotRecipients(recipients)
+            self.recommendations = bots + others
             self.updateMessagingRequirements()
             self.scheduleChange()
         }))
@@ -644,6 +650,11 @@ final class ShareScreenState {
             }
         }
         return signal
+        |> mapToSignal { peers, isComplete in
+            return context.account.postbox.transaction { transaction -> ([EnginePeer], Bool) in
+                return (peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }, isComplete)
+            }
+        }
     }
 
     private func filteredPeers(_ peers: [EnginePeer], filterId: Int32) -> [EnginePeer] {

@@ -94,12 +94,15 @@ permissions:
 jobs:
   parse:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.parse_only }}
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.2"
       - run: python3 Tests/Upstream13/parse.py
   regression:
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.parse_only }}

@@ -102,8 +102,7 @@ assert "clearHiddenAccountTraces(context: hiddenAccount)" in hide_toggle, "Hidin
 for path in [
     "submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift",
     "submodules/ChatListSearchRecentPeersNode/Sources/ChatListSearchRecentPeersNode.swift",
-    "submodules/ShareController/Sources/SharePeersContainerNode.swift",
-    "submodules/ShareController/Sources/ShareSearchContainerNode.swift",
+    "submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreenState.swift",
     "submodules/TelegramUI/Components/MessageInputPanelComponent/Sources/InputContextQueries.swift",
 ]:
     text = read(path)

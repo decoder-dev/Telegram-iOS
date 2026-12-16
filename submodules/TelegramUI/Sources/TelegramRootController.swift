@@ -1153,12 +1153,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             self.pushViewController(contacts, animated: true)
         }
         
-        if let index = rootTabController.controllers.firstIndex(where: { $0 === self.accountSettingsController }) {
-            rootTabController.selectedIndex = index
-        }
-        let contactsController = ContactsController(context: self.context, mode: .navigation)
-        self.pushedContactsController = contactsController
-        self.pushViewController(contactsController)
     }
         
     public func openSettings(edit: Bool) {
