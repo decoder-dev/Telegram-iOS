@@ -135,6 +135,7 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
                     iconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 28.0, height: 28.0), placeholderColor: self.presentationData.theme.list.mediaPlaceholderColor, themeColor: self.presentationData.theme.list.itemAccentColor, loopMode: .forever)
                 }
             }
+            var emojiStatusSize: CGSize?
             if let iconContent {
                 emojiStatusSize = self.emojiStatusView.update(
                     transition: .immediate,
