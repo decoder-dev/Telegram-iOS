@@ -17,7 +17,6 @@ import ImageBlur
 import TelegramVoip
 import MetalEngine
 import DeviceAccess
-import LibYuvBinding
 import PresentationDataUtils
 
 final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
@@ -936,68 +935,6 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             )
         }
     }
-}
-
-func copyI420BufferToNV12Buffer(buffer: OngoingGroupCallContext.VideoFrameData.I420Buffer, pixelBuffer: CVPixelBuffer) -> Bool {
-    guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange else {
-        return false
-    }
-    guard CVPixelBufferGetWidthOfPlane(pixelBuffer, 0) == buffer.width else {
-        return false
-    }
-    guard CVPixelBufferGetHeightOfPlane(pixelBuffer, 0) == buffer.height else {
-        return false
-    }
-
-    let cvRet = CVPixelBufferLockBaseAddress(pixelBuffer, [])
-    if cvRet != kCVReturnSuccess {
-        return false
-    }
-    defer {
-        CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
-    }
-
-    guard let dstY = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else {
-        return false
-    }
-    let dstStrideY = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
-
-    guard let dstUV = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1) else {
-        return false
-    }
-    let dstStrideUV = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1)
-
-    buffer.y.withUnsafeBytes { srcYBuffer in
-        guard let srcY = srcYBuffer.baseAddress else {
-            return
-        }
-        buffer.u.withUnsafeBytes { srcUBuffer in
-            guard let srcU = srcUBuffer.baseAddress else {
-                return
-            }
-            buffer.v.withUnsafeBytes { srcVBuffer in
-                guard let srcV = srcVBuffer.baseAddress else {
-                    return
-                }
-                libyuv_I420ToNV12(
-                    srcY.assumingMemoryBound(to: UInt8.self),
-                    Int32(buffer.strideY),
-                    srcU.assumingMemoryBound(to: UInt8.self),
-                    Int32(buffer.strideU),
-                    srcV.assumingMemoryBound(to: UInt8.self),
-                    Int32(buffer.strideV),
-                    dstY.assumingMemoryBound(to: UInt8.self),
-                    Int32(dstStrideY),
-                    dstUV.assumingMemoryBound(to: UInt8.self),
-                    Int32(dstStrideUV),
-                    Int32(buffer.width),
-                    Int32(buffer.height)
-                )
-            }
-        }
-    }
-
-    return true
 }
 
 /// Frames used to be dropped without a word at a dozen points, which left a black picture and nothing in the logs. Each
