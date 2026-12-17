@@ -1560,7 +1560,7 @@ public final class WalletTransactionItemComponent: Component {
                     transition: transition,
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
-                            string: collectible.name,
+                            string: collectibleName,
                             font: Font.semibold(floor(fontSize * 14.0 / 17.0)),
                             textColor: component.theme.list.itemPrimaryTextColor
                         )),
@@ -1607,11 +1607,7 @@ public final class WalletTransactionItemComponent: Component {
                 let collectibleSubtitleSize = self.collectibleSubtitle.update(
                     transition: transition,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(
-                            string: collectibleTypeText,
-                            font: Font.regular(floor(fontSize * 13.0 / 17.0)),
-                            textColor: component.theme.list.itemSecondaryTextColor
-                        )),
+                        text: .plain(collectibleSubtitleString),
                         maximumNumberOfLines: 1
                     )),
                     environment: {},

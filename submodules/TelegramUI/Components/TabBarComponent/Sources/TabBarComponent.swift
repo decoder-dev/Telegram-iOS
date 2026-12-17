@@ -392,10 +392,12 @@ private final class TabBarBadgeView: UIView {
     }
 
     /// The badge's size for `text`.
-    func update(text: String, isDark: Bool) -> CGSize {
+    func update(text: String, backgroundColor: UIColor, foregroundColor: UIColor, font: UIFont) -> CGSize {
         self.label.text = text
         // UIKit's systemRed, resolved for light and dark.
-        self.backgroundColor = isDark ? UIColor(red: 1.0, green: 66.0 / 255.0, blue: 69.0 / 255.0, alpha: 1.0) : UIColor(red: 1.0, green: 56.0 / 255.0, blue: 60.0 / 255.0, alpha: 1.0)
+        self.backgroundColor = backgroundColor
+        self.label.textColor = foregroundColor
+        self.label.font = font
 
         let labelSize = self.label.sizeThatFits(CGSize(width: 1000.0, height: 1000.0))
         let labelWidth = ceilToScreenPixels(labelSize.width)
@@ -1159,6 +1161,7 @@ public final class TabBarComponent: Component {
                             showsTitle: !component.isCompact,
                             isSelected: true,
                             tintSelectedItem: component.tintSelectedItem,
+                            isSystemLayout: isSystemLayout,
                             isUnconstrained: false
                         )),
                         environment: {},
@@ -1722,20 +1725,15 @@ private final class ItemComponent: Component {
                     self.contextContainerView.contentView.addSubview(badge)
                 }
                 let badgeSize = badge.update(
-                    transition: badgeTransition,
-                    component: AnyComponent(TextBadgeComponent(
-                        text: badgeText,
-                        font: Font.regular(floor(component.contentFontSize * 13.0 / 17.0)),
-                        background: component.theme.rootController.tabBar.badgeBackgroundColor,
-                        foreground: component.theme.rootController.tabBar.badgeTextColor,
-                        insets: UIEdgeInsets(top: 0.0, left: 5.0, bottom: 1.0, right: 5.0)
-                    )),
-                    environment: {},
-                    containerSize: CGSize(width: 100.0, height: 100.0)
+                    text: badgeText,
+                    backgroundColor: component.theme.rootController.tabBar.badgeBackgroundColor,
+                    foregroundColor: component.theme.rootController.tabBar.badgeTextColor,
+                    font: Font.regular(floor(component.contentFontSize * 13.0 / 17.0))
                 )
                 let contentWidth: CGFloat = 25.0
                 let badgeFrame = CGRect(origin: CGPoint(x: floor(availableSize.width / 2.0) + contentWidth - badgeSize.width - 1.0, y: 5.0 + badgeOffsetY), size: badgeSize)
-                if let badgeView = badge.view {
+                do {
+                    let badgeView = badge
                     if badgeView.superview == nil {
                         self.contextContainerView.contentView.addSubview(badgeView)
                     }

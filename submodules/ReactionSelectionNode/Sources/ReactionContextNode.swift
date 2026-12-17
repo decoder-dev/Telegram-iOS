@@ -1932,6 +1932,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             scrollableItemCount = self.usesExternalExpandButton ? max(itemCount, totalItemSlotCount) : itemCount
             
             let minVisibleItemCount: CGFloat = CGFloat(itemCount)
+            visibleItemCount = minVisibleItemCount
             completeContentWidth = floor(CGFloat(scrollableItemCount) * itemSize + max(0.0, CGFloat(scrollableItemCount) - 1.0) * itemSpacing + sideInset * 2.0)
             visibleContentWidth = floor(minVisibleItemCount * itemSize + (minVisibleItemCount - 1.0) * itemSpacing + sideInset * 2.0)
             if visibleContentWidth > size.width - sideInset * 2.0 {
