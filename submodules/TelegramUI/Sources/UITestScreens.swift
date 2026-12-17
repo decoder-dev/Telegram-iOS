@@ -84,6 +84,12 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         case "archive":
             rootController.pushViewController(ChatListControllerImpl(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, enableDebugActions: false))
 #if targetEnvironment(simulator)
+        case "recordings":
+            rootController.pushViewController(bananaRecordingsController(context: context))
+        case "local-news":
+            rootController.pushViewController(bananaChannelNewsController(context: context))
+        case "bookmarks":
+            rootController.pushViewController(forkMessageBookmarksController(context: context))
         case "direct-sticker-playback":
             rootController.pushViewController(UITestDirectStickerController(context: context))
         case "change-phone-payment-required":

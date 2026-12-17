@@ -49,7 +49,7 @@ elif [ "$ARCH" = "x86_64" ]; then
   export CXXFLAGS="$CFLAGS"
   export ASMFLAGS="$CFLAGS"
   write_apple_toolchain
-  cmake -G"Unix Makefiles" -DCMAKE_TOOLCHAIN_FILE=toolchain.cmake -DCMAKE_OSX_SYSROOT="$SYSROOT" -DCMAKE_OSX_ARCHITECTURES=x86_64 $COMMON_ARGS "$SOURCE_DIR"
+  cmake -G"Unix Makefiles" -DCMAKE_TOOLCHAIN_FILE=toolchain.cmake -DCMAKE_OSX_SYSROOT="$SYSROOT" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCOMPILE_C_ONLY=ON $COMMON_ARGS "$SOURCE_DIR"
   JOBS=$(/usr/sbin/sysctl -n hw.ncpu)
 elif [ "$ARCH" = "macos_arm64" ]; then
   PLATFORMDIR="$(xcode-select -p)/Platforms/MacOSX.platform"

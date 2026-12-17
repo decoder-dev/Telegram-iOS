@@ -578,6 +578,7 @@ private enum ForkExtrasDestination: Equatable {
     case messageSending
     case messageActions
     case voiceAndRound
+    case callRecordings
     /// Less used Messages and Profile switches, one level deeper (Apple HIG: few settings up front).
     case messagesMore
     case profileMore
@@ -777,7 +778,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         ]),
         (.media, [
             [2202],
-            [1608, 80, 84],
+            [1608, 2499, 80, 84],
             [83],
             [2455, 2456],
             [1613, 1554, 1555, 1556, 1614, 1982],
@@ -879,6 +880,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             case .security: return ForkExtrasSection.hub.rawValue
             case .accountOrder: return ForkExtrasSection.hubLook.rawValue
             case .connectionCheck: return ForkExtrasSection.proxy.rawValue
+            case .callRecordings: return ForkExtrasSection.calls.rawValue
             case .messageSending, .messageActions, .voiceAndRound, .messagesMore, .profileMore, .messageMenu: return ForkExtrasSection.appearance.rawValue
             case .about: return ForkExtrasSection.backup.rawValue
             case .deletedMessages: return ForkExtrasSection.deletedMessages.rawValue
@@ -1051,7 +1053,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             case .accountOrder: icon = renderSettingsSymbolIcon(systemName: "person.2.fill", color: .systemIndigo); detail = nil
             case .proxy, .connectionCheck, .messageSending, .messageActions, .voiceAndRound, .messagesMore, .profileMore, .messageMenu: icon = nil; detail = nil
             case .about: icon = renderSettingsSymbolIcon(systemName: "info.circle.fill", color: .systemGray); detail = nil
-            case .deletedMessages: icon = nil; detail = nil
+            case .deletedMessages, .callRecordings: icon = nil; detail = nil
             }
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: title, label: "", additionalDetailLabel: detail, sectionId: self.section, style: .blocks, action: {
                 arguments.openDestination(destination)
@@ -1620,6 +1622,7 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
         entries = [
             .destination(2202, russian ? "Голосовые и кружки" : "Voice and Round Videos", .voiceAndRound),
             .designHeader(1608, russian ? "Звонки" : "Calls"),
+            .destination(2499, russian ? "Записи видеозвонков" : "Video Call Recordings", .callRecordings),
             .settingToggle(80, .calls, ForkExtrasLocalizedString.confirmBeforeCall, settings.confirmBeforeCall, \.confirmBeforeCall),
             .settingFooter(84, .calls, ForkExtrasLocalizedString.forceBuiltInMicFooter),
             .settingToggle(83, .calls, ForkExtrasLocalizedString.forceBuiltInMic, settings.forceBuiltInMic, \.forceBuiltInMic),
@@ -2142,6 +2145,7 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
             case .messageSending: pushControllerImpl?(forkExtrasController(context: context, focus: .messageSending))
             case .messageActions: pushControllerImpl?(forkExtrasController(context: context, focus: .messageActions))
             case .messageMenu: pushControllerImpl?(forkMessageMenuController(context: context))
+            case .callRecordings: pushControllerImpl?(bananaRecordingsController(context: context))
             case .voiceAndRound: pushControllerImpl?(forkExtrasController(context: context, focus: .voiceAndRound))
             case .messagesMore: pushControllerImpl?(forkExtrasController(context: context, focus: .messagesMore))
             case .profileMore: pushControllerImpl?(forkExtrasController(context: context, focus: .profileMore))

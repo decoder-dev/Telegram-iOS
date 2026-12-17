@@ -44,14 +44,26 @@ final class CallVideoRecording {
         timer.resume()
     }
 
-    private func updateIncoming(call: PresentationCallImpl, state: PresentationCallState.RemoteVideoState) {
-        guard self.incomingState != state else {
+    private func updateIncoming(call: PresentationCallImpl, state: PresentationCallState.RemoteVideoState, attempt: Int = 0) {
+        guard attempt > 0 || self.incomingState != state else {
             return
         }
         self.incomingState = state
         self.queue.async { [weak self] in self?.remote = nil }
-        guard case .active = state, let incomingSignal = call.video(isIncoming: true) else {
+        guard case .active = state else {
             self.incoming.set(nil)
+            return
+        }
+        // Signalling can announce a camera or screen share before its capturer is ready.
+        guard let incomingSignal = call.video(isIncoming: true) else {
+            self.incoming.set(nil)
+            if attempt < 8 {
+                self.incoming.set((Signal<Void, NoError>.single(())
+                |> delay(0.5, queue: Queue.mainQueue())).start(next: { [weak self, weak call] in
+                    guard let self, let call, self.incomingState == state else { return }
+                    self.updateIncoming(call: call, state: state, attempt: attempt + 1)
+                }))
+            }
             return
         }
         self.incoming.set((incomingSignal |> deliverOnMainQueue).start(next: { [weak self] frame in
@@ -59,8 +71,8 @@ final class CallVideoRecording {
         }))
     }
 
-    private func updateOutgoing(call: PresentationCallImpl, state: PresentationCallState.VideoState) {
-        guard self.outgoingState != state else {
+    private func updateOutgoing(call: PresentationCallImpl, state: PresentationCallState.VideoState, attempt: Int = 0) {
+        guard attempt > 0 || self.outgoingState != state else {
             return
         }
         self.outgoingState = state
@@ -75,9 +87,20 @@ final class CallVideoRecording {
             self?.local = nil
             self?.localSharesScreen = sharesScreen
         }
-        let source = sharesScreen ? call.screencastVideoForRecording() : call.video(isIncoming: false)
-        guard case .active = state, let outgoingSignal = source else {
+        guard case .active = state else {
             self.outgoing.set(nil)
+            return
+        }
+        // Signalling can announce a camera or screen share before its capturer is ready.
+        guard let outgoingSignal = sharesScreen ? call.screencastVideoForRecording() : call.video(isIncoming: false) else {
+            self.outgoing.set(nil)
+            if attempt < 8 {
+                self.outgoing.set((Signal<Void, NoError>.single(())
+                |> delay(0.5, queue: Queue.mainQueue())).start(next: { [weak self, weak call] in
+                    guard let self, let call, self.outgoingState == state else { return }
+                    self.updateOutgoing(call: call, state: state, attempt: attempt + 1)
+                }))
+            }
             return
         }
         self.outgoing.set((outgoingSignal |> deliverOnMainQueue).start(next: { [weak self] frame in

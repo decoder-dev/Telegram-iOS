@@ -178,14 +178,16 @@ public final class CallRecording {
                                 throw CocoaError(.fileReadCorruptFile)
                             }
                             defer { try? FileManager.default.removeItem(at: audio) }
-                            let storage = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Call Recordings", isDirectory: true)
+                            let storage = BananaRecordingStore.directory(accountPath: accountContext.account.basePath)
                             try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
-                            let destination = storage.appendingPathComponent("Call-\(UUID().uuidString).mp4")
+                            let basename = "Call-\(UUID().uuidString)"
+                            let destination = storage.appendingPathComponent(basename + ".mp4")
+                            let staging = directory.appendingPathComponent("merged.mp4")
                             do {
                                 guard let videoURL else { throw CocoaError(.fileReadCorruptFile) }
-                                try await combineCallVideo(videoURL: videoURL, audioURL: audio, audioStart: offset, outputURL: destination)
+                                try await combineCallVideo(videoURL: videoURL, audioURL: audio, audioStart: offset, outputURL: staging)
+                                try FileManager.default.moveItem(at: staging, to: destination)
                             } catch {
-                                try? FileManager.default.removeItem(at: destination)
                                 // A missing video stream or a failed mux must not destroy valid call audio.
                                 let fallback = destination.deletingPathExtension().appendingPathExtension("m4a")
                                 try FileManager.default.moveItem(at: audio, to: fallback)
