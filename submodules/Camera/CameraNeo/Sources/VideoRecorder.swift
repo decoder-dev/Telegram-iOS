@@ -216,6 +216,7 @@ final class VideoRecorder {
     private let mediaQueue: DispatchQueue
     private let processor: RoundVideoFrameProcessor
     private let statistics: VideoRecordingStatistics
+    private let log: ((String) -> Void)?
     private let url: URL
     private let hasAudio: Bool
     private let roundVideoVoiceEffect: RoundVideoVoiceEffect?
@@ -273,6 +274,7 @@ final class VideoRecorder {
     ) {
         self.mediaQueue = mediaQueue
         self.processor = processor
+        self.log = log
         self.statistics = VideoRecordingStatistics(mode: mode, usesMultiCam: usesMultiCam, log: log, profile: processor.profile)
         self.url = url
         self.hasAudio = hasAudio

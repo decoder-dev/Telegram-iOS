@@ -128,7 +128,7 @@ public final class ItemListControllerSegmentedTitleView: UIView, NavigationBarTi
                 listsFontSizeBase: self.listsFontSizeBase
             )),
             environment: {},
-            containerSize: CGSize(width: size.width, height: PresentationLayoutMetrics.minimumInteractiveSize)
+            containerSize: CGSize(width: availableWidth, height: PresentationLayoutMetrics.minimumInteractiveSize)
         )
         
         let size = containerSize ?? tabSelectorSize

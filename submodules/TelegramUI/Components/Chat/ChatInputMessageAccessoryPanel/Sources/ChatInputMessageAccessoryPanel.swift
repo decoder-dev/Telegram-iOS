@@ -560,10 +560,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 )
                 text = attributedText.string
                 
-                var updatedMediaReference: AnyMediaReference?
-                var imageDimensions: CGSize?
                 if !message._asMessage().shouldDrawSecretMediaBlur {
-                    var candidateMediaReference: AnyMediaReference?
                     for media in message.media {
                         if let image = media as? TelegramMediaImage {
                             thumbnailMediaReference = .message(message: MessageReference(message._asMessage()), media: image)

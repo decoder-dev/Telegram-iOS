@@ -547,6 +547,7 @@ public final class TabBarComponent: Component {
     public let isCompact: Bool
     public let layout: BananaTabBarLayout
     public let usesClassicAppearance: Bool
+    public let usesSystemLayout: Bool
     
     public init(
         theme: PresentationTheme,
@@ -561,7 +562,8 @@ public final class TabBarComponent: Component {
         axis: Axis,
         isCompact: Bool,
         layout: BananaTabBarLayout = BananaTabBarLayout.current,
-        usesClassicAppearance: Bool = false
+        usesClassicAppearance: Bool = false,
+        usesSystemLayout: Bool = true
     ) {
         self.theme = theme
         self.tintSelectedItem = tintSelectedItem
@@ -576,6 +578,7 @@ public final class TabBarComponent: Component {
         self.isCompact = isCompact
         self.layout = layout
         self.usesClassicAppearance = usesClassicAppearance
+        self.usesSystemLayout = usesSystemLayout
     }
     
     public static func ==(lhs: TabBarComponent, rhs: TabBarComponent) -> Bool {

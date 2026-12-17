@@ -142,7 +142,8 @@ public final class ChatListSearchFiltersContainerNode: ASDisplayNode {
                 tabs: tabs,
                 selectedTab: selectedTab,
                 isEditing: false,
-                layout: .fill
+                layout: .fill,
+                listsFontSizeBase: presentationData.listsFontSize.baseDisplaySize
             )),
             environment: {},
             containerSize: CGSize(width: size.width - sideInset * 2.0, height: size.height)
