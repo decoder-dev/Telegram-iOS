@@ -107,6 +107,14 @@ jobs:
           git apply ../patches/m159-managed-media.patch
           python3 ../../../Tests/Upstream13/m159_media.py .
 
+      - name: Install Intel simulator AV1 assembler
+        if: runner.arch == 'X64'
+        run: |
+          if ! command -v nasm >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install nasm
+          fi
+          PATH=/bin:/usr/bin:/usr/local/bin nasm -v
+
       - name: Prepare Apple toolchain
         uses: ./.github/actions/prepare-apple-toolchain
         with:

@@ -2224,15 +2224,20 @@ public class VideoMessageCameraScreen: ViewController {
             if let controller = self.controller, let layout = self.validLayout {
                 let insets = layout.insets(options: .input)
                 let bottomInset = max(insets.bottom, layout.additionalInsets.bottom)
-                let panelHeight = controller.inputPanelHeight
-                let panelFrame = CGRect(x: 0.0, y: layout.size.height - bottomInset - panelHeight, width: layout.size.width, height: panelHeight)
-                passesToInputPanel = videoMessageCameraPassesTouchToInputPanel(y: point.y, layoutHeight: layout.size.height, bottomInset: bottomInset, inputPanelFrame: panelFrame, hasInputNode: panelHeight > 0.0)
+                passesToInputPanel = videoMessageCameraPassesTouchToInputPanel(y: point.y, layoutHeight: layout.size.height, bottomInset: bottomInset, inputPanelFrame: controller.inputPanelFrame.0, hasInputNode: controller.inputPanelFrame.1)
             }
 
             if let resultPreviewView = self.resultPreviewView, !self.isComponentControl(result) {
                 if videoMessageCameraPreviewClaimsTouch(point: self.view.convert(point, to: resultPreviewView), bounds: resultPreviewView.bounds, overInputPanel: passesToInputPanel) {
                     return resultPreviewView
                 }
+            }
+
+            if passesToInputPanel, let layout = self.validLayout {
+                if layout.metrics.isTablet && point.x < layout.size.width * 0.33 {
+                    return result
+                }
+                return nil
             }
 
             return result
@@ -2424,7 +2429,10 @@ public class VideoMessageCameraScreen: ViewController {
             // The keyboard can be dismissed while this controller is being presented.
             // Use the current insets, never the panel's captured pre-dismissal origin.
             let insets = layout.insets(options: .input)
-            let contentHeight = max(0.0, layout.size.height - max(insets.bottom, layout.additionalInsets.bottom) - controller.inputPanelHeight - 8.0)
+            var contentHeight = max(0.0, layout.size.height - max(insets.bottom, layout.additionalInsets.bottom) - controller.inputPanelFrame.0.height - 8.0)
+            if controller.inputPanelFrame.1 {
+                contentHeight = min(contentHeight, max(0.0, controller.inputPanelFrame.0.minY))
+            }
             let backgroundFrame = CGRect(origin: .zero, size: CGSize(width: layout.size.width, height: contentHeight))
             let actualBackgroundFrame = CGRect(origin: .zero, size: layout.size)
 
@@ -2601,7 +2609,7 @@ public class VideoMessageCameraScreen: ViewController {
 
     private let context: AccountContext
     private let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?
-    fileprivate let inputPanelHeight: CGFloat
+    fileprivate let inputPanelFrame: (CGRect, Bool)
     fileprivate var allowLiveUpload: Bool
     fileprivate var viewOnceAvailable: Bool
     /// Fork: a video picked elsewhere and shown as a finished recording, without the camera (`prepareRoundVideo`).
@@ -2760,7 +2768,7 @@ public class VideoMessageCameraScreen: ViewController {
         updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?,
         allowLiveUpload: Bool,
         viewOnceAvailable: Bool,
-        inputPanelHeight: CGFloat,
+        inputPanelFrame: (CGRect, Bool),
         chatNode: ASDisplayNode?,
         existingVideo: CaptureResult.Video? = nil,
         completion: @escaping (EnqueueMessage?, Bool?, Int32?, Int32?) -> Void
@@ -2770,7 +2778,7 @@ public class VideoMessageCameraScreen: ViewController {
         self.updatedPresentationData = updatedPresentationData
         self.allowLiveUpload = allowLiveUpload
         self.viewOnceAvailable = viewOnceAvailable
-        self.inputPanelHeight = inputPanelHeight
+        self.inputPanelFrame = inputPanelFrame
         self.chatNode = chatNode
         self.completion = completion
         

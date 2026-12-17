@@ -182,7 +182,7 @@ extension ChatControllerImpl {
                     updatedPresentationData: self.updatedPresentationData,
                     allowLiveUpload: allowLiveUpload,
                     viewOnceAvailable: viewOnceAvailable,
-                    inputPanelHeight: currentInputPanelFrame.height,
+                    inputPanelFrame: (currentInputPanelFrame, self.chatDisplayNode.inputNode != nil),
                     chatNode: self.chatDisplayNode.historyNode,
                     existingVideo: existingVideo,
                     completion: { [weak self] message, silentPosting, scheduleTime, repeatPeriod in

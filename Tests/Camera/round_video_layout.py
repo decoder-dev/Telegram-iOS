@@ -70,6 +70,7 @@ assert 'videoMessageCameraPassesTouchToInputPanel(' in hit_test
 assert 'inputPanelFrame: controller.inputPanelFrame.0' in hit_test
 assert 'hasInputNode: controller.inputPanelFrame.1' in hit_test
 assert 'overInputPanel: passesToInputPanel' in hit_test
+assert 'if passesToInputPanel, let layout = self.validLayout' in hit_test
 zoom_control = screen[screen.index('private final class RoundVideoZoomControl:'):screen.index('// Keep useful zoom reachable')]
 assert 'self.layer.contents = generateImage(' in zoom_control
 assert 'return result is UIButton ? result : self' in zoom_control
