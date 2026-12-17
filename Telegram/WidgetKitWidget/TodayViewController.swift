@@ -18,6 +18,7 @@ import WidgetItemsUtils
 import TelegramUIPreferences
 
 import GeneratedSources
+import AvatarPlaceholderColors
 
 struct ParsedPeer {
     var accountId: Int64

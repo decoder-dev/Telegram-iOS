@@ -2165,7 +2165,7 @@ private final class NotificationServiceHandler {
                                     })
                                 }
 
-                                var pollWithUpdatedContent: Signal<(NotificationContent, Media?), NoError>
+                                var pollWithUpdatedContent: Signal<(NotificationContent, Message?), NoError>
                                 if interactionAuthorId != nil || messageId != nil {
                                     pollWithUpdatedContent = stateManager.postbox.transaction { transaction -> (NotificationContent, Message?) in
                                         var content = initialContent
@@ -2204,7 +2204,7 @@ private final class NotificationServiceHandler {
                                                     return true
                                                 })
 
-                                                content.addSenderInfo(mediaBox: stateManager.postbox.mediaBox, accountPeerId: stateManager.accountPeerId, peer: peer, topicTitle: topicTitle, contactIdentifier: foundLocalId, isStory: false)
+                                                content.addSenderInfo(mediaBox: stateManager.postbox.mediaBox, accountPeerId: stateManager.accountPeerId, peer: peer, availableReplyColors: currentAvailableColorOptions(transaction: transaction, scope: .replies), topicTitle: topicTitle, contactIdentifier: foundLocalId, isStory: false)
                                             }
                                         }
 
@@ -2286,7 +2286,7 @@ private final class NotificationServiceHandler {
                                     }
                                 } else {
                                     pollWithUpdatedContent = combineLatest(pollSignal, archiveRedactSignal)
-                                    |> map { _, shouldRedact -> (NotificationContent, Media?) in
+                                    |> map { _, shouldRedact -> (NotificationContent, Message?) in
                                         var content = initialContent
                                         if shouldRedact {
                                             content.redactLockedArchive(genericText: genericArchiveMessageText)
@@ -2296,7 +2296,7 @@ private final class NotificationServiceHandler {
                                 }
                                 
                                 pollWithUpdatedContent = combineLatest(pollWithUpdatedContent, archiveRedactSignal)
-                                |> map { contentAndMedia, shouldRedact -> (NotificationContent, Media?) in
+                                |> map { contentAndMedia, shouldRedact -> (NotificationContent, Message?) in
                                     guard shouldRedact else {
                                         return contentAndMedia
                                     }
@@ -2308,9 +2308,9 @@ private final class NotificationServiceHandler {
                                 // Mention pushes must respect the group's/topic's mute and
                                 // sound settings too, including while the main app is closed.
                                 let ordinaryMentionContent = pollWithUpdatedContent
-                                |> mapToSignal { content, media -> Signal<(NotificationContent, Media?), NoError> in
+                                |> mapToSignal { content, media -> Signal<(NotificationContent, Message?), NoError> in
                                     guard ForkExtrasNotificationBridge.removePings, let messageId else { return .single((content, media)) }
-                                    return stateManager.postbox.transaction { transaction -> (NotificationContent, Media?) in
+                                    return stateManager.postbox.transaction { transaction -> (NotificationContent, Message?) in
                                         guard let message = transaction.getMessage(messageId), message.personal,
                                               message.id.peerId.namespace == Namespaces.Peer.CloudGroup || message.id.peerId.namespace == Namespaces.Peer.CloudChannel else { return (content, media) }
                                         let notification = messagesForNotification(transaction: transaction, id: messageId, alwaysReturnMessage: true)
@@ -2354,7 +2354,7 @@ private final class NotificationServiceHandler {
                                 // payload-only fallbacks, which still deliver this notification, find
                                 // it committed; `then` keeps the fetch behind it.
                                 let linkedPollWithUpdatedContent = (recordNotificationLink
-                                |> map { _ -> (NotificationContent, Media?) in })
+                                |> map { _ -> (NotificationContent, Message?) in })
                                 |> then(ordinaryMentionContent)
 
                                 strongSelf.pollDisposable.set(combineLatest(linkedPollWithUpdatedContent, reportDeliverySignal).start(next: { contentAndMessage, _ in
@@ -2639,7 +2639,7 @@ private final class NotificationServiceHandler {
                                                     return true
                                                 })
 
-                                                content.addSenderInfo(mediaBox: stateManager.postbox.mediaBox, accountPeerId: stateManager.accountPeerId, peer: peer, topicTitle: topicTitle, contactIdentifier: foundLocalId, isStory: false)
+                                                content.addSenderInfo(mediaBox: stateManager.postbox.mediaBox, accountPeerId: stateManager.accountPeerId, peer: peer, availableReplyColors: currentAvailableColorOptions(transaction: transaction, scope: .replies), topicTitle: topicTitle, contactIdentifier: foundLocalId, isStory: false)
                                             }
                                         }
 

@@ -12,6 +12,7 @@ import UIKit
 import GeneratedSources
 import WidgetItems
 import TelegramUIPreferences
+import AvatarPlaceholderColors
 
 /// The account the extension opened for an earlier request. The process outlives a single
 /// request, and opening an account costs time Siri does not give us, so it is kept - but only
@@ -88,7 +89,10 @@ private let extensionEnvironment: ExtensionEnvironment? = {
     initializeAccountManagement()
     
     let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-    let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
+    guard let key = ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key), let salt = ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt) else {
+        return nil
+    }
+    let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: key, salt: salt)
     
     return ExtensionEnvironment(appGroupUrl: appGroupUrl, rootPath: rootPath, baseAppBundleId: baseAppBundleId, encryptionParameters: encryptionParameters)
 }()
@@ -1043,24 +1047,6 @@ private final class WidgetIntentHandler {
         let rootPath = environment.rootPath
         self.rootPath = rootPath
         self.encryptionParameters = environment.encryptionParameters
-        
-        TempBox.initializeShared(basePath: rootPath, processType: "siri", launchSpecificId: Int64.random(in: Int64.min ... Int64.max))
-        
-        let logsPath = rootPath + "/logs/siri-logs"
-        let _ = try? FileManager.default.createDirectory(atPath: logsPath, withIntermediateDirectories: true, attributes: nil)
-        
-        setupSharedLogger(rootPath: rootPath, path: logsPath)
-        
-        initializeAccountManagement()
-        
-        let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-        // See the matching guard above: an extension process must never trap on a
-        // defensive invariant — fail the intent instead (upstream issue #2308).
-        guard let encryptionKey = ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key), let encryptionSalt = ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt) else {
-            return
-        }
-        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: encryptionKey, salt: encryptionSalt)
-        self.encryptionParameters = encryptionParameters
         
         guard let view = AccountManager<TelegramAccountManagerTypes>.getCurrentRecords(basePath: rootPath + "/accounts-metadata") else {
             self.allAccounts.set(.single([]))

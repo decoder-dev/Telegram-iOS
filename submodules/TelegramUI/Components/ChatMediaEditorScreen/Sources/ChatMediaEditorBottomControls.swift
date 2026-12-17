@@ -3,6 +3,7 @@ import UIKit
 import Display
 import LegacyComponents
 import MediaPickerUI
+import LegacyMediaPickerUI
 import MediaEditorBottomControls
 
 let chatMediaEditorBottomControlsButtonSide: CGFloat = 44.0

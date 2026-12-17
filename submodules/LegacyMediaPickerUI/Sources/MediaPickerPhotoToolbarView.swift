@@ -9,6 +9,24 @@ import GlassBarButtonComponent
 import PlainButtonComponent
 import BundleIconComponent
 
+public func mediaPickerPhotoToolbarTabIconName(_ tab: TGPhotoEditorTab) -> String {
+    switch tab {
+    case .cropTab: return "Media Editor/Crop"
+    case .toolsTab: return "Media Editor/Adjustments"
+    case .rotateTab: return "Editor/Rotate"
+    case .paintTab: return "Media Editor/Pencil"
+    case .stickerTab: return "Media Editor/AddSticker"
+    case .textTab: return "Media Editor/AddText"
+    case .eraserTab: return "Editor/Eraser"
+    case .mirrorTab: return "Media Editor/Mirror"
+    case .aspectRatioTab: return "Editor/AspectRatio"
+    case .tintTab: return "Media Editor/Tint"
+    case .blurTab: return "Media Editor/Blur"
+    case .curvesTab: return "Media Editor/Curves"
+    default: return "Media Editor/Crop"
+    }
+}
+
 private let toolbarButtonSide: CGFloat = 44.0
 private let toolbarSideButtonSide: CGFloat = 44.0
 private let centerButtonSpacing: CGFloat = 10.0
