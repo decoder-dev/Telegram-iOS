@@ -26,6 +26,8 @@ private func visitText(_ text: RichText, _ visit: (String, Int64?) -> Void) {
         visitText(text, visit)
     case let .textMentionName(text, _), let .textDate(text, _, _):
         visitText(text, visit)
+    case let .button(text, _, _):
+        visitText(text, visit)
     case let .textButton(button):
         visitText(button.text, visit)
     case let .concat(texts):

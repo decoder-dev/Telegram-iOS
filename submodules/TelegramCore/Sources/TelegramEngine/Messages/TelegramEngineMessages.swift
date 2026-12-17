@@ -776,7 +776,7 @@ public extension TelegramEngine {
                 includePeerIds: [],
                 excludePeerIds: [],
                 pinnedPeerIds: [],
-                messageTagSummary: nil,
+                messageCounterKind: nil,
                 includeAdditionalPeerGroupIds: [Namespaces.PeerGroup.archive],
                 include: { peer, _, _, _, _ in
                     return (peer as? TelegramUser)?.botInfo?.flags.contains(.hasForum) == true
@@ -842,14 +842,14 @@ public extension TelegramEngine {
             }
             let sortedPeerIds = Array(peerIds)
             let keys: [PostboxViewKey] = sortedPeerIds.map { peerId in
-                .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents(components: [:]))
+                .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents())
             }
             return self.account.postbox.combinedView(keys: keys)
             |> map { views -> (summaries: [EnginePeer.Id: [Int64: EngineBotThreadSummary]], isLoading: Bool) in
                 var result: [EnginePeer.Id: [Int64: EngineBotThreadSummary]] = [:]
                 var isLoading = false
                 for peerId in sortedPeerIds {
-                    let key: PostboxViewKey = .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents(components: [:]))
+                    let key: PostboxViewKey = .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents())
                     if let view = views.views[key] as? MessageHistoryThreadIndexView {
                         isLoading = isLoading || view.isLoading
                         var peerThreads: [Int64: EngineBotThreadSummary] = [:]
@@ -2457,10 +2457,6 @@ public extension TelegramEngine {
             return _internal_installAIMessageStyle(account: self.account, style: style)
         }
         
-        public func setAiComposeChatStyle(peerId: EnginePeer.Id, style: AiComposeChatStyle?) -> Signal<Never, SetAiComposeChatStyleError> {
-            return _internal_setAiComposeChatStyle(account: self.account, peerId: peerId, style: style)
-        }
-
         public func composeAIMessage(text: ComposedRichMessage, chatStyle: AiComposeChatStyle) -> Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError> {
             return _internal_composeAIMessage(account: self.account, text: text, mode: .proofread, chatStyle: chatStyle)
         }

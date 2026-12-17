@@ -158,30 +158,6 @@ func updateChannelAdminRightsError(errorDescription: String) -> UpdateChannelAdm
     }
 }
 
-// Maps a channels.editAdmin refusal to the case the admin editor can explain; only unknown errors stay .generic.
-func updateChannelAdminRightsError(errorDescription: String) -> UpdateChannelAdminRightsError {
-    switch errorDescription {
-    case "USER_NOT_MUTUAL_CONTACT":
-        return .addMemberError(.notMutualContact)
-    case "USER_PRIVACY_RESTRICTED":
-        return .addMemberError(.restricted(nil))
-    case "USER_CHANNELS_TOO_MUCH":
-        return .addMemberError(.tooMuchJoined)
-    case "USERS_TOO_MUCH":
-        return .addMemberError(.limitExceeded)
-    case "BOTS_TOO_MUCH":
-        return .addMemberError(.tooMuchBots)
-    case "BOT_GROUPS_BLOCKED":
-        return .addMemberError(.botDoesntSupportGroups)
-    case "USER_KICKED":
-        return .addMemberError(.kicked)
-    case "ADMINS_TOO_MUCH":
-        return .adminsTooMuch
-    default:
-        return .generic
-    }
-}
-
 func _internal_fetchChannelParticipant(account: Account, peerId: PeerId, participantId: PeerId) -> Signal<ChannelParticipant?, NoError> {
     return account.postbox.transaction { transaction -> Signal<ChannelParticipant?, NoError> in
         if let peer = transaction.getPeer(peerId), let adminPeer = transaction.getPeer(participantId), let inputPeer = apiInputPeer(adminPeer) {

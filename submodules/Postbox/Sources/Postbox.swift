@@ -400,6 +400,16 @@ public final class Transaction {
         self.postbox?.confirmSynchronizedIncomingReadState(peerId)
     }
     
+    public func getIncomingReadStateSynchronizationOperation(_ peerId: PeerId) -> PeerReadStateSynchronizationOperation? {
+        assert(!self.disposed)
+        return self.postbox?.getIncomingReadStateSynchronizationOperation(peerId)
+    }
+
+    public func setNeedsIncomingReadStatePush(_ peerId: PeerId, thenSync: Bool) {
+        assert(!self.disposed)
+        self.postbox?.setNeedsIncomingReadStatePush(peerId, thenSync: thenSync)
+    }
+
     /// The pending synchronization of the peer's read state with the server.
     public func getPeerReadStateSynchronizationOperation(_ peerId: PeerId) -> PeerReadStateSynchronizationOperation? {
         assert(!self.disposed)

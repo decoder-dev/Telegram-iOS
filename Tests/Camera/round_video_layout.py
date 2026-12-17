@@ -43,6 +43,10 @@ precondition(tall.previewFrame == preferred)
 let asymmetric = CGRect(x: 12, y: 79, width: 300, height: 300)
 let compact = VideoMessageCameraLayout(preferredPreviewFrame: asymmetric, containerSize: CGSize(width: 402, height: 420), topInset: 79)
 precondition(compact.previewFrame.midX == asymmetric.midX)
+let panel = CGRect(x: 0, y: 400, width: 400, height: 48)
+precondition(videoMessageCameraPassesTouchToInputPanel(y: 420, layoutHeight: 700, bottomInset: 0, inputPanelFrame: panel, hasInputNode: true))
+precondition(!videoMessageCameraPassesTouchToInputPanel(y: 500, layoutHeight: 700, bottomInset: 0, inputPanelFrame: panel, hasInputNode: true))
+precondition(videoMessageCameraPassesTouchToInputPanel(y: 680, layoutHeight: 700, bottomInset: 0, inputPanelFrame: panel, hasInputNode: false))
 print("Round-video geometry passed: \(cases) layouts, keyboard transitions, compact and asymmetric screens")
 '''
 
@@ -60,7 +64,10 @@ node_start = screen.index('public class VideoMessageCameraScreen:')
 hit_test = screen[screen.index('override func hitTest(', node_start):screen.index('fileprivate func maybePresentTooltips()')]
 assert hit_test.index('self.zoomControlsView.hitTest(') < hit_test.index('videoMessageCameraPreviewClaimsTouch(')
 assert '!self.isComponentControl(result)' in hit_test
-assert 'controller.inputPanelFrame' not in screen
+assert 'videoMessageCameraPassesTouchToInputPanel(' in hit_test
+assert 'inputPanelFrame: controller.inputPanelFrame.0' in hit_test
+assert 'hasInputNode: controller.inputPanelFrame.1' in hit_test
+assert 'overInputPanel: passesToInputPanel' in hit_test
 zoom_control = screen[screen.index('private final class RoundVideoZoomControl:'):screen.index('// Keep useful zoom reachable')]
 assert 'self.layer.contents = generateImage(' in zoom_control
 assert 'return result is UIButton ? result : self' in zoom_control

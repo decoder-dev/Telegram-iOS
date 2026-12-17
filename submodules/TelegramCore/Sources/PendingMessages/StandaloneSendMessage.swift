@@ -285,58 +285,74 @@ public func standaloneSendEnqueueMessages(
                 |> then(.single(.done))
             }
 
-            // Only media can go out in an album; the batches are sent one after another so that the messages
-            // arrive in the order they were given.
-            let groupingKeys = allResults.map { result -> Int64? in
-                if case .media = result.result.content {
-                    return result.groupingKey
-                } else {
-                    return nil
-                }
-            }
-            var sendSignal: Signal<Never, StandaloneSendMessagesError> = .complete()
-            for batch in standaloneSendBatches(groupingKeys: groupingKeys) {
-                if batch.count > 1 {
-                    sendSignal = sendSignal |> then(sendUploadedGroupedMessageContent(
-                        postbox: postbox,
-                        network: network,
-                        stateManager: stateManager,
-                        accountPeerId: accountPeerId,
-                        peerId: peerId,
-                        contents: allResults[batch].map { ($0.result, $0.attributes) },
-                        threadId: threadId
-                    ))
-                } else {
-                    let (content, media, attributes, _) = allResults[batch.lowerBound]
-                    var text: String = ""
-                    switch content.content {
-                    case let .text(textValue):
-                        text = textValue
-                    case let .media(_, textValue):
-                        text = textValue
-                    default:
-                        break
+            func send(to targetThreadId: Int64?) -> Signal<StandaloneSendMessageStatus, StandaloneSendMessagesError> {
+                // Only media can go out in an album; the batches are sent one after another so that the messages
+                // arrive in the order they were given.
+                let groupingKeys = allResults.map { result -> Int64? in
+                    if case .media = result.result.content {
+                        return result.groupingKey
+                    } else {
+                        return nil
                     }
-
-                    sendSignal = sendSignal |> then(sendUploadedMessageContent(
-                        postbox: postbox,
-                        network: network,
-                        stateManager: stateManager,
-                        accountPeerId: accountPeerId,
-                        peerId: peerId,
-                        content: content,
-                        text: text,
-                        attributes: attributes,
-                        media: media,
-                        threadId: threadId
-                    ))
                 }
+                var sendSignal: Signal<Never, StandaloneSendMessagesError> = .complete()
+                for batch in standaloneSendBatches(groupingKeys: groupingKeys) {
+                    if batch.count > 1 {
+                        sendSignal = sendSignal |> then(sendUploadedGroupedMessageContent(
+                            postbox: postbox,
+                            network: network,
+                            stateManager: stateManager,
+                            accountPeerId: accountPeerId,
+                            peerId: peerId,
+                            contents: allResults[batch].map { ($0.result, $0.attributes) },
+                            threadId: targetThreadId
+                        ))
+                    } else {
+                        let (content, media, attributes, _) = allResults[batch.lowerBound]
+                        var text: String = ""
+                        switch content.content {
+                        case let .text(textValue):
+                            text = textValue
+                        case let .media(_, textValue):
+                            text = textValue
+                        default:
+                            break
+                        }
+
+                        sendSignal = sendSignal |> then(sendUploadedMessageContent(
+                            postbox: postbox,
+                            network: network,
+                            stateManager: stateManager,
+                            accountPeerId: accountPeerId,
+                            peerId: peerId,
+                            content: content,
+                            text: text,
+                            attributes: attributes,
+                            media: media,
+                            threadId: targetThreadId
+                        ))
+                    }
+                }
+
+                return sendSignal
+                |> map { _ -> StandaloneSendMessageStatus in
+                }
+                |> then(.single(.done))
             }
 
-            return sendSignal
-            |> map { _ -> StandaloneSendMessageStatus in
+            guard threadId == Message.newTopicThreadId else {
+                return send(to: threadId)
             }
-            let text = messageText(first.result.content)
+            guard peerId.namespace == Namespaces.Peer.CloudUser, let first = allResults.first else {
+                return .fail(StandaloneSendMessagesError(peerId: peerId, reason: nil))
+            }
+            let text: String
+            switch first.result.content {
+            case let .text(value), let .media(_, value):
+                text = value
+            default:
+                text = ""
+            }
             return _internal_createForumChannelTopic(
                 postbox: postbox,
                 network: network,

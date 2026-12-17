@@ -536,10 +536,4 @@ public final class AddedFeedContext {
         }
     }
 
-    /// Ends the hold `requestsHeld` began. Later calls do nothing.
-    public func releaseRequests() {
-        self.impl.with { impl in
-            impl.releaseRequests()
-        }
-    }
 }

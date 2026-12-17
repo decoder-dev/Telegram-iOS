@@ -32,6 +32,9 @@ private func collectReferencedUserIds(_ text: RichText, _ visit: (PeerId) -> Voi
         collectReferencedUserIds(text, visit)
     case let .textDate(text, _, _):
         collectReferencedUserIds(text, visit)
+    case let .button(text, button, _):
+        collectReferencedUserIds(button.action, visit)
+        collectReferencedUserIds(text, visit)
     case let .textButton(button):
         collectReferencedUserIds(button.action, visit)
         collectReferencedUserIds(button.text, visit)

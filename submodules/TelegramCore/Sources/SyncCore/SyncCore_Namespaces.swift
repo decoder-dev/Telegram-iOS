@@ -695,13 +695,6 @@ public struct PreferencesKeys {
         key.setInt32(0, value: PreferencesKeyValues.pendingEphemeralSendPeers.rawValue)
         return key
     }()
-    /// `AiComposeChatStyle`: a chat's AI composer style, as the server last reported it (layer 234).
-    public static func aiComposeChatStyle(peerId: PeerId) -> ValueBoxKey {
-        let key = ValueBoxKey(length: 4 + 8)
-        key.setInt32(0, value: PreferencesKeyValues.aiComposeChatStyle.rawValue)
-        key.setInt64(4, value: peerId.toInt64())
-        return key
-    }
 }
 
 private enum SharedDataKeyValues: Int32 {

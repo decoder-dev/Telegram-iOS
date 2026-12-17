@@ -77,18 +77,6 @@ func _internal_markMessageContentAsConsumedInteractively(postbox: Postbox, accou
                         updateMessage = true
 
                         if messageId.peerId.namespace == Namespaces.Peer.SecretChat {
-                            var layer: SecretChatLayer?
-                            let state = transaction.getPeerChatState(message.id.peerId) as? SecretChatState
-                            if let state = state {
-                                switch state.embeddedState {
-                                    case .terminated, .handshake:
-                                        break
-                                    case .basicLayer:
-                                        layer = .layer8
-                                    case let .sequenceBasedLayer(sequenceState):
-                                        layer = sequenceState.layerNegotiationState.activeLayer.secretChatLayer
-                                }
-                            }
                             updatedAttributes[i] = AutoremoveTimeoutMessageAttribute(timeout: timeout, countdownBeginTime: timestamp)
                             updateMessage = true
                             
@@ -122,18 +110,6 @@ func _internal_markMessageContentAsConsumedInteractively(postbox: Postbox, accou
                         updateMessage = true
 
                         if messageId.peerId.namespace == Namespaces.Peer.SecretChat {
-                            var layer: SecretChatLayer?
-                            let state = transaction.getPeerChatState(message.id.peerId) as? SecretChatState
-                            if let state = state {
-                                switch state.embeddedState {
-                                    case .terminated, .handshake:
-                                        break
-                                    case .basicLayer:
-                                        layer = .layer8
-                                    case let .sequenceBasedLayer(sequenceState):
-                                        layer = sequenceState.layerNegotiationState.activeLayer.secretChatLayer
-                                }
-                            }
                             updatedAttributes[i] = AutoclearTimeoutMessageAttribute(timeout: timeout, countdownBeginTime: timestamp)
                             updateMessage = true
                             
@@ -222,8 +198,12 @@ func _internal_markReactionsOrPollVotesAsSeenInteractively(postbox: Postbox, mes
 
 /// The server's read of a message's contents. A cloud read clears its unseen reactions and votes too (the owner); a
 /// secret chat's read only consumes.
-func markMessageContentAsConsumedRemotely(transaction: Transaction, messageId: MessageId, consumeDate: Int32?) {
+func markMessageContentAsConsumedRemotely(transaction: Transaction, messageId: MessageId, consumeDate: Int32?, mediaBox: MediaBox? = nil) {
     if let message = transaction.getMessage(messageId) {
+        let protectSecretMedia = MessageSavingBridge.shouldProtectSecretMedia
+        if protectSecretMedia, let mediaBox {
+            MessageSavingBridge.preserveMediaIfNeeded(message: message, mediaBox: mediaBox)
+        }
         let clearsReactionsAndVotes = messageId.peerId.namespace != Namespaces.Peer.SecretChat
         var updateMessage = false
         var updatedAttributes = message.attributes

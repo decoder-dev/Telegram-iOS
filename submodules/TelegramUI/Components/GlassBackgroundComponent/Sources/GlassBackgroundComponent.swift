@@ -332,7 +332,7 @@ public class GlassBackgroundView: UIView {
 
         public func surfaceColor(isDark: Bool) -> UIColor {
             switch self.kind {
-            case .panel, .clear:
+            case .panel, .untinted, .clear:
                 return UIColor(white: isDark ? 0.11 : 1.0, alpha: 1.0)
             case let .custom(_, color):
                 return color
@@ -342,7 +342,7 @@ public class GlassBackgroundView: UIView {
         /// The surface tint and its style for color transitions.
         func transitionTint(isDark: Bool) -> (isClear: Bool, color: UIColor?) {
             switch self.kind {
-            case .panel:
+            case .panel, .untinted:
                 return (false, self.surfaceColor(isDark: isDark))
             case let .custom(style, color):
                 return (style == .clear, color)

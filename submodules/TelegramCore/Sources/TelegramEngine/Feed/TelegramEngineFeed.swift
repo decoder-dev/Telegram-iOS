@@ -188,20 +188,3 @@ public final class EngineFeedTimedAction {
         self.feed.dropEvent(id: self.id)
     }
 }
-
-public func forwardedFeedPostId(_ forwardInfo: MessageForwardInfo?, getPeer: (PeerId) -> Peer?) -> MessageId? {
-    guard let id = forwardInfo?.sourceMessageId,
-          id.namespace == Namespaces.Message.Cloud,
-          id.peerId.namespace == Namespaces.Peer.CloudChannel,
-          let channel = (forwardInfo?.source ?? getPeer(id.peerId)) as? TelegramChannel,
-          channel.id == id.peerId,
-          case .broadcast = channel.info
-    else {
-        return nil
-    }
-    return id
-}
-
-func feedTimeOffset(_ network: Network) -> Int32 {
-    return Int32(clamping: Int64(network.globalTimeDifference.rounded()))
-}

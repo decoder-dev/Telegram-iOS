@@ -15,7 +15,7 @@ public extension TelegramEngine.Messages {
             return .single([])
         }
         let account = self.account
-        let predicate = ChatListFilterPredicate(includePeerIds: Set(), excludePeerIds: Set(), pinnedPeerIds: peerIds, messageTagSummary: nil, includeAdditionalPeerGroupIds: [], include: { _, _, _, _, _ in
+        let predicate = ChatListFilterPredicate(includePeerIds: Set(), excludePeerIds: Set(), pinnedPeerIds: peerIds, messageCounterKind: nil, includeAdditionalPeerGroupIds: [], include: { _, _, _, _, _ in
             return false
         })
         return account.viewTracker.tailChatListView(groupId: localPinsEmptyGroupId, filterPredicate: predicate, count: peerIds.count + 1)

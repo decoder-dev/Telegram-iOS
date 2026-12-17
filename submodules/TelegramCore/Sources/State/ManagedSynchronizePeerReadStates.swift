@@ -156,9 +156,8 @@ private final class SynchronizePeerReadStatesContextImpl {
                         signal = synchronizePeerReadState(network: self.network, postbox: self.postbox, stateManager: stateManager, peerId: peerId, push: true, validate: thenSync)
                         |> ignoreValues
                     }
-                    let queue = self.queue
                     operationDisposable.set((signal
-                    |> deliverOn(self.queue)).start(error: { [weak self, weak activeOperation, weak operationDisposable] _ in
+                    |> deliverOn(self.queue)).start(error: { [weak self, weak activeOperation] _ in
                         guard let strongSelf = self else {
                             return
                         }
