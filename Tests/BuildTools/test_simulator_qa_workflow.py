@@ -12,7 +12,8 @@ class SimulatorQAWorkflow(unittest.TestCase):
         self.assertIn('permissions:\n  contents: read', WORKFLOW)
 
     def test_builds_isolated_simulator_app_and_captures_evidence(self):
-        self.assertIn('--configuration=debug_sim_arm64', WORKFLOW)
+        self.assertIn("runner.arch == 'X64' && 'debug_sim_x86_64' || 'debug_sim_arm64'", WORKFLOW)
+        self.assertIn('--configuration="$SIM_CONFIGURATION"', WORKFLOW)
         self.assertIn('--disableExtensions', WORKFLOW)
         self.assertIn('shasum -a 256 -c -', WORKFLOW)
         self.assertIn('LibXray.xcframework/ios-arm64-simulator', WORKFLOW)
@@ -21,6 +22,15 @@ class SimulatorQAWorkflow(unittest.TestCase):
         self.assertIn('welcome-dark.png', WORKFLOW)
         self.assertIn('recordVideo', WORKFLOW)
         self.assertIn('retention-days: 14', WORKFLOW)
+
+    def test_accessibility_and_device_evidence_is_checked(self):
+        for line in WORKFLOW.splitlines():
+            if 'simctl ui' in line and ('content_size' in line or 'increase_contrast' in line):
+                self.assertNotIn('|| true', line)
+        for check in ('.largestText', '.highContrast', '.width > .height', '.tablet', '.width <= 390'):
+            self.assertIn("jq -e '" + check, WORKFLOW)
+        self.assertIn('ui-test-traits.json', WORKFLOW)
+        self.assertIn('for layout in narrow tablet', WORKFLOW)
 
     def test_installs_the_fresh_package_and_records_its_environment(self):
         self.assertIn('unzip -q bazel-bin/Telegram/Telegram.ipa', WORKFLOW)

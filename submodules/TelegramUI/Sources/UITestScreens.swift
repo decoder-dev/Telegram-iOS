@@ -65,9 +65,37 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         settings.compactMessagePreview = compactPreview
         return settings
     }).startStandalone()
+#if targetEnvironment(simulator)
+    if #available(iOS 16.0, *), arguments.contains("--ui-test-landscape") {
+        // AppDelegate attaches the root after delivering the account context.
+        Queue.mainQueue().after(1.5) {
+            guard let scene = rootController.view.window?.windowScene else { return }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { error in
+                NSLog("QA landscape request failed: %@", error.localizedDescription)
+            }
+        }
+    }
+#endif
     Queue.mainQueue().after(3.0) {
         defer {
             if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+#if targetEnvironment(simulator)
+                let traits = rootController.view.traitCollection
+                let evidence: [String: Any] = [
+                    "screen": screen,
+                    "width": rootController.view.bounds.width,
+                    "height": rootController.view.bounds.height,
+                    "tablet": traits.userInterfaceIdiom == .pad,
+                    "largestText": traits.preferredContentSizeCategory == .accessibilityExtraExtraExtraLarge,
+                    "highContrast": traits.accessibilityContrast == .high,
+                    "reduceMotion": UIAccessibility.isReduceMotionEnabled,
+                    "reduceTransparency": UIAccessibility.isReduceTransparencyEnabled,
+                    "voiceOver": UIAccessibility.isVoiceOverRunning
+                ]
+                if let data = try? JSONSerialization.data(withJSONObject: evidence) {
+                    try? data.write(to: documents.appendingPathComponent("ui-test-traits.json"), options: .atomic)
+                }
+#endif
                 try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-screen.started"), options: .atomic)
             }
         }

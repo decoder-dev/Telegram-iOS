@@ -212,6 +212,7 @@ jobs:
             fi
           done
           echo "UDID=$UDID" >> "$GITHUB_ENV"
+          echo "QA_RUNTIME=$RUNTIME" >> "$GITHUB_ENV"
           # The keyboard's one-time "slide to type" sheet otherwise covers the search screen's lower half.
           xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
           xcrun simctl spawn "$UDID" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true || true
@@ -224,6 +225,7 @@ jobs:
           unzip -q bazel-bin/Telegram/Telegram.ipa -d "$STAGE"
           APP="$STAGE/Payload/Telegram.app"
           test -x "$APP/Telegram"
+          echo "QA_APP=$APP" >> "$GITHUB_ENV"
           {
             git rev-parse HEAD
             xcodebuild -version
@@ -357,7 +359,7 @@ jobs:
             [ -f "qa-artifacts/screens/$appearance-$name.png" ] && return 0
             data="$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)"
             marker="$data/Documents/ui-test-screen.started"
-            rm -f "$marker"
+            rm -f "$marker" "$data/Documents/ui-test-traits.json"
             if [ -n "$video" ]; then
               mkdir -p qa-artifacts/navigation
               local recording_path="qa-artifacts/navigation/$appearance-$name.mp4"
@@ -390,6 +392,17 @@ jobs:
             case "$target" in *:roundtrip|*:reply-roundtrip) settle=8 ;; esac
             sleep "$settle"
             xcrun simctl io "$UDID" screenshot "qa-artifacts/screens/$appearance-$name.png"
+            mkdir -p qa-artifacts/traits
+            local traits="qa-artifacts/traits/$appearance-$name.json"
+            cp "$data/Documents/ui-test-traits.json" "$traits"
+            jq -e --arg screen "$target" '.screen == $screen and .width > 0 and .height > 0' "$traits"
+            case "$appearance" in
+              xl*|*-xl) jq -e '.largestText' "$traits" ;;
+              contrast*) jq -e '.highContrast' "$traits" ;;
+              landscape) jq -e '.width > .height' "$traits" ;;
+              tablet) jq -e '.tablet' "$traits" ;;
+              narrow) jq -e '.width <= 390 and (.tablet | not)' "$traits" ;;
+            esac
             if [ -n "$video" ]; then
               kill -INT "$recording"
               wait "$recording" || true
@@ -401,7 +414,7 @@ jobs:
               return 1
             fi
           }
-          declare -f capture > "$RUNNER_TEMP/qa-capture.sh"
+          declare -f capture wait_for_marker > "$RUNNER_TEMP/qa-capture.sh"
           printf '%s\n' "${SCREENS[@]}" > "$RUNNER_TEMP/qa-screens.txt"
           if [ "$QA_SCOPE" = classic-navigation ]; then
             for appearance in light dark; do
@@ -463,14 +476,14 @@ jobs:
           xcrun simctl ui "$UDID" appearance light
           for target in chats archive; do capture compact day "$target"; done
           capture compact-cream cream chats
-          xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large || true
+          xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large
           QA_ARGS=""
           for target in settings extras:appearance chat:user:1002:reply; do
             capture glass-xl day "$target" ru
           done
           QA_ARGS="--ui-test-compact list"
           capture compact-xl day chats
-          xcrun simctl ui "$UDID" content_size large || true
+          xcrun simctl ui "$UDID" content_size large
           QA_ARGS="--ui-test-compact preview"
           capture compact-preview day chats
           QA_ARGS="--ui-test-compact all"
@@ -525,14 +538,14 @@ jobs:
           # follows the system text size by default (Text Size: System). The screens a person reads most, plus the fork's
           # own pages, where long Russian strings meet large type first; prefixes "xl-" and "contrast-".
           A11Y=(chats recordings local-news bookmarks chat:user:1001 settings extras extras:messages extras:messagesMore extras:privacy extras:profile extras:voice banana-security archive-settings)
-          xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large || true
+          xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large
           for target in "${A11Y[@]}"; do capture xl day "$target"; done
           for target in chats recordings local-news bookmarks extras extras:privacy banana-security; do capture xl-ru day "$target" ru; done
-          xcrun simctl ui "$UDID" content_size large || true
-          xcrun simctl ui "$UDID" increase_contrast enabled || true
+          xcrun simctl ui "$UDID" content_size large
+          xcrun simctl ui "$UDID" increase_contrast enabled
           for target in chats chat:user:1001 extras extras:privacy; do capture contrast day "$target"; done
           for target in chats chat:user:1001; do capture contrast-cream cream "$target"; done
-          xcrun simctl ui "$UDID" increase_contrast disabled || true
+          xcrun simctl ui "$UDID" increase_contrast disabled
           ls qa-artifacts/screens | wc -l
           # The app's own Logger files, so a screen stuck loading can be read from what the app did.
           mkdir -p qa-artifacts/app-logs
@@ -599,6 +612,38 @@ jobs:
             --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
             --output qa-artifacts/interactions --appearance "$INTERACTION_APPEARANCE" \
             --scenarios "$INTERACTION_SCENARIOS"
+
+      - name: Check small phone, landscape and tablet layouts
+        if: inputs.scope == 'full' && !cancelled() && hashFiles('qa-artifacts/screens/light-chats.png') != ''
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"
+          source "$RUNNER_TEMP/qa-capture.sh"
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          QA_ARGS="--ui-test-landscape"
+          capture landscape day chats ru
+          QA_ARGS=""
+          xcrun simctl shutdown "$UDID"
+          devices="$(xcrun simctl list runtimes -j | jq --arg runtime "$QA_RUNTIME" '.runtimes[] | select(.identifier == $runtime) | .supportedDeviceTypes')"
+          for layout in narrow tablet; do
+            if [ "$layout" = narrow ]; then
+              model="$(echo "$devices" | jq -er '[.[] | select(.name | test("^iPhone (SE|1[23] mini|1[234]$|16e$)"))] | sort_by(if .name | contains("SE") then 0 elif .name | contains("mini") then 1 else 2 end) | first | .identifier')"
+            else
+              model="$(echo "$devices" | jq -er '[.[] | select(.productFamily == "iPad" and (.name | startswith("iPad")))] | first | .identifier')"
+            fi
+            UDID="$(xcrun simctl create "Telegram-QA-$layout" "$model" "$QA_RUNTIME")"
+            echo "$layout $model $UDID" >> qa-artifacts/environment.txt
+            xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl install "$UDID" "$QA_APP"
+            xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-fixture
+            wait_for_marker ui-test-login.done 180
+            xcrun simctl terminate "$UDID" "$BUNDLE_ID"
+            for target in chats search settings extras:media local-news chat:user:1002:reply chat:user:1001:profile; do
+              capture "$layout" day "$target" ru
+            done
+            xcrun simctl shutdown "$UDID"
+          done
 
       - name: Save Bazel simulator cache
         if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' }}
