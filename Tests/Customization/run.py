@@ -8,8 +8,9 @@ source = (root / 'submodules/TelegramPresentationData/Sources/PresentationData.s
 begin = source.index('public func higChatBubbleCorners(')
 end = source.index('\n}', begin) + 2
 theme_source = (root / 'submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift').read_text(encoding='utf-8')
-policy_begin = theme_source.index('func shouldPreserveLiquidDefaults(')
+policy_begin = theme_source.index('func shouldPreserveBaseDefaults(')
 policy_end = theme_source.index('\n}', policy_begin) + 2
+assert 'makeLiquidPresentationTheme(' not in theme_source, 'Liquid theme must remain disabled'
 fixture = '''import Foundation
 public struct PresentationChatBubbleSettings {
     var mainRadius: Int32
@@ -23,7 +24,7 @@ public struct PresentationChatBubbleCorners {
     var hasTails: Bool
 }
 enum PresentationBuiltinThemeReference: CaseIterable {
-    case dayClassic, day, night, nightAccent, bananaGramCream, bananaGramGraphite, bananaGramHalloween
+    case dayClassic, day, night, nightAccent, neutral, neutralNight, bananaGramCream, bananaGramGraphite, bananaGramHalloween
 }
 '''
 tests = '''
@@ -49,13 +50,13 @@ for reference in PresentationBuiltinThemeReference.allCases {
                 let classic = reference == .dayClassic || reference == .day || reference == .night
                 for hasExtendingTheme in [false, true] {
                     let expected = classic && !hasAccent && !hasOutgoingAccent && !hasBubbleColors && !hasExtendingTheme
-                    precondition(shouldPreserveLiquidDefaults(reference: reference, hasAccent: hasAccent, hasOutgoingAccent: hasOutgoingAccent, hasBubbleColors: hasBubbleColors, hasExtendingTheme: hasExtendingTheme) == expected)
+                    precondition(shouldPreserveBaseDefaults(reference: reference, hasAccent: hasAccent, hasOutgoingAccent: hasOutgoingAccent, hasBubbleColors: hasBubbleColors, hasExtendingTheme: hasExtendingTheme) == expected)
                 }
             }
         }
     }
 }
-print("Liquid defaults, explicit colours and custom themes: 112 combinations passed")
+print("Base defaults, explicit colours and custom themes: all combinations passed")
 '''
 with tempfile.TemporaryDirectory(prefix='telegram-customization-') as tmp:
     file = pathlib.Path(tmp) / 'main.swift'

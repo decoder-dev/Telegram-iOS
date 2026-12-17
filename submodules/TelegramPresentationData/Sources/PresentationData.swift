@@ -1049,6 +1049,10 @@ public func themeDisplayName(strings: PresentationStrings, reference: Presentati
             name = strings.Appearance_ThemeCarouselNewNight
         case .nightAccent:
             name = strings.Appearance_ThemeCarouselTintedNight
+        case .neutral:
+            name = strings.Appearance_ThemeCarouselNeutral
+        case .neutralNight:
+            name = strings.Appearance_ThemeCarouselNeutralNight
         case .bananaGramCream:
             name = "BananaGram Cream"
         case .bananaGramGraphite:
