@@ -78,7 +78,7 @@ cc_library(
         "@platforms//os:linux": ["core/shared/platform/linux/platform_init.c"],
         "//conditions:default": ["core/shared/platform/darwin/platform_init.c"],
     }),
-    hdrs = glob(["core/**/*.h", "LICENSE"]),
+    hdrs = glob(["core/**/*.h", "LICENSE"]) + ["core/iwasm/common/arch/invokeNative_em64.s"],
     copts = wamr_copts,
     includes = ["core/iwasm/include"],
     visibility = ["//visibility:public"],

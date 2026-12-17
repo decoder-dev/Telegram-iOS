@@ -42,6 +42,15 @@ elif [ "$ARCH" = "sim_arm64" ]; then
   write_apple_toolchain
   cmake -G"Unix Makefiles" -DCMAKE_TOOLCHAIN_FILE=toolchain.cmake -DCMAKE_OSX_SYSROOT="$SYSROOT" -DCMAKE_OSX_ARCHITECTURES=arm64 $COMMON_ARGS "$SOURCE_DIR"
   JOBS=$(/usr/sbin/sysctl -n hw.ncpu)
+elif [ "$ARCH" = "x86_64" ]; then
+  PLATFORMDIR="$(xcode-select -p)/Platforms/iPhoneSimulator.platform"
+  SYSROOT=$(ls -d $PLATFORMDIR/Developer/SDKs/iPhoneSimulator*.sdk | head -1)
+  export CFLAGS="-arch x86_64 --target=x86_64-apple-ios13.0-simulator -miphonesimulator-version-min=13.0 -funwind-tables"
+  export CXXFLAGS="$CFLAGS"
+  export ASMFLAGS="$CFLAGS"
+  write_apple_toolchain
+  cmake -G"Unix Makefiles" -DCMAKE_TOOLCHAIN_FILE=toolchain.cmake -DCMAKE_OSX_SYSROOT="$SYSROOT" -DCMAKE_OSX_ARCHITECTURES=x86_64 $COMMON_ARGS "$SOURCE_DIR"
+  JOBS=$(/usr/sbin/sysctl -n hw.ncpu)
 elif [ "$ARCH" = "macos_arm64" ]; then
   PLATFORMDIR="$(xcode-select -p)/Platforms/MacOSX.platform"
   SYSROOT=$(ls -d $PLATFORMDIR/Developer/SDKs/MacOSX*.sdk | head -1)

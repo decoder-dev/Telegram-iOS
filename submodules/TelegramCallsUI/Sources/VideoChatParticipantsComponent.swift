@@ -809,6 +809,13 @@ final class VideoChatParticipantsComponent: Component {
             return nil
         }
         
+        private func listHitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard self.scrollViewClippingContainer.bounds.contains(self.convert(point, to: self.scrollViewClippingContainer)) else {
+                return nil
+            }
+            return self.scrollView.hitTest(self.convert(point, to: self.scrollView), with: event)
+        }
+
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             guard let component = self.component else {
                 return nil

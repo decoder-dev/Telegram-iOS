@@ -51,7 +51,7 @@ if [ "${ARCH}" = "linux_x86_64" ] || [ "${ARCH}" = "linux_arm64" ]; then
   exit 0
 elif [ "${ARCH}" == "x86_64" ]; then
   PLATFORM="iphonesimulator"
-  EXTRA_CFLAGS="-arch ${ARCH}"
+  EXTRA_CFLAGS="-arch ${ARCH} --target=x86_64-apple-ios$MINIOSVERSION-simulator"
   EXTRA_CONFIG="--host=x86_64-apple-darwin"
 elif [ "${ARCH}" == "sim_arm64" ]; then
   PLATFORM="iphonesimulator"
@@ -63,7 +63,7 @@ elif [ "${ARCH}" == "macos_arm64" ]; then
   EXTRA_CONFIG="--host=arm-apple-darwin20"
 else
   PLATFORM="iphoneos"
-  EXTRA_CFLAGS="-arch ${ARCH}"
+  EXTRA_CFLAGS="-arch ${ARCH} --target=x86_64-apple-ios$MINIOSVERSION-simulator"
   EXTRA_CONFIG="--host=arm-apple-darwin"
 fi
 

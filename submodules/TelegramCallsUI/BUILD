@@ -85,6 +85,7 @@ swift_library(
         "//submodules/MergeLists:MergeLists",
         "//submodules/RadialStatusNode:RadialStatusNode",
         "//submodules/ContextUI:ContextUI",
+        "//submodules/CheckNode:CheckNode",
         "//submodules/ShareController:ShareController",
         "//submodules/LegacyComponents:LegacyComponents",
         "//submodules/DeleteChatPeerActionSheetItem:DeleteChatPeerActionSheetItem",

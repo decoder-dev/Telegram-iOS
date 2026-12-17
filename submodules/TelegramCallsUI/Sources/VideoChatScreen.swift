@@ -2437,7 +2437,7 @@ final class VideoChatScreenComponent: Component {
                 containerSize: CGSize(width: navigationButtonDiameter, height: navigationButtonDiameter)
             )
             
-            let navigationLeftButtonFrame = CGRect(origin: CGPoint(x: leftInset + floor((navigationButtonAreaWidth - navigationLeftButtonSize.width) * 0.5) - navigationButtonInset, y: topInset + floor((navigationBarHeight - navigationLeftButtonSize.height) * 0.5)), size: navigationLeftButtonSize)
+            var navigationLeftButtonFrame = CGRect(origin: CGPoint(x: leftInset + floor((navigationButtonAreaWidth - navigationLeftButtonSize.width) * 0.5) - navigationButtonInset, y: topInset + floor((navigationBarHeight - navigationLeftButtonSize.height) * 0.5)), size: navigationLeftButtonSize)
             if let navigationLeftButtonView = self.navigationLeftButton.view {
                 if navigationLeftButtonView.superview == nil {
                     self.containerView.addSubview(navigationLeftButtonView)
@@ -2468,9 +2468,7 @@ final class VideoChatScreenComponent: Component {
                 self.containerView.addSubview(recordPillView)
             }
             let recordPillSize = recordPillView.currentPillSize
-            let recordPillFrame = CGRect(origin: CGPoint(x: navigationLeftButtonFrame.maxX + 8.0, y: navigationLeftButtonFrame.minY), size: recordPillSize)
             let jokerCallRecordingEnabled = (UserDefaults.standard.object(forKey: "joker_call_recording") as? Bool) ?? true
-            recordPillView.frame = recordPillFrame
             let recordVisible = jokerCallRecordingEnabled && !self.isAnimatedOutFromPrivateCall
             recordPillView.alpha = recordVisible ? 1.0 : 0.0
             recordPillView.isUserInteractionEnabled = recordVisible
@@ -2561,7 +2559,6 @@ final class VideoChatScreenComponent: Component {
                 }
             }
             
-            var navigationLeftButtonFrame = CGRect(origin: CGPoint(x: leftInset + floor((navigationButtonAreaWidth - navigationLeftButtonSize.width) * 0.5) - navigationButtonInset, y: topInset + floor((navigationBarHeight - navigationLeftButtonSize.height) * 0.5)), size: navigationLeftButtonSize)
             let windowControlsInset = catalystWindowControlsInset(in: self.containerView, rowTop: topInset)
             var inlineTitleArea: CGRect?
             if windowControlsInset > 0.0 {
@@ -2587,6 +2584,8 @@ final class VideoChatScreenComponent: Component {
                 transition.setFrame(view: navigationLeftButtonView, frame: navigationLeftButtonFrame)
                 alphaTransition.setAlpha(view: navigationLeftButtonView, alpha: self.isAnimatedOutFromPrivateCall ? 0.0 : 1.0)
             }
+
+            recordPillView.frame = CGRect(origin: CGPoint(x: navigationLeftButtonFrame.maxX + 8.0, y: navigationLeftButtonFrame.minY), size: recordPillSize)
 
             var idleTitleStatusText: [AnimatedTextComponent.Item] = []
             if let callState = self.callState {

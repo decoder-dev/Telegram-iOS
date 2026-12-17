@@ -960,7 +960,10 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 // Under the screen's top row (back button, title), across the band.
                 let sideInset: CGFloat = 16.0
                 self.videoDebugOverlayArea = CGRect(x: callScreenInsets.left + sideInset, y: callScreenInsets.top + 52.0, width: layout.size.width - callScreenInsets.left - callScreenInsets.right - sideInset * 2.0, height: 0.0)
-                self.updateVideoDebugOverlay()
+                if let area = self.videoDebugOverlayArea {
+                    let height = videoDebugOverlay.layout(width: area.width)
+                    videoDebugOverlay.frame = CGRect(origin: area.origin, size: CGSize(width: area.width, height: height))
+                }
                 self.containerView.bringSubviewToFront(videoDebugOverlay)
             }
 self.callScreen.update(

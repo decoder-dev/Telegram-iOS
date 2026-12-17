@@ -9,7 +9,7 @@ on:
       runner:
         description: macOS runner for regression fixtures
         type: choice
-        options: [xcode-27, macos-26, macos-15]
+        options: [xcode-27, macos-26, macos-26-intel, macos-15]
         default: xcode-27
       parse_only:
         description: Scan all changed Swift files for syntax errors

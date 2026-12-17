@@ -26,7 +26,8 @@ final class ScreencastInProcessIPCContext: ScreencastIPCContext {
     private let e2eContext: ConferenceCallE2EContext?
     private let proxyServer: ProxyServerSettings?
     
-    private let screencastBufferServerContext: IpcGroupCallBufferAppContext
+    private let source: ScreencastFrameSource
+    private let capturesInApp: Bool
     private var screencastCallContext: ScreencastContext?
     private let screencastCapturer: OngoingCallVideoCapturer
 
@@ -34,13 +35,17 @@ final class ScreencastInProcessIPCContext: ScreencastIPCContext {
         return self.source.isActive
     }
     
-    init(basePath: String, isConference: Bool, e2eContext: ConferenceCallE2EContext?, proxyServer: ProxyServerSettings?) {
+    convenience init(basePath: String, isConference: Bool, e2eContext: ConferenceCallE2EContext?, proxyServer: ProxyServerSettings?) {
+        self.init(source: IpcScreencastFrameSource(basePath: basePath + "/broadcast-coordination"), capturesInApp: false, isConference: isConference, e2eContext: e2eContext, proxyServer: proxyServer)
+    }
+
+    init(source: ScreencastFrameSource, capturesInApp: Bool, isConference: Bool, e2eContext: ConferenceCallE2EContext?, proxyServer: ProxyServerSettings?) {
+        self.source = source
+        self.capturesInApp = capturesInApp
         self.isConference = isConference
         self.e2eContext = e2eContext
         self.proxyServer = proxyServer
         
-        let screencastBufferServerContext = IpcGroupCallBufferAppContext(basePath: basePath + "/broadcast-coordination")
-        self.screencastBufferServerContext = screencastBufferServerContext
         let screencastCapturer = OngoingCallVideoCapturer(isCustom: true)
         self.screencastCapturer = screencastCapturer
         source.attach(sink: screencastCapturer, audioData: { [weak self] data in

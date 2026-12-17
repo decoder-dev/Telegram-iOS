@@ -3,6 +3,7 @@ import UIKit
 import AsyncDisplayKit
 import Display
 import ContextUI
+import CheckNode
 
 public final class ShareActionButtonNode: HighlightTrackingButtonNode {
     private let referenceNode: ContextReferenceContentNode

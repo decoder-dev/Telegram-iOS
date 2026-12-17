@@ -62,7 +62,7 @@ elif [ "$ARCH" = "macos_arm64" ]; then
 elif [ "$ARCH" = "x86_64" ]; then
   IOS_PLATFORMDIR="$(xcode-select -p)/Platforms/iPhoneSimulator.platform"
   IOS_SYSROOT=($IOS_PLATFORMDIR/Developer/SDKs/iPhoneSimulator*.sdk)
-  export CFLAGS="-Wall -arch x86_64 -miphoneos-version-min=13.0 -funwind-tables"
+  export CFLAGS="-Wall -arch x86_64 --target=x86_64-apple-ios13.0-simulator -miphonesimulator-version-min=13.0 -funwind-tables"
 
   cd "$BUILD_DIR"
   mkdir build

@@ -873,6 +873,7 @@ func videoChatParticipantProfileAvatarInitiallyExpanded(hasProfilePhoto: Bool, i
 }
 
 private final class ParticipantExtractedContentSource: ContextExtractedContentSource {
+    var returnsToList: Bool = true
     let keepInPlace: Bool = false
     let ignoreContentTouches: Bool = false
     let blurBackground: Bool = true
@@ -890,6 +891,9 @@ private final class ParticipantExtractedContentSource: ContextExtractedContentSo
     }
     
     func putBack() -> ContextControllerPutBackViewInfo? {
+        guard self.returnsToList else {
+            return nil
+        }
         return ContextControllerPutBackViewInfo(contentAreaInScreenSpace: mainWindowScreenBounds, sourceTransitionSurface: self.participantsView?.contextMenuTransitionSurface(for: self.contentView))
     }
 }
