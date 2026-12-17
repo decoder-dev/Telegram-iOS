@@ -19,6 +19,7 @@ swift_library(
         "//submodules/Display:Display",
         "//submodules/TelegramAudio:TelegramAudio",
         "//submodules/AudioFeatureExtraction",
+        "//submodules/HLSPlayback:HLSPlayback",
         "//submodules/FFMpegBinding:FFMpegBinding",
         "//submodules/RingBuffer:RingBuffer",
         "//submodules/YuvConversion:YuvConversion",

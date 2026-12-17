@@ -97,17 +97,20 @@ public final class ListItemSliderSelectorComponent: Component {
     public let content: Content
     public let preferNative: Bool
     public let fontSize: CGFloat
+    public let accessibilityLabel: String?
     
     public init(
         theme: PresentationTheme,
         content: Content,
         preferNative: Bool = false,
-        fontSize: CGFloat = 17.0
+        fontSize: CGFloat = 17.0,
+        accessibilityLabel: String? = nil
     ) {
         self.theme = theme
         self.content = content
         self.preferNative = preferNative
         self.fontSize = fontSize
+        self.accessibilityLabel = accessibilityLabel
     }
     
     public static func ==(lhs: ListItemSliderSelectorComponent, rhs: ListItemSliderSelectorComponent) -> Bool {
@@ -118,6 +121,9 @@ public final class ListItemSliderSelectorComponent: Component {
             return false
         }
         if lhs.preferNative != rhs.preferNative {
+            return false
+        }
+        if lhs.accessibilityLabel != rhs.accessibilityLabel {
             return false
         }
         if lhs.fontSize != rhs.fontSize {
