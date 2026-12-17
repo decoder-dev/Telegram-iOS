@@ -23,7 +23,7 @@ public func videoChatAvatarUploadProgress(_ status: PeerInfoAvatarUploadStatus) 
     switch status {
     case let .progress(value):
         return CGFloat(value)
-    case .done:
+    case .done, .failed:
         return nil
     }
 }
