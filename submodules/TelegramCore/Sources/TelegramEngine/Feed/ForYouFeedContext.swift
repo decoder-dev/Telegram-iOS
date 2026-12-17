@@ -99,7 +99,6 @@ func _internal_searchForYouPosts(account: Account, query: String, limit: Int32) 
 private final class ForYouFeedContextImpl {
     private let queue: Queue
     private let account: Account
-    private let requestHold: FeedRequestHold
 
     private var state = ForYouFeedContext.State(items: [], isLoadingMore: false, isRefreshing: false, isExhausted: false, hasError: false, didLoadSnapshot: false)
     private let statePromise = Promise<ForYouFeedContext.State>()

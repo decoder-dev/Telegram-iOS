@@ -217,7 +217,7 @@ class CallCaptureVoice(unittest.TestCase):
 #include <optional>
 #include <utility>
 namespace absl { using std::optional; }
-namespace rtc {
+namespace webrtc {
     template <typename T> using scoped_refptr = std::shared_ptr<T>;
     template <typename T, typename... Args> scoped_refptr<T> make_ref_counted(Args&&... args) {
         return std::make_shared<T>(std::forward<Args>(args)...);

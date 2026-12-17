@@ -1089,9 +1089,6 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     var destinationLabelAlphasForTesting: [CGFloat] {
         return self.labelHosts.map { $0.destinationHost.alpha }
     }
-    var sourceLabelAlphasForTesting: [CGFloat] {
-        return self.labelHosts.map { $0.sourceHost.alpha }
-    }
     var appliedTintFillForTesting: CGFloat {
         return self.appliedTintFill
     }

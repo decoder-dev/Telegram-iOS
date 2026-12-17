@@ -6,7 +6,9 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 source = (root / 'submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraLayout.swift').read_text()
 # The geometry type is Foundation-only. The rest of the file uses UIKit and Display.
-source = 'import Foundation\nimport CoreGraphics\n' + source[source.index('struct VideoMessageCameraLayout {'):]
+touch_start = source.index('func videoMessageCameraPassesTouchToInputPanel(')
+touch_end = source.index('\n}', touch_start) + 2
+source = 'import Foundation\nimport CoreGraphics\n' + source[touch_start:touch_end] + '\n' + source[source.index('struct VideoMessageCameraLayout {'):]
 fixture = source + r'''
 var cases = 0
 for width: CGFloat in [320, 375, 393, 402, 430, 768, 1024] {

@@ -82,9 +82,6 @@ public final class GlassBarButtonComponent: Component {
         if lhs.tag !== rhs.tag {
             return false
         }
-        if lhs.accessibility != rhs.accessibility {
-            return false
-        }
         return true
     }
 
