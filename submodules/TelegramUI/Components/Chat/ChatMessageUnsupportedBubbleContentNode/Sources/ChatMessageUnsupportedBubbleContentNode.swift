@@ -62,6 +62,7 @@ public final class ChatMessageUnsupportedBubbleContentNode: ChatMessageBubbleCon
                 let fontSize = item.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
                 let pillLayout = UnsupportedContentPill.layout(strings: strings, colors: colors, constrainedWidth: constrainedSize.width, fontSize: fontSize)
 
+                let isTornStrip = item.bubbleStyle.isBubbleless
                 // Each torn edge takes a band as deep as the tear, and the banner keeps the same room from either band.
                 let tornVerticalInset: CGFloat = isTornStrip ? (chatMessageBubblelessUnsupportedTearDepth + 10.0) : 0.0
 

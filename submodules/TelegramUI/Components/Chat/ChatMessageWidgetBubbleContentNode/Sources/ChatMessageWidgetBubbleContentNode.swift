@@ -579,7 +579,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     primaryText: serviceMessageColorComponents(theme: presentationData.theme.theme, wallpaper: presentationData.theme.wallpaper).primaryText,
                     isDark: presentationData.theme.theme.overallDarkAppearance
                 )
-                let pillLayout = UnsupportedContentPill.layout(strings: pillStrings, colors: pillColors, constrainedWidth: maximumWidgetWidth)
+                let pillLayout = UnsupportedContentPill.layout(strings: pillStrings, colors: pillColors, constrainedWidth: maximumWidgetWidth, fontSize: presentationData.fontSize.baseDisplaySize)
                 let widgetHeight = showsPill ? pillLayout.size.height : MessageWidgetPreviewLayout.bubbleHeightLimit(MessageWidgetBubbleSize.height(anchors: anchors, reported: reported, cached: cached), isPreview: isPreview)
                 let showsPlaceholder = !showsPill && anchors.height <= 0 && reported == nil && cached == nil
 

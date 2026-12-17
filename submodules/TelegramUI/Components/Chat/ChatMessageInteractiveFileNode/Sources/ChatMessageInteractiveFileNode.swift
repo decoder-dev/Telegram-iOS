@@ -461,7 +461,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     }
 
     private func transcribe() {
-        guard self.arguments != nil, let context = self.context, let message = self.message else {
+        guard let arguments = self.arguments, let context = self.context, let message = self.message else {
             return
         }
         
@@ -475,6 +475,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         // treats the DEBUG-only localTranscription flag as an equivalent signal to the Extras
         // setting, so a DEBUG build using only that flag isn't stopped by the paywall here).
         if transcriptionText == nil && !arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost && context.sharedContext.immediateForkExtrasSettings.transcriptionBackend != .apple && !context.sharedContext.immediateExperimentalUISettings.localTranscription {
+            let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
             if premiumConfiguration.audioTransciptionTrialCount > 0 {
                 if !arguments.associatedData.isPremium {
                     if self.presentAudioTranscriptionTooltip(finished: false) {

@@ -1752,15 +1752,18 @@ private final class BorderedBadgeComponent: Component {
 
 final class AffiliatePeerSubtitleComponent: Component {
     let theme: PresentationTheme
+    let fontSize: CGFloat
     let percentText: String
     let text: String
 
     init(
         theme: PresentationTheme,
+        fontSize: CGFloat = 17.0,
         percentText: String,
         text: String
     ) {
         self.theme = theme
+        self.fontSize = fontSize
         self.percentText = percentText
         self.text = text
     }
@@ -1769,6 +1772,7 @@ final class AffiliatePeerSubtitleComponent: Component {
         if lhs.theme !== rhs.theme {
             return false
         }
+        if lhs.fontSize != rhs.fontSize { return false }
         if lhs.percentText != rhs.percentText {
             return false
         }

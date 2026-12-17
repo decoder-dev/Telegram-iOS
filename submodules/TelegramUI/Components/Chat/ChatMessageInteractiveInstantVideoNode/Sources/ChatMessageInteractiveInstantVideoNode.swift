@@ -108,7 +108,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     // Bubble mode off: the duration stands on the dark media glass, an image inside `durationBackgroundNode` (which then
     // draws nothing itself) so that it follows its frame, its fades and its moves.
     private var isBubblelessDurationGlass = false
-    private var durationGlassView: StaticGlassBackgroundView?
+    private var durationGlassView: UIView?
     private var durationNode: ChatInstantVideoMessageDurationNode?
     public let dateAndStatusNode: ChatMessageDateAndStatusNode
     
@@ -223,11 +223,13 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     
     private func updateDurationGlass(size: CGSize) {
         if self.isBubblelessDurationGlass, let durationBackgroundNode = self.durationBackgroundNode, size.width > 1.0 {
-            let glassView: StaticGlassBackgroundView
+            let glassView: UIView
             if let current = self.durationGlassView {
                 glassView = current
             } else {
-                glassView = StaticGlassBackgroundView()
+                glassView = UIView()
+                glassView.backgroundColor = UIColor.black.withAlphaComponent(0.65)
+                glassView.clipsToBounds = true
                 glassView.isUserInteractionEnabled = false
                 self.durationGlassView = glassView
             }
@@ -235,7 +237,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 durationBackgroundNode.view.insertSubview(glassView, at: 0)
             }
             glassView.frame = CGRect(origin: CGPoint(), size: size)
-            glassView.update(size: size, cornerRadius: size.height * 0.5, isDark: true, tint: .media)
+            glassView.layer.cornerRadius = size.height * 0.5
         } else if let glassView = self.durationGlassView {
             self.durationGlassView = nil
             glassView.removeFromSuperview()

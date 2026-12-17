@@ -180,19 +180,22 @@ final class PageComponent<ChildEnvironment: Equatable>: CombinedComponent {
     private let text: String
     private let textColor: UIColor
     private let fontSize: CGFloat
+    private let mediaSize: CGSize?
     
     init(
         content: AnyComponent<ChildEnvironment>,
         title: String,
         text: String,
         textColor: UIColor,
-        fontSize: CGFloat = 17.0
+        fontSize: CGFloat = 17.0,
+        mediaSize: CGSize? = nil
     ) {
         self.content = content
         self.title = title
         self.text = text
         self.textColor = textColor
         self.fontSize = fontSize
+        self.mediaSize = mediaSize
     }
     
     static func ==(lhs: PageComponent<ChildEnvironment>, rhs: PageComponent<ChildEnvironment>) -> Bool {
@@ -206,6 +209,9 @@ final class PageComponent<ChildEnvironment: Equatable>: CombinedComponent {
             return false
         }
         if lhs.textColor != rhs.textColor {
+            return false
+        }
+        if lhs.mediaSize != rhs.mediaSize {
             return false
         }
         if lhs.fontSize != rhs.fontSize {

@@ -92,7 +92,7 @@ final class TabBarControllerNode: ASDisplayNode {
         }
     }
 
-    func setCurrentController(_ controller: ViewController?) -> () -> Void {
+    func setCurrentController(_ controller: ViewController?, isInPlace: Bool = false) -> () -> Void {
         guard controller !== self.currentController else {
             return {}
         }
@@ -274,7 +274,7 @@ final class TabBarControllerNode: ASDisplayNode {
         var keyboardBottomInset: CGFloat = 0.0
         if let currentController = self.currentController {
             if params.showsSearch, let tabBarSearchState = currentController.tabBarSearchState, tabBarSearchState.isActive, let inputHeight = params.layout.inputHeight, inputHeight != 0.0 {
-                tabBarBottomInset = max(tabBarBottomInset, inputHeight + 8.0)
+                keyboardBottomInset = inputHeight + 8.0
             }
         }
 
