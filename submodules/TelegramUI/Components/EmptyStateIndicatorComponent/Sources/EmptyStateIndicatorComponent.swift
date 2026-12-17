@@ -139,8 +139,7 @@ public final class EmptyStateIndicatorComponent: Component {
                         account: component.context.account,
                         animation: AnimatedStickerComponent.Animation(source: .bundle(name: animationName), loop: component.animationIsLooping && !component.reduceMotion),
                         isAnimating: !component.reduceMotion,
-                        size: CGSize(width: 120.0, height: 120.0),
-                        lottieSettings: component.context.lottieRenderingSettings
+                        size: CGSize(width: 120.0, height: 120.0)
                     )),
                     environment: {},
                     containerSize: CGSize(width: 120.0, height: 120.0)

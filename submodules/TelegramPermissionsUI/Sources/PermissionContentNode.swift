@@ -96,7 +96,7 @@ public final class PermissionContentNode: ASDisplayNode {
         self.iconNode.displaysAsynchronously = false
         self.iconNode.isUserInteractionEnabled = false
         if case let .animation(name) = icon {
-            let animationNode = DefaultAnimatedStickerNodeImpl(lottieSettings: context.lottieRenderingSettings)
+            let animationNode = DefaultAnimatedStickerNodeImpl()
             animationNode.setup(source: AnimatedStickerNodeLocalFileSource(name: name), width: 320, height: 320, playbackMode: presentationData.reduceMotion ? .still(.start) : .once, mode: .direct(cachePathPrefix: nil))
             animationNode.isUserInteractionEnabled = false
             self.animationNode = animationNode

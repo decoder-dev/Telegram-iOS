@@ -43,10 +43,6 @@ public extension Camera {
                 self = .iPhone15Pro
             case .iPhone15ProMax:
                 self = .iPhone15ProMax
-            case .iPhone16:
-                self = .iPhone15
-            case .iPhone16Plus:
-                self = .iPhone15Plus
             case .iPhone16Pro:
                 self = .iPhone15Pro
             case .iPhone16ProMax:

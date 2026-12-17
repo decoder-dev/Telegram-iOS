@@ -36,153 +36,22 @@ private final class VerifyAlertPeerComponent: Component {
         }
         return true
     }
-    
-    override func updateLayout(size: CGSize, transition: ContainedViewLayoutTransition) -> CGSize {
-        var size = size
-        size.width = min(size.width, 270.0)
-        let measureSize = CGSize(width: size.width - 16.0 * 2.0, height: CGFloat.greatestFiniteMagnitude)
-        
-        let hadValidLayout = self.validLayout != nil
-        
-        self.validLayout = size
-        
-        var origin: CGPoint = CGPoint(x: 0.0, y: 16.0)
-        let spacing: CGFloat = 5.0
-        let fontSize = self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
-        
-        
-        let titleSize = self.titleView.update(
-            transition: .immediate,
-            component: AnyComponent(MultilineTextComponent(
-                text: .plain(NSAttributedString(string: self.title, font: Font.semibold(fontSize), textColor: self.theme.primaryColor)),
-                horizontalAlignment: .center,
-                maximumNumberOfLines: 0
-            )),
-            environment: {},
-            containerSize: CGSize(width: measureSize.width, height: 1000.0)
-        )
-        let titleFrame = CGRect(origin: CGPoint(x: floor((size.width - titleSize.width) * 0.5), y: origin.y), size: titleSize)
-        if let titleComponentView = self.titleView.view {
-            if titleComponentView.superview == nil {
-                self.view.addSubview(titleComponentView)
-            }
-            titleComponentView.frame = titleFrame
-        }
-        origin.y += titleSize.height + 5.0
-        
-        let textSize = self.textView.update(
-            transition: .immediate,
-            component: AnyComponent(MultilineTextComponent(
-                text: .plain(NSAttributedString(string: self.text, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: self.theme.primaryColor)),
-                horizontalAlignment: .center,
-                maximumNumberOfLines: 0
-            )),
-            environment: {},
-            containerSize: CGSize(width: measureSize.width, height: 1000.0)
-        )
-        let textFrame = CGRect(origin: CGPoint(x: floor((size.width - textSize.width) * 0.5), y: origin.y), size: textSize)
-        if let textComponentView = self.textView.view {
-            if textComponentView.superview == nil {
-                self.view.addSubview(textComponentView)
-            }
-            textComponentView.frame = textFrame
-        }
-        origin.y += textSize.height + 17.0
-        
-        let shortcutSize = self.shortcut.update(
-            transition: .immediate,
-            component: AnyComponent(PremiumPeerShortcutComponent(
-                context: self.context,
-                theme: self.presentationTheme,
-                peer: self.peer,
-                icon: self.verifierIcon,
-                iconPosition: .left
-            )),
-            environment: {},
-            containerSize: CGSize(width: measureSize.width, height: 1000.0)
-        )
-        let shortcutFrame = CGRect(origin: CGPoint(x: floor((size.width - shortcutSize.width) * 0.5), y: origin.y), size: shortcutSize)
-        if let shortcutComponentView = self.shortcut.view {
-            if shortcutComponentView.superview == nil {
-                self.view.addSubview(shortcutComponentView)
-            }
-            shortcutComponentView.frame = shortcutFrame
-        }
-        origin.y += shortcutSize.height + 17.0
-        
-        let actionButtonHeight: CGFloat = 44.0
-        var minActionsWidth: CGFloat = 0.0
-        let maxActionWidth: CGFloat = floor(size.width / CGFloat(self.actionNodes.count))
-        let actionTitleInsets: CGFloat = 8.0
-        
-        var effectiveActionLayout = TextAlertContentActionLayout.horizontal
-        for actionNode in self.actionNodes {
-            let actionTitleSize = actionNode.titleNode.updateLayout(CGSize(width: maxActionWidth, height: actionButtonHeight))
-            if case .horizontal = effectiveActionLayout, actionTitleSize.height > actionButtonHeight * 0.6667 {
-                effectiveActionLayout = .vertical
-            }
-            switch effectiveActionLayout {
-                case .horizontal:
-                    minActionsWidth += actionTitleSize.width + actionTitleInsets
-                case .vertical:
-                    minActionsWidth = max(minActionsWidth, actionTitleSize.width + actionTitleInsets)
-            }
-        }
-        
-        let insets = UIEdgeInsets(top: 18.0, left: 18.0, bottom: 9.0, right: 18.0)
-        
-        var contentWidth = max(titleSize.width, minActionsWidth)
-        contentWidth = max(contentWidth, 234.0)
-        
-        var actionsHeight: CGFloat = 0.0
-        switch effectiveActionLayout {
-            case .horizontal:
-                actionsHeight = actionButtonHeight
-            case .vertical:
-                actionsHeight = actionButtonHeight * CGFloat(self.actionNodes.count)
-        }
-        
-        let resultWidth = contentWidth + insets.left + insets.right
-        var resultInputHeight: CGFloat = 0.0
-        
-        if self.hasInput {
-            let inputInset: CGFloat = 16.0
-            let inputWidth = resultWidth - inputInset * 2.0
-            
-            var characterLimit: Int = 70
-            if let data = self.context.currentAppConfiguration.with({ $0 }).data, let value = data["bot_verification_description_length_limit"] as? Double {
-                characterLimit = Int(value)
-            }
-            
-            let inputFontSize = floor(fontSize * 14.0 / 17.0)
-            let inputFieldSize = self.inputField.update(
-                transition: .immediate,
-                component: AnyComponent(TextFieldComponent(
-                    context: self.context,
-                    theme: self.presentationTheme,
-                    strings: self.strings,
-                    externalState: self.inputFieldExternalState,
-                    fontSize: inputFontSize,
-                    textColor: self.presentationTheme.actionSheet.inputTextColor,
-                    accentColor: self.presentationTheme.actionSheet.controlAccentColor,
-                    insets: UIEdgeInsets(top: 8.0, left: 2.0, bottom: 8.0, right: 2.0),
-                    hideKeyboard: false,
-                    customInputView: nil,
-                    resetText: nil,
-                    isOneLineWhenUnfocused: false,
-                    characterLimit: characterLimit,
-                    emptyLineHandling: .oneConsecutive,
-                    formatMenuAvailability: .none,
-                    returnKeyType: .default,
-                    lockedFormatAction: {
-                    },
-                    present: { [weak self] c in
-                        self?.present(c)
-                    },
-                    paste: { _ in
-                    },
-                    returnKeyAction: nil,
-                    backspaceKeyAction: nil
+
+    final class View: UIView {
+        private let shortcut = ComponentView<Empty>()
+
+        func update(component: VerifyAlertPeerComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<AlertComponentEnvironment>, transition: ComponentTransition) -> CGSize {
+            let environment = environment[AlertComponentEnvironment.self]
+
+            let topInset: CGFloat = 4.0
+            let shortcutSize = self.shortcut.update(
+                transition: transition,
+                component: AnyComponent(PremiumPeerShortcutComponent(
+                    context: component.context,
+                    theme: environment.theme,
+                    peer: component.peer,
+                    icon: component.icon,
+                    iconPosition: .left
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width, height: 32.0)
@@ -193,111 +62,7 @@ private final class VerifyAlertPeerComponent: Component {
                 }
                 transition.setFrame(view: shortcutView, frame: CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - shortcutSize.width) / 2.0), y: topInset), size: shortcutSize))
             }
-            
-            let placeholderText: String
-            let placeholderEntities: [MessageTextEntity]
-            if let customDescription = self.verifierSettings.customDescription {
-                placeholderText = customDescription
-                placeholderEntities = self.verifierSettings.customDescriptionEntities ?? []
-            } else {
-                placeholderText = self.strings.BotVerification_Verify_Placeholder(self.verifierSettings.companyName).string
-                placeholderEntities = []
-            }
-            let placeholderFont = Font.regular(inputFontSize)
-            let placeholderAttributedText = stringWithAppliedEntities(
-                placeholderText,
-                entities: placeholderEntities,
-                baseColor: self.presentationTheme.actionSheet.inputPlaceholderColor,
-                linkColor: self.presentationTheme.actionSheet.inputPlaceholderColor,
-                baseFont: placeholderFont,
-                linkFont: placeholderFont,
-                boldFont: Font.semibold(inputFontSize),
-                italicFont: Font.italic(inputFontSize),
-                boldItalicFont: Font.semiboldItalic(inputFontSize),
-                fixedFont: Font.monospace(inputFontSize),
-                blockQuoteFont: placeholderFont,
-                message: nil
-            )
-            
-            let inputPlaceholderSize = self.inputPlaceholderView.update(
-                transition: .immediate,
-                component: AnyComponent(
-                    MultilineTextWithEntitiesComponent(
-                        context: self.context,
-                        animationCache: self.context.animationCache,
-                        animationRenderer: self.context.animationRenderer,
-                        placeholderColor: self.presentationTheme.actionSheet.inputPlaceholderColor,
-                        text: .plain(placeholderAttributedText)
-                    )
-                ),
-                environment: {},
-                containerSize: CGSize(width: inputWidth - 32.0, height: 240.0)
-            )
-            let inputPlaceholderFrame = CGRect(origin: CGPoint(x: inputInset + 10.0, y: floorToScreenPixels(inputFieldFrame.midY - inputPlaceholderSize.height / 2.0)), size: inputPlaceholderSize)
-            if let inputPlaceholderView = self.inputPlaceholderView.view {
-                if inputPlaceholderView.superview == nil {
-                    inputPlaceholderView.isUserInteractionEnabled = false
-                    self.view.addSubview(inputPlaceholderView)
-                }
-                inputPlaceholderView.frame = inputPlaceholderFrame
-                inputPlaceholderView.isHidden = self.inputFieldExternalState.hasText
-            }
-            resultInputHeight = inputFieldSize.height + 17.0
-        }
-                        
-        let resultSize = CGSize(width: resultWidth, height: titleSize.height + textSize.height + shortcutSize.height + spacing + resultInputHeight + 22.0 + actionsHeight + insets.top + insets.bottom)
-        
-        transition.updateFrame(node: self.actionNodesSeparator, frame: CGRect(origin: CGPoint(x: 0.0, y: resultSize.height - actionsHeight - UIScreenPixel), size: CGSize(width: resultSize.width, height: UIScreenPixel)))
-        
-        var actionOffset: CGFloat = 0.0
-        let actionWidth: CGFloat = floor(resultSize.width / CGFloat(self.actionNodes.count))
-        var separatorIndex = -1
-        var nodeIndex = 0
-        for actionNode in self.actionNodes {
-            if separatorIndex >= 0 {
-                let separatorNode = self.actionVerticalSeparators[separatorIndex]
-                switch effectiveActionLayout {
-                    case .horizontal:
-                        transition.updateFrame(node: separatorNode, frame: CGRect(origin: CGPoint(x: actionOffset - UIScreenPixel, y: resultSize.height - actionsHeight), size: CGSize(width: UIScreenPixel, height: actionsHeight - UIScreenPixel)))
-                    case .vertical:
-                        transition.updateFrame(node: separatorNode, frame: CGRect(origin: CGPoint(x: 0.0, y: resultSize.height - actionsHeight + actionOffset - UIScreenPixel), size: CGSize(width: resultSize.width, height: UIScreenPixel)))
-                }
-            }
-            separatorIndex += 1
-            
-            let currentActionWidth: CGFloat
-            switch effectiveActionLayout {
-                case .horizontal:
-                    if nodeIndex == self.actionNodes.count - 1 {
-                        currentActionWidth = resultSize.width - actionOffset
-                    } else {
-                        currentActionWidth = actionWidth
-                    }
-                case .vertical:
-                    currentActionWidth = resultSize.width
-            }
-            
-            let actionNodeFrame: CGRect
-            switch effectiveActionLayout {
-                case .horizontal:
-                    actionNodeFrame = CGRect(origin: CGPoint(x: actionOffset, y: resultSize.height - actionsHeight), size: CGSize(width: currentActionWidth, height: actionButtonHeight))
-                    actionOffset += currentActionWidth
-                case .vertical:
-                    actionNodeFrame = CGRect(origin: CGPoint(x: 0.0, y: resultSize.height - actionsHeight + actionOffset), size: CGSize(width: currentActionWidth, height: actionButtonHeight))
-                    actionOffset += actionButtonHeight
-            }
-            
-            transition.updateFrame(node: actionNode, frame: actionNodeFrame)
-            
-            nodeIndex += 1
-        }
-        
-        return resultSize
-    }
-    
-    func deactivateInput() {
-        if let inputFieldView = self.inputField.view as? TextFieldComponent.View {
-            inputFieldView.deactivateInput()
+            return CGSize(width: availableSize.width, height: topInset + shortcutSize.height)
         }
     }
 

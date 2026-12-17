@@ -1185,11 +1185,3 @@ private final class GiftAccessibilityElement: UIAccessibilityElement {
         return self.activate?() ?? false
     }
 }
-
-private final class GiftAccessibilityElement: UIAccessibilityElement {
-    var activate: (() -> Bool)?
-    
-    override func accessibilityActivate() -> Bool {
-        return self.activate?() ?? false
-    }
-}

@@ -299,7 +299,8 @@ private final class WalletStakingSheetContent: CombinedComponent {
                         textColor: secondaryTextColor,
                         accentColor: theme.list.itemAccentColor,
                         iconName: "Wallet/InfoStore",
-                        iconColor: theme.list.itemAccentColor
+                        iconColor: theme.list.itemAccentColor,
+                        fontSize: 17.0
                     ))),
                     AnyComponentWithIdentity(id: "withdraw", component: AnyComponent(InfoParagraphComponent(
                         title: strings.Wallet_Staking_WithdrawTitle,
@@ -308,7 +309,8 @@ private final class WalletStakingSheetContent: CombinedComponent {
                         textColor: secondaryTextColor,
                         accentColor: theme.list.itemAccentColor,
                         iconName: "Ads/Withdrawal",
-                        iconColor: theme.list.itemAccentColor
+                        iconColor: theme.list.itemAccentColor,
+                        fontSize: 17.0
                     )))
                 ]
                 let list = list.update(

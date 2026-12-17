@@ -222,6 +222,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 innerSubject: nil,
                 story: nil,
                 isSummarized: arguments.isSummarized,
+                isLoading: arguments.isLoading,
                 parentMessage: arguments.parentMessage,
                 constrainedSize: arguments.constrainedSize,
                 animationCache: arguments.animationCache,

@@ -172,7 +172,7 @@ func measureUnsupportedContentPill(
     let buttonTitleString = NSAttributedString(
         string: strings.action,
         font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
-        textColor: colors.primaryText
+        textColor: buttonTitleColor
     )
     let (buttonTitleLayout, buttonTitleApply) = makeButtonTitleLayout(TextNodeLayoutArguments(
         attributedString: buttonTitleString,
@@ -195,7 +195,7 @@ func measureUnsupportedContentPill(
     let titleString = NSAttributedString(
         string: strings.title,
         font: Font.semibold(floor(fontSize * 15.0 / 17.0)),
-        textColor: colors.primaryText
+        textColor: buttonTitleColor
     )
     let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(
         attributedString: titleString,
@@ -211,7 +211,7 @@ func measureUnsupportedContentPill(
     let subtitleString = NSAttributedString(
         string: strings.text,
         font: Font.regular(floor(fontSize * 13.0 / 17.0)),
-        textColor: colors.primaryText.withMultipliedAlpha(pillSubtitleAlpha)
+        textColor: subtitleColor
     )
     let (subtitleLayout, subtitleApply) = makeSubtitleLayout(TextNodeLayoutArguments(
         attributedString: subtitleString,

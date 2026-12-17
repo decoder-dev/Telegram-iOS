@@ -167,6 +167,7 @@ private final class BannerComponent: Component {
     
     init(
         iconName: String,
+        iconColors: [String: UIColor] = [:],
         text: String,
         listsFontSizeBase: CGFloat
     ) {
@@ -360,8 +361,14 @@ public final class SaveProgressScreenComponent: Component {
             case let .progress(title, progress):
                 content = AnyComponent(ProgressComponent(title: title, value: progress, listsFontSizeBase: listsFontSizeBase, cancel: component.cancel))
                 cornerRadius = 18.0
-            case let .completion(text):
-                content = AnyComponent(BannerComponent(iconName: "anim_savemedia", text: text, listsFontSizeBase: listsFontSizeBase))
+            case let .completion(text, icon):
+                switch icon {
+                case .saved:
+                    content = AnyComponent(BannerComponent(iconName: "anim_savemedia", text: text, listsFontSizeBase: listsFontSizeBase))
+                case .succeeded:
+                    let checkColor = UIColor(rgb: 0x2c2c2c)
+                    content = AnyComponent(BannerComponent(iconName: "anim_success", iconColors: ["info1.info1.stroke": checkColor, "info2.info2.Fill": checkColor], text: text, listsFontSizeBase: listsFontSizeBase))
+                }
                 cornerRadius = 9.0
             }
             

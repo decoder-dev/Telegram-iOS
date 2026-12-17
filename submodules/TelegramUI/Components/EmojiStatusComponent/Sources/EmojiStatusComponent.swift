@@ -128,6 +128,7 @@ public final class EmojiStatusComponent: Component {
     public let roundMask: Bool
     public let isVisibleForAnimations: Bool
     public let useSharedAnimation: Bool
+    public let tintsColors: Bool
     public let action: (() -> Void)?
     public let emojiFileUpdated: ((TelegramMediaFile?) -> Void)?
     public let tag: AnyObject?
@@ -162,6 +163,7 @@ public final class EmojiStatusComponent: Component {
             roundMask: roundMask,
             isVisibleForAnimations: isVisibleForAnimations,
             useSharedAnimation: useSharedAnimation,
+            tintsColors: tintsColors,
             action: action,
             emojiFileUpdated: emojiFileUpdated,
             tag: tag,
@@ -181,6 +183,7 @@ public final class EmojiStatusComponent: Component {
         roundMask: Bool = false,
         isVisibleForAnimations: Bool,
         useSharedAnimation: Bool = false,
+        tintsColors: Bool = false,
         action: (() -> Void)?,
         emojiFileUpdated: ((TelegramMediaFile?) -> Void)? = nil,
         tag: AnyObject? = nil,
@@ -197,6 +200,7 @@ public final class EmojiStatusComponent: Component {
         self.roundMask = roundMask
         self.isVisibleForAnimations = isVisibleForAnimations
         self.useSharedAnimation = useSharedAnimation
+        self.tintsColors = tintsColors
         self.action = action
         self.emojiFileUpdated = emojiFileUpdated
         self.tag = tag
@@ -216,6 +220,7 @@ public final class EmojiStatusComponent: Component {
             roundMask: self.roundMask,
             isVisibleForAnimations: isVisibleForAnimations,
             useSharedAnimation: self.useSharedAnimation,
+            tintsColors: self.tintsColors,
             action: self.action,
             emojiFileUpdated: self.emojiFileUpdated,
             tag: self.tag,

@@ -573,6 +573,7 @@ private final class SolidBubbleBackgroundNode: ASDisplayNode, WallpaperBubbleBac
 }
 
 public final class ChatMessageBubbleBackdrop: ASDisplayNode {
+    public var solidFill: UIColor?
     public private(set) var backgroundContent: WallpaperBubbleBackgroundNode?
 
     private var currentType: ChatMessageBackgroundType?

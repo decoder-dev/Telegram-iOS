@@ -246,6 +246,10 @@ public final class HorizontalTabsComponent: Component {
         public let action: () -> Void
         public let contextAction: ((ContextExtractedContentContainingView, ContextGesture?) -> Void)?
         public let deleteAction: (() -> Void)?
+        public let accessibilityLabel: String?
+        public let accessibilityValue: String?
+        public let deleteAccessibilityLabel: String?
+        public let contextAccessibilityLabel: String?
         /// "Compact folder names" as it was when the tab was made; it narrows the padding around the title.
         public let isCompact: Bool = ForkExtrasHotFlags.compactFolderNames
         
