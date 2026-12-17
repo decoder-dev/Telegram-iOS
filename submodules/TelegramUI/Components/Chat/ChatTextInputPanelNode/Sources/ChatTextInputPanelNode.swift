@@ -3934,9 +3934,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - emojiCenterInset + firstButtonWidth * 0.5, y: floor(rowMidY - minimalInputHeight * 0.5))
         } else if self.extendedSearchLayout {
             nextButtonTopRight.x -= 46.0
-        } else if hasSlowmodeButton {
-        } else if inputHasText || hasMediaDraft || hasForward || isEditingMedia {
-            nextButtonTopRight.x -= sendActionButtonsSize.width
         }
         // Dictation's stop button stands where the field's last accessory button (32 pt wide) puts its glyph.
         let dictationAccessoryFrame = CGRect(x: nextButtonTopRight.x - 33.0, y: nextButtonTopRight.y, width: 34.0, height: minimalInputHeight)
@@ -4041,39 +4038,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         } else {
             self.textPlaceholderNode.isHidden = inputHasText
             self.slowmodePlaceholderNode?.isHidden = true
-        }
-        
-        let accessoryControlSize: CGFloat = 40.0
-        var accessoryButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - accessoryButtonInset, y: textInputContainerBackgroundFrame.height - accessoryControlSize)
-        if self.extendedSearchLayout {
-            accessoryButtonTopRight.x -= 46.0
-        }
-        // Send is outside the capsule (maxX + 6); emoji/input accessories stay flush inside —
-        // do not subtract send width (that was only needed when send overlaid the pill).
-        for (item, button) in self.accessoryItemButtons.reversed() {
-            let buttonSize = CGSize(width: button.buttonWidth, height: accessoryControlSize)
-            button.updateLayout(item: item, size: buttonSize)
-            let buttonFrame = CGRect(origin: CGPoint(x: accessoryButtonTopRight.x - buttonSize.width, y: accessoryButtonTopRight.y), size: buttonSize)
-            if button.superview == nil {
-                self.textInputContainerBackgroundView.contentView.addSubview(button)
-                button.frame = buttonFrame.offsetBy(dx: -additionalOffset, dy: 0.0)
-                transition.updateFrame(layer: button.layer, frame: buttonFrame)
-                if animatedTransition {
-                    button.layer.animateAlpha(from: 0.0, to: audioRecordingItemsAlpha, duration: 0.25)
-                    button.layer.animateScale(from: 0.2, to: 1.0, duration: 0.25)
-                }
-            } else {
-                transition.updateFrame(layer: button.layer, frame: buttonFrame)
-            }
-            transition.updateAlpha(layer: button.layer, alpha: audioRecordingItemsAlpha)
-            accessoryButtonTopRight.x -= buttonSize.width
-            accessoryButtonTopRight.x -= accessoryButtonSpacing
-            switch item.key {
-            case .input:
-                accessoryButtonTopRight.x += 2.0
-            default:
-                break
-            }
         }
         
         let textPlaceholderSize: CGSize
