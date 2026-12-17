@@ -760,6 +760,8 @@ public final class WalletTransactionItemComponent: Component {
             environment: Environment<Empty>,
             transition: ComponentTransition
         ) -> CGSize {
+            let previousTransaction = self.component?.transaction
+            self.component = component
             let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             self.amount.view?.transform = .identity
             self.amountIcon.view?.transform = .identity

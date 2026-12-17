@@ -951,6 +951,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     /// The picker is glass: light or dark with the theme, or tinted (dark screens). Its tail, where it hangs from content,
     /// is glass too unless `glassHasTail` is off (stories and video chats show none).
     public enum Style {
+        case legacy
         case glass(isTinted: Bool)
     }
     
@@ -980,10 +981,12 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         (self.animationRenderer as? DCTMultiAnimationRendererImpl)?.useYuvA = context.sharedContext.immediateExperimentalUISettings.compressedEmojiCache
         
         self.backgroundMaskNode = ASDisplayNode()
-        let backgroundGlassParams: ReactionContextBackgroundNode.GlassParams
+        let backgroundGlassParams: ReactionContextBackgroundNode.GlassParams?
         switch style {
         case let .glass(isTinted):
-            backgroundGlassParams = ReactionContextBackgroundNode.GlassParams(isDark: presentationData.theme.overallDarkAppearance, isTinted: isTinted, hasTail: glassHasTail)
+            backgroundGlassParams = ReactionContextBackgroundNode.GlassParams(isDark: presentationData.theme.overallDarkAppearance, isTinted: isTinted)
+        case .legacy:
+            backgroundGlassParams = nil
         }
         self.backgroundNode = ReactionContextBackgroundNode(glass: backgroundGlassParams, largeCircleSize: largeCircleSize, smallCircleSize: smallCircleSize, maskNode: self.backgroundMaskNode)
         self.leftBackgroundMaskNode = ASDisplayNode()

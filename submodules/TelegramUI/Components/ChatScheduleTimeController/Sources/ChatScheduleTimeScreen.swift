@@ -920,7 +920,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                                 
                                 self.presentSilentPostingTooltip()
                             },
-                            accessibility: ComponentAccessibility(label: strings.Conversation_SendMessage_SendSilently, value: self.isSilentPosting ? strings.VoiceOver_Common_On : strings.VoiceOver_Common_Off)
+                            accessibilityLabel: strings.Conversation_SendMessage_SendSilently + ", " + (self.isSilentPosting ? strings.VoiceOver_Common_On : strings.VoiceOver_Common_Off)
                         )
                     ),
                     environment: {},

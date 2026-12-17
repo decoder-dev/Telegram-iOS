@@ -989,6 +989,7 @@ public final class TabBarComponent: Component {
 
             let innerInset: CGFloat = 4.0
             let classicBackgroundWidth = availableSize.width + component.outerInsets.left + component.outerInsets.right
+            let isSystemLayout = component.axis == .horizontal && !component.isCompact && component.usesSystemLayout && !component.usesClassicAppearance
             let availableSize = CGSize(width: component.layout.wide ? availableSize.width : min(500.0, availableSize.width), height: availableSize.height)
             
             let previousComponent = self.component
@@ -1053,7 +1054,7 @@ public final class TabBarComponent: Component {
                     environment: {},
                     containerSize: CGSize(width: 200.0, height: 56.0)
                 )
-                titleWidths.append(itemSize.width)
+                unboundItemWidths.append(itemSize.width)
             }
 
             var availableLength: CGFloat = availableSize.width
@@ -1325,7 +1326,7 @@ private final class ItemComponent: Component {
     /// Measures the title alone: its width at the unselected font is the item's size.
     let isUnconstrained: Bool
     
-    init(item: TabBarComponent.Item, theme: PresentationTheme, contentFontSize: CGFloat, isSearchActive: Bool, showsTitle: Bool, isSelected: Bool, tintSelectedItem: Bool, isUnconstrained: Bool) {
+    init(item: TabBarComponent.Item, theme: PresentationTheme, contentFontSize: CGFloat, isSearchActive: Bool, showsTitle: Bool, isSelected: Bool, tintSelectedItem: Bool, isSystemLayout: Bool, isUnconstrained: Bool) {
         self.item = item
         self.theme = theme
         self.contentFontSize = contentFontSize
