@@ -4298,7 +4298,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         // spring (capsule growth), which made the morph read as "fade, then grow".
         let actionSlotMorphTransition: ContainedViewLayoutTransition = transition.isAnimated ? .animated(duration: 0.18, curve: .easeInOut) : .immediate
         actionSlotMorphTransition.updateTransformScale(node: self.sendActionButtons, scale: CGPoint(x: sendActionsScale, y: sendActionsScale))
-        transition.updatePosition(node: self.sendActionButtons, position: sendActionButtonsFrame.center)
+        sendActionButtonsTransition.updatePosition(node: self.sendActionButtons, position: sendActionButtonsFrame.offsetBy(dx: -sendActionButtonsOffset.x, dy: -sendActionButtonsOffset.y).center)
         transition.updateBounds(node: self.sendActionButtons, bounds: CGRect(origin: CGPoint(), size: sendActionButtonsFrame.size))
         
         actionSlotMorphTransition.updateTransformScale(node: self.mediaActionButtons, scale: CGPoint(x: mediaActionsScale, y: mediaActionsScale))
@@ -4313,7 +4313,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         // empty or while recording (lock/stop live on the media node). Only reorder when the two
         // are actually inverted: this runs on every layout pass, and an unconditional
         // `insertSubview` re-indexes the view on every keystroke for nothing.
-        let actionSlotContentView = self.glassBackgroundContainer.contentView
+        let actionSlotContentView = sendActionButtonsParent
         let micBelongsOnTop = isMediaRecording || !sendOccupiesActionSlot
         let actionSlotTopView = micBelongsOnTop ? self.mediaActionButtons.view : self.sendActionButtons.view
         let actionSlotBottomView = micBelongsOnTop ? self.sendActionButtons.view : self.mediaActionButtons.view

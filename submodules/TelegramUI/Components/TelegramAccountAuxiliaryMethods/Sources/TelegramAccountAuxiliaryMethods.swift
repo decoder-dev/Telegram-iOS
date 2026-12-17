@@ -44,7 +44,7 @@ public func makeTelegramAccountAuxiliaryMethods(uploadInBackground: ((Postbox, M
             }
             |> castError(MediaResourceDataFetchError.self)
             |> mapToSignal { settings -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError> in
-                return fetchVideoLibraryMediaResource(postbox: postbox, resource: resource, alwaysUseModernPipeline: settings.useModernPipeline, useStreamingStoryVideoWriter: settings.useStreamingStoryVideoWriter, useStreamingChatVideoWriter: settings.useStreamingChatVideoWriter)
+                return fetchVideoLibraryMediaResource(postbox: postbox, resource: resource, alwaysUseModernPipeline: settings.useModernPipeline)
             }
         } else if let resource = resource as? LocalFileVideoMediaResource {
             return postbox.transaction { transaction -> (useModernPipeline: Bool, useStreamingStoryVideoWriter: Bool, useStreamingChatVideoWriter: Bool) in
