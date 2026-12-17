@@ -88,7 +88,6 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
         let button = Child(ButtonComponent.self)
 
         return { context in
-            let component = context.component
             let environment = context.environment[ViewControllerComponentContainer.Environment.self].value
             let state = context.state
 

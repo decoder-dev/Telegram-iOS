@@ -73,7 +73,7 @@ private class ColorInputFieldNode: ASDisplayNode, UITextFieldDelegate {
 
     private let displaySwatch: Bool
 
-    init(theme: PresentationTheme, displaySwatch: Bool = true, fontSize: CGFloat = 17.0) {
+    init(theme: PresentationTheme, strings: PresentationStrings, displaySwatch: Bool = true, fontSize: CGFloat = 17.0) {
         self.theme = theme
         self.fontSize = fontSize
 
@@ -105,7 +105,7 @@ private class ColorInputFieldNode: ASDisplayNode, UITextFieldDelegate {
 
         self.removeButton = HighlightableButtonNode()
         self.removeButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Settings/ThemeColorRemoveIcon"), color: theme.chat.inputPanel.inputControlColor), for: .normal)
-        self.removeButton.accessibilityLabel = removeAccessibilityLabel
+        self.removeButton.accessibilityLabel = strings.Common_Delete
         self.removeButton.accessibilityTraits = .button
         self.removeButton.accessibilityElementsHidden = true
 
@@ -417,6 +417,7 @@ private final class ColorSampleItemNode: ASImageNode {
 
 public final class WallpaperColorPanelNode: ASDisplayNode {
     private var theme: PresentationTheme
+    private let strings: PresentationStrings
     private let fontSize: CGFloat
 
     private var state: WallpaperColorPanelNodeState
@@ -446,6 +447,7 @@ public final class WallpaperColorPanelNode: ASDisplayNode {
 
     public init(theme: PresentationTheme, strings: PresentationStrings, fontSize: CGFloat = 17.0) {
         self.theme = theme
+        self.strings = strings
         self.fontSize = fontSize
 
         self.colorPickerNode = WallpaperColorPickerNode(strings: strings)
@@ -464,7 +466,7 @@ public final class WallpaperColorPanelNode: ASDisplayNode {
         self.addButton.accessibilityLabel = strings.VoiceOver_Common_Add
         self.addButton.accessibilityTraits = .button
 
-        self.multiColorFieldNode = ColorInputFieldNode(theme: theme, displaySwatch: false, fontSize: fontSize)
+        self.multiColorFieldNode = ColorInputFieldNode(theme: theme, strings: strings, displaySwatch: false, fontSize: fontSize)
 
         self.state = WallpaperColorPanelNodeState(
             selection: 0,

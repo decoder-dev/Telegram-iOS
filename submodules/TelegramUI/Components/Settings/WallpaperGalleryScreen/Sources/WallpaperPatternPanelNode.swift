@@ -37,50 +37,6 @@ private func sliderValueToIntensity(_ value: CGFloat, allowDark: Bool) -> Int32 
     }
 }
 
-/// VoiceOver: the intensity slider as an adjustable element (`TGPhotoEditorSliderView` alone is a plain UIControl that
-/// VoiceOver does not reach). It reads its position as a percentage and steps by a tenth of the range, reporting the
-/// change as a finished drag does.
-private final class PatternIntensitySliderView: TGPhotoEditorSliderView {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        
-        self.isAccessibilityElement = true
-        self.accessibilityTraits = .adjustable
-    }
-    
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-    
-    override var accessibilityValue: String? {
-        get {
-            let distance = self.maximumValue - self.minimumValue
-            guard distance > 0.0 else {
-                return nil
-            }
-            let fraction = max(0.0, min(1.0, (self.value - self.minimumValue) / distance))
-            return NumberFormatter.localizedString(from: NSNumber(value: Double(fraction)), number: .percent)
-        } set(value) {
-        }
-    }
-    
-    override func accessibilityIncrement() {
-        self.accessibilityStep(1.0)
-    }
-    
-    override func accessibilityDecrement() {
-        self.accessibilityStep(-1.0)
-    }
-    
-    private func accessibilityStep(_ direction: CGFloat) {
-        let previousValue = self.value
-        self.value = max(self.minimumValue, min(self.maximumValue, self.value + direction * (self.maximumValue - self.minimumValue) / 10.0))
-        if self.value != previousValue {
-            self.sendActions(for: .valueChanged)
-        }
-    }
-}
-
 private struct WallpaperPatternEntry: Comparable, Identifiable {
     let index: Int
     let wallpaper: TelegramWallpaper

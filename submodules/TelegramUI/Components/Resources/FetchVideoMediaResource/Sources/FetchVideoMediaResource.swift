@@ -404,7 +404,7 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
                     if let mediaEditorValues {
                         let duration: Double = avAsset.duration.seconds
                         var configuration = recommendedVideoExportConfiguration(values: mediaEditorValues, duration: duration, frameRate: 30.0)
-                        configuration.useStreamingWriter = isStory ? useStreamingStoryVideoWriter : useStreamingChatVideoWriter
+                        configuration.useStreamingWriter = true
                         let videoExport = MediaEditorVideoExport(postbox: postbox, subject: .video(asset: avAsset, isStory: isStory), configuration: configuration, outputPath: tempFile.path)
                         let streamingHeaderEnd = Atomic<Int64>(value: 0)
                         let streamingMinimumSize = isStory ? 0 : streamingChatVideoUploadMinimumSize
@@ -623,7 +623,7 @@ public func fetchLocalFileVideoMediaResource(postbox: Postbox, resource: LocalFi
             }
             
             var configuration = recommendedVideoExportConfiguration(values: mediaEditorValues, duration: duration, frameRate: 30.0)
-            configuration.useStreamingWriter = isStory ? useStreamingStoryVideoWriter : useStreamingChatVideoWriter
+            configuration.useStreamingWriter = true
             let videoExport = MediaEditorVideoExport(postbox: postbox, subject: subject, configuration: configuration, outputPath: tempFile.path)
             let streamingHeaderEnd = Atomic<Int64>(value: 0)
             let streamingMinimumSize = isStory ? 0 : streamingChatVideoUploadMinimumSize

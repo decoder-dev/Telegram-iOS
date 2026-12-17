@@ -215,7 +215,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     public let textPlaceholderNode: ImmediateTextNodeWithEntities
     
-    private let glassBackgroundContainer: GlassBackgroundContainerView
+    let glassBackgroundContainer: GlassBackgroundContainerView
 
     /// The mic's rect while it actually occupies the shared right-hand action slot, or nil when
     /// send owns that slot (or the slot is parked off-screen for search/slowmode).
@@ -317,6 +317,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     /// slot. `updateTextHeight` re-measures the field height outside a layout pass and has to use
     /// the same width layout will, exactly as it already does for `leftMenuInset` and
     /// `rightSlowModeInset`.
+    var voiceDraftTextWidthDelta: CGFloat = 0.0
     private var currentTextFieldInsets = UIEdgeInsets(top: 0.0, left: 8.0, bottom: 0.0, right: 8.0)
     
     private var enableBounceAnimations: Bool = false
@@ -835,10 +836,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.inputMenu = TextInputMenu(hasSpoilers: hasSpoilers, hasQuotes: hasQuotes)
         
         self.glassBackgroundContainer = GlassBackgroundContainerView()
-        self.glassBackgroundContainer.listsShownContentForAccessibility = true
         
         self.textInputContainerBackgroundView = GlassBackgroundView(frame: CGRect())
-        self.textInputContainerBackgroundView.listsShownContentForAccessibility = true
         
         self.accessoryPanelContainer = UIView()
         self.accessoryPanelContainer.clipsToBounds = true
@@ -874,7 +873,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.menuButton.accessibilityLabel = presentationInterfaceState.strings.Conversation_InputMenu
         self.menuButton.accessibilityTraits = [.button]
         self.menuButtonBackgroundView = GlassBackgroundView()
-        self.menuButtonBackgroundView.listsShownContentForAccessibility = true
         self.menuButtonBackgroundView.isUserInteractionEnabled = false
         self.menuButtonClippingNode = ASDisplayNode()
         self.menuButtonClippingNode.clipsToBounds = true
@@ -902,7 +900,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.attachmentButton.isAccessibilityElement = true
         
         self.attachmentButtonBackground = GlassBackgroundView(frame: CGRect())
-        self.attachmentButtonBackground.listsShownContentForAccessibility = true
         self.attachmentButtonBackground.contentView.addSubview(self.attachmentButton)
         
         self.attachmentButtonIcon = UIImageView()
@@ -4047,16 +4044,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         let accessoryControlSize: CGFloat = 40.0
-        var nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - accessoryButtonInset, y: textInputContainerBackgroundFrame.height - accessoryControlSize)
+        var accessoryButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - accessoryButtonInset, y: textInputContainerBackgroundFrame.height - accessoryControlSize)
         if self.extendedSearchLayout {
-            nextButtonTopRight.x -= 46.0
+            accessoryButtonTopRight.x -= 46.0
         }
         // Send is outside the capsule (maxX + 6); emoji/input accessories stay flush inside —
         // do not subtract send width (that was only needed when send overlaid the pill).
         for (item, button) in self.accessoryItemButtons.reversed() {
             let buttonSize = CGSize(width: button.buttonWidth, height: accessoryControlSize)
             button.updateLayout(item: item, size: buttonSize)
-            let buttonFrame = CGRect(origin: CGPoint(x: nextButtonTopRight.x - buttonSize.width, y: nextButtonTopRight.y), size: buttonSize)
+            let buttonFrame = CGRect(origin: CGPoint(x: accessoryButtonTopRight.x - buttonSize.width, y: accessoryButtonTopRight.y), size: buttonSize)
             if button.superview == nil {
                 self.textInputContainerBackgroundView.contentView.addSubview(button)
                 button.frame = buttonFrame.offsetBy(dx: -additionalOffset, dy: 0.0)
@@ -4069,11 +4066,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 transition.updateFrame(layer: button.layer, frame: buttonFrame)
             }
             transition.updateAlpha(layer: button.layer, alpha: audioRecordingItemsAlpha)
-            nextButtonTopRight.x -= buttonSize.width
-            nextButtonTopRight.x -= accessoryButtonSpacing
+            accessoryButtonTopRight.x -= buttonSize.width
+            accessoryButtonTopRight.x -= accessoryButtonSpacing
             switch item.key {
             case .input:
-                nextButtonTopRight.x += 2.0
+                accessoryButtonTopRight.x += 2.0
             default:
                 break
             }
@@ -5812,7 +5809,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         let compactBottomSideInset = self.compactBottomSideInset(bottomInset: bottomInset, deviceMetrics: deviceMetrics)
         let baseWidth = width - (leftInset + compactBottomSideInset) - self.leftMenuInset - (rightInset + compactBottomSideInset) - self.rightSlowModeInset - additionalSideInsets.right
-        return self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: self.sendActionButtons.bounds.width, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState).textFieldHeight
+        return self.calculateTextFieldMetrics(width: baseWidth, textFieldInsets: self.currentTextFieldInsets, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState).textFieldHeight
     }
 
     private func updateTextHeight(animated: Bool) {

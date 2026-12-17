@@ -21,8 +21,20 @@ public final class EditorStyleSliderView: UIControl, UIGestureRecognizerDelegate
         set { self.customAccessibilityValue = newValue }
     }
 
-    override public func accessibilityIncrement() { self.accessibilityStep?(1) }
-    override public func accessibilityDecrement() { self.accessibilityStep?(-1) }
+    private func stepAccessibilityValue(_ direction: Int) {
+        if let accessibilityStep = self.accessibilityStep {
+            accessibilityStep(direction)
+        } else {
+            let previous = self.value
+            self.value = max(self.minimumValue, min(self.maximumValue, previous + CGFloat(direction) * (self.maximumValue - self.minimumValue) / 10.0))
+            if self.value != previous {
+                self.sendActions(for: .valueChanged)
+            }
+        }
+    }
+
+    override public func accessibilityIncrement() { self.stepAccessibilityValue(1) }
+    override public func accessibilityDecrement() { self.stepAccessibilityValue(-1) }
     public var interactionBegan: (() -> Void)?
     public var interactionEnded: (() -> Void)?
 

@@ -717,7 +717,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
             self.contactSyncNode.isHidden = true
         }
 
-        if layout.size.width > 320.0, !authorizationLayoutItemsFit(height: layout.size.height - insets.top - insets.bottom - additionalBottomInset, items: items) {
+        if layout.size.width > 320.0, AuthorizationFormNode.minimumHeight(for: items) > layout.size.height - insets.top - insets.bottom - additionalBottomInset {
             items.removeFirst()
             insets.top = navigationBarHeight
         }

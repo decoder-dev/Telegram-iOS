@@ -1575,6 +1575,7 @@ swift_library(
         "//Telegram:GeneratedSources",
         "//submodules/WidgetItems:WidgetItems",
         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
+        "//submodules/AvatarPlaceholderColors",
     ],
 )
 

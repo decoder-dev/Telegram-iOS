@@ -810,7 +810,6 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             controller.isAwaitingFirstRecordedFrame = true
             self.startRecordingStartWatchdog(isResumedSegment: !controller.node.results.isEmpty)
             self.recordingSegmentId += 1
-            let recordingSegmentId = self.recordingSegmentId
             controller.node.withReadyCamera(isFirstTime: !controller.node.cameraIsActive) { [weak self] in
                 Queue.mainQueue().after(0.15) {
                     guard let self, let controller = self.getController(), !controller.isDismissed,
@@ -2224,7 +2223,10 @@ public class VideoMessageCameraScreen: ViewController {
             var passesToInputPanel = false
             if let controller = self.controller, let layout = self.validLayout {
                 let insets = layout.insets(options: .input)
-                passesToInputPanel = videoMessageCameraPassesTouchToInputPanel(y: point.y, layoutHeight: layout.size.height, bottomInset: max(insets.bottom, layout.additionalInsets.bottom), inputPanelFrame: controller.inputPanelFrame.0, hasInputNode: controller.inputPanelFrame.1)
+                let bottomInset = max(insets.bottom, layout.additionalInsets.bottom)
+                let panelHeight = controller.inputPanelHeight
+                let panelFrame = CGRect(x: 0.0, y: layout.size.height - bottomInset - panelHeight, width: layout.size.width, height: panelHeight)
+                passesToInputPanel = videoMessageCameraPassesTouchToInputPanel(y: point.y, layoutHeight: layout.size.height, bottomInset: bottomInset, inputPanelFrame: panelFrame, hasInputNode: panelHeight > 0.0)
             }
 
             if let resultPreviewView = self.resultPreviewView, !self.isComponentControl(result) {
@@ -2599,7 +2601,7 @@ public class VideoMessageCameraScreen: ViewController {
 
     private let context: AccountContext
     private let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?
-    private let inputPanelHeight: CGFloat
+    fileprivate let inputPanelHeight: CGFloat
     fileprivate var allowLiveUpload: Bool
     fileprivate var viewOnceAvailable: Bool
     /// Fork: a video picked elsewhere and shown as a finished recording, without the camera (`prepareRoundVideo`).
@@ -3209,7 +3211,6 @@ public class VideoMessageCameraScreen: ViewController {
         } else {
             audioSessionType = .record(speaker: false, video: true, withOthers: true)
         }
-        self.audioSessionType = audioSessionType
       
         self.audioSessionDisposable = self.context.sharedContext.mediaManager.audioSession.push(audioSessionType: audioSessionType, activate: { [weak self] _ in
             // iOS mutes haptics while audio is recorded unless asked, and the zoom dial ticks on every lens. Reset in deinit,
