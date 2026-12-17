@@ -17,6 +17,8 @@ public enum PresentationBuiltinThemeReference: Int32 {
     case bananaGramCream = 4
     case bananaGramGraphite = 5
     case bananaGramHalloween = 6
+    case neutral = 7
+    case neutralNight = 8
     
     public init(baseTheme: TelegramBaseTheme) {
         switch baseTheme {
@@ -35,9 +37,9 @@ public enum PresentationBuiltinThemeReference: Int32 {
         switch self {
             case .dayClassic:
                 return .classic
-            case .day, .bananaGramCream:
+            case .day, .neutral, .bananaGramCream:
                 return .day
-            case .night, .bananaGramGraphite, .bananaGramHalloween:
+            case .night, .neutralNight, .bananaGramGraphite, .bananaGramHalloween:
                 return .night
             case .nightAccent:
                 return .tinted

@@ -35,10 +35,7 @@ func neutralizedOutgoingColors(_ theme: PresentationTheme) -> PresentationTheme 
 
 public func makeDefaultPresentationTheme(reference: PresentationBuiltinThemeReference, extendingThemeReference: PresentationThemeReference? = nil, serviceBackgroundColor: UIColor?, preview: Bool = false) -> PresentationTheme {
     let theme = makeBasePresentationTheme(reference: reference, extendingThemeReference: extendingThemeReference, serviceBackgroundColor: serviceBackgroundColor, preview: preview)
-    guard shouldPreserveLiquidDefaults(reference: reference, hasAccent: false, hasOutgoingAccent: false, hasBubbleColors: false, hasExtendingTheme: extendingThemeReference != nil) else {
-        return theme
-    }
-    return makeLiquidPresentationTheme(theme)
+    return theme
 }
 
 func makeBasePresentationTheme(reference: PresentationBuiltinThemeReference, extendingThemeReference: PresentationThemeReference? = nil, serviceBackgroundColor: UIColor?, preview: Bool = false) -> PresentationTheme {
@@ -52,6 +49,10 @@ func makeBasePresentationTheme(reference: PresentationBuiltinThemeReference, ext
             theme = makeDefaultDarkPresentationTheme(extendingThemeReference: extendingThemeReference, preview: preview)
         case .nightAccent:
             theme = makeDefaultDarkTintedPresentationTheme(extendingThemeReference: extendingThemeReference, preview: preview)
+        case .neutral:
+            theme = makeDefaultNeutralPresentationTheme(dark: false, extendingThemeReference: extendingThemeReference, serviceBackgroundColor: serviceBackgroundColor, preview: preview)
+        case .neutralNight:
+            theme = makeDefaultNeutralPresentationTheme(dark: true, extendingThemeReference: extendingThemeReference, serviceBackgroundColor: serviceBackgroundColor, preview: preview)
         case .bananaGramCream:
             theme = makeBananaGramTheme(dark: false)
         case .bananaGramGraphite:
@@ -288,7 +289,7 @@ public func makePresentationTheme(cloudTheme: TelegramTheme, baseTheme: Telegram
     return customizePresentationTheme(defaultTheme, editing: true, accentColor: UIColor(argb: settings.accentColor), outgoingAccentColor: settings.outgoingAccentColor.flatMap { UIColor(argb: $0) }, backgroundColors: [], bubbleColors: settings.messageColors, animateBubbleColors: settings.animateMessageColors, wallpaper: settings.wallpaper)
 }
 
-func shouldPreserveLiquidDefaults(reference: PresentationBuiltinThemeReference, hasAccent: Bool, hasOutgoingAccent: Bool, hasBubbleColors: Bool, hasExtendingTheme: Bool = false) -> Bool {
+func shouldPreserveBaseDefaults(reference: PresentationBuiltinThemeReference, hasAccent: Bool, hasOutgoingAccent: Bool, hasBubbleColors: Bool, hasExtendingTheme: Bool = false) -> Bool {
     guard !hasAccent, !hasOutgoingAccent, !hasBubbleColors, !hasExtendingTheme else {
         return false
     }
@@ -309,9 +310,9 @@ public func makePresentationTheme(mediaBox: MediaBox, themeReference: Presentati
     switch themeReference {
         case let .builtin(reference):
             let defaultTheme = makeDefaultPresentationTheme(reference: reference, extendingThemeReference: extendingThemeReference, serviceBackgroundColor: serviceBackgroundColor, preview: preview)
-            let preserveDefaults = shouldPreserveLiquidDefaults(reference: reference, hasAccent: accentColor != nil, hasOutgoingAccent: outgoingAccentColor != nil, hasBubbleColors: !bubbleColors.isEmpty, hasExtendingTheme: extendingThemeReference != nil)
+            let preserveDefaults = shouldPreserveBaseDefaults(reference: reference, hasAccent: accentColor != nil, hasOutgoingAccent: outgoingAccentColor != nil, hasBubbleColors: !bubbleColors.isEmpty, hasExtendingTheme: extendingThemeReference != nil)
             let customizedTheme = customizePresentationTheme(defaultTheme, editing: !preserveDefaults, accentColor: accentColor, outgoingAccentColor: outgoingAccentColor, backgroundColors: backgroundColors, bubbleColors: bubbleColors, animateBubbleColors: animateBubbleColors, wallpaper: wallpaper, baseColor: baseColor)
-            theme = preserveDefaults ? makeLiquidPresentationTheme(customizedTheme, updateWallpaper: false) : customizedTheme
+            theme = customizedTheme
         case let .local(info):
             if let path = mediaBox.completedResourcePath(info.resource), let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedRead), let loadedTheme = makePresentationTheme(data: data, themeReference: themeReference, resolvedWallpaper: info.resolvedWallpaper) {
                 theme = customizePresentationTheme(loadedTheme, editing: false, accentColor: accentColor, outgoingAccentColor: outgoingAccentColor, backgroundColors: backgroundColors, bubbleColors: bubbleColors, animateBubbleColors: animateBubbleColors, wallpaper: wallpaper)

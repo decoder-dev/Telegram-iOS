@@ -872,17 +872,7 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
             transition.updateFrame(view: borderShimmerView, frame: frame)
         }
         
-        if let chromeView = self.chromeView {
-            // The chrome is a stretchable capsule edge drawn for `buttonHeight`: a lower frame would squash only its
-            // vertical caps into elliptical corners. Scale it uniformly about its left edge instead, so its left arcs
-            // shrink exactly with the background's while it stays a capsule. Its width is left alone: animating it
-            // too would make the visible width (width × scale) lag the background's mid-animation.
-            let scale = size.height / self.buttonHeight
-            let chromeWidth = self.validLayout ?? size.width
-            transition.updateBounds(layer: chromeView.layer, bounds: CGRect(origin: CGPoint(), size: CGSize(width: chromeWidth, height: self.buttonHeight)))
-            transition.updatePosition(layer: chromeView.layer, position: CGPoint(x: chromeWidth * scale * 0.5, y: size.height * 0.5))
-            transition.updateTransformScale(layer: chromeView.layer, scale: scale)
-        }
+
     }
     
     @objc private func buttonPressed() {
