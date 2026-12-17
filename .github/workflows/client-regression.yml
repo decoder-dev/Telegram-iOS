@@ -9,8 +9,8 @@ on:
       runner:
         description: macOS runner for regression fixtures
         type: choice
-        options: [macos-26, macos-15]
-        default: macos-26
+        options: [xcode-27, macos-26, macos-15]
+        default: xcode-27
       parse_only:
         description: Scan all changed Swift files for syntax errors
         type: boolean
@@ -148,7 +148,7 @@ jobs:
 
   regression:
     if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.parse_only && !inputs.portable_only) }}
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-26' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'xcode-27' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5

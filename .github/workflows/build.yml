@@ -68,7 +68,7 @@ jobs:
     name: Regression tests
     # A stable release never skips it; skip_regression is for pre-releases only.
     if: ${{ !inputs.skip_regression || inputs.stable_release }}
-    runs-on: ${{ inputs.toolchain == 'xcode26-intel' && 'macos-26-intel' || 'macos-26' }}
+    runs-on: ${{ inputs.toolchain == 'xcode27' && 'xcode-27' || inputs.toolchain == 'xcode26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 60
     permissions:
       contents: read
