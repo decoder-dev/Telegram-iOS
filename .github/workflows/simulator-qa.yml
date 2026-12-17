@@ -13,6 +13,11 @@ on:
         type: choice
         options: [full, classic-navigation, interactive, compile-only]
         default: full
+      qa_runner:
+        description: ARM Mac pool for simulator QA
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
       intel_runner:
         description: Intel Mac for device compilation fallback
         type: choice
@@ -39,7 +44,7 @@ jobs:
   capture:
     if: inputs.scope != 'compile-only'
     name: First-launch and signed-in screenshots
-    runs-on: ${{ inputs.toolchain == 'xcode27' && 'xcode-27' || 'macos-26' }}
+    runs-on: ${{ inputs.toolchain == 'xcode27' && 'xcode-27' || inputs.qa_runner }}
     timeout-minutes: 240
     env:
       BAZEL_USER_ROOT: /private/var/tmp/_bazel_telegram_ios_qa
@@ -51,6 +56,10 @@ jobs:
         with:
           fetch-depth: 0
           submodules: false
+
+      - name: Select native Lean toolchain on Intel Mac
+        if: runner.arch == 'X64'
+        run: python3 build-system/lean/select_macos_toolchain.py
 
       - name: Fix submodule URLs for forks
         run: |
@@ -102,6 +111,8 @@ jobs:
         uses: ./.github/actions/prepare-apple-toolchain
         with:
           toolchain: ${{ inputs.toolchain }}
+          # macOS 15 provides Xcode 26.3 for a diagnostic simulator run.
+          allow_older_xcode: ${{ inputs.qa_runner == 'macos-15' && 'true' || 'false' }}
 
       # A cold simulator build filled the runner's disk before the app could be installed ("No space left on
       # device", 2026-11-05). The build workflow's cleanup, plus toolchains this job never uses; the Xcode the
@@ -131,8 +142,10 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-simulator-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-simulator-${{ inputs.qa_runner }}-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
           restore-keys: |
+            bazel-warm-simulator-${{ inputs.qa_runner }}-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            bazel-warm-simulator-${{ inputs.qa_runner }}-${{ inputs.toolchain }}-
             bazel-warm-simulator-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
             bazel-warm-simulator-${{ inputs.toolchain }}-
 
@@ -577,7 +590,7 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-simulator-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-simulator-${{ inputs.qa_runner }}-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
 
       - name: Collect crash reports
         if: always()
