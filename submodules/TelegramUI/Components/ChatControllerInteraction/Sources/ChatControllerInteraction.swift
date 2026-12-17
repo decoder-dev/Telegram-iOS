@@ -552,6 +552,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         displayTodoToggleUnavailable: @escaping (EngineMessage.Id) -> Void,
         canEditMessageRichText: @escaping (EngineRawMessage) -> Bool = { _ in false },
         toggleMessageRichTextCheckbox: @escaping (EngineMessage.Id, [Int], Bool) -> Void = { _, _, _ in },
+        translateRichMessage: @escaping (EngineMessage.Id, InstantPage, Bool) -> Void = { _, _, _ in },
         accessibilityForwardMessage: @escaping (EngineRawMessage) -> Void = { _ in },
         accessibilityDeleteMessage: @escaping (EngineRawMessage) -> Void = { _ in },
         canPerformAccessibilityMessageActions: Bool = false,

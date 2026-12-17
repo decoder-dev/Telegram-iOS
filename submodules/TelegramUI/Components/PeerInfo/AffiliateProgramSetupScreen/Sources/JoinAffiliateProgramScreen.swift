@@ -158,270 +158,8 @@ private final class JoinAffiliateProgramContentComponent: Component {
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
         }
-        
-        deinit {
-            self.possibleTargetPeersDisposable?.dispose()
-            self.changeTargetPeerDisposable?.dispose()
-        }
-        
-        func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            if !self.ignoreScrolling {
-                self.updateScrolling(transition: .immediate)
-            }
-        }
-        
-        func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        }
-        
-        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-            if !self.bounds.contains(point) {
-                return nil
-            }
-            if !self.backgroundLayer.frame.contains(point) {
-                return self.dimView
-            }
-            
-            if let result = self.navigationBarContainer.hitTest(self.convert(point, to: self.navigationBarContainer), with: event) {
-                return result
-            }
-            
-            let result = super.hitTest(point, with: event)
-            return result
-        }
-        
-        @objc private func dimTapGesture(_ recognizer: UITapGestureRecognizer) {
-            if case .ended = recognizer.state {
-                guard let environment = self.environment, let controller = environment.controller() else {
-                    return
-                }
-                controller.dismiss()
-            }
-        }
-        
-        private func updateScrolling(transition: ComponentTransition) {
-            guard let environment = self.environment, let controller = environment.controller(), let itemLayout = self.itemLayout else {
-                return
-            }
-            var topOffset = -self.scrollView.bounds.minY + itemLayout.topInset
-            
-            let titleCenterY: CGFloat = -itemLayout.topInset + itemLayout.containerInset + 54.0 * 0.5
-            
-            let titleTransformDistance: CGFloat = 20.0
-            let titleY: CGFloat = max(titleCenterY, self.titleTransformContainer.center.y + topOffset + itemLayout.containerInset)
-            
-            transition.setSublayerTransform(view: self.titleTransformContainer, transform: CATransform3DMakeTranslation(0.0, titleY - self.titleTransformContainer.center.y, 0.0))
-            
-            let titleYDistance: CGFloat = titleY - titleCenterY
-            let titleTransformFraction: CGFloat = 1.0 - max(0.0, min(1.0, titleYDistance / titleTransformDistance))
-            let titleMinScale: CGFloat = 17.0 / 24.0
-            let titleScale: CGFloat = 1.0 * (1.0 - titleTransformFraction) + titleMinScale * titleTransformFraction
-            if let titleView = self.title.view {
-                transition.setScale(view: titleView, scale: titleScale)
-            }
-            
-            let navigationAlpha: CGFloat = titleTransformFraction
-            transition.setAlpha(view: self.navigationBackgroundView, alpha: navigationAlpha)
-            transition.setAlpha(layer: self.navigationBarSeparator, alpha: navigationAlpha)
-            
-            topOffset = max(0.0, topOffset)
-            transition.setTransform(layer: self.backgroundLayer, transform: CATransform3DMakeTranslation(0.0, topOffset + itemLayout.containerInset, 0.0))
-            
-            if let toastView = self.toast?.view {
-                let toastY = topOffset + itemLayout.containerInset - toastView.bounds.height - 16.0
-                transition.setTransform(layer: toastView.layer, transform: CATransform3DMakeTranslation(0.0, toastY, 0.0))
-                
-                let toastAlpha: CGFloat
-                if toastY < itemLayout.containerInset {
-                    toastAlpha = 0.0
-                } else {
-                    toastAlpha = 1.0
-                }
-                if toastAlpha != toastView.alpha {
-                    ComponentTransition.easeInOut(duration: 0.2).setAlpha(view: toastView, alpha: toastAlpha)
-                }
-            }
-            
-            transition.setPosition(view: self.navigationBarContainer, position: CGPoint(x: 0.0, y: topOffset + itemLayout.containerInset))
-            if let closeButtonView = self.closeButton.view, let islandLayout = self.closeButtonIslandLayout {
-                // Slides clear of the status island as the sheet's top rises beside it.
-                let shift = statusIslandTrailingShift(rowMinY: topOffset + itemLayout.containerInset + islandLayout.frame.minY, rowHeight: islandLayout.frame.height, islandHeight: islandLayout.islandHeight, inset: islandLayout.inset)
-                transition.setPosition(view: closeButtonView, position: CGPoint(x: islandLayout.frame.midX - shift, y: islandLayout.frame.midY))
-            }
-            
-            let topOffsetDistance: CGFloat = min(200.0, floor(itemLayout.containerSize.height * 0.25))
-            self.topOffsetDistance = topOffsetDistance
-            var topOffsetFraction = topOffset / topOffsetDistance
-            topOffsetFraction = max(0.0, min(1.0, topOffsetFraction))
-            
-            let transitionFactor: CGFloat = 1.0 - topOffsetFraction
-            var modalOverlayTransition = transition
-            if self.isFirstTimeApplyingModalFactor {
-                self.isFirstTimeApplyingModalFactor = false
-                modalOverlayTransition = .spring(duration: 0.5)
-            }
-            if self.isUpdating {
-                DispatchQueue.main.async { [weak controller] in
-                    guard let controller else {
-                        return
-                    }
-                    controller.updateModalStyleOverlayTransitionFactor(transitionFactor, transition: modalOverlayTransition.containedViewLayoutTransition)
-                }
-            } else {
-                controller.updateModalStyleOverlayTransitionFactor(transitionFactor, transition: modalOverlayTransition.containedViewLayoutTransition)
-            }
-        }
-        
-        func animateIn() {
-            self.dimView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
-            let animateOffset: CGFloat = self.bounds.height - self.backgroundLayer.frame.minY
-            self.scrollContentClippingView.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
-            self.backgroundLayer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
-            self.navigationBarContainer.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
-            self.titleTransformContainer.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
-            self.bottomPanelContainer.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
-            if let toastView = self.toast?.view {
-                toastView.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
-                toastView.layer.animateAlpha(from: 0.0, to: toastView.alpha, duration: 0.15)
-            }
-        }
-        
-        func animateOut(completion: @escaping () -> Void) {
-            let animateOffset: CGFloat = self.bounds.height - self.backgroundLayer.frame.minY
-            
-            self.dimView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, removeOnCompletion: false)
-            self.scrollContentClippingView.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true, completion: { _ in
-                completion()
-            })
-            self.backgroundLayer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
-            self.navigationBarContainer.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
-            self.titleTransformContainer.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
-            self.bottomPanelContainer.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
-            if let toastView = self.toast?.view {
-                toastView.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
-                toastView.layer.animateAlpha(from: toastView.alpha, to: 0.0, duration: 0.15, removeOnCompletion: false)
-            }
-            
-            if let environment = self.environment, let controller = environment.controller() {
-                controller.updateModalStyleOverlayTransitionFactor(0.0, transition: .animated(duration: 0.3, curve: .easeInOut))
-            }
-        }
-        
-        private func displayTargetSelectionMenu(sourceView: UIView) {
-            guard let component = self.component, let environment = self.environment, let controller = environment.controller() else {
-                return
-            }
-            guard let currentTargetPeer = self.currentTargetPeer else {
-                return
-            }
-            
-            var items: [ContextMenuItem] = []
-            
-            let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 })
-            
-            let peers: [EnginePeer] = self.possibleTargetPeers.isEmpty ? [
-                currentTargetPeer
-            ] : self.possibleTargetPeers
-            
-            let avatarSize = CGSize(width: 30.0, height: 30.0)
-            
-            for peer in peers {
-                let peerLabel: String
-                if peer.id == component.context.account.peerId {
-                    peerLabel = environment.strings.AffiliateProgram_PeerTypeSelf
-                } else if case .channel = peer {
-                    peerLabel = environment.strings.Channel_Status
-                } else {
-                    peerLabel = environment.strings.Bot_GenericBotStatus
-                }
-                let isSelected = peer.id == self.currentTargetPeer?.id
-                let accentColor = environment.theme.list.itemAccentColor
-                let avatarSignal = peerAvatarCompleteImage(account: component.context.account, peer: peer, size: avatarSize)
-                |> map { image in
-                    let context = DrawingContext(size: avatarSize, scale: 0.0, clear: true)
-                    context?.withContext { c in
-                        UIGraphicsPushContext(c)
-                        defer {
-                            UIGraphicsPopContext()
-                        }
-                        if isSelected {
-                            
-                        }
-                        c.saveGState()
-                        let scaleFactor = (avatarSize.width - 3.0 * 2.0) / avatarSize.width
-                        if isSelected {
-                            c.translateBy(x: avatarSize.width * 0.5, y: avatarSize.height * 0.5)
-                            c.scaleBy(x: scaleFactor, y: scaleFactor)
-                            c.translateBy(x: -avatarSize.width * 0.5, y: -avatarSize.height * 0.5)
-                        }
-                        if let image {
-                            image.draw(in: CGRect(origin: CGPoint(), size: avatarSize))
-                        }
-                        c.restoreGState()
-                        
-                        if isSelected {
-                            c.setStrokeColor(accentColor.cgColor)
-                            let lineWidth: CGFloat = 1.0 + UIScreenPixel
-                            c.setLineWidth(lineWidth)
-                            c.strokeEllipse(in: CGRect(origin: CGPoint(), size: avatarSize).insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5))
-                        }
-                    }
-                    return context?.generateImage()
-                }
-                items.append(.action(ContextMenuActionItem(text: peer.displayTitle(strings: environment.strings, displayOrder: presentationData.nameDisplayOrder), textLayout: .secondLineWithValue(peerLabel), icon: { _ in nil }, iconSource: ContextMenuActionItemIconSource(size: avatarSize, signal: avatarSignal), action: { [weak self] c, _ in
-                    c?.dismiss(completion: {})
-                    
-                    guard let self, let currentMode = self.currentMode, let component = self.component else {
-                        return
-                    }
-                    if self.currentTargetPeer?.id == peer.id {
-                        return
-                    }
-                    
-                    self.currentTargetPeer = peer
-                    
-                    switch currentMode {
-                    case .join:
-                        self.currentTargetPeer = peer
-                    case let .active(active):
-                        self.isChangingTargetPeer = true
-                        self.changeTargetPeerDisposable?.dispose()
-                        self.changeTargetPeerDisposable = (component.context.engine.peers.connectStarRefBot(id: peer.id, botId: component.sourcePeer.id)
-                        |> deliverOnMainQueue).startStrict(next: { [weak self] result in
-                            guard let self else {
-                                return
-                            }
-                            self.isChangingTargetPeer = false
-                            
-                            self.currentMode = .active(JoinAffiliateProgramScreen.Mode.Active(
-                                targetPeer: peer,
-                                bot: result,
-                                copyLink: active.copyLink
-                            ))
-                            self.state?.updated(transition: .immediate)
-                        }, error: { [weak self] _ in
-                            guard let self else {
-                                return
-                            }
-                            self.isChangingTargetPeer = false
-                            self.state?.updated(transition: .immediate)
-                        })
-                    }
-                    
-                    self.state?.updated(transition: .immediate)
-                })))
-            }
-            
-            let contextController = makeContextController(presentationData: presentationData, source: .reference(HeaderContextReferenceContentSource(controller: controller, sourceView: sourceView, actionsOnTop: true)), items: .single(ContextController.Items(id: AnyHashable(0), content: .list(items))), gesture: nil)
-            controller.presentInGlobalOverlay(contextController)
-        }
-        
-        func update(component: JoinAffiliateProgramScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<ViewControllerComponentContainer.Environment>, transition: ComponentTransition) -> CGSize {
-            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
-            self.isUpdating = true
-            defer {
-                self.isUpdating = false
-            }
-            
+
+        func update(component: JoinAffiliateProgramContentComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<ViewControllerComponentContainer.Environment>, transition: ComponentTransition) -> CGSize {
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
             let themeUpdated = self.environment?.theme !== environment.theme
 
@@ -498,7 +236,7 @@ private final class JoinAffiliateProgramContentComponent: Component {
                                     translation: CGPoint(x: 0.0, y: 1.0 + UIScreenPixel)
                                 ))),
                                 AnyComponentWithIdentity(id: 1, component: AnyComponent(MultilineTextComponent(
-                                    text: .plain(NSAttributedString(string: revenueString, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemDisclosureActions.constructive.foregroundColor))
+                                    text: .plain(NSAttributedString(string: revenueString, font: Font.regular(13.0), textColor: environment.theme.list.itemDisclosureActions.constructive.foregroundColor))
                                 )))
                             ], spacing: 2.0)),
                             insets: UIEdgeInsets(top: 3.0, left: 6.0, bottom: 3.0, right: 6.0),
@@ -532,7 +270,7 @@ private final class JoinAffiliateProgramContentComponent: Component {
                                 ))
                             ),
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: "\(formatPermille(component.commissionPermille))%", font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemCheckColors.foregroundColor))
+                                text: .plain(NSAttributedString(string: "\(formatPermille(component.commissionPermille))%", font: Font.regular(13.0), textColor: environment.theme.list.itemCheckColors.foregroundColor))
                             )))
                         ], spacing: 2.0)),
                         insets: UIEdgeInsets(top: 3.0, left: 6.0, bottom: 3.0, right: 6.0),
@@ -637,7 +375,7 @@ private final class JoinAffiliateProgramContentComponent: Component {
                                     scaleFactor: 1.0
                                 ))),
                                 AnyComponentWithIdentity(id: 1, component: AnyComponent(MultilineTextComponent(
-                                    text: .plain(NSAttributedString(string: "\(active.bot.participants)", font: Font.bold(floor(fontSize * 14.0 / 17.0)), textColor: .white))
+                                    text: .plain(NSAttributedString(string: "\(active.bot.participants)", font: Font.bold(14.0), textColor: .white))
                                 )))
                             ], spacing: 4.0)),
                             insets: UIEdgeInsets(top: 4.0, left: 9.0, bottom: 4.0, right: 8.0),
@@ -703,7 +441,9 @@ private final class JoinAffiliateProgramContentComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: titleString, font: Font.bold(floor(fontSize * 24.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor))
+                    text: .plain(NSAttributedString(string: titleString, font: Font.bold(24.0), textColor: environment.theme.list.itemPrimaryTextColor)),
+                    horizontalAlignment: .center,
+                    maximumNumberOfLines: 0
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - sideInset - rightSideInset, height: 100.0)
@@ -731,7 +471,7 @@ private final class JoinAffiliateProgramContentComponent: Component {
                     translation: CGPoint(x: 0.0, y: 1.0)))))
             }
             openBotComponents.append(AnyComponentWithIdentity(id: 1, component: AnyComponent(MultilineTextComponent(
-                text: .plain(NSAttributedString(string: environment.strings.AffiliateProgram_OpenBot(component.sourcePeer.compactDisplayTitle).string, font: Font.medium(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemInputField.primaryColor))
+                text: .plain(NSAttributedString(string: environment.strings.AffiliateProgram_OpenBot(component.sourcePeer.compactDisplayTitle).string, font: Font.medium(15.0), textColor: environment.theme.list.itemInputField.primaryColor))
             ))))
             openBotComponents.append(AnyComponentWithIdentity(id: 2, component: AnyComponent(TransformContents(
                 content: AnyComponent(BundleIconComponent(
@@ -777,9 +517,9 @@ private final class JoinAffiliateProgramContentComponent: Component {
                     text: .markdown(
                         text: subtitleString,
                         attributes: MarkdownAttributes(
-                            body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor),
-                            bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor),
-                            link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemAccentColor),
+                            body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.itemPrimaryTextColor),
+                            bold: MarkdownAttributeSet(font: Font.semibold(15.0), textColor: environment.theme.list.itemPrimaryTextColor),
+                            link: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.itemAccentColor),
                             linkAttribute: { url in
                                 return ("URL", url)
                             }
@@ -831,9 +571,9 @@ private final class JoinAffiliateProgramContentComponent: Component {
                 }
 
                 let attributedDailyRevenueString = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString(dailyRevenueString, attributes: MarkdownAttributes(
-                    body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor),
-                    bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor),
-                    link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemAccentColor),
+                    body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.itemPrimaryTextColor),
+                    bold: MarkdownAttributeSet(font: Font.semibold(15.0), textColor: environment.theme.list.itemPrimaryTextColor),
+                    link: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.itemAccentColor),
                     linkAttribute: { url in
                         return ("URL", url)
                     }
@@ -852,8 +592,8 @@ private final class JoinAffiliateProgramContentComponent: Component {
                     }
 
                     let runDelegateData = RunDelegateData(
-                        ascent: Font.regular(floor(fontSize * 15.0 / 17.0)).ascender,
-                        descent: Font.regular(floor(fontSize * 15.0 / 17.0)).descender,
+                        ascent: Font.regular(15.0).ascender,
+                        descent: Font.regular(15.0).descender,
                         width: starImage.size.width + 2.0
                     )
                     var callbacks = CTRunDelegateCallbacks(
@@ -925,7 +665,7 @@ private final class JoinAffiliateProgramContentComponent: Component {
                 let targetTextSize = self.targetText.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: environment.strings.AffiliateProgram_CommistionDestinationText, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: environment.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: environment.strings.AffiliateProgram_CommistionDestinationText, font: Font.regular(15.0), textColor: environment.theme.list.itemPrimaryTextColor)),
                         horizontalAlignment: .center,
                         maximumNumberOfLines: 0,
                         lineSpacing: 0.2
@@ -983,7 +723,7 @@ private final class JoinAffiliateProgramContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(PlainButtonComponent(
                         content: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: cleanLink, font: Font.regular(fontSize), textColor: environment.theme.list.itemInputField.primaryColor)),
+                            text: .plain(NSAttributedString(string: cleanLink, font: Font.regular(17.0), textColor: environment.theme.list.itemInputField.primaryColor)),
                             truncationType: .middle
                         )),
                         background: AnyComponent(FilledRoundedRectangleComponent(
@@ -1015,75 +755,16 @@ private final class JoinAffiliateProgramContentComponent: Component {
                 contentHeight += linkTextSize.height
                 contentHeight += 24.0
             }
-            
-            let actionButtonTitle: String
-            switch currentMode {
-            case .join:
-                actionButtonTitle = environment.strings.AffiliateProgram_ActionJoin
-            case .active:
-                actionButtonTitle = environment.strings.AffiliateProgram_ActionCopyLink
-            }
-            
-            let buttonSideInset: CGFloat = 30.0
-            // iPhone Duo: when the side insets differ (one is the side strip) the bottom button and text span the strip
-            // and keep clear only of a corner block at the bottom; equal insets keep the old insets.
-            let bottomEdgeInsets = environment.bottomEdgeSideInsets()
-            let buttonInsetsDiffer = environment.safeInsets.left != environment.safeInsets.right
-            let buttonLeftInset: CGFloat = buttonSideInset + (buttonInsetsDiffer ? bottomEdgeInsets.left : 0.0)
-            let buttonRightInset: CGFloat = buttonSideInset + (buttonInsetsDiffer ? bottomEdgeInsets.right : 0.0)
-            let bottomTextSideInset: CGFloat = 16.0 + bottomEdgeInsets.left
-            let bottomTextRightSideInset: CGFloat = 16.0 + bottomEdgeInsets.right
-            let bottomTextCenterX: CGFloat = bottomEdgeInsets.left + (availableSize.width - bottomEdgeInsets.left - bottomEdgeInsets.right) / 2.0
-            let actionButtonSize = self.actionButton.update(
-                transition: transition,
-                component: AnyComponent(ButtonComponent(
-                    background: ButtonComponent.Background(
-                        style: .legacy,
-                        color: environment.theme.list.itemCheckColors.fillColor,
-                        foreground: environment.theme.list.itemCheckColors.foregroundColor,
-                        pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
-                    ),
-                    content: AnyComponentWithIdentity(
-                        id: AnyHashable(0),
-                        component: AnyComponent(ButtonTextContentComponent(
-                            text: actionButtonTitle,
-                            badge: 0,
-                            textColor: environment.theme.list.itemCheckColors.foregroundColor,
-                            badgeBackground: environment.theme.list.itemCheckColors.foregroundColor,
-                            badgeForeground: environment.theme.list.itemCheckColors.fillColor
-                        ))
-                    ),
-                    isEnabled: true,
-                    displaysProgress: false,
-                    action: { [weak self] in
-                        guard let self, let currentMode = self.currentMode else {
-                            return
-                        }
-                        self.environment?.controller()?.dismiss()
-                        
-                        switch currentMode {
-                        case let .join(join):
-                            if let currentTargetPeer = self.currentTargetPeer {
-                                join.completion(currentTargetPeer)
-                            }
-                        case let .active(active):
-                            active.copyLink(active.bot)
-                        }
-                    }
-                )),
-                environment: {},
-                containerSize: CGSize(width: availableSize.width - buttonLeftInset - buttonRightInset, height: 52.0)
-            )
-            
+
             let bottomTextSize = self.bottomText.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
                     text: .markdown(
                         text: termsString,
                         attributes: MarkdownAttributes(
-                            body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemSecondaryTextColor),
-                            bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemSecondaryTextColor),
-                            link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: environment.theme.list.itemAccentColor),
+                            body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemSecondaryTextColor),
+                            bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.itemSecondaryTextColor),
+                            link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.itemAccentColor),
                             linkAttribute: { contents in
                                 return (TelegramTextAttributes.URL, contents)
                             }
@@ -1565,8 +1246,10 @@ private final class JoinAffiliateProgramSheetComponent: Component {
                     toast = ComponentView()
                     self.toast = toast
                 }
-                let body = MarkdownAttributeSet(font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: .white)
-                let bold = MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 14.0 / 17.0)), textColor: .white)
+                let body = MarkdownAttributeSet(font: Font.regular(14.0), textColor: .white)
+                let bold = MarkdownAttributeSet(font: Font.semibold(14.0), textColor: .white)
+                // Narrower on a regular-width layout, centred.
+                let toastBand = Display.toastFrame(CGRect(x: environment.safeInsets.left + 12.0, y: 0.0, width: availableSize.width - environment.safeInsets.left - environment.safeInsets.right - 12.0 * 2.0, height: 0.0), metrics: environment.metrics)
                 let toastSize = toast.update(
                     transition: transition,
                     component: AnyComponent(ToastContentComponent(
@@ -1753,8 +1436,6 @@ private final class PeerBadgeComponent: Component {
         }
         
         func update(component: PeerBadgeComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
-
             self.component = component
             
             self.isEnabled = component.action != nil
@@ -1769,7 +1450,7 @@ private final class PeerBadgeComponent: Component {
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.peer.displayTitle(strings: component.strings, displayOrder: .firstLast), font: Font.medium(floor(fontSize * 15.0 / 17.0)), textColor: component.action != nil ? component.theme.list.itemInputField.primaryColor : component.theme.list.itemInputField.primaryColor))
+                    text: .plain(NSAttributedString(string: component.peer.displayTitle(strings: component.strings, displayOrder: .firstLast), font: Font.medium(15.0), textColor: component.action != nil ? component.theme.list.itemInputField.primaryColor : component.theme.list.itemInputField.primaryColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - avatarPadding - avatarDiameter - avatarTextSpacing - rightTextInset, height: height)
@@ -2071,27 +1752,21 @@ private final class BorderedBadgeComponent: Component {
 
 final class AffiliatePeerSubtitleComponent: Component {
     let theme: PresentationTheme
-    let fontSize: CGFloat
     let percentText: String
     let text: String
 
     init(
         theme: PresentationTheme,
-        fontSize: CGFloat,
         percentText: String,
         text: String
     ) {
         self.theme = theme
-        self.fontSize = fontSize
         self.percentText = percentText
         self.text = text
     }
 
     static func ==(lhs: AffiliatePeerSubtitleComponent, rhs: AffiliatePeerSubtitleComponent) -> Bool {
         if lhs.theme !== rhs.theme {
-            return false
-        }
-        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.percentText != rhs.percentText {
@@ -2120,8 +1795,6 @@ final class AffiliatePeerSubtitleComponent: Component {
         }
         
         func update(component: AffiliatePeerSubtitleComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            let fontSize = component.fontSize
-
             self.component = component
             self.state = state
             
@@ -2131,7 +1804,7 @@ final class AffiliatePeerSubtitleComponent: Component {
             let badgeTextSize = self.badgeText.update(
                 transition: transition,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.percentText, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemCheckColors.foregroundColor))
+                    text: .plain(NSAttributedString(string: component.percentText, font: Font.regular(13.0), textColor: component.theme.list.itemCheckColors.foregroundColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width, height: 100.0)
@@ -2142,7 +1815,7 @@ final class AffiliatePeerSubtitleComponent: Component {
             let textSize = self.text.update(
                 transition: transition,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.text, font: Font.regular(floor(fontSize * 15.0 / 17.0)), textColor: component.theme.list.itemSecondaryTextColor))
+                    text: .plain(NSAttributedString(string: component.text, font: Font.regular(15.0), textColor: component.theme.list.itemSecondaryTextColor))
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width, height: 100.0)
@@ -2201,20 +1874,17 @@ final class AffiliatePeerSubtitleComponent: Component {
 final class BotSectionSortButtonComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
-    let fontSize: CGFloat
     let sortMode: EngineSuggestedStarRefBotsContext.SortMode
     let action: (UIView) -> Void
 
     init(
         theme: PresentationTheme,
         strings: PresentationStrings,
-        fontSize: CGFloat,
         sortMode: EngineSuggestedStarRefBotsContext.SortMode,
         action: @escaping (UIView) -> Void
     ) {
         self.theme = theme
         self.strings = strings
-        self.fontSize = fontSize
         self.sortMode = sortMode
         self.action = action
     }
@@ -2224,9 +1894,6 @@ final class BotSectionSortButtonComponent: Component {
             return false
         }
         if lhs.strings !== rhs.strings {
-            return false
-        }
-        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.sortMode != rhs.sortMode {
@@ -2259,8 +1926,6 @@ final class BotSectionSortButtonComponent: Component {
         }
         
         func update(component: BotSectionSortButtonComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            let fontSize = component.fontSize
-
             self.component = component
             
             let sortByString: String
@@ -2276,9 +1941,9 @@ final class BotSectionSortButtonComponent: Component {
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
                     text: .markdown(text: sortByString, attributes: MarkdownAttributes(
-                        body: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.freeTextColor),
-                        bold: MarkdownAttributeSet(font: Font.semibold(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.freeTextColor),
-                        link: MarkdownAttributeSet(font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemAccentColor),
+                        body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.freeTextColor),
+                        bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: component.theme.list.freeTextColor),
+                        link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.itemAccentColor),
                         linkAttribute: { url in
                             return ("URL", url)
                         }

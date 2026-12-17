@@ -882,12 +882,6 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             if let current = self.reactionContextNode {
                 reactionContextNode = current
             } else {
-                var alignsToContentLeadingEdge = false
-                if case let .extracted(source) = self.source {
-                    if case .left = source.actionsHorizontalAlignment {
-                        alignsToContentLeadingEdge = true
-                    }
-                }
                 reactionContextNode = ReactionContextNode(
                     context: reactionItems.context,
                     animationCache: reactionItems.animationCache,

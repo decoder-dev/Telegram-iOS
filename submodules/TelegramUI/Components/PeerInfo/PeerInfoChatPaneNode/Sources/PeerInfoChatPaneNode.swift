@@ -352,7 +352,6 @@ public final class PeerInfoChatPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScro
         // field) over the wallpaper's portal, clipped below the strip; without it (today's screen) the chat starts there,
         // on its own wallpaper.
         let paneLayout = peerInfoChatPaneLayout(size: size, topInset: topInset, navigationHeight: navigationHeight, hasExternalWallpaper: self.externalWallpaper != nil)
-        let chatTopInset = paneLayout.chatTopInset
         let chatFrame = paneLayout.chatFrame
         if let wallpaperClipView = self.wallpaperClipView, let clipFrame = paneLayout.wallpaperClipFrame, let portalFrame = paneLayout.wallpaperPortalFrame {
             transition.updateFrame(view: wallpaperClipView, frame: clipFrame)

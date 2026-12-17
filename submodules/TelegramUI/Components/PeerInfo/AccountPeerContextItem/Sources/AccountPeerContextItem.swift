@@ -156,7 +156,6 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
                 )
             }
             
-            let verticalOrigin = floor((size.height - textSize.height) / 2.0)
             let titleLayout = AccountPeerContextItemTitleLayout(
                 textOrigin: CGPoint(x: iconSideInset + 40.0, y: verticalOrigin),
                 availableWidth: size.width - sideInset - rightTextInset,

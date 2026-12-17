@@ -3405,6 +3405,7 @@ final class ShareWithPeersScreenComponent: Component {
                 self.scrollView.bounds = scrollBounds
                 transition.animateBoundsOrigin(view: self.scrollView, from: CGPoint(x: 0.0, y: visibleDifference), to: CGPoint(), additive: true)
             }
+            let stoppedScrolling = contentSize.height + contentInset.bottom <= availableSize.height
             if stoppedScrolling && self.scrollView.bounds.minY != 0.0 {
                 // The content now fits: a sheet that stopped scrolling rests at its top again.
                 let previousMinY = self.scrollView.bounds.minY

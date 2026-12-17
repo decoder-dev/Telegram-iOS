@@ -22,7 +22,9 @@ final class SectionHeaderComponent: Component {
         title: String,
         actionTitle: String?,
         fontSize: CGFloat,
-        action: (() -> Void)?
+        action: (() -> Void)?,
+        leftInset: CGFloat = 0.0,
+        rightInset: CGFloat = 0.0
     ) {
         self.theme = theme
         self.style = style

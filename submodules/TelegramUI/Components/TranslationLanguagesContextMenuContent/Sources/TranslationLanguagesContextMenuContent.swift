@@ -131,8 +131,8 @@ public final class TranslationLanguagesContextMenuContent: ContextControllerItem
             updateHighlightBackground(view: self.highlightBackgroundView, presentationData: presentationData, itemSize: size)
 
             self.titleLabelNode.attributedText = NSAttributedString(string: presentationData.strings.Common_Back, font: Font.regular(presentationData.listsFontSize.baseDisplaySize), textColor: presentationData.theme.contextMenu.primaryColor)
-            let titleSize = self.titleLabelNode.updateLayout(CGSize(width: size.width - sideInset - standardIconWidth, height: 100.0))
-            self.titleLabelNode.frame = CGRect(origin: CGPoint(x: sideInset + 36.0, y: floor((size.height - titleSize.height) / 2.0)), size: titleSize)
+            let titleSize = self.titleLabelNode.updateLayout(CGSize(width: size.width - TranslationLanguagesContextMenuLayout.sideInset - TranslationLanguagesContextMenuLayout.standardIconWidth, height: 100.0))
+            self.titleLabelNode.frame = CGRect(origin: CGPoint(x: TranslationLanguagesContextMenuLayout.sideInset + 36.0, y: floor((size.height - titleSize.height) / 2.0)), size: titleSize)
 
             if let iconImage = self.iconNode.image {
                 self.iconNode.frame = TranslationLanguagesContextMenuLayout.iconFrame(itemSize: size, iconSize: iconImage.size)
@@ -247,7 +247,7 @@ public final class TranslationLanguagesContextMenuContent: ContextControllerItem
                 updateHighlightBackground(view: self.highlightBackgroundView, presentationData: presentationData, itemSize: size)
 
                 self.titleLabelNode.attributedText = NSAttributedString(string: self.displayTitle ?? "", font: Font.regular(presentationData.listsFontSize.baseDisplaySize), textColor: presentationData.theme.contextMenu.primaryColor)
-                let maxTextWidth: CGFloat = size.width - sideInset
+                let maxTextWidth: CGFloat = size.width - TranslationLanguagesContextMenuLayout.sideInset
 
                 let titleSize = self.titleLabelNode.updateLayout(CGSize(width: maxTextWidth, height: 100.0))
                 self.titleLabelNode.frame = CGRect(origin: CGPoint(x: titleX, y: floor((size.height - titleSize.height) / 2.0)), size: titleSize)

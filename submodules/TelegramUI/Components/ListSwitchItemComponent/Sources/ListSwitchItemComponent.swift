@@ -19,6 +19,7 @@ public final class ListSwitchItemComponent: Component {
         title: String,
         value: Bool,
         fontSize: CGFloat = 17.0,
+        accessibility: ComponentAccessibility? = nil,
         valueUpdated: @escaping (Bool) -> Void
     ) {
         self.theme = theme
