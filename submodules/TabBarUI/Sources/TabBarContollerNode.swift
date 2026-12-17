@@ -506,7 +506,8 @@ final class TabBarControllerNode: ASDisplayNode {
                             background: .panel
                         )
                     },
-                    centerAlignmentIfPossible: true
+                    centerAlignmentIfPossible: true,
+                    fontSize: self.contentFontSize
                 )),
                 environment: {},
                 containerSize: toolbarFrame.size

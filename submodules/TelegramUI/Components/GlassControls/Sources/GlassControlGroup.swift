@@ -86,6 +86,7 @@ public final class GlassControlGroupComponent: Component {
     public let items: [Item]
     public let minWidth: CGFloat
     public let textHorizontalInset: CGFloat
+    public let glassBlurRadius: CGFloat?
     public let fontSize: CGFloat
 
     public init(
@@ -95,6 +96,7 @@ public final class GlassControlGroupComponent: Component {
         items: [Item],
         minWidth: CGFloat,
         textHorizontalInset: CGFloat = 10.0,
+        glassBlurRadius: CGFloat? = nil,
         fontSize: CGFloat = 17.0
     ) {
         self.theme = theme
@@ -103,6 +105,7 @@ public final class GlassControlGroupComponent: Component {
         self.items = items
         self.minWidth = minWidth
         self.textHorizontalInset = textHorizontalInset
+        self.glassBlurRadius = glassBlurRadius
         self.fontSize = fontSize
     }
 
@@ -125,7 +128,7 @@ public final class GlassControlGroupComponent: Component {
         if lhs.textHorizontalInset != rhs.textHorizontalInset {
             return false
         }
-        if lhs.fontSize != rhs.fontSize {
+        if lhs.fontSize != rhs.fontSize || lhs.glassBlurRadius != rhs.glassBlurRadius {
             return false
         }
         return true
@@ -244,7 +247,7 @@ public final class GlassControlGroupComponent: Component {
                     ))
                 case let .text(string):
                     content = AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: string, font: Font.medium(component.fontSize), textColor: foregroundColor))
+                        text: .plain(NSAttributedString(string: string, font: Font.medium(component.fontSize), textColor: itemForegroundColor))
                     ))
                     itemInsets.left = component.textHorizontalInset
                     itemInsets.right = itemInsets.left
@@ -336,6 +339,7 @@ public final class GlassControlGroupComponent: Component {
             transition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: size))
             
             self.lastGlassParams = (size, tintColor, component.theme.overallDarkAppearance)
+            self.backgroundView.nativeBlurRadius = component.glassBlurRadius
             self.backgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: tintColor, isInteractive: true, isVisible: !self.isGlassHidden, transition: transition)
             self.backgroundView.isUserInteractionEnabled = isInteractive
             

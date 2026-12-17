@@ -207,6 +207,7 @@ public final class GlassControlPanelComponent: Component {
                         items: leftItem.items,
                         minWidth: leftItem.minWidth ?? availableSize.height,
                         textHorizontalInset: leftItem.textHorizontalInset,
+                        glassBlurRadius: component.glassBlurRadius,
                         fontSize: component.fontSize
                     )),
                     environment: {},
@@ -276,6 +277,7 @@ public final class GlassControlPanelComponent: Component {
                         items: rightItem.items,
                         minWidth: rightItem.minWidth ?? availableSize.height,
                         textHorizontalInset: rightItem.textHorizontalInset,
+                        glassBlurRadius: component.glassBlurRadius,
                         fontSize: component.fontSize
                     )),
                     environment: {},
@@ -362,6 +364,7 @@ public final class GlassControlPanelComponent: Component {
                         items: centralItem.items,
                         minWidth: centralItem.minWidth ?? (centralItem.keepWide ? 165.0 : availableSize.height),
                         textHorizontalInset: centralItem.textHorizontalInset,
+                        glassBlurRadius: component.glassBlurRadius,
                         fontSize: component.fontSize
                     )),
                     environment: {},
