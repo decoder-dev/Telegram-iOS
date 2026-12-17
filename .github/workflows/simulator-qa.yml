@@ -617,6 +617,10 @@ jobs:
           fetch-depth: 1
           submodules: false
 
+      - name: Select native Lean toolchain on Intel Mac
+        if: runner.arch == 'X64'
+        run: python3 build-system/lean/select_macos_toolchain.py
+
       - name: Fix submodule URLs for forks
         run: |
           git config --file=.gitmodules submodule.submodules/rlottie/rlottie.url \
