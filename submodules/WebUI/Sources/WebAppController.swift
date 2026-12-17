@@ -4281,8 +4281,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 edgeEffectColor: backgroundColor,
                 accentButtonColor: self.presentationData.theme.list.itemCheckColors.fillColor,
                 accentDisabledButtonColor: self.presentationData.theme.chat.inputPanel.panelControlDisabledColor,
-                accentForegroundColor: self.presentationData.theme.list.itemCheckColors.foregroundColor,
-                classicBackgroundColor: backgroundColor
+                accentForegroundColor: self.presentationData.theme.list.itemCheckColors.foregroundColor
             )
         } else {
             theme = NavigationBarTheme(rootControllerTheme: self.presentationData.theme)

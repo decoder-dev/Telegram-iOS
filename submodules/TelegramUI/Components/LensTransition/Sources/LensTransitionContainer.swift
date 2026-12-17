@@ -41,7 +41,12 @@ public final class LensTransitionContainer: UIView {
     private var replacementVisibilityAssertion: AnyObject?
     private var closingLift: (() -> Void)?
 
-    public static let isMorphSupported = false
+    public static var isMorphSupported: Bool {
+        if #available(iOS 26.0, *) {
+            return LiquidMorphTransition.isSupported
+        }
+        return false
+    }
 
     public var contentsView: UIView {
         return self.backgroundView.contentView

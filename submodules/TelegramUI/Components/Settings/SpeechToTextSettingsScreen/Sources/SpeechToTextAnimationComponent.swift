@@ -6,20 +6,44 @@ import AppBundle
 import AudioBlob
 import ChatTextInputMediaRecordingButton
 
-/// The dictation info sheet shows a voice waveform turning into text. The bars respond to voice levels, then break into
-/// particles that gather around the microphone and are absorbed by the same solid-color recording blob used by chats.
+/// The dictation info sheet's header, after Telegram for Android's: a voice's waveform runs at the microphone from the
+/// left and comes out on the right as text, everything moving right at one speed. The bars are alive as a voice's levels
+/// are (each pulses, and a ripple runs along them), and they feel the button's gravity: near it they speed up, bow
+/// towards it and narrow into a funnel, shivering. Near the microphone each bar falls apart into dust (as a message the
+/// Thanos way) that the button sucks in like a black hole: the grains drift out; some peel off up and down and go
+/// straight in, the rest join a slow disk circling the button clockwise all round it, then dive in, trailing. The button stays a round, still circle of
+/// the accent (it only breathes, and shrinks a little as it takes the dust in), over the chat's own recording blob (the
+/// liquid glass one, or the previous one while the server has glass switched off), whose waves swell with the dust.
+/// Sparks circle the button like an accretion disk, faster as they spiral in, until it swallows them.
 public final class SpeechToTextAnimationComponent: Component {
     public let accentColor: UIColor
+    public let isDark: Bool
+    /// The chat's liquid glass recording blob (`ChatRecordingBlobView`); otherwise the previous one (`VoiceBlobView`).
+    public let usesGlassBlob: Bool
+    /// Energy saving: the glass blob keeps only its centre circle, still.
+    public let isFlat: Bool
     /// The words that come out of the microphone (a sample dictation), repeated.
     public let text: String
 
-    public init(accentColor: UIColor, text: String) {
+    public init(accentColor: UIColor, isDark: Bool, usesGlassBlob: Bool, isFlat: Bool, text: String) {
         self.accentColor = accentColor
+        self.isDark = isDark
+        self.usesGlassBlob = usesGlassBlob
+        self.isFlat = isFlat
         self.text = text
     }
 
     public static func ==(lhs: SpeechToTextAnimationComponent, rhs: SpeechToTextAnimationComponent) -> Bool {
         if lhs.accentColor != rhs.accentColor {
+            return false
+        }
+        if lhs.isDark != rhs.isDark {
+            return false
+        }
+        if lhs.usesGlassBlob != rhs.usesGlassBlob {
+            return false
+        }
+        if lhs.isFlat != rhs.isFlat {
             return false
         }
         if lhs.text != rhs.text {
@@ -31,7 +55,8 @@ public final class SpeechToTextAnimationComponent: Component {
     /// Sizes in points, measured on Android's recording (dp) where they come from it.
     private enum Metrics {
         static let circleDiameter: CGFloat = 72.0
-        /// The legacy recording blob uses a centre circle 0.45 of this view, so 72 points.
+        /// The blob view: its centre circle is 0.45 of it (the glass blob's `centreScale`, the previous blob's least
+        /// small blob scale), so 72 points.
         static let blobSide: CGFloat = 160.0
         static let micSize = CGSize(width: 22.0, height: 30.25)
         static let barWidth: CGFloat = 3.0
@@ -126,14 +151,16 @@ public final class SpeechToTextAnimationComponent: Component {
         private let textLayers: [CALayer] = [CALayer(), CALayer()]
         private var textCycleWidth: CGFloat = 1.0
 
+        private var glassBlobView: ChatRecordingBlobView?
         private var voiceBlobView: VoiceBlobView?
         private let micView = UIImageView()
         /// The sparks, over the blob: dots and four-pointed stars, by opacity (`sparkLayers[shape * 3 + opacity]`).
         private let sparksContainer = CALayer()
         private let sparkLayers: [CAShapeLayer] = (0 ..< 6).map { _ in CAShapeLayer() }
 
-        /// The solid accent button over the recording blob.
+        /// The button over the blob's centre: the accent, with a faint glass rim.
         private let buttonFill = CAShapeLayer()
+        private let buttonRim = CAShapeLayer()
         /// How much the button is gulping (0...1), eased towards the dust reaching it.
         private var gulp: CGFloat = 0.0
 
@@ -181,6 +208,9 @@ public final class SpeechToTextAnimationComponent: Component {
 
             self.micView.contentMode = .scaleToFill
 
+            self.buttonRim.fillColor = UIColor.clear.cgColor
+            self.buttonRim.lineWidth = 1.0
+
             for (i, layer) in self.sparkLayers.enumerated() {
                 layer.lineWidth = 0.0
                 layer.opacity = View.dustOpacities[i % 3]
@@ -213,17 +243,35 @@ public final class SpeechToTextAnimationComponent: Component {
             let previous = self.component
             self.component = component
 
-            if self.voiceBlobView == nil {
+            if previous?.usesGlassBlob != component.usesGlassBlob {
+                self.glassBlobView?.removeFromSuperview()
+                self.glassBlobView = nil
+                self.voiceBlobView?.removeFromSuperview()
+                self.voiceBlobView = nil
                 let blobFrame = CGRect(origin: CGPoint(), size: CGSize(width: Metrics.blobSide, height: Metrics.blobSide))
-                let blobView = VoiceBlobView(frame: blobFrame, maxLevel: 4.0, smallBlobRange: (0.45, 0.55), mediumBlobRange: (0.52, 0.87), bigBlobRange: (0.57, 1.0))
-                self.voiceBlobView = blobView
-                self.addSubview(blobView)
+                if component.usesGlassBlob {
+                    let blobView = ChatRecordingBlobView(frame: blobFrame)
+                    self.glassBlobView = blobView
+                    self.addSubview(blobView)
+                } else {
+                    // As the chat's mic button sets it up.
+                    let blobView = VoiceBlobView(frame: blobFrame, maxLevel: 4.0, smallBlobRange: (0.45, 0.55), mediumBlobRange: (0.52, 0.87), bigBlobRange: (0.57, 1.0))
+                    self.voiceBlobView = blobView
+                    self.addSubview(blobView)
+                }
                 self.layer.addSublayer(self.buttonFill)
+                self.layer.addSublayer(self.buttonRim)
                 self.addSubview(self.micView)
                 self.layer.addSublayer(self.dustContainer)
                 self.layer.addSublayer(self.sparksContainer)
             }
-            if previous?.accentColor != component.accentColor || previous == nil {
+            if previous?.accentColor != component.accentColor || previous?.isDark != component.isDark || previous?.isFlat != component.isFlat || previous?.usesGlassBlob != component.usesGlassBlob {
+                if let blobView = self.glassBlobView {
+                    blobView.isDarkAppearance = component.isDark
+                    blobView.isFlat = component.isFlat
+                    blobView.setColor(component.accentColor)
+                    blobView.startAnimating()
+                }
                 if let blobView = self.voiceBlobView {
                     blobView.setColor(component.accentColor)
                     blobView.startAnimating(immediately: true)
@@ -239,6 +287,7 @@ public final class SpeechToTextAnimationComponent: Component {
                     layer.fillColor = component.accentColor.cgColor
                 }
                 self.buttonFill.fillColor = component.accentColor.cgColor
+                self.buttonRim.strokeColor = UIColor(white: 1.0, alpha: component.isDark ? 0.16 : 0.26).cgColor
             }
             if previous?.text != component.text || previous?.accentColor != component.accentColor {
                 self.updateText(component.text, color: component.accentColor.withMultipliedAlpha(0.85))
@@ -247,6 +296,8 @@ public final class SpeechToTextAnimationComponent: Component {
             let size = availableSize
             let center = CGPoint(x: floor(size.width * 0.5), y: floor(size.height * 0.5))
             let blobFrame = CGRect(origin: CGPoint(x: center.x - Metrics.blobSide * 0.5, y: center.y - Metrics.blobSide * 0.5), size: CGSize(width: Metrics.blobSide, height: Metrics.blobSide))
+            self.glassBlobView?.bounds = CGRect(origin: CGPoint(), size: blobFrame.size)
+            self.glassBlobView?.center = center
             self.voiceBlobView?.bounds = CGRect(origin: CGPoint(), size: blobFrame.size)
             self.voiceBlobView?.center = center
             self.micView.bounds = CGRect(origin: CGPoint(), size: Metrics.micSize)
@@ -261,7 +312,9 @@ public final class SpeechToTextAnimationComponent: Component {
             self.barsMask.frame = CGRect(origin: CGPoint(), size: barsFrame.size)
             self.barsLayer.frame = CGRect(origin: CGPoint(), size: barsFrame.size)
             self.dustContainer.frame = CGRect(origin: CGPoint(), size: size)
-            self.buttonFill.frame = CGRect(origin: CGPoint(), size: size)
+            for layer in [self.buttonFill, self.buttonRim] {
+                layer.frame = CGRect(origin: CGPoint(), size: size)
+            }
             for layer in self.dustLayers {
                 layer.frame = CGRect(origin: CGPoint(), size: size)
             }
@@ -477,11 +530,13 @@ public final class SpeechToTextAnimationComponent: Component {
                 layer.position = CGPoint(x: x + layer.bounds.width * 0.5, y: textY + layer.bounds.height * 0.5)
             }
             self.buttonFill.path = buttonPath
+            self.buttonRim.path = buttonPath
             self.micView.transform = CGAffineTransform(scaleX: buttonScale, y: buttonScale)
             CATransaction.commit()
 
             // The blob's waves swell with the dust that reaches it, and it throws more sparks.
             let blobLevel = min(Metrics.maxBlobLevel, arriving / Metrics.arrivingGrainsPerLevel)
+            self.glassBlobView?.updateLevel(blobLevel)
             self.voiceBlobView?.updateLevel(blobLevel)
             self.updateSparks(time: time, center: CGPoint(x: centerX, y: centerY), level: blobLevel)
         }

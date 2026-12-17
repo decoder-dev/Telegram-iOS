@@ -16,9 +16,9 @@ import LottieComponent
 import LegacyInstantVideoController
 import GlassBackgroundComponent
 import ComponentDisplayAdapters
+import LiquidGlassShapes
 
 private let offsetThreshold: CGFloat = 10.0
-private let micDecorationCenterScale: CGFloat = 0.45
 
 /// The recording decoration's size; the Objective-C button centres it on itself.
 private let micDecorationSize = CGSize(width: 220.0, height: 220.0)
@@ -262,7 +262,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     public var contentContainer: (UIView, CGRect)? {
         if let _ = self.currentPresenter {
             let decoration = self.micDecoration
-            let diameter = decoration.bounds.width * micDecorationCenterScale
+            let diameter = decoration.bounds.width * CGFloat(ChatRecordingBlobAppearance.centreScale)
             return (decoration, CGSize(width: diameter, height: diameter).centered(in: decoration.bounds))
         } else {
             return nil
@@ -324,6 +324,11 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         }
     }
     
+    /// Whether the server has switched the liquid glass blob off, bringing back the previous one.
+    private var isGlassRecordingBlobDisabled: Bool {
+        return ChatRecordingBlobKillswitch.isActive(appConfigurationValue: self.context.getAppConfigValue)
+    }
+
     private var micDecorationValue: (UIView & TGModernConversationInputMicButtonDecoration)?
     /// Set from `animateOut` until the next `animateIn`: the recording UI is going away, the blob can no longer fly.
     private var isAnimatingOut = false
@@ -334,16 +339,26 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
             return micDecorationValue
         }
         let theme = self.hidesOnLock ? defaultDarkColorPresentationTheme : self.theme
-        let blobView = VoiceBlobView(
-            frame: CGRect(origin: CGPoint(), size: micDecorationSize),
-            maxLevel: 4,
-            smallBlobRange: (0.45, 0.55),
-            mediumBlobRange: (0.52, 0.87),
-            bigBlobRange: (0.57, 1.00)
-        )
-        blobView.setColor(theme.chat.inputPanel.actionControlFillColor)
-        blobView.hitTestSize = 110.0
-        let decoration: UIView & TGModernConversationInputMicButtonDecoration = blobView
+        let decoration: UIView & TGModernConversationInputMicButtonDecoration
+        if self.isGlassRecordingBlobDisabled {
+            let blobView = VoiceBlobView(
+                frame: CGRect(origin: CGPoint(), size: micDecorationSize),
+                maxLevel: 4,
+                smallBlobRange: (0.45, 0.55),
+                mediumBlobRange: (0.52, 0.87),
+                bigBlobRange: (0.57, 1.00)
+            )
+            blobView.setColor(theme.chat.inputPanel.actionControlFillColor)
+            blobView.hitTestSize = 110.0
+            decoration = blobView
+        } else {
+            let blobView = ChatRecordingBlobView(frame: CGRect(origin: CGPoint(), size: micDecorationSize))
+            blobView.hitTestSize = 110.0
+            blobView.isDarkAppearance = theme.overallDarkAppearance
+            blobView.isFlat = !self.context.sharedContext.energyUsageSettings.fullTranslucency
+            blobView.setColor(theme.chat.inputPanel.actionControlFillColor)
+            decoration = blobView
+        }
         self.micDecorationValue = decoration
         return decoration
     }
@@ -408,6 +423,9 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         
         self.centerOffset = CGPoint(x: 0.0, y: -1.0 + UIScreenPixel)
         
+        if !self.isGlassRecordingBlobDisabled {
+            prewarmLiquidGlassShapes([.radial])
+        }
     }
     
     required public init?(coder aDecoder: NSCoder) {
@@ -505,6 +523,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         self.pallete = legacyInputMicPalette(from: theme)
         let decorationTheme = self.hidesOnLock ? defaultDarkColorPresentationTheme : self.theme
         self.micDecorationValue?.setColor(decorationTheme.chat.inputPanel.actionControlFillColor)
+        (self.micDecorationValue as? ChatRecordingBlobView)?.isDarkAppearance = decorationTheme.overallDarkAppearance
         (self.micLockValue as? LockView)?.updateTheme(theme)
         self.dictationTargetValue?.updateTheme(theme)
     }
@@ -772,6 +791,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
             }
         }
 
+        (micDecoration as? ChatRecordingBlobView)?.isFlat = !self.context.sharedContext.energyUsageSettings.fullTranslucency
         if self.context.sharedContext.energyUsageSettings.fullTranslucency {
             micDecoration.isHidden = false
             micDecoration.startAnimating()
@@ -834,7 +854,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         }
         // With the keyboard up the blob is in the keyboard's window and the message in the app's.
         let target = targetView.convertAcrossWindows(targetRect, to: container)
-        let centreDiameter = decoration.bounds.width * micDecorationCenterScale
+        let centreDiameter = decoration.bounds.width * CGFloat(ChatRecordingBlobAppearance.centreScale)
         guard centreDiameter > 0.0, target.width > 0.0, target.midX.isFinite, target.midY.isFinite else {
             return false
         }
@@ -875,7 +895,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
             return false
         }
         let target = targetView.convertAcrossWindows(targetRect, to: container)
-        let centreDiameter = decoration.bounds.width * micDecorationCenterScale
+        let centreDiameter = decoration.bounds.width * CGFloat(ChatRecordingBlobAppearance.centreScale)
         guard centreDiameter > 0.0, target.width > 0.0, target.midX.isFinite, target.midY.isFinite else {
             return false
         }

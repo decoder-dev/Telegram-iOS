@@ -1,4 +1,4 @@
-"""Source checks for the classic rendering used by the fork."""
+"""Source checks for the native glass rendering used by the fork."""
 
 from pathlib import Path
 import unittest
@@ -17,7 +17,7 @@ def read(path):
     return (ROOT / path).read_text(encoding='utf-8')
 
 
-class ClassicSurfaces(unittest.TestCase):
+class GlassSurfaces(unittest.TestCase):
     def test_chat_bubbles_use_theme_fill_and_wallpaper(self):
         item = read(BUBBLE)
         self.assertIn('strongSelf.backgroundNode.setType(type: backgroundType', item)
@@ -37,19 +37,19 @@ class ClassicSurfaces(unittest.TestCase):
                 self.assertNotRegex(read(path), r'glassBubble|GlassBubbles')
         self.assertNotIn('Стеклянные пузыри', read(EXTRAS))
 
-    def test_common_controls_and_call_waves_use_flat_color(self):
+    def test_native_glass_and_legacy_fallback(self):
         surface = read(f'{SURFACES}/GlassBackgroundComponent.swift')
-        self.assertIn('transition.setBackgroundColor(view: self.backgroundView, color: tintColor.surfaceColor', surface)
-        # Upstream retains glass APIs and demo code in the source tree, but the app's shared surface is
-        # explicitly backed by an opaque themed UIView implementation.
-        self.assertIn('private let backgroundView = ClassicSurfaceView(frame: .zero)', surface)
-        self.assertIn('public static let useCustomGlassImpl = true', surface)
-        self.assertNotIn('UIVisualEffectView(effect: UIGlassEffect', surface)
-        self.assertNotIn('UIVisualEffectView(effect: UIGlassContainerEffect', surface)
-        self.assertNotIn('createBackdropLayer()', read(f'{SURFACES}/LegacyGlassView.swift').split('final class ClassicSurfaceView:')[1])
-        self.assertNotIn('_UILiquidLensView', read(f'{COMPONENTS}/LiquidLens/Sources/LiquidLensView.swift'))
+        self.assertIn('public static var useCustomGlassImpl: Bool = false', surface)
+        self.assertIn('UIGlassEffect(style:', surface)
+        self.assertIn('UIGlassContainerEffect()', surface)
+        self.assertIn('LegacyGlassView(frame:', surface)
+        for path in ['Telegram/BUILD', 'Telegram/Telegram-iOS/Info.plist', 'Telegram/Telegram-iOS/InfoBazel.plist']:
+            self.assertNotIn('UIDesignRequiresCompatibility', read(path))
+        for path in ['submodules/TabBarUI/Sources/TabBarContollerNode.swift', 'submodules/SettingsUI/Sources/BananaTabBarPreviewItem.swift']:
+            self.assertIn('usesClassicAppearance: false', read(path))
+        self.assertNotIn('classicBackgroundColor:', read('submodules/TelegramPresentationData/Sources/ComponentsThemes.swift'))
 
-        # LiquidGlassShapes remains in the upstream tree for reference, but the app must not compile or start it.
+    def test_call_and_recording_visuals(self):
         call_bar = read('submodules/TelegramCallsUI/Sources/CallStatusBarNode.swift')
         self.assertIn('private let gradientLayer: CAGradientLayer', call_bar)
         self.assertNotIn('CallStatusBarWavesLayer', call_bar)
@@ -59,41 +59,23 @@ class ClassicSurfaces(unittest.TestCase):
 
         composer = read('submodules/TelegramUI/Components/ChatTextInputMediaRecordingButton/Sources/ChatTextInputMediaRecordingButton.swift')
         self.assertIn('VoiceBlobView(', composer)
-        self.assertNotIn('ChatRecordingBlobView', composer)
-        self.assertNotIn('LiquidGlassShapes', composer)
-        for path in ['ChatRecordingBlobView.swift', 'ChatRecordingBlobMotion.swift', 'ChatRecordingBlobKillswitch.swift']:
-            self.assertFalse((ROOT / f'{COMPONENTS}/ChatTextInputMediaRecordingButton/Sources/{path}').exists(), path)
-
-        for path in [
-            'submodules/TelegramCallsUI/Sources/PresentationCall.swift',
-            'submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift',
-            'submodules/TelegramUI/Sources/AppDelegate.swift',
-        ]:
-            source = read(path)
-            self.assertNotIn('import LiquidGlassShapes', source, path)
-            self.assertNotIn('prewarmLiquidGlassShapes', source, path)
-
-        dictation = read('submodules/TelegramUI/Components/Settings/SpeechToTextSettingsScreen/Sources/SpeechToTextAnimationComponent.swift')
+        self.assertIn('ChatRecordingBlobView', composer)
+        self.assertIn('self.cancelTranslation = 0.0', composer)
+        dictation = read(f'{COMPONENTS}/Settings/SpeechToTextSettingsScreen/Sources/SpeechToTextAnimationComponent.swift')
+        self.assertIn('ChatRecordingBlobView', dictation)
         self.assertIn('VoiceBlobView(', dictation)
-        self.assertNotIn('ChatRecordingBlobView', dictation)
-        dictation_screen = read('submodules/TelegramUI/Components/Settings/SpeechToTextSettingsScreen/Sources/SpeechToTextInfoScreen.swift')
-        self.assertNotIn('ChatRecordingBlobKillswitch', dictation_screen)
-        self.assertNotIn('usesGlassBlob', dictation_screen)
+        self.assertIn('ChatRecordingBlobKillswitch', read(f'{COMPONENTS}/Settings/SpeechToTextSettingsScreen/Sources/SpeechToTextInfoScreen.swift'))
 
-    def test_mini_app_custom_header_keeps_classic_controls(self):
+    def test_mini_app_custom_header_keeps_theme_colors(self):
         controller = read('submodules/WebUI/Sources/WebAppController.swift')
         theme_update = controller.split('fileprivate func updateNavigationBarTheme', 1)[1].split('@objc fileprivate func cancelPressed', 1)[0]
-        self.assertIn('classicBackgroundColor: backgroundColor', theme_update)
+        self.assertNotIn('classicBackgroundColor:', theme_update)
         self.assertIn('buttonColor: textColor', theme_update)
         self.assertIn('NavigationBarStrings(presentationStrings: strings)', theme_update)
 
-    def test_action_sheets_and_context_menus_use_classic_appearance(self):
-        sheet = read('submodules/Display/Source/ActionSheetItemGroupNode.swift')
-        self.assertIn('private static let groupCornerRadius: CGFloat = 16.0', sheet)
-        self.assertIn('self.clippingNode.cornerRadius = ActionSheetItemGroupNode.groupCornerRadius', sheet)
-        self.assertNotIn('.systemMaterial', sheet)
-        menu = read(f'{COMPONENTS}/LensTransition/Sources/LensTransitionContainer.swift')
-        self.assertIn('isMorphSupported = false', menu)
+    def test_context_menu_respects_reduce_motion(self):
+        self.assertIn('return LiquidMorphTransition.isSupported', read(f'{COMPONENTS}/LensTransition/Sources/LensTransitionContainer.swift'))
+        self.assertIn('!UIAccessibility.isReduceMotionEnabled', read(f'{COMPONENTS}/LensTransition/Sources/LiquidMorphTransition.swift'))
 
 
 class ChatTitleSize(unittest.TestCase):

@@ -88,6 +88,7 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
         let button = Child(ButtonComponent.self)
 
         return { context in
+            let component = context.component
             let environment = context.environment[ViewControllerComponentContainer.Environment.self].value
             let state = context.state
 
@@ -105,9 +106,13 @@ private final class SpeechToTextInfoSheetContent: CombinedComponent {
             var contentSize = CGSize(width: context.availableSize.width, height: 18.0)
 
             // The chat's recording blob, as the mic button picks it.
+            let usesGlassBlob = !ChatRecordingBlobKillswitch.isActive(appConfigurationValue: component.context.getAppConfigValue)
             let animation = animation.update(
                 component: SpeechToTextAnimationComponent(
                     accentColor: linkColor,
+                    isDark: theme.overallDarkAppearance,
+                    usesGlassBlob: usesGlassBlob,
+                    isFlat: !component.context.sharedContext.energyUsageSettings.fullTranslucency,
                     text: strings.SpeechToTextInfo_Sample
                 ),
                 availableSize: CGSize(width: context.availableSize.width, height: 168.0),

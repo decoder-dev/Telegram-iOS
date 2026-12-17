@@ -23,7 +23,7 @@ public final class GlassBarButtonComponent: Component {
     public let component: AnyComponentWithIdentity<Empty>
     public let action: ((UIView) -> Void)?
     public let tag: AnyObject?
-    public let accessibilityLabel: String?
+    public let accessibility: ComponentAccessibility?
 
     public init(
         size: CGSize?,
@@ -36,7 +36,7 @@ public final class GlassBarButtonComponent: Component {
         component: AnyComponentWithIdentity<Empty>,
         action: ((UIView) -> Void)?,
         tag: AnyObject? = nil,
-        accessibilityLabel: String? = nil
+        accessibility: ComponentAccessibility? = nil
     ) {
         self.size = size
         self.backgroundColor = backgroundColor
@@ -48,7 +48,7 @@ public final class GlassBarButtonComponent: Component {
         self.component = component
         self.action = action
         self.tag = tag
-        self.accessibilityLabel = accessibilityLabel
+        self.accessibility = accessibility
     }
 
     public static func ==(lhs: GlassBarButtonComponent, rhs: GlassBarButtonComponent) -> Bool {
@@ -76,10 +76,10 @@ public final class GlassBarButtonComponent: Component {
         if lhs.component != rhs.component {
             return false
         }
-        if lhs.accessibilityLabel != rhs.accessibilityLabel {
+        if lhs.tag !== rhs.tag {
             return false
         }
-        if lhs.tag !== rhs.tag {
+        if lhs.accessibility != rhs.accessibility {
             return false
         }
         return true
@@ -188,10 +188,17 @@ public final class GlassBarButtonComponent: Component {
             self.component = component
             
             self.containerView.isEnabled = component.isEnabled
-            if component.accessibilityLabel != nil || previousComponent?.accessibilityLabel != nil {
-                self.containerView.isAccessibilityElement = component.accessibilityLabel != nil && component.isVisible
-                self.containerView.accessibilityLabel = component.accessibilityLabel
-                self.containerView.accessibilityTraits = .button
+            self.apply(accessibility: component.accessibility, defaultTraits: component.isEnabled ? .button : [.button, .notEnabled])
+            if component.accessibility == nil {
+                // An icon-only button showing a standard navigation glyph reads its name ("Close") unless the call
+                // site labelled the view itself.
+                let inferredLabel = (component.component.component.wrapped as? BundleIconComponent).flatMap { ComponentAccessibilityStrings.label(navigationIconName: $0.name) }
+                if self.accessibilityLabel == nil || self.accessibilityLabel == self.inferredAccessibilityLabel {
+                    self.accessibilityLabel = inferredLabel
+                }
+                self.inferredAccessibilityLabel = inferredLabel
+            } else {
+                self.inferredAccessibilityLabel = nil
             }
             
             var componentView: ComponentView<Empty>
@@ -441,12 +448,32 @@ public final class BarComponentHostNode: ASDisplayNode {
 
 private class SimpleGlassView: UIView {
     private let backgroundNode: NavigationBackgroundNode
+    private let foregroundView: UIImageView
+    
+    private struct Params: Equatable {
+        let size: CGSize
+        let cornerRadius: CGFloat
+        let isDark: Bool
+        let tintColor: GlassBackgroundView.TintColor
+        
+        init(size: CGSize, cornerRadius: CGFloat, isDark: Bool, tintColor: GlassBackgroundView.TintColor) {
+            self.size = size
+            self.cornerRadius = cornerRadius
+            self.isDark = isDark
+            self.tintColor = tintColor
+        }
+    }
+    
+    private var params: Params?
+    
     public override init(frame: CGRect) {
-        self.backgroundNode = NavigationBackgroundNode(color: .clear, enableBlur: false)
+        self.backgroundNode = NavigationBackgroundNode(color: .black, enableBlur: true, customBlurRadius: 8.0)
+        self.foregroundView = UIImageView()
         
         super.init(frame: frame)
         
         self.addSubview(self.backgroundNode.view)
+        self.addSubview(self.foregroundView)
     }
         
     required public init?(coder: NSCoder) {
@@ -458,9 +485,27 @@ private class SimpleGlassView: UIView {
     }
     
     public func update(size: CGSize, cornerRadius: CGFloat, isDark: Bool, tintColor: GlassBackgroundView.TintColor, isInteractive: Bool = false, transition: ComponentTransition) {
-        self.backgroundNode.updateColor(color: tintColor.surfaceColor(isDark: isDark), transition: transition.containedViewLayoutTransition)
+        let colorValue: UIColor
+        switch tintColor.kind {
+        case .clear, .panel, .untinted:
+            if isDark {
+                colorValue = UIColor(white: 1.0, alpha: 0.025)
+            } else {
+                colorValue = UIColor(white: 1.0, alpha: 0.1)
+            }
+        case let .custom(_, color):
+            colorValue = color
+        }
+        self.backgroundNode.updateColor(color: colorValue, forceKeepBlur: colorValue.alpha != 1.0, transition: transition.containedViewLayoutTransition)
         self.backgroundNode.update(size: size, cornerRadius: cornerRadius, transition: transition.containedViewLayoutTransition)
         transition.setFrame(view: self.backgroundNode.view, frame: CGRect(origin: CGPoint(), size: size))
-
+                
+        transition.setFrame(view: self.foregroundView, frame: CGRect(origin: CGPoint(), size: size))
+        
+        let params = Params(size: size, cornerRadius: cornerRadius, isDark: isDark, tintColor: tintColor)
+        if self.params != params {
+            self.params = params
+            self.foregroundView.image = GlassBackgroundView.generateForegroundImage(size: size, isDark: isDark, fillColor: .clear)
+        }
     }
 }
