@@ -1795,7 +1795,7 @@ public final class StoryItemSetContainerComponent: Component {
                                 // DEBUG builds launched with `--force-voiceover-layout` behave the same for sighted use.
                                 // If VoiceOver is turned off while a story is held, a tap moves on.
                                 if progress >= 1.0 && canSwitch && !visibleItem.requestedNext {
-                                    if isVoiceOverRunningForLayout {
+                                    if UIAccessibility.isVoiceOverRunning {
                                         if !visibleItem.isHeldAtEndForAccessibility {
                                             visibleItem.isHeldAtEndForAccessibility = true
                                             self.updateIsProgressPaused()

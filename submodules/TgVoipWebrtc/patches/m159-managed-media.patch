@@ -192,7 +192,7 @@ index f1396ec..93869a5 100644
  
  template <typename T>
 diff --git a/tgcalls/group/GroupInstanceReferenceImpl.cpp b/tgcalls/group/GroupInstanceReferenceImpl.cpp
-index a029315..378df19 100644
+index a029315..67aa51e 100644
 --- a/tgcalls/group/GroupInstanceReferenceImpl.cpp
 +++ b/tgcalls/group/GroupInstanceReferenceImpl.cpp
 @@ -1,3 +1,5 @@
@@ -256,7 +256,7 @@ index a029315..378df19 100644
 +                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
 +                auto module = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
 +                if (module) {
-+                    return rtc::make_ref_counted<DefaultWrappedAudioDeviceModule>(module);
++                    return webrtc::make_ref_counted<DefaultWrappedAudioDeviceModule>(module);
 +                }
                  return PlatformInterface::SharedInstance()->wrapAudioDeviceModule(result);
              } else {
@@ -268,7 +268,7 @@ index a029315..378df19 100644
 +                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
 +                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
 +                if (moduleWithObserver) {
-+                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                    return webrtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
 +                }
                  return result;
              }
@@ -513,7 +513,7 @@ index 0000000..b7f3861
 +
 +}
 diff --git a/tgcalls/platform/darwin/CustomExternalCapturer.h b/tgcalls/platform/darwin/CustomExternalCapturer.h
-index e539eb2..d51938a 100644
+index e539eb2..d966fac 100644
 --- a/tgcalls/platform/darwin/CustomExternalCapturer.h
 +++ b/tgcalls/platform/darwin/CustomExternalCapturer.h
 @@ -17,6 +17,10 @@
@@ -522,13 +522,13 @@ index e539eb2..d51938a 100644
  
 +// Joker: attach the call's local outgoing view sink, like the camera capturer does.
 +// The external capturer forwards its raw frames to this sink; without it the local tile never receives a frame.
-+- (void)setUncroppedSink:(std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink;
++- (void)setUncroppedSink:(std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>>)sink;
 +
  @end
  #endif // WEBRTC_IOS
  #endif
 diff --git a/tgcalls/platform/darwin/CustomExternalCapturer.mm b/tgcalls/platform/darwin/CustomExternalCapturer.mm
-index 55682b4..a50e84a 100644
+index 55682b4..2550412 100644
 --- a/tgcalls/platform/darwin/CustomExternalCapturer.mm
 +++ b/tgcalls/platform/darwin/CustomExternalCapturer.mm
 @@ -24,7 +24,25 @@
@@ -550,8 +550,8 @@ index 55682b4..a50e84a 100644
 +    static std::mutex mutex;
 +    return mutex;
 +}
-+static std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> &uncroppedSinkStorage() {
-+    static std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> storage;
++static std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> &uncroppedSinkStorage() {
++    static std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> storage;
 +    return storage;
 +}
  
@@ -561,7 +561,7 @@ index 55682b4..a50e84a 100644
      return self;
  }
  
-+- (void)setUncroppedSink:(std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>)sink {
++- (void)setUncroppedSink:(std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>>)sink {
 +    std::lock_guard<std::mutex> lock(uncroppedSinkMutex());
 +    uncroppedSinkStorage() = sink;
 +}
@@ -575,7 +575,7 @@ index 55682b4..a50e84a 100644
      getObjCVideoSource(source)->OnCapturedFrame(videoFrame);
 +
 +    // Joker: mirror the frame to the local outgoing view, like the camera capturer does.
-+    std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink;
++    std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink;
 +    {
 +        std::lock_guard<std::mutex> lock(uncroppedSinkMutex());
 +        sink = uncroppedSinkStorage();
@@ -583,7 +583,7 @@ index 55682b4..a50e84a 100644
 +    if (sink) {
 +        RTCVideoFrame *localFrame = [[RTCVideoFrame alloc] initWithBuffer:rtcPixelBuffer rotation:rotation timeStampNs:timeStampNs];
 +        webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer;
-+        buffer = new rtc::RefCountedObject<webrtc::ObjCFrameBuffer>(localFrame.buffer);
++        buffer = new webrtc::RefCountedObject<webrtc::ObjCFrameBuffer>(localFrame.buffer);
 +        webrtc::VideoRotation localRotation = static_cast<webrtc::VideoRotation>(rotation);
 +        sink->OnFrame(webrtc::VideoFrame::Builder()
 +                .set_video_frame_buffer(buffer)
@@ -620,7 +620,7 @@ index 8d2bc2f..dabaecf 100644
              } else {
                  return nullptr;
 diff --git a/tgcalls/v2/InstanceV2CompatImpl.cpp b/tgcalls/v2/InstanceV2CompatImpl.cpp
-index 1ba965f..a0c1df6 100644
+index 1ba965f..ff0a68f 100644
 --- a/tgcalls/v2/InstanceV2CompatImpl.cpp
 +++ b/tgcalls/v2/InstanceV2CompatImpl.cpp
 @@ -1,3 +1,5 @@
@@ -688,7 +688,7 @@ index 1ba965f..a0c1df6 100644
 +            auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
 +            auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
 +            if (moduleWithObserver) {
-+                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)webrtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
 +            }
 +            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
          };
@@ -699,13 +699,13 @@ index 1ba965f..a0c1df6 100644
 +                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
 +                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
 +                if (moduleWithObserver) {
-+                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                    return webrtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
 +                }
                  return result;
              }
          }
 diff --git a/tgcalls/v2/InstanceV2Impl.cpp b/tgcalls/v2/InstanceV2Impl.cpp
-index df6d4e9..90bd6b1 100644
+index df6d4e9..98cfd27 100644
 --- a/tgcalls/v2/InstanceV2Impl.cpp
 +++ b/tgcalls/v2/InstanceV2Impl.cpp
 @@ -1,3 +1,5 @@
@@ -773,7 +773,7 @@ index df6d4e9..90bd6b1 100644
 +            auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
 +            auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
 +            if (moduleWithObserver) {
-+                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)webrtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
 +            }
 +            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
          };
@@ -784,13 +784,13 @@ index df6d4e9..90bd6b1 100644
 +                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
 +                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
 +                if (moduleWithObserver) {
-+                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                    return webrtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
 +                }
                  return result;
              }
          }
 diff --git a/tgcalls/v2/InstanceV2ReferenceImpl.cpp b/tgcalls/v2/InstanceV2ReferenceImpl.cpp
-index 85114ac..179a118 100644
+index 85114ac..04ba3f8 100644
 --- a/tgcalls/v2/InstanceV2ReferenceImpl.cpp
 +++ b/tgcalls/v2/InstanceV2ReferenceImpl.cpp
 @@ -1,3 +1,5 @@
@@ -858,7 +858,7 @@ index 85114ac..179a118 100644
 +            auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
 +            auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
 +            if (moduleWithObserver) {
-+                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)webrtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
 +            }
 +            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
          };
@@ -869,7 +869,7 @@ index 85114ac..179a118 100644
 +                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
 +                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
 +                if (moduleWithObserver) {
-+                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                    return webrtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
 +                }
                  return result;
              }
@@ -1034,10 +1034,10 @@ index 0000000..ea08310
 +#endif
 diff --git a/tgcalls/v2/ManagedSocketTypes.h b/tgcalls/v2/ManagedSocketTypes.h
 new file mode 100644
-index 0000000..8e51818
+index 0000000..0c168b2
 --- /dev/null
 +++ b/tgcalls/v2/ManagedSocketTypes.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,59 @@
 +#ifndef TGCALLS_V2_MANAGED_SOCKET_TYPES_H_
 +#define TGCALLS_V2_MANAGED_SOCKET_TYPES_H_
 +
@@ -1082,6 +1082,8 @@ index 0000000..8e51818
 +        _data.reset();
 +        _size = 0;
 +    }
++    char &operator[](size_t index) { return _data[index]; }
++    const char &operator[](size_t index) const { return _data[index]; }
 +    char *data() { return _data.get(); }
 +    const char *data() const { return _data.get(); }
 +    char *begin() { return data(); }
@@ -1407,7 +1409,7 @@ index a8b48a4..e817359 100644
              return nullptr;
          }
 diff --git a/tgcalls/v2/ReflectorRelayPortFactory.h b/tgcalls/v2/ReflectorRelayPortFactory.h
-index 381dd95..0abcc39 100644
+index 381dd95..7d7cb19 100644
 --- a/tgcalls/v2/ReflectorRelayPortFactory.h
 +++ b/tgcalls/v2/ReflectorRelayPortFactory.h
 @@ -2,6 +2,7 @@
@@ -1423,7 +1425,7 @@ index 381dd95..0abcc39 100644
  class ReflectorRelayPortFactory : public webrtc::RelayPortFactoryInterface {
  public:
 -    ReflectorRelayPortFactory(std::vector<RtcServer> servers, bool standaloneReflectorMode, uint32_t standaloneReflectorRoleId, webrtc::SocketFactory *underlyingSocketFactory, bool resolveRemoteCandidateIp);
-+    ReflectorRelayPortFactory(std::vector<RtcServer> servers, bool standaloneReflectorMode, uint32_t standaloneReflectorRoleId, webrtc::SocketFactory *underlyingSocketFactory, bool resolveRemoteCandidateIp, std::optional<Proxy> managedProxy);
++    ReflectorRelayPortFactory(std::vector<RtcServer> servers, bool standaloneReflectorMode, uint32_t standaloneReflectorRoleId, webrtc::SocketFactory *underlyingSocketFactory, bool resolveRemoteCandidateIp, std::optional<Proxy> managedProxy = std::nullopt);
      ~ReflectorRelayPortFactory() override;
      
      // This variant is used for UDP connection to the relay server
@@ -2859,7 +2861,7 @@ index 0000000..abb2c85
 +
 +#endif // TGCALLS_V2_SOCKS5_UDP_SOCKET_FACTORY_H_
 diff --git a/tgcalls/v2wasm/CallCoreHost.cpp b/tgcalls/v2wasm/CallCoreHost.cpp
-index 4c3fd33..08e6098 100644
+index 4c3fd33..408bbfe 100644
 --- a/tgcalls/v2wasm/CallCoreHost.cpp
 +++ b/tgcalls/v2wasm/CallCoreHost.cpp
 @@ -1,3 +1,5 @@
@@ -2927,7 +2929,7 @@ index 4c3fd33..08e6098 100644
 +        auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
 +        auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
 +        if (moduleWithObserver) {
-+            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++            return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)webrtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
 +        }
 +        return (webrtc::scoped_refptr<webrtc::AudioDeviceModule>)result;
      };
@@ -2941,7 +2943,7 @@ index 4c3fd33..08e6098 100644
 +                auto audioDeviceObserver = std::make_unique<JokerAudioDeviceObserverImpl>();
 +                auto moduleWithObserver = webrtc::CreateAudioDeviceWithDataObserver(result, std::move(audioDeviceObserver));
 +                if (moduleWithObserver) {
-+                    return rtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
++                    return webrtc::make_ref_counted<tgcalls::DefaultWrappedAudioDeviceModule>(moduleWithObserver);
 +                }
 +                return result;
 +            }

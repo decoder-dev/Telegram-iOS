@@ -118,6 +118,7 @@ public class InteractiveTransitionGestureRecognizer: UIPanGestureRecognizer {
     /// The view whose restrictions (horizontal gestures, `disablesInteractiveTransitionGestureRecognizer…`) apply at a
     /// point, when it is not the one `view.hitTest` returns (a container that takes every touch during a transition).
     public var gestureRestrictionsHitTest: ((CGPoint, UIEvent?) -> UIView?)?
+    public var centerDirectionsYieldToHorizontalGestures = false
     public var requiresHorizontalEdgeMovement = false
     
     public init(target: Any?, action: Selector?, allowedDirections: @escaping (CGPoint) -> InteractiveTransitionGestureRecognizerDirections, edgeWidth: InteractiveTransitionGestureRecognizerEdgeWidth = .constant(16.0)) {

@@ -1,5 +1,8 @@
 #import <TgVoipWebrtc/OngoingCallThreadLocalContext.h>
 #include <cstdint>
+#include <optional>
+#include "SharedAudioDeviceMixer.h"
+#include "BroadcastAudioChildModule.h"
 
 #import "MediaUtils.h"
 
@@ -190,7 +193,7 @@ public:
     int32_t RecordedDataIsAvailable(const void *audioSamples, size_t frames, size_t bytesPerFrame,
         size_t channels, uint32_t sampleRate, uint32_t totalDelayMS, int32_t clockDrift,
         uint32_t currentMicLevel, bool keyPressed, uint32_t &newMicLevel,
-        absl::optional<int64_t> estimatedCaptureTimeNS) override {
+        std::optional<int64_t> estimatedCaptureTimeNS) override {
         if (auto samples = process(audioSamples, frames, bytesPerFrame, channels, sampleRate)) {
             return _target->RecordedDataIsAvailable(samples, frames, bytesPerFrame, channels, sampleRate,
                 totalDelayMS, clockDrift, currentMicLevel, keyPressed, newMicLevel, estimatedCaptureTimeNS);
@@ -257,12 +260,12 @@ private:
     CallCaptureVoiceTransport _transport;
 };
 
-static rtc::scoped_refptr<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS> makeCallAudioDeviceIOS(
+static webrtc::scoped_refptr<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS> makeCallAudioDeviceIOS(
     bool disableAudioInput, bool enableSystemMute, const CallCaptureVoiceSettings &voiceSettings) {
     if (voiceSettings.enabled) {
-        return rtc::make_ref_counted<CallCaptureVoiceAudioDeviceIOS>(enableSystemMute, voiceSettings.params);
+        return webrtc::make_ref_counted<CallCaptureVoiceAudioDeviceIOS>(enableSystemMute, voiceSettings.params);
     }
-    return rtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, disableAudioInput,
+    return webrtc::make_ref_counted<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS>(false, disableAudioInput,
         enableSystemMute, disableAudioInput ? 2 : 1);
 }
 
@@ -840,7 +843,7 @@ public:
         RTC_DCHECK(tgcalls::StaticThreads::getThreads()->getWorkerThread()->IsCurrent());
         _safety = webrtc::PendingTaskSafetyFlag::Create();
         auto sourceDeviceModule = makeCallAudioDeviceIOS(disableAudioInput, enableSystemMute, voiceSettings);
-        _audioDeviceModule = rtc::make_ref_counted<WrappedAudioDeviceModuleIOS>(sourceDeviceModule);
+        _audioDeviceModule = webrtc::make_ref_counted<WrappedAudioDeviceModuleIOS>(sourceDeviceModule);
     }
     
     virtual ~SharedAudioDeviceModuleImpl() override {
@@ -2193,7 +2196,7 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
                 if (audioDeviceModule) {
                     return audioDeviceModule->getSyncAssumingSameThread()->audioDeviceModule();
                 } else {
-                    rtc::Thread *audioDeviceModuleThread = rtc::Thread::Current();
+                    webrtc::Thread *audioDeviceModuleThread = webrtc::Thread::Current();
                     auto resultModule = makeCallAudioDeviceIOS(false, false, CallCaptureVoiceSettings::current(false));
                     [queue dispatch:^{
                         __strong OngoingCallThreadLocalContextWebrtc *strongSelf = weakSelf;
@@ -2909,7 +2912,7 @@ allowAv1ScreencastSending:(bool)allowAv1ScreencastSending {
                     // This call's own share is wrapped in createWrappedAudioDeviceModule.
                     return audioDeviceModule->getSyncAssumingSameThread()->audioDeviceModule();
                 } else {
-                    rtc::Thread *audioDeviceModuleThread = rtc::Thread::Current();
+                    webrtc::Thread *audioDeviceModuleThread = webrtc::Thread::Current();
                     auto resultModule = makeCallAudioDeviceIOS(disableAudioInput, enableSystemMute,
                         CallCaptureVoiceSettings::current(disableAudioInput));
                     if (resultModule) {
@@ -3232,8 +3235,8 @@ allowAv1ScreencastSending:(bool)allowAv1ScreencastSending {
 #endif
                 }
                 
-                std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
-                std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> cloneSink;
+                std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink = [remoteRenderer getSink];
+                std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> cloneSink;
                 if (cloneRenderer) {
                     cloneSink = [cloneRenderer getSink];
                 }

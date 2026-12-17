@@ -1112,7 +1112,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
                                             isFirstTime = false
                                             // A video opens with its controls hidden, except under VoiceOver (see
                                             // `GalleryControllerNode.setControlsHidden`).
-                                            if item is UniversalVideoGalleryItem && !isVoiceOverRunningForLayout {
+                                            if item is UniversalVideoGalleryItem && !UIAccessibility.isVoiceOverRunning {
                                             } else {
                                                 strongSelf.galleryNode.areControlsHidden = false
                                             }

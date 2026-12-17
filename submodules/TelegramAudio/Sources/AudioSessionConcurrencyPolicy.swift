@@ -72,7 +72,7 @@ func audioSessionCategory(for type: ManagedAudioSessionType, headphones: Bool, o
         return .playback
     case .record, .voiceCall, .videoCall:
         return .playAndRecord
-    case .playWithPossiblePortOverride:
+    case .playWithPossiblePortOverride, .playWithPossiblePortOverrideAndMixWithOthers:
         if headphones {
             return .playback
         } else {
@@ -96,9 +96,12 @@ private func audioSessionOptions(for type: ManagedAudioSessionType, category: Au
         }
     case .ambient:
         options.insert(.mixWithOthers)
-    case .playWithPossiblePortOverride:
+    case .playWithPossiblePortOverride, .playWithPossiblePortOverrideAndMixWithOthers:
         if case .playAndRecord = category {
             options.insert(.allowBluetoothA2DP)
+        }
+        if type == .playWithPossiblePortOverrideAndMixWithOthers {
+            options.insert(.mixWithOthers)
         }
     case .voiceCall, .videoCall:
         options.insert(.allowBluetoothHFP)
@@ -154,7 +157,7 @@ enum AudioSessionHolderClass: Equatable {
             self = .recorder(mixes: withOthers)
         case .play(mixWithOthers: false), .playWithPossiblePortOverride:
             self = .foregroundPlayer
-        case .play(mixWithOthers: true), .ambient:
+        case .play(mixWithOthers: true), .ambient, .playWithPossiblePortOverrideAndMixWithOthers:
             self = .mixablePlayer
         }
     }
