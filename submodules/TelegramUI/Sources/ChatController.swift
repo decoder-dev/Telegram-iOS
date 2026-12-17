@@ -670,6 +670,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     public var isSelectingMessagesUpdated: ((Bool) -> Void)?
     
+    let forkDraftTranslationDisposable = MetaDisposable()
     var translationStateDisposable: Disposable?
     var premiumGiftSuggestionDisposable: Disposable?
     
@@ -7584,6 +7585,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.preloadAttachBotIconsDisposables?.dispose()
         self.keepMessageCountersSyncrhonizedDisposable?.dispose()
         self.keepSavedMessagesSyncrhonizedDisposable?.dispose()
+        self.forkDraftTranslationDisposable.dispose()
         self.translationStateDisposable?.dispose()
         self.premiumGiftSuggestionDisposable?.dispose()
         self.powerSavingMonitoringDisposable?.dispose()

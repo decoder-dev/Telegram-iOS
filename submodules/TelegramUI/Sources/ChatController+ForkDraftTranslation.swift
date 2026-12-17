@@ -45,12 +45,14 @@ extension ChatControllerImpl {
     /// Replaces the draft with its translation into `toLang` and remembers the language for this chat. Telegram keeps
     /// the formatting and custom emoji; Google, DeepL and Yandex return plain text.
     private func forkTranslateDraft(toLang: String) {
-        guard let peerId = self.chatLocation.peerId else {
+        guard let peerId = self.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat,
+              self.presentationInterfaceState.interfaceState.editMessage == nil,
+              self.context.sharedContext.immediateForkExtrasSettings.translateBeforeSending else {
             return
         }
         let original = self.presentationInterfaceState.interfaceState.composeInputState
         let originalText = original.inputText
-        if originalText.string.isEmpty {
+        if !original.content.isEntityExpressible() || originalText.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return
         }
 
@@ -61,26 +63,31 @@ extension ChatControllerImpl {
         }).startStandalone()
 
         let russian = ForkPresentationLanguage.prefersRussianStrings
-        let _ = (forkTranslateText(context: self.context, text: originalText.string, entities: generateChatInputTextEntities(originalText), toLang: toLang)
-        |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
+        self.forkDraftTranslationDisposable.set((forkTranslateText(context: self.context, text: originalText.string, entities: generateChatInputTextEntities(originalText), toLang: toLang)
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { [weak self] result in
             guard let self else {
                 return
             }
             // The user went on typing, or started editing a message, while the request ran: their text wins.
             let interfaceState = self.presentationInterfaceState.interfaceState
-            guard interfaceState.editMessage == nil, interfaceState.composeInputState.inputText.string == originalText.string else {
+            guard self.chatLocation.peerId == peerId, interfaceState.editMessage == nil,
+                  self.context.sharedContext.immediateForkExtrasSettings.translateBeforeSending,
+                  interfaceState.composeInputState.content == original.content,
+                  !result.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return
             }
             let translated = ChatTextInputState(inputText: chatInputStateStringWithAppliedEntities(result.0, entities: result.1))
             // The input panel's own path, so the keyboard's Undo also brings the original back.
-            self.interfaceInteraction?.updateTextInputStateAndMode { _, inputMode in
+            self.interfaceInteraction?.updateTextInputStateAndMode { current, inputMode in
+                guard current.content == original.content else { return (current, inputMode) }
                 return (translated, inputMode)
             }
             let icon = generateTintedImage(image: UIImage(bundleImageName: "Chat/Title Panels/Translate"), color: .white)
             self.present(UndoOverlayController(presentationData: self.presentationData, content: .image(image: icon ?? UIImage(), title: nil, text: russian ? "Текст переведён" : "Text translated", round: false, undoText: self.presentationData.strings.Undo_Undo), elevatedLayout: false, animateInAsReplacement: false, action: { [weak self] action in
-                if case .undo = action {
+                if case .undo = action, self?.chatLocation.peerId == peerId, self?.presentationInterfaceState.interfaceState.editMessage == nil {
                     self?.interfaceInteraction?.updateTextInputStateAndMode { current, inputMode in
-                        if current.inputText.string == translated.inputText.string {
+                        if current.content == translated.content {
                             return (original, inputMode)
                         }
                         return (current, inputMode)
@@ -93,6 +100,6 @@ extension ChatControllerImpl {
                 return
             }
             self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: russian ? "Не удалось перевести текст." : "Couldn't translate the text.", timeout: nil, customUndoText: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in true }), in: .current)
-        })
+        }))
     }
 }

@@ -231,11 +231,18 @@ final class MultipartUploadManager {
     }
     
     func checkState() {
-        if let resourceData = self.resourceData, !resourceData.complete, !self.bigParts, !self.forceNoBigParts, resourceData.size > 10 * 1024 * 1024, self.uploadedParts.isEmpty, self.uploadingParts.isEmpty {
+        if let resourceData = self.resourceData, resourceData.complete, resourceData.size <= 0 {
+            self.completed(nil)
+            return
+        }
+        // An empty in-flight queue can also mean earlier parts have already been acknowledged.
+        // Changing the part size then would send different bytes under the same file id and index.
+        if let resourceData = self.resourceData, !resourceData.complete, !self.bigParts, !self.forceNoBigParts, resourceData.size > 10 * 1024 * 1024, self.state.effectiveSize == 0, self.uploadedParts.isEmpty, self.uploadingParts.isEmpty {
             self.defaultPartSize = 512 * 1024
             self.bigTotalParts = nil
             self.bigParts = true
             self.committedOffset = 0
+            self.heldHeaderLength = 0
         }
         if let resourceData = self.resourceData, resourceData.complete && resourceData.size != 0 {
             if self.committedOffset == 0 && self.uploadedParts.isEmpty && self.uploadingParts.isEmpty {
@@ -489,7 +496,6 @@ func multipartUpload(network: Network, postbox: Postbox, source: MultipartUpload
                     headerSize = { 1024 }
                     dataSignal = signal
                     |> map { data in
-                        print("**data \(data) \(data.complete)")
                         return MultipartUploadData.resourceData(data)
                     }
                     fetchedResource = .complete()

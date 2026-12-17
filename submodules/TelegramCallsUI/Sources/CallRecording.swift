@@ -172,9 +172,6 @@ public final class CallRecording {
                     Task {
                         defer { try? FileManager.default.removeItem(at: directory) }
                         do {
-                            guard let videoURL else {
-                                throw CocoaError(.fileReadCorruptFile)
-                            }
                             let mic = (try? Data(contentsOf: micURL, options: .mappedIfSafe)) ?? Data()
                             let remote = (try? Data(contentsOf: otherURL, options: .mappedIfSafe)) ?? Data()
                             guard let audio = Self.encodeToM4A(pcm: Self.mergePCMData(mic: mic, other: remote)) else {
@@ -185,10 +182,15 @@ public final class CallRecording {
                             try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
                             let destination = storage.appendingPathComponent("Call-\(UUID().uuidString).mp4")
                             do {
+                                guard let videoURL else { throw CocoaError(.fileReadCorruptFile) }
                                 try await combineCallVideo(videoURL: videoURL, audioURL: audio, audioStart: offset, outputURL: destination)
                             } catch {
                                 try? FileManager.default.removeItem(at: destination)
-                                throw error
+                                // A missing video stream or a failed mux must not destroy valid call audio.
+                                let fallback = destination.deletingPathExtension().appendingPathExtension("m4a")
+                                try FileManager.default.moveItem(at: audio, to: fallback)
+                                self.presentVideoExport(context: accountContext, fileURL: fallback)
+                                return
                             }
                             self.presentVideoExport(context: accountContext, fileURL: destination)
                         } catch {
@@ -441,7 +443,10 @@ public final class CallRecording {
             let bindings = context.sharedContext.applicationBindings
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             let strings = presentationData.strings
-            let overlay = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: strings.CallVideoRecording_Saved, timeout: 15.0, customUndoText: strings.Conversation_ContextMenuShare), action: { action in
+            let savedText = fileURL.pathExtension == "m4a"
+                ? (ForkPresentationLanguage.prefersRussianStrings ? "Видео сохранить не удалось. Аудиозапись сохранена." : "Video unavailable. The audio recording was saved.")
+                : strings.CallVideoRecording_Saved
+            let overlay = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: savedText, timeout: 15.0, customUndoText: strings.Conversation_ContextMenuShare), action: { action in
                 guard case .undo = action else {
                     return true
                 }

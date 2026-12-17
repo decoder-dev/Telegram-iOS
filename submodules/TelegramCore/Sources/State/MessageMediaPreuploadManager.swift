@@ -11,12 +11,18 @@ func localIdForResource(_ resource: MediaResource) -> Int64? {
     return nil
 }
 
+private struct PreuploadKey: Hashable {
+    let id: Int64
+    let encrypted: Bool
+}
+
 private final class MessageMediaPreuploadManagerUploadContext {
     let disposable = MetaDisposable()
     let graceTimer = MetaDisposable()
     var progress: Float?
     var result: MultipartUploadResult?
-    let subscribers = Bag<(MultipartUploadResult) -> Void>()
+    // nil ends the shared attempt and lets an active sender retry from its own resource.
+    let subscribers = Bag<(MultipartUploadResult?) -> Void>()
 
     deinit {
         self.disposable.dispose()
@@ -27,7 +33,7 @@ private final class MessageMediaPreuploadManagerUploadContext {
 private final class MessageMediaPreuploadManagerContext {
     private let queue: Queue
 
-    private var uploadContexts: [Int64: MessageMediaPreuploadManagerUploadContext] = [:]
+    private var uploadContexts: [PreuploadKey: MessageMediaPreuploadManagerUploadContext] = [:]
 
     init(queue: Queue) {
         self.queue = queue
@@ -42,18 +48,18 @@ private final class MessageMediaPreuploadManagerContext {
 
     // Called after a holder/subscriber leaves the Bag. If no one is interested,
     // start a 1s timer; if still empty when it fires, cancel the upload and evict.
-    private func scheduleGraceIfEmpty(id: Int64) {
+    private func scheduleGraceIfEmpty(id: PreuploadKey) {
         guard let context = self.uploadContexts[id] else {
             return
         }
         if context.subscribers.isEmpty {
             let queue = self.queue
             context.graceTimer.set((Signal<Void, NoError>.single(())
-            |> delay(1.0, queue: queue)).start(next: { [weak self] in
-                guard let strongSelf = self else {
+            |> delay(1.0, queue: queue)).start(next: { [weak self, weak context] in
+                guard let strongSelf = self, let context, strongSelf.uploadContexts[id] === context else {
                     return
                 }
-                if let context = strongSelf.uploadContexts[id], context.subscribers.isEmpty {
+                if context.subscribers.isEmpty {
                     context.disposable.dispose()
                     strongSelf.uploadContexts.removeValue(forKey: id)
                 }
@@ -63,6 +69,7 @@ private final class MessageMediaPreuploadManagerContext {
 
     func add(network: Network, postbox: Postbox, id: Int64, encrypt: Bool, tag: MediaResourceFetchTag?, source: Signal<EngineMediaResource.ResourceData, NoError>, onComplete: (()->Void)? = nil) -> Disposable {
         let queue = self.queue
+        let id = PreuploadKey(id: id, encrypted: encrypt)
         let context: MessageMediaPreuploadManagerUploadContext
         if let existing = self.uploadContexts[id] {
             // A live (or in-grace) upload already exists for this resource: reuse it,
@@ -74,9 +81,9 @@ private final class MessageMediaPreuploadManagerContext {
             self.uploadContexts[id] = context
             context.disposable.set(multipartUpload(network: network, postbox: postbox, source: .custom(source |> map { data in
                 return data.mediaResourceData
-            }), encrypt: encrypt, tag: tag, hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false).start(next: { [weak self] next in
+            }), encrypt: encrypt, tag: tag, hintFileSize: nil, hintFileIsLarge: !encrypt, forceNoBigParts: false).start(next: { [weak self, weak context] next in
                 queue.async {
-                    if let strongSelf = self, let context = strongSelf.uploadContexts[id] {
+                    if let strongSelf = self, let context, strongSelf.uploadContexts[id] === context {
                         switch next {
                             case let .progress(value):
                                 context.progress = value
@@ -89,13 +96,21 @@ private final class MessageMediaPreuploadManagerContext {
                         }
                     }
                 }
+            }, error: { [weak self, weak context] _ in
+                queue.async {
+                    guard let self, let context, self.uploadContexts[id] === context else { return }
+                    self.uploadContexts.removeValue(forKey: id)
+                    for subscriber in context.subscribers.copyItems() {
+                        subscriber(nil)
+                    }
+                }
             }))
         }
         // The "need" holder occupies a Bag slot (the refcount) but ignores results.
         let index = context.subscribers.add({ _ in })
-        return ActionDisposable { [weak self] in
+        return ActionDisposable { [weak self, weak context] in
             queue.async {
-                guard let strongSelf = self, let context = strongSelf.uploadContexts[id] else {
+                guard let strongSelf = self, let context, strongSelf.uploadContexts[id] === context else {
                     return
                 }
                 context.subscribers.remove(index)
@@ -107,8 +122,17 @@ private final class MessageMediaPreuploadManagerContext {
     func upload(network: Network, postbox: Postbox, source: MultipartUploadSource, encrypt: Bool, tag: MediaResourceFetchTag?, hintFileSize: Int64?, hintFileIsLarge: Bool, forceNoBigParts: Bool, useLargerParts: Bool = false) -> Signal<MultipartUploadResult, MultipartUploadError> {
         let queue = self.queue
         return Signal { [weak self] subscriber in
+            func startDirectUpload() -> Disposable {
+                return multipartUpload(network: network, postbox: postbox, source: source, encrypt: encrypt, tag: tag, hintFileSize: hintFileSize, hintFileIsLarge: hintFileIsLarge, forceNoBigParts: forceNoBigParts, useLargerParts: useLargerParts).start(next: { next in
+                    subscriber.putNext(next)
+                }, error: { error in
+                    subscriber.putError(error)
+                }, completed: {
+                    subscriber.putCompletion()
+                })
+            }
             if let strongSelf = self {
-                if case let .resource(resource) = source, let id = localIdForResource(resource.resource), let context = strongSelf.uploadContexts[id] {
+                if case let .resource(resource) = source, let id = localIdForResource(resource.resource).map({ PreuploadKey(id: $0, encrypted: encrypt) }), let context = strongSelf.uploadContexts[id] {
                     strongSelf.cancelGrace(context)
                     if let result = context.result {
                         subscriber.putNext(.progress(1.0))
@@ -120,7 +144,12 @@ private final class MessageMediaPreuploadManagerContext {
                     } else if let progress = context.progress {
                         subscriber.putNext(.progress(progress))
                     }
+                    let fallback = MetaDisposable()
                     let index = context.subscribers.add({ next in
+                        guard let next else {
+                            fallback.set(startDirectUpload())
+                            return
+                        }
                         subscriber.putNext(next)
                         switch next {
                             case .inputFile, .inputSecretFile:
@@ -129,22 +158,17 @@ private final class MessageMediaPreuploadManagerContext {
                                 break
                         }
                     })
-                    return ActionDisposable {
+                    return ActionDisposable { [weak self, weak context] in
+                        fallback.dispose()
                         queue.async {
-                            if let strongSelf = self, let context = strongSelf.uploadContexts[id] {
+                            if let strongSelf = self, let context, strongSelf.uploadContexts[id] === context {
                                 context.subscribers.remove(index)
                                 strongSelf.scheduleGraceIfEmpty(id: id)
                             }
                         }
                     }
                 } else {
-                    return multipartUpload(network: network, postbox: postbox, source: source, encrypt: encrypt, tag: tag, hintFileSize: hintFileSize, hintFileIsLarge: hintFileIsLarge, forceNoBigParts: forceNoBigParts, useLargerParts: useLargerParts).start(next: { next in
-                        subscriber.putNext(next)
-                    }, error: { error in
-                        subscriber.putError(error)
-                    }, completed: {
-                        subscriber.putCompletion()
-                    })
+                    return startDirectUpload()
                 }
             } else {
                 subscriber.putError(.generic)

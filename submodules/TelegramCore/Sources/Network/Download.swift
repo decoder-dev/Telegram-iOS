@@ -23,11 +23,14 @@ enum UploadPartError {
 }
 
 private func confirmedUploadPart(_ request: Signal<Api.Bool, MTRpcError>) -> Signal<Void, UploadPartError> {
-    return request
+    // Empty completion is not an acknowledgement. Allow one retry of the same part.
+    let attempt = request
+    |> then(.single(Api.Bool.boolFalse))
+    |> take(1)
+    return attempt
     |> mapToSignal { result -> Signal<Api.Bool, MTRpcError> in
         if case .boolFalse = result {
-            // Retry the same file id and part index before the file can be sent.
-            return request
+            return attempt
         }
         return .single(result)
     }

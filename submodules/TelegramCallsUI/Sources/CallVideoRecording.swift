@@ -123,10 +123,9 @@ final class CallVideoRecording {
             self.writer = writer
             self.input = input
             self.adaptor = adaptor
-            self.firstFrameTime = time
         }
         guard let input = self.input, input.isReadyForMoreMediaData, let adaptor = self.adaptor,
-              let pool = adaptor.pixelBufferPool, let firstFrameTime = self.firstFrameTime else {
+              let pool = adaptor.pixelBufferPool else {
             return
         }
         var output: CVPixelBuffer?
@@ -143,7 +142,12 @@ final class CallVideoRecording {
             image = Self.fit(secondaryImage, in: inset).composited(over: image)
         }
         self.context.render(image, to: output, bounds: canvas, colorSpace: CGColorSpaceCreateDeviceRGB())
-        _ = adaptor.append(output, withPresentationTime: time - firstFrameTime)
+        let origin = self.firstFrameTime ?? time
+        if adaptor.append(output, withPresentationTime: time - origin) {
+            self.firstFrameTime = origin
+        } else if self.writer?.status == .failed {
+            self.isFinished = true
+        }
     }
 
     private static func fit(_ image: CIImage, in rect: CGRect) -> CIImage {
@@ -215,6 +219,9 @@ final class CallVideoRecording {
             self.timer = nil
             self.isFinished = true
             guard let writer = self.writer, writer.status == .writing, let firstFrameTime = self.firstFrameTime else {
+                if self.writer?.status == .writing {
+                    self.writer?.cancelWriting()
+                }
                 completion(nil, .zero)
                 return
             }
@@ -237,15 +244,14 @@ func combineCallVideo(videoURL: URL, audioURL: URL, audioStart: CMTime, outputUR
           let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
         throw CocoaError(.fileReadCorruptFile)
     }
-    let videoDuration = try await video.load(.duration)
-    let audioDuration = try await audio.load(.duration)
-    let remainingAudio = audioDuration - audioStart
-    guard CMTimeCompare(remainingAudio, .zero) > 0 else {
+    // Keep the entire conversation, including audio before the first frame and after the camera stops.
+    let videoRange = try await videoSource.load(.timeRange)
+    let audioRange = try await audioSource.load(.timeRange)
+    guard audioStart.isNumeric, audioStart >= .zero, videoRange.duration > .zero, audioRange.duration > .zero else {
         throw CocoaError(.fileReadCorruptFile)
     }
-    try videoTrack.insertTimeRange(CMTimeRange(start: .zero, duration: videoDuration), of: videoSource, at: .zero)
-    let audioLength = CMTimeMinimum(videoDuration, remainingAudio)
-    try audioTrack.insertTimeRange(CMTimeRange(start: audioStart, duration: audioLength), of: audioSource, at: .zero)
+    try audioTrack.insertTimeRange(audioRange, of: audioSource, at: .zero)
+    try videoTrack.insertTimeRange(videoRange, of: videoSource, at: audioStart)
     guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
         throw CocoaError(.fileWriteUnknown)
     }
