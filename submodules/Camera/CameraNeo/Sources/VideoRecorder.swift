@@ -695,9 +695,18 @@ final class VideoRecorder {
             self.fail(.audioInitializationError)
             return
         }
-
-        self.log?("no audio track for microphone \(inputDescription), rejected [\(rejected.joined(separator: "; "))], \(CameraAudioRoute.current.description)")
-        self.fail(.audioInitializationError)
+        let audioInput = AVAssetWriterInput(
+            mediaType: .audio,
+            outputSettings: audioSettings,
+            sourceFormatHint: formatDescription
+        )
+        audioInput.expectsMediaDataInRealTime = true
+        guard assetWriter.canAdd(audioInput) else {
+            self.fail(.audioInitializationError)
+            return
+        }
+        assetWriter.add(audioInput)
+        self.audioInput = audioInput
     }
 
     private func tryStartWriting() {

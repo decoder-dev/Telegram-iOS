@@ -1010,7 +1010,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                     isTransparent = true
                 }
                 // Without bubbles a reply sits on the page, where its block is rounder.
-                if arguments.bubbleStyle.isBubbleless, case .bubble = arguments.type {
+                if !arguments.presentationData.chatBubbleCorners.bubbleMode, case .bubble = arguments.type {
                     node.backgroundView.clipCornerRadius = chatMessageBubblelessInlineBlockCornerRadius
                 } else {
                     node.backgroundView.clipCornerRadius = nil

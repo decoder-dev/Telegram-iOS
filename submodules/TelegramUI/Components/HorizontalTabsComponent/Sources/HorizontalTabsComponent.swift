@@ -309,6 +309,7 @@ public final class HorizontalTabsComponent: Component {
     public let liftWhileSwitching: Bool
     public let listsFontSizeBase: CGFloat
     public let selectionColor: UIColor?
+    public let tintsTitles: Bool
     
     public init(
         context: AccountContext?,
@@ -319,7 +320,8 @@ public final class HorizontalTabsComponent: Component {
         layout: Layout = .fill,
         liftWhileSwitching: Bool = true,
         listsFontSizeBase: CGFloat,
-        selectionColor: UIColor? = nil
+        selectionColor: UIColor? = nil,
+        tintsTitles: Bool = false
     ) {
         self.context = context
         self.theme = theme
@@ -330,6 +332,7 @@ public final class HorizontalTabsComponent: Component {
         self.liftWhileSwitching = liftWhileSwitching
         self.listsFontSizeBase = listsFontSizeBase
         self.selectionColor = selectionColor
+        self.tintsTitles = tintsTitles
     }
     
     public static func ==(lhs: HorizontalTabsComponent, rhs: HorizontalTabsComponent) -> Bool {
@@ -352,6 +355,9 @@ public final class HorizontalTabsComponent: Component {
             return false
         }
         if lhs.liftWhileSwitching != rhs.liftWhileSwitching {
+            return false
+        }
+        if lhs.tintsTitles != rhs.tintsTitles {
             return false
         }
         if lhs.selectionColor != rhs.selectionColor {
@@ -928,6 +934,7 @@ public final class HorizontalTabsComponent: Component {
                         tab: tab,
                         isSelected: false,
                         editing: itemEditing,
+                        tintsTitles: component.tintsTitles,
                         listsFontSizeBase: component.listsFontSizeBase
                     )),
                     environment: {},
@@ -941,6 +948,7 @@ public final class HorizontalTabsComponent: Component {
                         tab: tab,
                         isSelected: true,
                         editing: itemEditing,
+                        tintsTitles: component.tintsTitles,
                         listsFontSizeBase: component.listsFontSizeBase
                     )),
                     environment: {},
@@ -1172,14 +1180,16 @@ private final class ItemComponent: Component {
     let tab: HorizontalTabsComponent.Tab
     let isSelected: Bool
     let editing: Editing?
+    let tintsTitles: Bool
     let listsFontSizeBase: CGFloat
     
-    init(context: AccountContext?, theme: PresentationTheme, tab: HorizontalTabsComponent.Tab, isSelected: Bool, editing: Editing?, listsFontSizeBase: CGFloat) {
+    init(context: AccountContext?, theme: PresentationTheme, tab: HorizontalTabsComponent.Tab, isSelected: Bool, editing: Editing?, tintsTitles: Bool, listsFontSizeBase: CGFloat) {
         self.context = context
         self.theme = theme
         self.tab = tab
         self.isSelected = isSelected
         self.editing = editing
+        self.tintsTitles = tintsTitles
         self.listsFontSizeBase = listsFontSizeBase
     }
     

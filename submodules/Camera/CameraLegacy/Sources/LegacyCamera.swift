@@ -782,7 +782,8 @@ private final class CameraContext {
         
         let previewOrientation = self.simplePreviewView?.videoPreviewLayer.connection?.videoOrientation ?? .portrait
         if self.initialConfiguration.isRoundVideo {
-            return mainDeviceContext.output.startRecording(mode: .roundVideo, orientation: DeviceModel.current.isIpad ? orientation : .portrait, additionalOutput: self.additionalDeviceContext?.output, roundVideoVoiceEffect: self.initialConfiguration.roundVideoVoiceEffect)
+            let orientation = cameraRecordsRoundVideoInPreviewOrientation ? (captureOrientation?.avCaptureVideoOrientation ?? previewOrientation) : .portrait
+            return mainDeviceContext.output.startRecording(mode: .roundVideo, orientation: orientation, additionalOutput: self.additionalDeviceContext?.output, roundVideoVoiceEffect: self.initialConfiguration.roundVideoVoiceEffect)
         } else {
             let orientation = captureOrientation?.avCaptureVideoOrientation ?? previewOrientation
             if let additionalDeviceContext = self.additionalDeviceContext {

@@ -81,6 +81,7 @@ public final class PermissionContentNode: ASDisplayNode {
         self.subtitle = subtitle
         self.text = text
         self.buttonTitle = buttonTitle
+        self.secondaryButtonTitle = secondaryButtonTitle
         self.privacyPolicyTitle = secondaryButtonTitle ?? strings.Permissions_PrivacyPolicy
         self.footerText = footerText
         if case .animation = icon {

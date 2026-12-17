@@ -359,7 +359,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         return availableSize
     }
     
-    public func updateLayoutInternal(size: CGSize, transition: ContainedViewLayoutTransition, centerTitle: Bool = false) -> CGRect {
+    public func updateLayoutInternal(size: CGSize, maxContentWidth: CGFloat = .greatestFiniteMagnitude, transition: ContainedViewLayoutTransition, centerTitle: Bool = false) -> CGRect {
         self.validLayout = size
         
         let lockLeadingWidth: CGFloat = 6.0 + 12.0

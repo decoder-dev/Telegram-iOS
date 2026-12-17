@@ -56,6 +56,7 @@ final class EntityKeyboardTopContainerPanelComponent: Component {
         overflowHeight: CGFloat,
         topInset: CGFloat,
         height: CGFloat,
+        sideStrips: (left: CGFloat, right: CGFloat),
         displayBackground: EntityKeyboardComponent.DisplayTopPanelBackground,
         expandsIntoContent: Bool
     ) {

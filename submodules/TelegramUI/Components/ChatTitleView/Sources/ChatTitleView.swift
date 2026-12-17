@@ -195,6 +195,9 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
     }
     
     private let context: AccountContext
+    private var isObservingAgentSettings = false
+    private var agentModelName: String?
+    private let agentSettingsDisposable = MetaDisposable()
     
     private var subtitleFont: UIFont {
         return Font.regular(floor(self.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize * 13.0 / 17.0))

@@ -49,7 +49,7 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
         }
         let windowScene = self.window?.windowScene ?? UIApplication.shared.connectedScenes.first(where: { $0 is UIWindowScene }) as? UIWindowScene
         let statusBarOrientation = windowScene?.interfaceOrientation ?? .portrait
-        let videoOrientation = statusBarOrientation.videoOrientation
+        let videoOrientation = CameraVideoOrientation(statusBarOrientation).avCaptureVideoOrientation
         guard self.appliedVideoOrientation != videoOrientation else {
             return
         }

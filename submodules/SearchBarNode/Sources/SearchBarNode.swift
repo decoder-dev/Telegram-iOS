@@ -1297,7 +1297,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                         }
                         self.cancel?()
                     }
-                    inlineSearchPlaceholderContentsView.closeAccessibilityLabel = self.strings?.Common_Close
+                    inlineSearchPlaceholderContentsView.cancelAccessibilityLabel = self.strings?.Common_Close
                     self.inlineSearchPlaceholderContentsView = inlineSearchPlaceholderContentsView
                     self.view.insertSubview(inlineSearchPlaceholderContentsView, at: 0)
                 }
@@ -1348,7 +1348,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
             }
             self.cancel?()
         }
-        takenSearchPlaceholderContentView.closeAccessibilityLabel = self.strings?.Common_Close
+        takenSearchPlaceholderContentView.cancelAccessibilityLabel = self.strings?.Common_Close
         self.takenSearchPlaceholderContentView = takenSearchPlaceholderContentView
         self.view.insertSubview(takenSearchPlaceholderContentView, at: 0)
         if let inlineSearchPlaceholderContentsView  = self.inlineSearchPlaceholderContentsView {

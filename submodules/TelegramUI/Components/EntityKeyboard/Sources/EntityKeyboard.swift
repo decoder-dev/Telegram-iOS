@@ -755,6 +755,7 @@ public final class EntityKeyboardComponent: Component {
                         overflowHeight: component.hiddenInputHeight,
                         topInset: component.externalTopPanelContainer == nil ? 8.0 : 0.0,
                         height: component.externalTopPanelContainer == nil ? 40.0 : 34.0,
+                        sideStrips: sideStrips,
                         displayBackground: component.externalTopPanelContainer != nil ? .none : component.displayTopPanelBackground,
                         expandsIntoContent: expandsPackPanelIntoKeyboard
                     )),
