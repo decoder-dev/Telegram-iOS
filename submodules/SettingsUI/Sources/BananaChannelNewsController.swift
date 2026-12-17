@@ -2,7 +2,6 @@ import Foundation
 import UIKit
 import Display
 import SwiftSignalKit
-import Postbox
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
@@ -42,17 +41,13 @@ private struct ChannelNewsEntry: ItemListNodeEntry {
 /// Local subscriptions only. Never requests a feed for an account without server access.
 public func bananaChannelNewsController(context: AccountContext) -> ViewController {
     let icon = UIImage(bundleImageName: "Chat List/Tabs/IconNews")?.withRenderingMode(.alwaysTemplate)
-    let filter = ChatListFilterPredicate(includePeerIds: [], excludePeerIds: [], pinnedPeerIds: [], messageCounterKind: nil, includeAdditionalPeerGroupIds: [], include: { peer, _, _, _, _ in
-        guard let channel = peer as? TelegramChannel, case .broadcast = channel.info else { return false }
-        return channel.participationStatus == .member && channel.restrictionInfo == nil
-    })
     let preference = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
-    let posts = combineLatest(context.account.viewTracker.tailChatListView(groupId: .root, filterPredicate: filter, count: 100), preference)
+    let posts = combineLatest(context.engine.messages.subscribedChannelList(count: 100), preference)
     |> map { result, value -> [ChannelNewsEntry] in
         let locks = value?.get(ChatArchiveSettings.self) ?? .default
         var entries: [ChannelNewsEntry] = []
-        for entry in result.0.entries {
-            guard case let .MessageEntry(data) = entry, let channel = data.renderedPeer.peer as? TelegramChannel,
+        for data in result.items {
+            guard case let .channel(channel)? = data.renderedPeer.peer,
                   case .broadcast = channel.info, channel.participationStatus == .member, channel.restrictionInfo == nil,
                   !locks.locksPeer(channel.id), let message = data.messages.max(by: { $0.timestamp < $1.timestamp }),
                   message.id.peerId == channel.id, message.id.namespace == Namespaces.Message.Cloud else { continue }

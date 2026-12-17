@@ -756,6 +756,19 @@ public extension TelegramEngine {
             }
         }
 
+        /// Apply the subscription filter before limiting the window, even when most recent chats are private.
+        public func subscribedChannelList(count: Int) -> Signal<EngineChatList, NoError> {
+            let accountPeerId = self.account.peerId
+            let filter = ChatListFilterPredicate(includePeerIds: [], excludePeerIds: [], pinnedPeerIds: [], messageCounterKind: nil, includeAdditionalPeerGroupIds: [], include: { peer, _, _, _, _ in
+                guard let channel = peer as? TelegramChannel, case .broadcast = channel.info else { return false }
+                return channel.participationStatus == .member && channel.restrictionInfo == nil
+            })
+            return self.account.viewTracker.tailChatListView(groupId: .root, filterPredicate: filter, count: count)
+            |> map { view, _ in
+                return EngineChatList(view, accountPeerId: accountPeerId)
+            }
+        }
+
         public func chatListPeers(group: EngineChatList.Group, filterPredicate: ChatListFilterPredicate?, count: Int) -> Signal<([EnginePeer], Bool), NoError> {
             return self.account.viewTracker.tailChatListView(groupId: group._asGroup(), filterPredicate: filterPredicate, count: count)
             |> map { view, _ in
