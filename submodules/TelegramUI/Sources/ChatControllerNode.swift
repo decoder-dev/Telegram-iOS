@@ -148,7 +148,6 @@ private struct ChatControllerNodeDerivedLayoutState {
     var inputContextPanelsFrame: CGRect
     var inputContextPanelsOverMainPanelFrame: CGRect
     var inputNodeHeight: CGFloat?
-    var inputNodeAdditionalHeight: CGFloat?
     var upperInputPositionBound: CGFloat?
 }
 
@@ -2474,7 +2473,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         var dismissedInputNode: ChatInputNode?
         var dismissedInputNodeExternalTopPanelContainer: UIView?
         var immediatelyLayoutInputNodeAndAnimateAppearance = false
-        var inputNodeHeightAndOverflow: (CGFloat, CGFloat)?
+        var fullInputNodeHeight: CGFloat?
         if let inputNode = inputNodeForState {
             if self.inputNode != inputNode {
                 inputNode.hideInputUpdated = { [weak self] transition in
@@ -2524,29 +2523,21 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             let inputNodeSideInsets = expandableBottomPanelSideInsets(layout: layout, height: inputHeight, expandedHeight: maximumInputNodeHeight, isExpanding: self.inputPanelContainerNode.expansionFraction > 0.0, column: sideColumnExtent)
             let heightAndOverflow = inputNode.updateLayout(width: layout.size.width, leftInset: inputNodeSideInsets.left, rightInset: inputNodeSideInsets.right, bottomInset: cleanInsets.bottom, standardInputHeight: inputHeight, inputHeight: layout.inputHeight ?? 0.0, maximumHeight: maximumInputNodeHeight, inputPanelHeight: inputPanelNodeBaseHeight, transition: immediatelyLayoutInputNodeAndAnimateAppearance ? .immediate : transition, interfaceState: self.chatPresentationInterfaceState, layoutMetrics: layout.metrics, deviceMetrics: layout.deviceMetrics, isVisible: self.isInFocus, isExpanded: self.inputPanelContainerNode.stableIsExpanded)
             
-            let boundedHeight = inputNode.followsDefaultHeight ? min(heightAndOverflow.0, layout.standardInputHeight) : heightAndOverflow.0
-            
-            inputNodeHeightAndOverflow = (
-                boundedHeight,
-                inputNode.followsDefaultHeight ? max(0.0, inputHeight - boundedHeight) : 0.0
-            )
+            // The entity keyboard receives its expanded height above. Search and custom
+            // keyboards report their own height, including any space needed for results.
+            fullInputNodeHeight = max(0.0, inputNode.followsDefaultHeight ? inputHeight : heightAndOverflow.0)
         } else if let inputNode = self.inputNode {
             dismissedInputNode = inputNode
             dismissedInputNodeExternalTopPanelContainer = inputNode.externalTopPanelContainer
             self.inputNode = nil
         }
         
-        var occupiedInputNodeHeight: CGFloat?
-        if let (inputNodeHeight, overflow) = inputNodeHeightAndOverflow {
-            let effectiveHeight: CGFloat
-            if let upperInputPositionBound = self.upperInputPositionBound {
-                effectiveHeight = max(0.0, min(layout.size.height - max(0.0, upperInputPositionBound), inputNodeHeight))
-            } else {
-                effectiveHeight = inputNodeHeight
-            }
-            occupiedInputNodeHeight = effectiveHeight + overflow
+        // Clamp the whole keyboard during a swipe. Adding expansion after the clamp
+        // left a strip visible even when the finger had reached the bottom of the screen.
+        let occupiedInputNodeHeight = fullInputNodeHeight.map { height -> CGFloat in
+            guard let bound = self.upperInputPositionBound else { return height }
+            return max(0.0, min(height, layout.size.height - max(0.0, bound)))
         }
-        
         if let occupiedInputNodeHeight {
             // The history and composer both end above the full visible keyboard, including its expansion.
             insets.bottom = max(occupiedInputNodeHeight, insets.bottom)
@@ -2885,9 +2876,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         var containerInsets = insets
         if let dismissAsOverlayLayout = self.dismissAsOverlayLayout {
-            if let (inputNodeHeight, overflow) = inputNodeHeightAndOverflow {
+            if let inputNodeHeight = occupiedInputNodeHeight {
                 containerInsets = dismissAsOverlayLayout.insets(options: [])
-                containerInsets.bottom = max(inputNodeHeight + overflow, insets.bottom)
+                containerInsets.bottom = max(inputNodeHeight, insets.bottom)
             } else {
                 containerInsets = dismissAsOverlayLayout.insets(options: [.input])
             }
@@ -4134,7 +4125,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             //self.historyNode.didScrollWithOffset?(listBottomInset - previousListBottomInset, transition, nil)
         }
 
-        self.derivedLayoutState = ChatControllerNodeDerivedLayoutState(inputContextPanelsFrame: inputContextPanelsFrame, inputContextPanelsOverMainPanelFrame: inputContextPanelsOverMainPanelFrame, inputNodeHeight: inputNodeHeightAndOverflow?.0, inputNodeAdditionalHeight: inputNodeHeightAndOverflow?.1, upperInputPositionBound: inputNodeHeightAndOverflow?.0 != nil ? self.upperInputPositionBound : nil)
+        self.derivedLayoutState = ChatControllerNodeDerivedLayoutState(inputContextPanelsFrame: inputContextPanelsFrame, inputContextPanelsOverMainPanelFrame: inputContextPanelsOverMainPanelFrame, inputNodeHeight: fullInputNodeHeight, upperInputPositionBound: fullInputNodeHeight != nil ? self.upperInputPositionBound : nil)
 
         if let contextTransitionContainer = self.contextTransitionContainer {
             contextTransitionContainer.frame = self.view.convert(self.frameForVisibleArea(), to: self.contentContainerNode.contentNode.view)
@@ -5174,8 +5165,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.keyboardGestureBeginLocation = nil
         let currentLocation = location
         
-        let accessoryHeight = (self.keyboardGestureAccessoryHeight ?? 0.0)
-        
+        let accessoryHeight = self.keyboardGestureAccessoryHeight ?? 0.0
+        self.keyboardGestureAccessoryHeight = nil
+
         var canDismiss = false
         if let upperInputPositionBound = self.upperInputPositionBound, upperInputPositionBound >= validLayout.size.height - accessoryHeight {
             canDismiss = true
@@ -5183,7 +5175,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             canDismiss = true
         }
         
-        if canDismiss, let inputHeight = derivedLayoutState.inputNodeHeight, currentLocation.y + (self.keyboardGestureAccessoryHeight ?? 0.0) > validLayout.size.height - inputHeight {
+        if canDismiss, let inputHeight = derivedLayoutState.inputNodeHeight, currentLocation.y + accessoryHeight > validLayout.size.height - inputHeight {
             // This release spent the finger's downward motion on the entity keyboard. Published for the
             // rest of the touch sequence so the history list — dragged by the SAME finger, and told of
             // its own release later, in gesture action dispatch — can decline to also fling.
@@ -5213,15 +5205,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     func cancelInteractiveKeyboardGestures() {
         self.dismissedInputNodeByCurrentGestureValue = false
+        let wasDragging = self.upperInputPositionBound != nil
+        self.keyboardGestureBeginLocation = nil
+        self.keyboardGestureAccessoryHeight = nil
+        self.upperInputPositionBound = nil
         self.panRecognizer?.isEnabled = false
         self.panRecognizer?.isEnabled = true
-        
-        if self.upperInputPositionBound != nil {
+        if wasDragging {
             self.updateLayoutInternal(transition: .animated(duration: 0.25, curve: .spring))
-        }
-        
-        if self.keyboardGestureBeginLocation != nil {
-            self.keyboardGestureBeginLocation = nil
         }
     }
     

@@ -873,6 +873,32 @@ public func archiveNotificationShouldRedact(chatListGroup: EngineChatList.Group?
     return chatListGroup == .archive && isPasswordConfigured
 }
 
+/// Account-scoped set for surfaces outside the protected chat. Never borrow a different
+/// account's unlock state. Avoid subscribing to archive messages when the folder is unprotected.
+public func protectedChatPeerIds(engine: TelegramEngine, candidates: Set<EnginePeer.Id>) -> Signal<Set<EnginePeer.Id>, NoError> {
+    return engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
+    |> map { $0?.get(ChatArchiveSettings.self) ?? .default }
+    |> distinctUntilChanged
+    |> mapToSignal { settings -> Signal<Set<EnginePeer.Id>, NoError> in
+        guard settings.isPasswordConfigured else { return .single([]) }
+        var peers = settings.individuallyLockedPeers
+        if settings.isSavedMessagesLocked { peers.insert(engine.account.peerId) }
+        let locked = peers.intersection(candidates)
+        let remaining = candidates.subtracting(locked)
+        guard settings.isArchiveLocked, !remaining.isEmpty else { return .single(locked) }
+        // Observe membership even for a chat far below the visible archive window.
+        return engine.data.subscribe(EngineDataMap(remaining.map(TelegramEngine.EngineData.Item.Messages.ChatListGroup.init)))
+        |> map { groups in
+            var result = locked
+            for (peerId, group) in groups where group == .archive {
+                result.insert(peerId)
+            }
+            return result
+        }
+    }
+    |> distinctUntilChanged
+}
+
 /// Peer IDs currently sitting in a password-protected Archive. Empty when no password is set.
 public func archiveLockedPeerIds(transaction: Transaction) -> Set<EnginePeer.Id> {
     let settings = transaction.getPreferencesEntry(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)?.get(ChatArchiveSettings.self) ?? .default

@@ -604,6 +604,22 @@ def composer_paste(sim):
     sim.wait("pasted text in the composer", lambda node: INPUT(node) and has_text(value)(node))
 
 
+def local_channel_news(sim):
+    team = has_label("Команда BananaGram")
+    design = has_label("Дизайн-сообщество")
+    first = sim.wait("latest channel post and VoiceOver preview",
+                     lambda node: team(node) and has_text("Алексей: макеты обновлены")(node))
+    second = sim.wait("second subscribed channel", design)
+    if frame(first)[1] >= frame(second)[1]:
+        raise AssertionError("Subscriptions are not ordered by latest post")
+    sim.wait("archived channel excluded from local news", has_text("Заметки о поездке"), absent=True)
+    sim.wait("private conversation excluded from local news", MARIA, absent=True)
+    sim.tap("open local post", design)
+    sim.wait("selected channel message", has_text("Новые идеи для интерфейса"))
+    go_back(sim)
+    sim.wait("local feed restored after navigation", team)
+
+
 def news_feed(sim):
     news_tab = has_label("News")
     deny_permission = has_label("Don’t Allow")
@@ -736,6 +752,14 @@ def keyboard_sticker_switch(sim):
     sim.tap("restore the system keyboard", keyboard, bottom=True)
     sim.wait("system keyboard returns after switching panels", has_label("q"))
     sim.wait("draft remains visible after the keyboard returns", editor)
+    for _ in range(2):
+        sim.tap("switch to sticker panel again", stickers, bottom=True)
+        sim.wait("toggle for returning to keyboard", keyboard, bottom=True)
+        sim.tap("restore keyboard again", keyboard, bottom=True)
+        key = sim.wait("visible first keyboard row", has_label("q"))
+        field = sim.wait("unchanged draft after repeated switches", editor)
+        if frame(field)[1] + frame(field)[3] > frame(key)[1]:
+            raise AssertionError("Draft overlaps the first row of keys")
     sim.snapshot(f"{sim.appearance}-keyboard-sticker-switch")
 
 
@@ -863,6 +887,7 @@ SIGNED_IN_TESTS = (
     (attachment_picker, "chats"),
     (chat_folders, "chats-folders"),
     (mini_app_navigation, "chat:user:1001:mini-app"),
+    (local_channel_news, "local-news"),
     (news_feed, "chats"),
     (archive_gestures, "chats"),
     (offline_dictation_prompt, "chat:user:1001:keyboard"),

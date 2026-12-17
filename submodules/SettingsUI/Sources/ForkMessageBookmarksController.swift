@@ -70,11 +70,15 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
     var presentImpl: ((ViewController) -> Void)?
     var navigationControllerImpl: (() -> NavigationController?)?
 
+    var protectedIds = Set<EnginePeer.Id>()
+    func visibleBookmarks() -> [ForkMessageBookmark] {
+        return ForkMessageBookmarks.all(accountPeerId: accountPeerId).filter { !protectedIds.contains(EnginePeer.Id($0.peerId)) }
+    }
     let arguments = ForkMessageBookmarksArguments(
         chooseFilter: {
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             var tags: [String] = []
-            for bookmark in ForkMessageBookmarks.all(accountPeerId: accountPeerId) {
+            for bookmark in visibleBookmarks() {
                 for tag in bookmark.tags where !tags.contains(tag) {
                     tags.append(tag)
                 }
@@ -99,6 +103,7 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
             presentImpl?(sheet)
         },
         openBookmark: { bookmark in
+            guard !protectedIds.contains(EnginePeer.Id(bookmark.peerId)) else { return }
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             let sheet = ActionSheetController(presentationData: presentationData)
             sheet.setItemGroups([ActionSheetItemGroup(items: [
@@ -108,7 +113,7 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
                     let peerId = EnginePeer.Id(bookmark.peerId)
                     let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
                     |> deliverOnMainQueue).startStandalone(next: { peer in
-                        guard let peer, let navigationController = navigationControllerImpl?() else {
+                        guard !protectedIds.contains(peerId), let peer, let navigationController = navigationControllerImpl?() else {
                             return
                         }
                         let messageId = EngineMessage.Id(peerId: peerId, namespace: bookmark.messageNamespace, id: bookmark.messageId)
@@ -134,9 +139,16 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
         context.sharedContext.presentationData,
         selectedTag.get(),
         refresh.get()
+        |> mapToSignal { _ -> Signal<Set<EnginePeer.Id>, NoError> in
+            let candidates = Set(ForkMessageBookmarks.all(accountPeerId: accountPeerId).map { EnginePeer.Id($0.peerId) })
+            return protectedChatPeerIds(engine: context.engine, candidates: candidates)
+        }
     )
-    |> map { presentationData, tag, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        var bookmarks = ForkMessageBookmarks.all(accountPeerId: accountPeerId)
+    |> deliverOnMainQueue
+    |> map { presentationData, tag, locked -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        protectedIds = locked
+        var bookmarks = visibleBookmarks()
+        let tag = tag.flatMap { value in bookmarks.contains(where: { $0.tags.contains(value) }) ? value : nil }
         if let tag {
             bookmarks = bookmarks.filter { $0.tags.contains(tag) }
         }

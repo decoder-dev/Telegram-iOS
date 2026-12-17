@@ -598,7 +598,12 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
                     
                     strongSelf.activateArea.frame = CGRect(origin: CGPoint(x: params.leftInset, y: 0.0), size: CGSize(width: params.width - params.leftInset - params.rightInset, height: layout.contentSize.height))
                     strongSelf.activateArea.accessibilityLabel = item.title
-                    strongSelf.activateArea.accessibilityValue = item.label
+                    let value = item.attributedLabel?.string ?? item.label
+                    if let detail = item.additionalDetailLabel, !detail.isEmpty, detail != value {
+                        strongSelf.activateArea.accessibilityValue = value.isEmpty ? detail : value + ", " + detail
+                    } else {
+                        strongSelf.activateArea.accessibilityValue = value
+                    }
                     if item.enabled {
                         strongSelf.activateArea.accessibilityTraits = [.button]
                     } else {

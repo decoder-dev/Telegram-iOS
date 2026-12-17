@@ -23,10 +23,19 @@ struct NewsFeedMessages {
 func newsFeedMessages(engine: TelegramEngine, ids: Signal<[EngineMessage.Id], NoError>) -> Signal<NewsFeedMessages, NoError> {
     return ids
     |> distinctUntilChanged
-    |> mapToSignal { ids -> Signal<NewsFeedMessages, NoError> in
+    |> mapToSignal { ids -> Signal<([EngineMessage.Id], Set<EnginePeer.Id>), NoError> in
+        return protectedChatPeerIds(engine: engine, candidates: Set(ids.map(\.peerId)))
+        |> map { (ids, $0) }
+    }
+    |> mapToSignal { ids, protectedPeers -> Signal<NewsFeedMessages, NoError> in
+        // Keep original ids for the paging window, but never load protected previews or search hits.
+        let visibleIds = Set(ids.filter { !protectedPeers.contains($0.peerId) })
         // One view for all the feed's messages, not one per message: the feed's own queue is the main queue, and a
         // key per message made each load-more's subscribe grow with the feed's length.
-        return engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.Messages(ids: Set(ids)))
+        if visibleIds.isEmpty {
+            return .single(NewsFeedMessages(ids: ids, messages: [:]))
+        }
+        return engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.Messages(ids: visibleIds))
         |> map { messages -> NewsFeedMessages in
             return NewsFeedMessages(ids: ids, messages: messages)
         }
