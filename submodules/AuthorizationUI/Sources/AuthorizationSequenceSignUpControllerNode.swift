@@ -111,6 +111,10 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
         self.currentOptionNode.displaysAsynchronously = false
         self.currentOptionNode.attributedText = NSAttributedString(string: self.strings.Login_InfoHelp, font: helpFont, textColor: theme.list.itemPrimaryTextColor, paragraphAlignment: .center)
         
+        self.currentOptionActivateAreaNode = AccessibilityAreaNode()
+        self.currentOptionActivateAreaNode.accessibilityTraits = .staticText
+        self.currentOptionActivateAreaNode.accessibilityLabel = self.strings.Login_InfoHelp
+
         self.termsNode = ImmediateTextNode()
         self.termsNode.textAlignment = .center
         self.termsNode.maximumNumberOfLines = 0
@@ -121,6 +125,8 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
         
         // VoiceOver: one link element over the text; activating it opens the Terms of Service, as a tap on the link does.
         self.termsActivateAreaNode = AccessibilityAreaNode()
+        self.termsActivateAreaNode.accessibilityTraits = .link
+        self.termsActivateAreaNode.isHidden = true
         
         self.firstSeparatorNode = ASDisplayNode()
         self.firstSeparatorNode.isLayerBacked = true
@@ -201,14 +207,24 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
         self.formNode.addSubnode(self.firstNameField)
         self.formNode.addSubnode(self.lastNameField)
         self.formNode.addSubnode(self.titleNode)
+        self.formNode.addSubnode(self.titleActivateAreaNode)
         self.formNode.addSubnode(self.currentOptionNode)
+        self.formNode.addSubnode(self.currentOptionActivateAreaNode)
         self.formNode.addSubnode(self.termsNode)
+        self.formNode.addSubnode(self.termsActivateAreaNode)
+        self.termsActivateAreaNode.activate = { [weak self] in
+            guard let self, let openTermsOfService = self.openTermsOfService else {
+                return false
+            }
+            openTermsOfService()
+            return true
+        }
         self.termsNode.isHidden = true
         self.formNode.addSubnode(self.addPhotoButton)
         self.addSubnode(self.proceedNode)
-        self.titleNode.isAccessibilityElement = true
-        self.titleNode.accessibilityTraits = [.header]
-        self.currentOptionNode.isAccessibilityElement = true
+        self.titleNode.isAccessibilityElement = false
+        self.currentOptionNode.isAccessibilityElement = false
+        self.termsNode.isAccessibilityElement = false
         self.firstNameField.textField.accessibilityLabel = self.strings.UserInfo_FirstNamePlaceholder
         self.lastNameField.textField.accessibilityLabel = self.strings.UserInfo_LastNamePlaceholder
         self.formNode.requestLayout = { [weak self] in
@@ -244,6 +260,7 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
     
     func updateData(firstName: String, lastName: String, hasTermsOfService: Bool) {
         self.termsNode.isHidden = !hasTermsOfService
+        self.termsActivateAreaNode.isHidden = !hasTermsOfService
         self.firstNameField.textField.attributedText = NSAttributedString(string: firstName, font: UIFont.preferredFont(forTextStyle: .title3), textColor: self.theme.list.itemPrimaryTextColor)
         self.lastNameField.textField.attributedText = NSAttributedString(string: lastName, font: UIFont.preferredFont(forTextStyle: .title3), textColor: self.theme.list.itemPrimaryTextColor)
         
@@ -325,6 +342,11 @@ final class AuthorizationSequenceSignUpControllerNode: ASDisplayNode, UITextFiel
         transition.updateFrame(node: self.proceedNode, frame: buttonFrame)
         let focusedField: TextFieldNode? = self.firstNameField.textField.isFirstResponder ? self.firstNameField : self.lastNameField.textField.isFirstResponder ? self.lastNameField : nil
         self.formNode.update(bounds: CGRect(x: bandMinX, y: insets.top, width: bandWidth, height: buttonFrame.minY - 16.0 - insets.top), items: items, focusedNode: focusedField, transition: transition)
+        self.titleActivateAreaNode.frame = self.titleNode.frame
+        self.currentOptionActivateAreaNode.frame = self.currentOptionNode.frame
+        self.termsActivateAreaNode.frame = self.termsNode.frame
+        self.termsActivateAreaNode.accessibilityLabel = self.termsNode.attributedText?.string
+
     }
     
     func activateInput() {

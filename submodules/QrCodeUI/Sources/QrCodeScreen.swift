@@ -252,7 +252,7 @@ private final class SheetContent: CombinedComponent {
                 contentSize.height += segmentControl.size.height
             } else {
                 let title = title.update(
-                    component: Text(text: titleString, font: Font.semibold(component.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), color: theme.list.itemPrimaryTextColor),
+                    component: QrCodeTitleComponent(text: titleString, font: Font.semibold(component.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), color: theme.list.itemPrimaryTextColor),
                     availableSize: CGSize(width: constrainedTitleWidth, height: context.availableSize.height),
                     transition: .immediate
                 )

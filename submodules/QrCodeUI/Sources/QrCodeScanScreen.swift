@@ -790,7 +790,7 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
                         self.controller?.dismiss()
                     }
                 },
-                accessibility: ComponentAccessibility(label: isCustom ? self.presentationData.strings.Common_Close : self.presentationData.strings.Common_Back)
+                accessibilityLabel: isCustom ? self.presentationData.strings.Common_Close : self.presentationData.strings.Common_Back
             )),
             environment: {},
             containerSize: topNavigationButtonSide
