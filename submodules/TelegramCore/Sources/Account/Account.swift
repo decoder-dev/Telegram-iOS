@@ -251,9 +251,27 @@ public class UnauthorizedAccount {
             self.leanSyncCoreKeyDisposable.set(recordLoginLeanSyncCoreKey(accountManager: accountManager, accountId: id, network: network).start())
         }
 
+        self.managedDisposables.add(managedAutomaticMtProxy(accountManager: accountManager, network: network).start())
+        let latestProxySettings = Atomic<ProxySettings?>(value: nil)
+        self.managedDisposables.add((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
+        |> map { sharedData -> ProxySettings in
+            return sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? .defaultSettings
+        }
+        |> distinctUntilChanged).start(next: { settings in
+            let _ = latestProxySettings.swap(settings)
+            applySharedProxySettingsToNetwork(settings: settings, network: network)
+        }))
+        self.managedDisposables.add(registerWebProxySidecarReapply(network: network, currentSettings: {
+            latestProxySettings.with { $0 }
+        }))
+        self.managedDisposables.add(registerVlessManagerReapply(network: network, currentSettings: {
+            latestProxySettings.with { $0 }
+        }))
+        let webSocketTransportIsInitialApply = Atomic<Bool>(value: true)
         self.proxySettingsDisposable.set((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
-        |> map { sharedData -> ProxyServerSettings? in
-            return sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self)?.effectiveActiveServer
+        |> map { sharedData -> (Bool, Bool, Bool) in
+            let settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self)
+            return (true, settings?.webSocketFallbackToDirect ?? true, settings?.effectiveActiveServer != nil)
         }
         |> distinctUntilChanged(isEqual: { lhs, rhs in
             return lhs == rhs
@@ -397,7 +415,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                         
                         let useLeanSyncCore = storedUseLeanSyncCore(transaction: transaction, inputs: leanSyncCoreInputs, accountId: id.int64)
 
-                        return (state, localizationSettings, proxySettings, networkSettingsWithMigrations(transaction: transaction), appConfig, useLeanSyncCore)
+                        return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), appConfig, useLeanSyncCore)
                     }
                     |> mapToSignal { (accountState, localizationSettings, proxySettings, networkSettings, appConfig, useLeanSyncCore) -> Signal<AccountResult, NoError> in
                         let keychain = makeExclusiveKeychain(id: id, postbox: postbox)
@@ -2065,7 +2083,7 @@ public func standaloneStateManager(
                     
                     let state = transaction.getState()
 
-                    return (state, localizationSettings, proxySettings, networkSettingsWithMigrations(transaction: transaction), useLeanSyncCore ?? storedUseLeanSyncCore(transaction: transaction, inputs: leanSyncCoreInputs, accountId: id.int64))
+                    return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), useLeanSyncCore ?? storedUseLeanSyncCore(transaction: transaction, inputs: leanSyncCoreInputs, accountId: id.int64))
                 }
                 |> mapToSignal { accountState, localizationSettings, proxySettings, networkSettings, useLeanSyncCore -> Signal<AccountStateManager?, NoError> in
                     Logger.shared.log("StandaloneStateManager", "Received state")

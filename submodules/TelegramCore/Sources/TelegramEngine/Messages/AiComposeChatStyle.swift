@@ -84,26 +84,6 @@ public struct AiComposeChatStyle: Codable, Equatable {
     }
 }
 
-public extension AiComposeChatStyle {
-    init?(style: TelegramComposeAIMessageMode.StyleReference, toLanguage: String?, emojify: Bool, proofread: Bool = false) {
-        let tone: Tone?
-        switch style {
-        case .neutral:
-            tone = nil
-        case .prompt:
-            return nil
-        case let .style(.standard(type)):
-            tone = .standard(type)
-        case let .style(.custom(id, accessHash)):
-            tone = .custom(id: id, accessHash: accessHash)
-        }
-        self.init(tone: tone, toLanguage: toLanguage, emojify: emojify, proofread: proofread)
-        if self.isEmpty {
-            return nil
-        }
-    }
-}
-
 extension AiComposeChatStyle {
     /// Nil for an empty style. A single-use tone (a prompt) cannot be saved, so a style never carries one; were it to,
     /// the style is read without a tone.
@@ -191,50 +171,50 @@ public enum SetAiComposeChatStyleError {
     case languageInvalid
 }
 
-/// Update the local copy after the server accepts the preference.
+/// Saves the chat's style on the server (nil or an empty style resets it). The local copy changes at once and goes
+/// back to what it was when the server refuses.
 func _internal_setAiComposeChatStyle(account: Account, peerId: PeerId, style: AiComposeChatStyle?) -> Signal<Never, SetAiComposeChatStyleError> {
     let style = style.flatMap { $0.isEmpty ? nil : $0 }
-    #if targetEnvironment(simulator)
-    if test_usesOfflineAIComposer(account: account) {
-        return account.postbox.transaction { transaction in
-            _internal_storeAiComposeChatStyle(transaction: transaction, peerId: peerId, style: style)
-        }
-        |> castError(SetAiComposeChatStyleError.self)
-        |> ignoreValues
-    }
-    #endif
-    return account.postbox.transaction { transaction -> Api.InputPeer? in
-        guard peerId.namespace != Namespaces.Peer.SecretChat else {
+    return account.postbox.transaction { transaction -> (Api.InputPeer, AiComposeChatStyle?)? in
+        guard let inputPeer = transaction.getPeer(peerId).flatMap(apiInputPeer) else {
             return nil
         }
-        return transaction.getPeer(peerId).flatMap(apiInputPeer)
+        let previous = transaction.getPreferencesEntry(key: PreferencesKeys.aiComposeChatStyle(peerId: peerId))?.get(AiComposeChatStyle.self)
+        _internal_storeAiComposeChatStyle(transaction: transaction, peerId: peerId, style: style)
+        return (inputPeer, previous)
     }
     |> castError(SetAiComposeChatStyleError.self)
-    |> mapToSignal { inputPeer -> Signal<Never, SetAiComposeChatStyleError> in
-        guard let inputPeer else {
+    |> mapToSignal { data -> Signal<Never, SetAiComposeChatStyleError> in
+        guard let (inputPeer, previous) = data else {
             return .fail(.generic)
         }
-        return account.network.request(Api.functions.aicompose.setChatStyle(flags: style == nil ? 0 : 1, peer: inputPeer, style: style?.apiStyle))
-        |> mapError { error -> SetAiComposeChatStyleError in
-            switch error.errorDescription {
-            case "AICOMPOSE_TONE_INVALID":
-                return .toneInvalid
-            case "AICOMPOSE_STYLE_LANG_INVALID":
-                return .languageInvalid
-            default:
-                return .generic
-            }
+        var flags: Int32 = 0
+        if style != nil {
+            flags |= 1 << 0
         }
-        |> mapToSignal { result -> Signal<Never, SetAiComposeChatStyleError> in
-            guard case .boolTrue = result else {
-                return .fail(.generic)
+        return account.network.request(Api.functions.aicompose.setChatStyle(flags: flags, peer: inputPeer, style: style?.apiStyle))
+        |> mapError { error -> SetAiComposeChatStyleError in
+            if error.errorDescription == "AICOMPOSE_TONE_INVALID" {
+                return .toneInvalid
+            } else if error.errorDescription == "AICOMPOSE_STYLE_LANG_INVALID" {
+                return .languageInvalid
             }
-            return account.postbox.transaction { transaction in
-                _internal_storeAiComposeChatStyle(transaction: transaction, peerId: peerId, style: style)
+            return .generic
+        }
+        |> `catch` { error -> Signal<Api.Bool, SetAiComposeChatStyleError> in
+            return account.postbox.transaction { transaction -> Void in
+                // Only this request's own value goes back: a newer one (another set, or the server's) stays.
+                let key = PreferencesKeys.aiComposeChatStyle(peerId: peerId)
+                if transaction.getPreferencesEntry(key: key)?.get(AiComposeChatStyle.self) == style {
+                    _internal_storeAiComposeChatStyle(transaction: transaction, peerId: peerId, style: previous)
+                }
             }
             |> castError(SetAiComposeChatStyleError.self)
-            |> ignoreValues
+            |> mapToSignal { _ -> Signal<Api.Bool, SetAiComposeChatStyleError> in
+                return .fail(error)
+            }
         }
+        |> ignoreValues
     }
 }
 

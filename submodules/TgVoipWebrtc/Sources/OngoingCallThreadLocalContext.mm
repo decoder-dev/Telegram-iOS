@@ -3,6 +3,7 @@
 #include <optional>
 #include "SharedAudioDeviceMixer.h"
 #include "BroadcastAudioChildModule.h"
+#include "BroadcastAudioCoreBridge.h"
 
 #import "MediaUtils.h"
 
@@ -2715,6 +2716,8 @@ allowAv1ScreencastSending:(bool)allowAv1ScreencastSending {
         
         _onMutedSpeechActivityDetected = [onMutedSpeechActivityDetected copy];
         
+        _broadcastAudioCore = BroadcastAudioCoreCreate();
+        auto broadcastAudioCore = BroadcastAudioCoreShared(_broadcastAudioCore);
         _audioDevice = audioDevice;
         std::shared_ptr<tgcalls::ThreadLocalObject<tgcalls::SharedAudioDeviceModule>> audioDeviceModule;
         if (_audioDevice) {

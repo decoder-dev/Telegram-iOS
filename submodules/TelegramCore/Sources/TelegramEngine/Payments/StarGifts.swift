@@ -2387,6 +2387,10 @@ private final class ProfileGiftsContextImpl {
     // History reads and writes are never replaced by a later one: cancelling a
     // pending transaction would lose a write.
     private let giftHistoryDisposables = DisposableSet()
+    private let confirmedGiftUpdatesDisposable = MetaDisposable()
+    private var unfilteredDataStateBeforeLoad: ProfileGiftsContext.State.DataState?
+    private var loadGeneration = 0
+    private var confirmedGiftUpdatesDuringLoad: [Int64: StarGift.UniqueGift] = [:]
     
     private var sorting: ProfileGiftsContext.Sorting
     private var filter: ProfileGiftsContext.Filters
@@ -2449,6 +2453,11 @@ private final class ProfileGiftsContextImpl {
         if self.isTrackingDisappearedGifts {
             self.loadGiftHistory()
         }
+        self.confirmedGiftUpdatesDisposable.set((confirmedProfileGiftUpdates.signal()
+        |> deliverOn(self.queue)).start(next: { [weak self] update in
+            guard let self, self.account === update.account, self.peerId == update.peerId else { return }
+            self.updateUniqueGiftLocally(reference: update.reference, gift: update.gift, confirmed: true)
+        }))
         self.loadMore()
     }
     
@@ -2458,6 +2467,7 @@ private final class ProfileGiftsContextImpl {
         self.cacheDisposable.dispose()
         self.actionDisposable.dispose()
         self.giftHistoryDisposables.dispose()
+        self.confirmedGiftUpdatesDisposable.dispose()
     }
 
     func updateTracksDisappearedGifts(_ tracksDisappearedGifts: Bool) {

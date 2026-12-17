@@ -31,15 +31,6 @@ private final class SynchronizePeerReadStatesContextImpl {
     private var currentState: [PeerId : PeerReadStateSynchronizationOperation] = [:]
     private var activeOperations: [PeerId: Operation] = [:]
     private var pendingOperations: [PeerId: PeerReadStateSynchronizationOperation] = [:]
-
-    /// Consecutive failures per peer, and the timer that owns each peer while it waits.
-    ///
-    /// A failed operation used to be retried the instant it failed: the error path dropped the
-    /// active operation and called `update()`, which found the same operation still sitting in
-    /// `currentState` — it is only cleared once the sync succeeds — and started it again. Against
-    /// a peer the server keeps rejecting that is a spin at the speed of the network. In one
-    /// tester's log a single peer ran 191 retries with a median gap of 0.24 s, four requests a
-    /// second going nowhere, on the radio, for as long as the failure lasted.
     private var failureCounts: [PeerId: Int] = [:]
     private var retryDisposables: [PeerId: MetaDisposable] = [:]
     private static let minimumRetryInterval: Double = 1.0
@@ -183,9 +174,7 @@ private final class SynchronizePeerReadStatesContextImpl {
                         }
                         if let activeOperation = activeOperation {
                             if let current = strongSelf.activeOperations[peerId], current === activeOperation {
-                                if ForkInstrumentation.isEnabled {
-                                    Logger.shared.log("SynchronizePeerReadStates", "\(peerId): operation completed \(operation)")
-                                }
+                                Logger.shared.log("SynchronizePeerReadStates", "\(peerId): operation completed \(operation)")
                                 strongSelf.activeOperations.removeValue(forKey: peerId)
                                 strongSelf.failureCounts.removeValue(forKey: peerId)
                                 strongSelf.update()

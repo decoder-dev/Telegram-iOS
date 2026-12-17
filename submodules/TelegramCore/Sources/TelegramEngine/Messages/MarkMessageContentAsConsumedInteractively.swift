@@ -69,13 +69,25 @@ func _internal_markMessageContentAsConsumedInteractively(postbox: Postbox, accou
             }
             
             let timestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970)
-            if !protectSecretMedia {
-                for i in 0 ..< updatedAttributes.count {
-                    if let attribute = updatedAttributes[i] as? AutoremoveTimeoutMessageAttribute {
-                        if attribute.countdownBeginTime == nil || attribute.countdownBeginTime == 0 {
-                            var timeout = attribute.timeout
-                            if let duration = message.secretMediaDuration {
-                                timeout = max(timeout, Int32(duration))
+            for i in 0 ..< updatedAttributes.count {
+                if let attribute = updatedAttributes[i] as? AutoremoveTimeoutMessageAttribute {
+                    if attribute.countdownBeginTime == nil || attribute.countdownBeginTime == 0 {
+                        let timeout = mediaTimerTimeoutOnOpening(timeout: attribute.timeout, mediaDuration: message.secretMediaDuration)
+                        updatedAttributes[i] = AutoremoveTimeoutMessageAttribute(timeout: timeout, countdownBeginTime: timestamp)
+                        updateMessage = true
+
+                        if messageId.peerId.namespace == Namespaces.Peer.SecretChat {
+                            var layer: SecretChatLayer?
+                            let state = transaction.getPeerChatState(message.id.peerId) as? SecretChatState
+                            if let state = state {
+                                switch state.embeddedState {
+                                    case .terminated, .handshake:
+                                        break
+                                    case .basicLayer:
+                                        layer = .layer8
+                                    case let .sequenceBasedLayer(sequenceState):
+                                        layer = sequenceState.layerNegotiationState.activeLayer.secretChatLayer
+                                }
                             }
                             updatedAttributes[i] = AutoremoveTimeoutMessageAttribute(timeout: timeout, countdownBeginTime: timestamp)
                             updateMessage = true
@@ -102,11 +114,25 @@ func _internal_markMessageContentAsConsumedInteractively(postbox: Postbox, accou
                                 }
                             }
                         }
-                    } else if let attribute = updatedAttributes[i] as? AutoclearTimeoutMessageAttribute {
-                        if attribute.countdownBeginTime == nil || attribute.countdownBeginTime == 0 {
-                            var timeout = attribute.timeout
-                            if let duration = message.secretMediaDuration, timeout != viewOnceTimeout {
-                                timeout = max(timeout, Int32(duration))
+                    }
+                } else if let attribute = updatedAttributes[i] as? AutoclearTimeoutMessageAttribute {
+                    if attribute.countdownBeginTime == nil || attribute.countdownBeginTime == 0 {
+                        let timeout = mediaTimerTimeoutOnOpening(timeout: attribute.timeout, mediaDuration: message.secretMediaDuration)
+                        updatedAttributes[i] = AutoclearTimeoutMessageAttribute(timeout: timeout, countdownBeginTime: timestamp)
+                        updateMessage = true
+
+                        if messageId.peerId.namespace == Namespaces.Peer.SecretChat {
+                            var layer: SecretChatLayer?
+                            let state = transaction.getPeerChatState(message.id.peerId) as? SecretChatState
+                            if let state = state {
+                                switch state.embeddedState {
+                                    case .terminated, .handshake:
+                                        break
+                                    case .basicLayer:
+                                        layer = .layer8
+                                    case let .sequenceBasedLayer(sequenceState):
+                                        layer = sequenceState.layerNegotiationState.activeLayer.secretChatLayer
+                                }
                             }
                             updatedAttributes[i] = AutoclearTimeoutMessageAttribute(timeout: timeout, countdownBeginTime: timestamp)
                             updateMessage = true
@@ -194,19 +220,15 @@ func _internal_markReactionsOrPollVotesAsSeenInteractively(postbox: Postbox, mes
     }
 }
 
-func markMessageContentAsConsumedRemotely(transaction: Transaction, messageId: MessageId, consumeDate: Int32?, mediaBox: MediaBox? = nil) {
+/// The server's read of a message's contents. A cloud read clears its unseen reactions and votes too (the owner); a
+/// secret chat's read only consumes.
+func markMessageContentAsConsumedRemotely(transaction: Transaction, messageId: MessageId, consumeDate: Int32?) {
     if let message = transaction.getMessage(messageId) {
         let clearsReactionsAndVotes = messageId.peerId.namespace != Namespaces.Peer.SecretChat
         var updateMessage = false
         var updatedAttributes = message.attributes
         var updatedMedia = message.media
-        var updatedTags = message.tags
-
-        // AyuGram Android: keep one-time media when Save Deleted is on (no ExpiredContent wipe).
-        let protectSecretMedia = MessageSavingBridge.shouldProtectSecretMedia
-        if protectSecretMedia, let mediaBox {
-            MessageSavingBridge.preserveMediaIfNeeded(message: message, mediaBox: mediaBox)
-        }
+        let updatedTags = message.tags
         
         for i in 0 ..< updatedAttributes.count {
             if let attribute = updatedAttributes[i] as? ConsumableContentMessageAttribute {

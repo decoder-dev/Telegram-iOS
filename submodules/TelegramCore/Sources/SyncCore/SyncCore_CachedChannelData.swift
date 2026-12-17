@@ -205,15 +205,6 @@ public final class CachedChannelData: CachedPeerData {
             self.isStream = isStream
         }
 
-        /// A full peer identifies its call without supplying the title, schedule, reminder or stream type.
-        init(fullPeerCallId id: Int64, accessHash: Int64, previous: ActiveCall?) {
-            guard let previous, previous.id == id else {
-                self.init(id: id, accessHash: accessHash, title: nil, scheduleTimestamp: nil, subscribedToScheduled: false, isStream: nil)
-                return
-            }
-            self.init(id: id, accessHash: accessHash, title: previous.title, scheduleTimestamp: previous.scheduleTimestamp, subscribedToScheduled: previous.subscribedToScheduled, isStream: previous.isStream)
-        }
-        
         /// The call a full peer names by its `inputGroupCall` alone, keeping what is cached about that same call. Another
         /// call keeps nothing of the previous one: its kind (the next call of the peer can be the other kind), title,
         /// start time and the user's reminder all belong to their own call, and arrive with its update.
@@ -231,7 +222,9 @@ public final class CachedChannelData: CachedPeerData {
             self.title = decoder.decodeOptionalStringForKey("title")
             self.scheduleTimestamp = decoder.decodeOptionalInt32ForKey("scheduleTimestamp")
             self.subscribedToScheduled = decoder.decodeBoolForKey("subscribed", orElse: false)
-            self.isStream = decoder.decodeOptionalBoolForKey("isStream") ?? decoder.decodeOptionalBoolForKey("isStream_v2")
+            // Read from the key encode(_:) writes. It used to read "isStream_v2", which nothing writes, so a stored call
+            // always came back with isStream == nil and a live stream was joined as a video chat.
+            self.isStream = decoder.decodeOptionalBoolForKey("isStream")
         }
         
         public func encode(_ encoder: PostboxEncoder) {

@@ -2617,58 +2617,13 @@ public final class AccountViewTracker {
     /// The chat screen's jump buttons' counts: the chat's (or the topic's) counter keys.
     public func unseenPersonalMessagesAndReactionCount(peerId: PeerId, threadId: Int64?) -> Signal<(mentionCount: Int32, reactionCount: Int32, pollVoteCount: Int32), NoError> {
         if let account = self.account {
-            let pendingMentionsKey: PostboxViewKey = .pendingMessageActionsSummary(type: .consumeUnseenPersonalMessage, peerId: peerId, namespace: Namespaces.Message.Cloud)
-            let summaryMentionsKey: PostboxViewKey = .historyTagSummaryView(tag: .unseenPersonalMessage, peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, customTag: nil)
-            
-            let pendingReactionsKey: PostboxViewKey = .pendingMessageActionsSummary(type: .readReactionOrPollVote, peerId: peerId, namespace: Namespaces.Message.Cloud)
-            let summaryReactionsKey: PostboxViewKey = .historyTagSummaryView(tag: .unseenReaction, peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, customTag: nil)
-            
-            let pendingPollVotesKey: PostboxViewKey = .pendingMessageActionsSummary(type: .readReactionOrPollVote, peerId: peerId, namespace: Namespaces.Message.Cloud)
-            let summaryPollVotesKey: PostboxViewKey = .historyTagSummaryView(tag: .unseenPollVote, peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, customTag: nil)
-            
             return combineLatest(
-                account.postbox.combinedView(keys: [pendingMentionsKey, summaryMentionsKey, pendingReactionsKey, summaryReactionsKey, pendingPollVotesKey, summaryPollVotesKey]),
+                _internal_unseenMessageCounterCounts(postbox: account.postbox, peerId: peerId, threadId: threadId),
                 bananaRemovePingsEnabled()
             )
-            |> map { views, removePings -> (mentionCount: Int32, reactionCount: Int32, pollVoteCount: Int32) in
-                var mentionCount: Int32 = 0
-                if let view = views.views[pendingMentionsKey] as? PendingMessageActionsSummaryView {
-                    mentionCount -= view.count
-                }
-                if let view = views.views[summaryMentionsKey] as? MessageHistoryTagSummaryView {
-                    if let unseenCount = view.count {
-                        mentionCount += unseenCount
-                    }
-                }
-                var reactionCount: Int32 = 0
-                if let view = views.views[summaryReactionsKey] as? MessageHistoryTagSummaryView {
-                    if let unseenCount = view.count {
-                        reactionCount += unseenCount
-                    }
-                }
-                var pollVoteCount: Int32 = 0
-                if let view = views.views[pendingPollVotesKey] as? PendingMessageActionsSummaryView {
-                    pollVoteCount -= view.count
-                }
-                if let view = views.views[summaryPollVotesKey] as? MessageHistoryTagSummaryView {
-                    if let unseenCount = view.count {
-                        pollVoteCount += unseenCount
-                    }
-                }
-                return (removePings ? 0 : max(0, mentionCount), max(0, reactionCount), max(0, pollVoteCount))
+            |> map { counts, removePings -> (mentionCount: Int32, reactionCount: Int32, pollVoteCount: Int32) in
+                return (removePings ? 0 : counts.mentionCount, counts.reactionCount, counts.pollVoteCount)
             }
-            |> distinctUntilChanged(isEqual: { lhs, rhs in
-                if lhs.mentionCount != rhs.mentionCount {
-                    return false
-                }
-                if lhs.reactionCount != rhs.reactionCount {
-                    return false
-                }
-                if lhs.pollVoteCount != rhs.pollVoteCount {
-                    return false
-                }
-                return true
-            })
         } else {
             return .never()
         }

@@ -171,10 +171,12 @@ public struct Namespaces {
         public static let feed: Int8 = 60
         public static let shareThemeBackdrops: Int8 = 61
         public static let cachedUniqueStarGifts: Int8 = 62
-        // BananaSpyStorage collections (local records that are never sent anywhere).
+        // Local BananaGram collections, persisted across upgrades.
         public static let bananaDisappearedGifts: Int8 = 100
         public static let bananaPresence: Int8 = 101
         public static let bananaBannedChats: Int8 = 102
+        public static let cachedAgent: Int8 = 63
+        public static let transcriptionModels: Int8 = 64
     }
     
     public struct UnorderedItemList {
@@ -220,6 +222,8 @@ public extension GlobalMessageTags {
 public extension LocalMessageTags {
     static let OutgoingLiveLocation = LocalMessageTags(rawValue: 1 << 0)
     static let OutgoingDeliveredToServer = LocalMessageTags(rawValue: 1 << 1)
+    /// A sent message's sending copy kept for its Cloud id (`DeferredCloudIdMessageAttribute`).
+    static let DeferredCloudId = LocalMessageTags(rawValue: 1 << 3)
     static let bananaDeleted = LocalMessageTags(rawValue: 1 << 2)
 }
 
@@ -357,7 +361,12 @@ private enum PreferencesKeyValues: Int32 {
     case webBrowserSettings = 49
     case communitiesState = 50
     case unreadCounterTagsState = 51
+    case stateSyncDebugSettings = 52
+    case pendingForumThreadInfos = 53
+    case pendingThreadReads = 54
+    case pendingSyncReferences = 55
     case aiComposeChatStyle = 56
+    case pendingEphemeralSendPeers = 57
 }
 
 public func applicationSpecificPreferencesKey(_ value: Int32) -> ValueBoxKey {

@@ -27,9 +27,7 @@ private func visitText(_ text: RichText, _ visit: (String, Int64?) -> Void) {
     case let .textMentionName(text, _), let .textDate(text, _, _):
         visitText(text, visit)
     case let .textButton(button):
-        collectCustomEmojiFileIds(button.text, into: &result, seen: &seen)
-    case let .button(text, _, _):
-        collectCustomEmojiFileIds(text, into: &result, seen: &seen)
+        visitText(button.text, visit)
     case let .concat(texts):
         for text in texts {
             visitText(text, visit)

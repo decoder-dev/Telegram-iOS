@@ -350,28 +350,17 @@ func _internal_togglePeerUnreadMarkInteractively(transaction: Transaction, netwo
             }
         }
         
-        if !hasUnread && peerId.namespace == Namespaces.Peer.SecretChat {
-            let unseenSummary = transaction.getMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil)
-            let actionSummary = transaction.getPendingMessageActionsSummary(peerId: peerId, type: PendingMessageActionType.consumeUnseenPersonalMessage, namespace: Namespaces.Message.Cloud)
-            if (unseenSummary?.count ?? 0) - (actionSummary ?? 0) > 0 {
-                hasUnread = true
-            }
-        }
-        
         let accountPeerId = viewTracker.accountPeerId
         if !hasUnread && (setToValue == nil || setToValue!) {
-            // Banana: a chat read only on this device is unread on the server already.
             if bananaGhostLocalReadMarkUnread(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId) {
                 return
             }
         } else if setToValue == nil || !(setToValue!) {
-            // Banana: reading a chat explicitly also sends what was read only on this device.
             if bananaGhostLocalReadState(accountPeerId: accountPeerId, peerId: peerId) != nil {
                 bananaGhostLocalReadWillReadOnServer(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId)
                 hasUnread = true
             }
         }
-
         if hasUnread {
             if setToValue == nil || !(setToValue!) {
                 _internal_readPeerHistoryToTopInteractively(transaction: transaction, peer: peer, principalNamespace: principalNamespace)
