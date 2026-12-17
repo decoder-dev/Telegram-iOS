@@ -6,7 +6,7 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 source = (root / 'submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraLayout.swift').read_text()
 # The geometry type is Foundation-only. The rest of the file uses UIKit and Display.
-source = 'import Foundation\n' + source[source.index('struct VideoMessageCameraLayout {'):]
+source = 'import Foundation\nimport CoreGraphics\n' + source[source.index('struct VideoMessageCameraLayout {'):]
 fixture = source + r'''
 var cases = 0
 for width: CGFloat in [320, 375, 393, 402, 430, 768, 1024] {
@@ -18,7 +18,10 @@ for width: CGFloat in [320, 375, 393, 402, 430, 768, 1024] {
             // portrait recording layouts. All screenshot and compact phone sizes fit.
             if contentHeight < topInset + 123 { continue }
             let side = min(369, width - 24)
-            let preferred = CGRect(x: (width - side) / 2, y: max(55, (height - keyboard) * 0.4 - side / 2), width: side, height: side)
+            let preferredX: CGFloat = (width - side) / 2.0
+            let centerY: CGFloat = (height - keyboard) * 0.4
+            let preferredY: CGFloat = max(55.0, centerY - side / 2.0)
+            let preferred = CGRect(x: preferredX, y: preferredY, width: side, height: side)
             let layout = VideoMessageCameraLayout(preferredPreviewFrame: preferred, containerSize: CGSize(width: width, height: contentHeight), topInset: topInset)
             let cameraButtons = CGRect(x: 8, y: contentHeight - 48, width: 91, height: 40)
             precondition(layout.previewFrame.minY >= topInset)
