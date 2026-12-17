@@ -319,8 +319,23 @@ inline std::expected<size_t, Error> write_idr_ipcm(
             }
         }
 #else
-        if (y_plane[y_base * stride_y + x_base] != 0) is_black = false;
-        if (is_black && cb_plane[cb_y_base * stride_cb + cb_x_base] != 128) is_black = false;
+        for (int row = 0; row < 16 && is_black; row++) {
+            for (int col = 0; col < 16; col++) {
+                if (y_plane[(y_base + row) * stride_y + x_base + col] != 0) {
+                    is_black = false;
+                    break;
+                }
+            }
+        }
+        for (int row = 0; row < 8 && is_black; row++) {
+            for (int col = 0; col < 8; col++) {
+                if (cb_plane[(cb_y_base + row) * stride_cb + cb_x_base + col] != 128 ||
+                    cr_plane[(cb_y_base + row) * stride_cr + cb_x_base + col] != 128) {
+                    is_black = false;
+                    break;
+                }
+            }
+        }
 #endif
 
         if (is_black) {
