@@ -119,7 +119,8 @@ final class QrStudioGlassButtonView: UIView {
         return max(height, textWidth + QrStudioGlassButtonView.titleInset * 2.0)
     }
 
-    func update(size: CGSize, isDark: Bool, glassTint: GlassBackgroundView.TintColor, icon: String? = nil, title: String? = nil, fontSize: CGFloat = 17.0, transition: ComponentTransition) {
+    func update(size: CGSize, isDark: Bool, glassTint: GlassBackgroundView.TintColor, icon: String? = nil, title: String? = nil, accessibilityLabel: String? = nil, fontSize: CGFloat = 17.0, transition: ComponentTransition) {
+        self.accessibilityLabel = accessibilityLabel ?? title
         if self.icon != icon || self.title != title || self.isDark != isDark {
             if self.isDark != nil && self.isDark != isDark && !transition.animation.isImmediate {
                 qrStudioCrossfadeGlass(self.glass)

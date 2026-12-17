@@ -903,11 +903,6 @@ final class QrStudioScreenComponent: Component {
             if let component = self.component {
                 self.toastView.fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             }
-            if self.toastView.superview == nil {
-                if let component = self.component {
-                    self.toastView.lottieSettings = component.context.lottieRenderingSettings
-                }
-            }
             self.presentationContainer.addSubview(self.toastView)
             self.toastView.show(QrStudioToast(icon: icon, text: text, action: action), isLight: self.look.backdrop.isLight, glassTint: QrStudioGlass.tint(self.look.backdrop))
             self.layoutToast()
@@ -2226,7 +2221,7 @@ final class QrStudioScreenComponent: Component {
             controller.push(QrCodeScanScreen(context: component.context, subject: .peer))
         }
 
-        private func updateGlassButton(_ button: QrStudioGlassButtonView, icon: String? = nil, title: String? = nil, isDark: Bool, glassTint: GlassBackgroundView.TintColor, frame: CGRect, fontSize: CGFloat, transition: ComponentTransition, action: @escaping () -> Void) {
+        private func updateGlassButton(_ button: QrStudioGlassButtonView, icon: String? = nil, title: String? = nil, accessibilityLabel: String? = nil, isDark: Bool, glassTint: GlassBackgroundView.TintColor, frame: CGRect, fontSize: CGFloat, transition: ComponentTransition, action: @escaping () -> Void) {
             if button.superview == nil {
                 self.presentationContainer.addSubview(button)
                 button.action = { _ in
@@ -2234,7 +2229,7 @@ final class QrStudioScreenComponent: Component {
                 }
             }
             transition.setFrame(view: button, frame: frame)
-            button.update(size: frame.size, isDark: isDark, glassTint: glassTint, icon: icon, title: title, fontSize: fontSize, transition: transition)
+            button.update(size: frame.size, isDark: isDark, glassTint: glassTint, icon: icon, title: title, accessibilityLabel: accessibilityLabel, fontSize: fontSize, transition: transition)
         }
 
         func update(component: QrStudioScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {

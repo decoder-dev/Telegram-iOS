@@ -141,7 +141,6 @@ final class QrStudioToastView: UIView {
     private var isLight = false
     private var foregroundColor = UIColor.white
     private var displayLink: SharedDisplayLinkDriver.Link?
-    var lottieSettings: LottieRenderingSettings = .noAccountFallback
     var fontSize: CGFloat = 17.0
 
     override init(frame: CGRect) {
