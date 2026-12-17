@@ -62,7 +62,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
         public var titlePill: NavigationBarTransitionTitlePill?
         public var titleFontSize: CGFloat
 
-        public init(content: NavigationBarComponent.Content, theme: NavigationBarTheme, strings: NavigationBarStrings, leftInset: CGFloat, rightInset: CGFloat, trailingButtonsInset: CGFloat, rowFrame: CGRect, leadingPressScale: CGFloat = 1.0, leadingPressGlow: CGFloat = 0.0, trailingPressScales: [CGFloat] = [], trailingPressGlows: [CGFloat] = [], columnFrame: CGRect? = nil, hidesColumnButtons: Bool = false, titlePill: NavigationBarTransitionTitlePill? = nil, titleFontSize: CGFloat = 17.0) {
+        public init(content: NavigationBarComponent.Content, theme: NavigationBarTheme, strings: NavigationBarStrings, leftInset: CGFloat, rightInset: CGFloat, trailingButtonsInset: CGFloat, placesLeadingButtonsOnRight: Bool = false, rowFrame: CGRect, leadingPressScale: CGFloat = 1.0, leadingPressGlow: CGFloat = 0.0, trailingPressScales: [CGFloat] = [], trailingPressGlows: [CGFloat] = [], columnFrame: CGRect? = nil, hidesColumnButtons: Bool = false, titlePill: NavigationBarTransitionTitlePill? = nil, titleFontSize: CGFloat = 17.0) {
             self.titlePill = titlePill
             self.content = content
             self.theme = theme

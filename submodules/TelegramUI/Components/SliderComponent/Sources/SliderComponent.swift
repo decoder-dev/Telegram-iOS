@@ -183,49 +183,6 @@ public final class SliderComponent: Component {
         
     }
     
-    /// VoiceOver: `TGPhotoEditorSliderView` (the iOS 15–25 path) is a plain UIControl with no accessibility of its own,
-    /// so on its own it is not an element and the host's label lands nowhere. This makes it an adjustable element that
-    /// reads like the native path: the host's label and value, or else the position as a percentage (as UISlider reads).
-    final class LegacySliderView: TGPhotoEditorSliderView {
-        var customAccessibilityValue: String?
-        var accessibilityStep: ((Int) -> Void)?
-        
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            
-            self.isAccessibilityElement = true
-            self.accessibilityTraits = .adjustable
-        }
-        
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-        
-        override var accessibilityValue: String? {
-            get {
-                if let customAccessibilityValue = self.customAccessibilityValue {
-                    return customAccessibilityValue
-                }
-                let distance = self.maximumValue - self.minimumValue
-                guard distance > 0.0 else {
-                    return nil
-                }
-                let fraction = max(0.0, min(1.0, (self.value - self.minimumValue) / distance))
-                return NumberFormatter.localizedString(from: NSNumber(value: Double(fraction)), number: .percent)
-            } set(value) {
-                self.customAccessibilityValue = value
-            }
-        }
-        
-        override func accessibilityIncrement() {
-            self.accessibilityStep?(1)
-        }
-        
-        override func accessibilityDecrement() {
-            self.accessibilityStep?(-1)
-        }
-    }
-    
     public final class View: UIView {
         private var nativeSliderView: SliderView?
         private var nativeTapGestureRecognizer: UITapGestureRecognizer?
@@ -420,6 +377,9 @@ public final class SliderComponent: Component {
                     sliderView = current
                 } else {
                     sliderView = EditorStyleSliderView()
+                    sliderView.accessibilityStep = { [weak self] direction in
+                        self?.legacyAccessibilityStep(direction)
+                    }
                     sliderView.enablePanHandling = true
                     sliderView.dotSize = 5.0
                     sliderView.disablesInteractiveTransitionGestureRecognizer = true
@@ -553,7 +513,7 @@ public final class SliderComponent: Component {
                 return
             }
             component.isTrackingUpdated?(true)
-            sliderView.setValue(newValue, animated: false)
+            sliderView.value = newValue
             self.sliderValueChanged()
             component.isTrackingUpdated?(false)
         }

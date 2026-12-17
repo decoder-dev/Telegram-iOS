@@ -66,7 +66,7 @@ public struct NavigationBarComponentTransitionState {
     public var titlePill: NavigationBarTransitionTitlePill?
     public var titleFontSize: CGFloat
 
-    public init(content: NavigationBarComponent.Content, theme: NavigationBarTheme, strings: NavigationBarStrings, rowFrame: CGRect, rowAlpha: CGFloat, leftInset: CGFloat, rightInset: CGFloat, trailingButtonsInset: CGFloat, sideColumnFrame: CGRect?, hidesSideColumnButtons: Bool, backdropHeight: CGFloat, backdropColor: UIColor?, backdropAlpha: CGFloat, backdropExtension: CGFloat, leadingPressScale: CGFloat = 1.0, leadingPressGlow: CGFloat = 0.0, trailingPressScales: [CGFloat] = [], trailingPressGlows: [CGFloat] = [], backdropTintAlpha: CGFloat = 0.75, backdropEdgeLength: CGFloat = 64.0, keepsLoneBackdrop: Bool = false, titlePill: NavigationBarTransitionTitlePill? = nil, titleFontSize: CGFloat = 17.0) {
+    public init(content: NavigationBarComponent.Content, theme: NavigationBarTheme, strings: NavigationBarStrings, rowFrame: CGRect, rowAlpha: CGFloat, leftInset: CGFloat, rightInset: CGFloat, trailingButtonsInset: CGFloat, placesLeadingButtonsOnRight: Bool = false, sideColumnFrame: CGRect?, hidesSideColumnButtons: Bool, backdropHeight: CGFloat, backdropColor: UIColor?, backdropAlpha: CGFloat, backdropExtension: CGFloat, leadingPressScale: CGFloat = 1.0, leadingPressGlow: CGFloat = 0.0, trailingPressScales: [CGFloat] = [], trailingPressGlows: [CGFloat] = [], backdropTintAlpha: CGFloat = 0.75, backdropEdgeLength: CGFloat = 64.0, keepsLoneBackdrop: Bool = false, titlePill: NavigationBarTransitionTitlePill? = nil, titleFontSize: CGFloat = 17.0) {
         self.titlePill = titlePill
         self.content = content
         self.theme = theme

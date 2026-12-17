@@ -291,6 +291,9 @@ public final class TextSelectionNode: ASDisplayNode {
     public var selectAllAfterCopy: Bool = false
     public var enableTranslate: Bool = true
     public var enableSpeak: Bool = false
+    public var performDelete: ((NSRange) -> Void)?
+    public var enableShareForPartialSelection: Bool = false
+    public var highlightArea: (() -> CGRect?)?
     public var enableShare: Bool = true
     /// When non-nil, the selection menu offers AyuGram "Add filter" with this title.
     public var addFilterTitle: String?

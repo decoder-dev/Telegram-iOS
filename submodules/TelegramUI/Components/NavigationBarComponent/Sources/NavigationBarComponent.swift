@@ -632,7 +632,6 @@ public final class NavigationBarComponent: Component {
                 height: availableSize.height
             )
             self.centeredContentFrame = centeredContentFrame
-            let titleLeftInset = max(symmetricInset, component.windowControlsInset - centeredContentFrame.minX)
             transition.setFrame(view: self.underButtonsView, frame: CGRect(origin: CGPoint(), size: availableSize))
 
             // An animated change of the capsules' items in place (Edit <-> Done, the back button giving way to edit
@@ -716,7 +715,7 @@ public final class NavigationBarComponent: Component {
                     self.columnTrailingContainer.addSubview(primaryContentView.columnTrailingContainer)
                 }
 
-                primaryContentView.update(theme: component.theme, strings: component.strings, content: primaryContent, leftInset: symmetricInset, rightInset: symmetricInset + component.trailingButtonsInset, size: centeredContentFrame.size, columnLength: component.sideColumnLength, openOverflow: component.openSideColumnOverflow, titleFontSize: component.titleFontSize, transition: primaryContentTransition, itemsTransition: primaryContentTransition.animation.isImmediate ? nil : itemsTransition)
+                primaryContentView.update(theme: component.theme, strings: component.strings, content: primaryContent, leftInset: symmetricInset, rightInset: symmetricInset + component.trailingButtonsInset, placesLeadingButtonsOnRight: component.placesLeadingButtonsOnRight, size: centeredContentFrame.size, columnLength: component.sideColumnLength, openOverflow: component.openSideColumnOverflow, titleFontSize: component.titleFontSize, transition: primaryContentTransition, itemsTransition: primaryContentTransition.animation.isImmediate ? nil : itemsTransition)
                 primaryContentTransition.setFrame(view: primaryContentView, frame: centeredContentFrame)
             } else if let primaryContentView = self.primaryContentView {
                 self.primaryContentView = nil
@@ -757,7 +756,7 @@ public final class NavigationBarComponent: Component {
                     self.columnButtonsContainer.addSubview(secondaryContentView.columnButtonsContainer)
                     self.columnTrailingContainer.addSubview(secondaryContentView.columnTrailingContainer)
                 }
-                secondaryContentView.update(theme: component.theme, strings: component.strings, content: secondaryContent, leftInset: symmetricInset, rightInset: symmetricInset + component.trailingButtonsInset, size: centeredContentFrame.size, columnLength: component.sideColumnLength, openOverflow: component.openSideColumnOverflow, titleFontSize: component.titleFontSize, transition: secondaryContentTransition)
+                secondaryContentView.update(theme: component.theme, strings: component.strings, content: secondaryContent, leftInset: symmetricInset, rightInset: symmetricInset + component.trailingButtonsInset, placesLeadingButtonsOnRight: component.placesLeadingButtonsOnRight, size: centeredContentFrame.size, columnLength: component.sideColumnLength, openOverflow: component.openSideColumnOverflow, titleFontSize: component.titleFontSize, transition: secondaryContentTransition)
                 secondaryContentTransition.setFrame(view: secondaryContentView, frame: centeredContentFrame)
 
                 if let primaryContentView = self.primaryContentView {

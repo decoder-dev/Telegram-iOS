@@ -44,6 +44,7 @@ public final class GlassControlPanelComponent: Component {
     public let theme: PresentationTheme
     public let preferClearGlass: Bool
     public let glassBlurRadius: CGFloat?
+    public let sideItemsAppearWithBlur: Bool
     public let leftItem: Item?
     public let rightItem: Item?
     public let centralItem: Item?
@@ -56,6 +57,7 @@ public final class GlassControlPanelComponent: Component {
         theme: PresentationTheme,
         preferClearGlass: Bool = false,
         glassBlurRadius: CGFloat? = nil,
+        sideItemsAppearWithBlur: Bool = false,
         leftItem: Item?,
         centralItem: Item?,
         rightItem: Item?,
@@ -67,6 +69,7 @@ public final class GlassControlPanelComponent: Component {
         self.theme = theme
         self.preferClearGlass = preferClearGlass
         self.glassBlurRadius = glassBlurRadius
+        self.sideItemsAppearWithBlur = sideItemsAppearWithBlur
         self.leftItem = leftItem
         self.centralItem = centralItem
         self.rightItem = rightItem
@@ -81,6 +84,9 @@ public final class GlassControlPanelComponent: Component {
             return false
         }
         if lhs.preferClearGlass != rhs.preferClearGlass {
+            return false
+        }
+        if lhs.sideItemsAppearWithBlur != rhs.sideItemsAppearWithBlur {
             return false
         }
         if lhs.glassBlurRadius != rhs.glassBlurRadius {

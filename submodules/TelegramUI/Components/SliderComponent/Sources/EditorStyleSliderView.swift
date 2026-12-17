@@ -5,6 +5,24 @@ import UIKit
 /// Covers the property/gesture surface ItemList settings and `SliderComponent`
 /// drive; not a full port of the ObjC control (no vertical orientation).
 public final class EditorStyleSliderView: UIControl, UIGestureRecognizerDelegate {
+    var customAccessibilityValue: String?
+    var accessibilityStep: ((Int) -> Void)?
+
+    override public var accessibilityValue: String? {
+        get {
+            if let customAccessibilityValue = self.customAccessibilityValue {
+                return customAccessibilityValue
+            }
+            let distance = self.maximumValue - self.minimumValue
+            guard distance > 0 else { return nil }
+            let fraction = max(0.0, min(1.0, (self.value - self.minimumValue) / distance))
+            return NumberFormatter.localizedString(from: NSNumber(value: Double(fraction)), number: .percent)
+        }
+        set { self.customAccessibilityValue = newValue }
+    }
+
+    override public func accessibilityIncrement() { self.accessibilityStep?(1) }
+    override public func accessibilityDecrement() { self.accessibilityStep?(-1) }
     public var interactionBegan: (() -> Void)?
     public var interactionEnded: (() -> Void)?
 
@@ -83,6 +101,8 @@ public final class EditorStyleSliderView: UIControl, UIGestureRecognizerDelegate
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = .adjustable
         self.isOpaque = false
         self.backgroundColor = nil
         self.contentMode = .redraw

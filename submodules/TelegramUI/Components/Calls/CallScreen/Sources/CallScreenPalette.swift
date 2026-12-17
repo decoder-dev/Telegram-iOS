@@ -131,7 +131,7 @@ public struct CallScreenPalette: Equatable {
             self = .bananaGramGraphite
         case .bananaGramHalloween:
             self = .bananaGramHalloween
-        case .day, .dayClassic, .night, .nightAccent:
+        case .day, .dayClassic, .night, .nightAccent, .neutral, .neutralNight:
             let accent = theme.list.itemAccentColor
             let (hue, saturation, _) = accent.hsb
             // Telegram's own blue, whatever its exact shade in a given theme.
