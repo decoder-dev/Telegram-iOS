@@ -647,7 +647,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                         }
                         if showsPill {
                             self.pillView.frame = widgetFrame
-                            self.pillView.update(layout: pillLayout, colors: pillColors, strings: pillStrings, size: widgetFrame.size, wallpaperBackgroundNode: item.controllerInteraction.presentationContext.backgroundNode, animation: animation)
+                            self.pillView.update(layout: pillLayout, colors: pillColors, strings: pillStrings, size: widgetFrame.size, fontSize: presentationData.fontSize.baseDisplaySize, wallpaperBackgroundNode: item.controllerInteraction.presentationContext.backgroundNode, animation: animation)
                         }
 
                         if isMainThreadPass {

@@ -464,6 +464,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         guard let arguments = self.arguments, let context = self.context, let message = self.message else {
             return
         }
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         
         if !context.isPremium, case .inProgress = self.audioTranscriptionState {
             return

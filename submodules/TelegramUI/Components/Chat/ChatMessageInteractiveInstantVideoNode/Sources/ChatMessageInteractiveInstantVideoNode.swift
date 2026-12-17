@@ -30,6 +30,7 @@ import WallpaperBackgroundNode
 import TelegramStringFormatting
 import InvisibleInkDustNode
 import LocalAudioTranscription
+import ChatMessageLocalTranscription
 
 public struct ChatMessageInstantVideoItemLayoutResult {
     public let contentSize: CGSize
@@ -1981,6 +1982,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         guard let item = self.item, LocalMessageTranscription.isTranscribable(item.message.id) else {
             return
         }
+        let presentationData = item.context.sharedContext.currentPresentationData.with { $0 }
+        let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
         
         if !(item.context.sharedContext.immediateExperimentalUISettings.localTranscription || item.context.sharedContext.immediateForkExtrasSettings.transcriptionBackend == .apple) && !item.context.isPremium, case .inProgress = self.audioTranscriptionState {
             return

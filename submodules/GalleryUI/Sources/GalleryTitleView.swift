@@ -258,10 +258,10 @@ public final class GalleryTitleView: UIView, NavigationBarTitleView {
             transition.setFrame(view: self.titleBackground, frame: CGRect(origin: CGPoint(), size: titleBackgroundSize))
             self.titleBackground.update(size: titleBackgroundSize, cornerRadius: titleBackgroundSize.height * 0.5, isDark: true, tintColor: .init(kind: .panel), transition: transition)
             
-            self.titleBackgroundContainer.isHidden = !isTagShown
+            self.titleBackgroundContainer.isHidden = self.titleString?.isEmpty != false
         }
 
-        return layout.size
+        return availableSize
     }
     
     public func animateLayoutTransition() {

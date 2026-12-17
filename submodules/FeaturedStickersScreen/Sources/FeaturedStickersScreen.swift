@@ -998,6 +998,7 @@ private final class SearchNavigationContentNode: NavigationBarContentNode {
     private let backgroundView: GlassBackgroundView
     private let iconView: UIImageView
     private var activityIndicator: ActivityIndicator?
+    private var activity = false
     private let searchBar: SearchBarNode
     private let close: (background: GlassBackgroundView, icon: UIImageView)
     
@@ -1078,7 +1079,10 @@ private final class SearchNavigationContentNode: NavigationBarContentNode {
     }
     
     func setActivity(_ value: Bool) {
-        self.activity = value
+        if self.activity != value {
+            self.activity = value
+            self.setNeedsLayout()
+        }
     }
     
     override var nominalHeight: CGFloat {

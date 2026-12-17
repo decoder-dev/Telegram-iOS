@@ -1878,17 +1878,20 @@ final class AffiliatePeerSubtitleComponent: Component {
 final class BotSectionSortButtonComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
+    let fontSize: CGFloat
     let sortMode: EngineSuggestedStarRefBotsContext.SortMode
     let action: (UIView) -> Void
 
     init(
         theme: PresentationTheme,
         strings: PresentationStrings,
+        fontSize: CGFloat = 17.0,
         sortMode: EngineSuggestedStarRefBotsContext.SortMode,
         action: @escaping (UIView) -> Void
     ) {
         self.theme = theme
         self.strings = strings
+        self.fontSize = fontSize
         self.sortMode = sortMode
         self.action = action
     }
@@ -1898,6 +1901,9 @@ final class BotSectionSortButtonComponent: Component {
             return false
         }
         if lhs.strings !== rhs.strings {
+            return false
+        }
+        if lhs.fontSize != rhs.fontSize {
             return false
         }
         if lhs.sortMode != rhs.sortMode {
@@ -1945,9 +1951,9 @@ final class BotSectionSortButtonComponent: Component {
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
                     text: .markdown(text: sortByString, attributes: MarkdownAttributes(
-                        body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.freeTextColor),
-                        bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: component.theme.list.freeTextColor),
-                        link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: component.theme.list.itemAccentColor),
+                        body: MarkdownAttributeSet(font: Font.regular(floor(component.fontSize * 13.0 / 17.0)), textColor: component.theme.list.freeTextColor),
+                        bold: MarkdownAttributeSet(font: Font.semibold(floor(component.fontSize * 13.0 / 17.0)), textColor: component.theme.list.freeTextColor),
+                        link: MarkdownAttributeSet(font: Font.regular(floor(component.fontSize * 13.0 / 17.0)), textColor: component.theme.list.itemAccentColor),
                         linkAttribute: { url in
                             return ("URL", url)
                         }
