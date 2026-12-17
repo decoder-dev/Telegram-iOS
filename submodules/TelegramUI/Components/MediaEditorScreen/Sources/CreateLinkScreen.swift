@@ -234,7 +234,7 @@ private final class SheetContent: CombinedComponent {
             let urlSection = urlSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .legacy,
+                    style: .glass,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.MediaEditor_Link_LinkTo_Title.uppercased(),
@@ -262,7 +262,7 @@ private final class SheetContent: CombinedComponent {
             let nameSection = nameSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .legacy,
+                    style: .glass,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.MediaEditor_Link_LinkName_Title.uppercased(),
@@ -570,7 +570,7 @@ private final class CreateLinkSheetComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .blur(.dark),
                     followContentSizeChanges: true,
                     clipsContent: true,

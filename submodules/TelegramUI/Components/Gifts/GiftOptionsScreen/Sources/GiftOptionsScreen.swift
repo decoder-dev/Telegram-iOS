@@ -794,7 +794,7 @@ final class GiftOptionsScreenComponent: Component {
                                     content: AnyComponent(
                                         GiftItemComponent(
                                             context: component.context,
-                                            style: .legacy,
+                                            style: .glass,
                                             theme: theme,
                                             strings: environment.strings,
                                             peer: nil,
@@ -1566,7 +1566,7 @@ final class GiftOptionsScreenComponent: Component {
                         
                         let giftItemComponent = GiftItemComponent(
                             context: component.context,
-                            style: .legacy,
+                            style: .glass,
                             theme: theme,
                             strings: environment.strings,
                             peer: nil,

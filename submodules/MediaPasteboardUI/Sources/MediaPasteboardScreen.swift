@@ -22,7 +22,7 @@ public func mediaPasteboardScreen(
     let controller = AttachmentController(
         context: context,
         updatedPresentationData: updatedPresentationData,
-        style: .legacy,
+        style: .glass,
         chatLocation: .peer(id: peerId),
         buttons: [.standalone],
         initialButton: .standalone,

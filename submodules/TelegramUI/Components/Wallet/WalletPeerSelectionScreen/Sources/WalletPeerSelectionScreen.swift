@@ -365,7 +365,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
             case let .moveToGifts(title):
                 return ContactListActionItem(
                     presentationData: ItemListPresentationData(listNode.presentationData),
-                    systemStyle: .legacy,
+                    systemStyle: .glass,
                     title: title,
                     icon: .generic(walletMoveActionIcon("Wallet/MoveToGifts")!),
                     actionStyle: .generic,
@@ -2047,7 +2047,7 @@ private final class WalletPeerSelectionScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: environment.theme.list.itemCheckColors.fillColor,
                         foreground: environment.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

@@ -127,7 +127,7 @@ private final class WalletAppInfoContentComponent: CombinedComponent {
             let disconnectButton = disconnectButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: theme.list.itemDestructiveColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemDestructiveColor.withMultipliedAlpha(0.9),
@@ -243,7 +243,7 @@ private final class WalletAppInfoSheetComponent: CombinedComponent {
                         animateOut: animateOut,
                         getController: controller
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

@@ -2309,7 +2309,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 let perksSection = perksSection.update(
                     component: ListSectionComponent(
                         theme: environment.theme,
-                        style: .legacy,
+                        style: .glass,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.Premium_WhatsIncluded.uppercased(),
@@ -2544,7 +2544,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 let businessSection = businessSection.update(
                     component: ListSectionComponent(
                         theme: environment.theme,
-                        style: .legacy,
+                        style: .glass,
                         header: nil,
                         footer: nil,
                         items: perksItems
@@ -2570,7 +2570,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 if let accountContext = context.component.screenContext.context {
                     perksItems.append(AnyComponentWithIdentity(id: perksItems.count, component: AnyComponent(ListActionItemComponent(
                         theme: environment.theme,
-                        style: .legacy,
+                        style: .glass,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -2612,7 +2612,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 
                 perksItems.append(AnyComponentWithIdentity(id: perksItems.count, component: AnyComponent(ListActionItemComponent(
                     theme: environment.theme,
-                    style: .legacy,
+                    style: .glass,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -2646,7 +2646,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 
                 perksItems.append(AnyComponentWithIdentity(id: perksItems.count, component: AnyComponent(ListActionItemComponent(
                     theme: environment.theme,
-                    style: .legacy,
+                    style: .glass,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -2681,7 +2681,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 let moreBusinessSection = moreBusinessSection.update(
                     component: ListSectionComponent(
                         theme: environment.theme,
-                        style: .legacy,
+                        style: .glass,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.Business_MoreFeaturesTitle.uppercased(),
@@ -2727,7 +2727,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 var adsSettingsItems: [AnyComponentWithIdentity<Empty>] = []
                 adsSettingsItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                     theme: environment.theme,
-                    style: .legacy,
+                    style: .glass,
                     title: AnyComponent(VStack([
                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -2766,7 +2766,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 let adsSettingsSection = adsSettingsSection.update(
                     component: ListSectionComponent(
                         theme: environment.theme,
-                        style: .legacy,
+                        style: .glass,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.Business_AdsTitle.uppercased(),
@@ -3970,7 +3970,7 @@ private final class PremiumIntroScreenComponent: CombinedComponent {
                 let button = button.update(
                     component: ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .legacy,
+                            style: .glass,
                             color: UIColor(rgb: 0x8878ff),
                             foreground: .white,
                             pressedColor: UIColor(rgb: 0x8878ff).withMultipliedAlpha(0.8),

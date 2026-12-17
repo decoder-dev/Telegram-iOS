@@ -886,7 +886,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     context: reactionItems.context,
                     animationCache: reactionItems.animationCache,
                     presentationData: presentationData,
-                    style: .legacy,
+                    style: .glass(isTinted: false),
                     items: reactionItems.reactionItems,
                     selectedItems: reactionItems.selectedReactionItems,
                     title: reactionItems.reactionsTitle,

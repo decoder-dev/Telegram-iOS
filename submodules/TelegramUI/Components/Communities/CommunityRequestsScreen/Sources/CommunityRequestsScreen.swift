@@ -772,7 +772,7 @@ private final class CommunityRequestsScreenComponent: Component {
                     transition: sectionTransition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: requestsSectionTitle,
@@ -875,7 +875,7 @@ private final class CommunityRequestsScreenComponent: Component {
                     transition: buttonsTransition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .legacy,
+                            style: .glass,
                             color: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.1),
                             foreground: theme.list.itemPrimaryTextColor,
                             pressedColor: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.16),
@@ -904,7 +904,7 @@ private final class CommunityRequestsScreenComponent: Component {
                     transition: buttonsTransition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .legacy,
+                            style: .glass,
                             color: theme.list.itemCheckColors.fillColor,
                             foreground: theme.list.itemCheckColors.foregroundColor,
                             pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),

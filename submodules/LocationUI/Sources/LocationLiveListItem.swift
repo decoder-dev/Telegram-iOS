@@ -285,7 +285,7 @@ final class LocationLiveListItemNode: ListViewItemNode {
                         }
                         
                         let buttonBackground = ButtonComponent.Background(
-                            style: .legacy,
+                            style: .glass,
                             color: item.presentationData.theme.list.itemCheckColors.fillColor,
                             foreground: item.presentationData.theme.list.itemCheckColors.foregroundColor,
                             pressedColor: item.presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

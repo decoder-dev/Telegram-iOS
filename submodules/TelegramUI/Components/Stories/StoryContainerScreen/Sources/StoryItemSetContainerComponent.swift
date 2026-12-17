@@ -4980,7 +4980,7 @@ public final class StoryItemSetContainerComponent: Component {
                         context: component.context,
                         animationCache: component.context.animationCache,
                         presentationData: component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme),
-                        style: .legacy,
+                        style: .glass(isTinted: false),
                         items: reactionItems.map { ReactionContextItem.reaction(item: $0, icon: .none) },
                         selectedItems: component.slice.item.storyItem.myReaction.flatMap { Set([$0]) } ?? Set(),
                         title: reactionAdditionalTitle,

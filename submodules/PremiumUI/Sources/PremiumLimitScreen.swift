@@ -1491,7 +1491,7 @@ private final class LimitSheetContent: CombinedComponent {
                 let button = button.update(
                     component: ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .legacy,
+                            style: .glass,
                             color: buttonGradientColors[0],
                             foreground: .white,
                             pressedColor: buttonGradientColors[0],
@@ -1790,7 +1790,7 @@ private final class LimitSheetComponent: CombinedComponent {
                         openStats: context.component.openStats,
                         openGift: context.component.openGift
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     externalState: sheetExternalState,

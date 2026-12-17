@@ -217,7 +217,7 @@ final class BusinessLocationSetupScreenComponent: Component {
             }
             let controller = LocationPickerController(
                 context: component.context,
-                style: .legacy,
+                style: .glass,
                 updatedPresentationData: nil,
                 mode: .pick,
                 initialLocation: initialLocation,
@@ -401,7 +401,7 @@ final class BusinessLocationSetupScreenComponent: Component {
             var addressSectionItems: [AnyComponentWithIdentity<Empty>] = []
             addressSectionItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListMultilineTextFieldItemComponent(
                 externalState: self.addressTextInputState,
-                style: .legacy,
+                style: .glass,
                 context: component.context,
                 theme: environment.theme,
                 strings: environment.strings,
@@ -425,7 +425,7 @@ final class BusinessLocationSetupScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .legacy,
+                    style: .glass,
                     header: nil,
                     footer: nil,
                     items: addressSectionItems
@@ -455,7 +455,7 @@ final class BusinessLocationSetupScreenComponent: Component {
             
             mapSectionItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                 theme: environment.theme,
-                style: .legacy,
+                style: .glass,
                 title: AnyComponent(VStack([
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -500,7 +500,7 @@ final class BusinessLocationSetupScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .legacy,
+                    style: .glass,
                     header: nil,
                     footer: nil,
                     items: mapSectionItems,
@@ -524,13 +524,13 @@ final class BusinessLocationSetupScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
-                    style: .legacy,
+                    style: .glass,
                     header: nil,
                     footer: nil,
                     items: [
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                             theme: environment.theme,
-                            style: .legacy,
+                            style: .glass,
                             title: AnyComponent(VStack([
                                 AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(

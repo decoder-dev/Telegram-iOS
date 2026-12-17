@@ -1583,7 +1583,7 @@ private class ChatQrCodeScreenNode: ViewControllerTracingNode, ASScrollViewDeleg
             transition: buttonTransition,
             component: AnyComponent(ButtonComponent(
                 background: ButtonComponent.Background(
-                    style: .legacy,
+                    style: .glass,
                     color: primaryBackgroundColor,
                     foreground: primaryForegroundColor,
                     pressedColor: primaryBackgroundColor.withMultipliedAlpha(0.8)
@@ -1614,7 +1614,7 @@ private class ChatQrCodeScreenNode: ViewControllerTracingNode, ASScrollViewDeleg
             transition: buttonTransition,
             component: AnyComponent(ButtonComponent(
                 background: ButtonComponent.Background(
-                    style: .legacy,
+                    style: .glass,
                     color: secondaryForegroundColor.withMultipliedAlpha(0.1),
                     foreground: secondaryForegroundColor,
                     pressedColor: secondaryForegroundColor.withMultipliedAlpha(0.8)

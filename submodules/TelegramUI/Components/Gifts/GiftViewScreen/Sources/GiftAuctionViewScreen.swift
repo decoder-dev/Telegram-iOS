@@ -1113,7 +1113,7 @@ private final class GiftAuctionViewSheetContent: CombinedComponent {
             let buttonInsets = ContainerViewLayout.concentricInsets(bottomInset: environment.safeInsets.bottom, innerDiameter: 52.0, sideInset: 30.0)
             let buttonSize = CGSize(width: context.availableSize.width - buttonInsets.left - buttonInsets.right, height: 52.0)
             let buttonBackground = ButtonComponent.Background(
-                style: .legacy,
+                style: .glass,
                 color: theme.list.itemCheckColors.fillColor,
                 foreground: theme.list.itemCheckColors.foregroundColor,
                 pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -1330,7 +1330,7 @@ final class GiftAuctionViewSheetComponent: CombinedComponent {
                         animateOut: animateOut,
                         getController: controller
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

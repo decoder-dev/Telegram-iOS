@@ -846,7 +846,7 @@ private final class MainButtonNode: HighlightTrackingButtonNode {
         let previousState = self.state
         self.context = context
         self.state = state
-        self.panelStyle = style == .glass ? .legacy : style
+        self.panelStyle = style
         self.size = size
         self.isDark = isDark
 
@@ -1210,7 +1210,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
     init(controller: AttachmentController, style: Style, context: AccountContext, chatLocation: ChatLocation?, isScheduledMessages: Bool, isEditingMessage: Bool = false, customEmojiAvailable: Bool, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?) {
         self.controller = controller
         self.context = context
-        self.panelStyle = style == .glass ? .legacy : style
+        self.panelStyle = style
         self.updatedPresentationData = updatedPresentationData
         self.presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
         self.isScheduledMessages = isScheduledMessages

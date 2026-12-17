@@ -1302,7 +1302,7 @@ final class UserAppearanceScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .legacy,
+                        style: .glass,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(previewFooterText),
@@ -1337,7 +1337,7 @@ final class UserAppearanceScreenComponent: Component {
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListItemComponentAdaptor(
                                 itemGenerator: PeerNameColorItem(
                                     theme: environment.theme,
-                                    systemStyle: .legacy,
+                                    systemStyle: .glass,
                                     colors: component.context.peerNameColors,
                                     mode: .profile,
                                     currentColor: resolvedState.profileColor,
@@ -1359,7 +1359,7 @@ final class UserAppearanceScreenComponent: Component {
                             ))),
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .legacy,
+                                style: .glass,
                                 title: AnyComponent(HStack(profileLogoContents, spacing: 6.0)),
                                 icon: ListActionItemComponent.Icon(component: AnyComponentWithIdentity(id: 0, component: AnyComponent(EmojiActionIconComponent(
                                     context: component.context,
@@ -1401,13 +1401,13 @@ final class UserAppearanceScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .legacy,
+                        style: .glass,
                         header: nil,
                         footer: nil,
                         items: [
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .legacy,
+                                style: .glass,
                                 title: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
                                         string: environment.strings.Channel_Appearance_ResetProfileColor,
@@ -1469,7 +1469,7 @@ final class UserAppearanceScreenComponent: Component {
                     transition: listTransition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .legacy,
+                        style: .glass,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.NameColor_GiftTitle.uppercased(),
@@ -1659,7 +1659,7 @@ final class UserAppearanceScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .legacy,
+                        style: .glass,
                         background: .range(from: 0, corners: DynamicCornerRadiusView.Corners(minXMinY: 0.0, maxXMinY: 0.0, minXMaxY: itemCornerRadius, maxXMaxY: itemCornerRadius)),
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
@@ -1674,7 +1674,7 @@ final class UserAppearanceScreenComponent: Component {
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListItemComponentAdaptor(
                                 itemGenerator: PeerNameColorItem(
                                     theme: environment.theme,
-                                    systemStyle: .legacy,
+                                    systemStyle: .glass,
                                     colors: component.context.peerNameColors,
                                     mode: .name,
                                     currentColor: resolvedState.nameColor.nameColor,
@@ -1696,7 +1696,7 @@ final class UserAppearanceScreenComponent: Component {
                             ))),
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .legacy,
+                                style: .glass,
                                 title: AnyComponent(HStack(replyLogoContents, spacing: 6.0)),
                                 icon: ListActionItemComponent.Icon(component: AnyComponentWithIdentity(id: 0, component: AnyComponent(EmojiActionIconComponent(
                                     context: component.context,
@@ -1747,7 +1747,7 @@ final class UserAppearanceScreenComponent: Component {
                     transition: listTransition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
-                        style: .legacy,
+                        style: .glass,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.NameColor_GiftTitle.uppercased(),
@@ -1900,7 +1900,7 @@ final class UserAppearanceScreenComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: environment.theme.list.itemCheckColors.fillColor,
                         foreground: environment.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)

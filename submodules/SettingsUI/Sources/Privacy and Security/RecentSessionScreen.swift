@@ -657,7 +657,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 AnyComponentWithIdentity(id: "application", component: AnyComponent(
                     ListActionItemComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         title: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: applicationTitle,
@@ -693,7 +693,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                     AnyComponentWithIdentity(id: "ip", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .legacy,
+                            style: .glass,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.AuthSessions_View_IP,
@@ -729,7 +729,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 AnyComponentWithIdentity(id: "region", component: AnyComponent(
                     ListActionItemComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         title: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.AuthSessions_View_Location,
@@ -765,7 +765,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                     AnyComponentWithIdentity(id: "date", component: AnyComponent(
                         ListActionItemComponent(
                             theme: theme,
-                            style: .legacy,
+                            style: .glass,
                             title: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
                                     string: strings.RecentSession_ConnectedBot_Date,
@@ -800,7 +800,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
             let clientSection = clientSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .legacy,
+                    style: .glass,
                     header: clientSectionHeader.flatMap { header in
                         AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -855,7 +855,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 let recipientsModeSection = recipientsModeSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: strings.ChatbotSetup_RecipientsSectionHeader,
@@ -868,7 +868,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                         items: [
                             AnyComponentWithIdentity(id: "allExcept", component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .legacy,
+                                style: .glass,
                                 title: AnyComponent(VStack([
                                 AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                     text: .plain(NSAttributedString(
@@ -893,7 +893,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                             ))),
                             AnyComponentWithIdentity(id: "onlySelected", component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .legacy,
+                                style: .glass,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -930,7 +930,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 let recipientsSummarySection = recipientsSummarySection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .markdown(
@@ -949,7 +949,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                         items: [
                             AnyComponentWithIdentity(id: "summary", component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .legacy,
+                                style: .glass,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -992,7 +992,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                     let recipientsExcludedSection = recipientsExcludedSection.update(
                         component: ListSectionComponent(
                             theme: theme,
-                            style: .legacy,
+                            style: .glass,
                             header: nil,
                             footer: AnyComponent(MultilineTextComponent(
                                 text: .markdown(
@@ -1011,7 +1011,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                             items: [
                                 AnyComponentWithIdentity(id: "excluded", component: AnyComponent(ListActionItemComponent(
                                     theme: theme,
-                                    style: .legacy,
+                                    style: .glass,
                                     title: AnyComponent(VStack([
                                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                             text: .plain(NSAttributedString(
@@ -1060,7 +1060,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 if let allowSecretChats = state.allowSecretChats {
                     optionsSectionItems.append(AnyComponentWithIdentity(id: "allowSecretChats", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -1083,7 +1083,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 if let allowIncomingCalls = state.allowIncomingCalls {
                     optionsSectionItems.append(AnyComponentWithIdentity(id: "allowIncomingCalls", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -1106,7 +1106,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
                 let optionsSection = optionsSection.update(
                     component: ListSectionComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         header: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: environment.strings.AuthSessions_View_AcceptTitle.uppercased(),
@@ -1223,7 +1223,7 @@ private final class RecentSessionSheetComponent: CombinedComponent {
                         AnyComponent(
                             ButtonComponent(
                                 background: ButtonComponent.Background(
-                                    style: .legacy,
+                                    style: .glass,
                                     color: environment.theme.list.itemDestructiveColor,
                                     foreground: .white,
                                     pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

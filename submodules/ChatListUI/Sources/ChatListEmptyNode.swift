@@ -308,7 +308,7 @@ public final class ChatListEmptyNode: ASDisplayNode {
                 transition: ComponentTransition(transition),
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: self.theme.list.itemCheckColors.fillColor,
                         foreground: self.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: self.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),

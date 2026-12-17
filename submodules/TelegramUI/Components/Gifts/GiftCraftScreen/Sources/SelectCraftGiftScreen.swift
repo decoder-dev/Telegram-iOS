@@ -195,7 +195,7 @@ final class SelectGiftPageContent: Component {
                         component: AnyComponent(
                             GiftItemComponent(
                                 context: component.context,
-                                style: .legacy,
+                                style: .glass,
                                 theme: environment.theme,
                                 strings: environment.strings,
                                 peer: nil,

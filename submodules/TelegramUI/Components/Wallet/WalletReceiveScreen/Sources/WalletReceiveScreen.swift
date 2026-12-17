@@ -1559,7 +1559,7 @@ private final class WalletReceiveSheetContent: Component {
                     transition: .immediate,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .legacy,
+                            style: .glass,
                             color: UIColor(rgb: 0x087cff, alpha: 0.1),
                             foreground: UIColor(rgb: 0x087cff),
                             pressedColor: UIColor(rgb: 0xc8e4ff),
@@ -1903,7 +1903,7 @@ private final class WalletReceiveSheetComponent: CombinedComponent {
                             )
                         }
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .color(UIColor(rgb: 0x0079ff)),
                     followContentSizeChanges: true,
                     clipsContent: true,

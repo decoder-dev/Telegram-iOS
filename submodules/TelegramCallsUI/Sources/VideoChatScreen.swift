@@ -3913,7 +3913,7 @@ final class VideoChatScreenComponent: Component {
                         context: call.accountContext,
                         animationCache: call.accountContext.animationCache,
                         presentationData: call.accountContext.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: defaultDarkPresentationTheme),
-                        style: .legacy,
+                        style: .glass(isTinted: true),
                         items: reactionItems.map { ReactionContextItem.reaction(item: $0, icon: .none) },
                         selectedItems: Set(),
                         title: nil,

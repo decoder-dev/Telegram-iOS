@@ -2338,7 +2338,7 @@ private final class ColorPickerSheetComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .blur(.dark),
                     animateOut: animateOut
                 ),

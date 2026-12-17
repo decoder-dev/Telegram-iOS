@@ -365,7 +365,7 @@ private final class ButtonEditorSheetContent: Component {
             let previewSize = self.previewSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .legacy, header: nil, footer: nil,
+                    theme: theme, style: .glass, header: nil, footer: nil,
                     items: [AnyComponentWithIdentity(id: "preview", component: AnyComponent(
                         ButtonPreviewItemComponent(context: component.context, theme: theme,
                                                    strings: strings, button: component.button)
@@ -385,7 +385,7 @@ private final class ButtonEditorSheetContent: Component {
             // user. Each payload field has its own id, so switching the action type starts a fresh field.
             var fieldItems: [AnyComponentWithIdentity<Empty>] = [
                 AnyComponentWithIdentity(id: "label", component: AnyComponent(ListTextFieldItemComponent(
-                    style: .legacy, theme: theme,
+                    style: .glass, theme: theme,
                     initialText: component.button.labelText,
                     placeholder: strings.RichText_ButtonLabelPlaceholder,
                     clearButtonAccessibilityLabel: strings.WebSearch_RecentSectionClear,
@@ -405,7 +405,7 @@ private final class ButtonEditorSheetContent: Component {
             switch component.button.action {
             case let .url(url):
                 fieldItems.append(AnyComponentWithIdentity(id: "url", component: AnyComponent(ListTextFieldItemComponent(
-                    style: .legacy, theme: theme,
+                    style: .glass, theme: theme,
                     initialText: url,
                     placeholder: strings.RichText_ButtonURLPlaceholder,
                     clearButtonAccessibilityLabel: strings.WebSearch_RecentSectionClear,
@@ -455,7 +455,7 @@ private final class ButtonEditorSheetContent: Component {
             let fieldsSize = self.fieldsSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .legacy,
+                    theme: theme, style: .glass,
                     header: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(
                         string: strings.RichText_ButtonSectionContent, font: headerFont,
                         textColor: theme.list.freeTextColor
@@ -552,7 +552,7 @@ private final class ButtonEditorSheetContent: Component {
             let styleSize = self.styleSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .legacy,
+                    theme: theme, style: .glass,
                     header: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(
                         string: strings.RichText_ButtonSectionStyle, font: headerFont,
                         textColor: theme.list.freeTextColor
@@ -572,7 +572,7 @@ private final class ButtonEditorSheetContent: Component {
             let deleteSize = self.deleteSection.update(
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
-                    theme: theme, style: .legacy, header: nil, footer: nil,
+                    theme: theme, style: .glass, header: nil, footer: nil,
                     items: [AnyComponentWithIdentity(id: "delete", component: AnyComponent(
                         ButtonStyleRowComponent(
                             theme: theme,

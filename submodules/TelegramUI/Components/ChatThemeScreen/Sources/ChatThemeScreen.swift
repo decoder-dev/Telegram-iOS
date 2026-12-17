@@ -941,7 +941,7 @@ private final class ChatThemeScreenComponent: Component {
                         completion: component.completion,
                         cancel: component.cancel
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .color(environmentValue.theme.actionSheet.opaqueItemBackgroundColor),
                     clipsContent: true,
                     isScrollEnabled: false,
@@ -1702,7 +1702,7 @@ private final class ChatThemeSheetContentComponent: Component {
             case .chooseWallpaper:
                 primaryTextColor = accentColor
                 primaryBackground = ButtonComponent.Background(
-                    style: .legacy,
+                    style: .glass,
                     color: accentColor.withMultipliedAlpha(0.1),
                     foreground: accentColor,
                     pressedColor: accentColor.withMultipliedAlpha(0.2),
@@ -1711,7 +1711,7 @@ private final class ChatThemeSheetContentComponent: Component {
             case .resetTheme, .apply:
                 primaryTextColor = component.presentationData.theme.list.itemCheckColors.foregroundColor
                 primaryBackground = ButtonComponent.Background(
-                    style: .legacy,
+                    style: .glass,
                     color: component.presentationData.theme.list.itemCheckColors.fillColor,
                     foreground: component.presentationData.theme.list.itemCheckColors.foregroundColor,
                     pressedColor: component.presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -1766,7 +1766,7 @@ private final class ChatThemeSheetContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .legacy,
+                            style: .glass,
                             color: destructiveColor.withMultipliedAlpha(0.1),
                             foreground: destructiveColor,
                             pressedColor: destructiveColor.withMultipliedAlpha(0.2)

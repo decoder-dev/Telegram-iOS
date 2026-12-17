@@ -601,7 +601,7 @@ private final class ProfileLevelInfoSheetComponent: CombinedComponent {
                     bottomItem: AnyComponent(
                         ButtonComponent(
                             background: ButtonComponent.Background(
-                                style: .legacy,
+                                style: .glass,
                                 color: environment.theme.list.itemCheckColors.fillColor,
                                 foreground: environment.theme.list.itemCheckColors.foregroundColor,
                                 pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

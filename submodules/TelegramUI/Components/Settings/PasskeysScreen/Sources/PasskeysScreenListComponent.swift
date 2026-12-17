@@ -316,7 +316,7 @@ final class PasskeysScreenListComponent: Component {
                 transition: transition,
                 component: AnyComponent(ListSectionComponent(
                     theme: component.theme,
-                    style: .legacy,
+                    style: .glass,
                     header: nil,
                     footer: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(

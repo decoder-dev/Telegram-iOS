@@ -178,6 +178,7 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
     private var borderMaskView: UIView?
     private var borderShimmerView: ShimmerEffectForegroundView?
             
+    private var chromeView: UIImageView?
     
     private let buttonNode: HighlightTrackingButtonNode
     public let titleNode: ImmediateTextNode
@@ -351,8 +352,8 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
     
     public init(title: String? = nil, icon: UIImage? = nil, theme: SolidRoundedButtonTheme, glass: Bool = false, glassInset: Bool = false, font: SolidRoundedButtonFont = .bold, fontSize: CGFloat = 17.0, height: CGFloat = 48.0, cornerRadius: CGFloat = 24.0, isShimmering: Bool = false) {
         self.theme = theme
-        self.glass = false
-        self.glassInset = false
+        self.glass = glass
+        self.glassInset = glassInset
         self.font = font
         self.fontSize = fontSize
         self.buttonHeight = height
@@ -824,6 +825,27 @@ public final class SolidRoundedButtonNode: ASDisplayNode {
             self.subtitleNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
         }
         
+        if self.glass {
+            let chromeView: UIImageView
+            var chromeTransition = transition
+            if let current = self.chromeView {
+                chromeView = current
+            } else {
+                chromeTransition = .immediate
+                chromeView = UIImageView()
+                self.chromeView = chromeView
+                if let shimmeringView = self.shimmerView {
+                    self.view.insertSubview(chromeView, aboveSubview: shimmeringView)
+                } else {
+                    self.view.insertSubview(chromeView, aboveSubview: self.buttonBackgroundNode.view)
+                }
+
+                chromeView.layer.compositingFilter = "overlayBlendMode"
+                chromeView.alpha = 0.8
+                chromeView.image = GlassBackgroundView.generateForegroundImage(size: CGSize(width: 26.0 * 2.0, height: 26.0 * 2.0), isDark: self.theme.backgroundColor.lightness < 0.4, fillColor: .clear)
+            }
+            chromeTransition.updateFrame(view: chromeView, frame: CGRect(origin: .zero, size: buttonSize))
+        }
         
         self.updateProgressLayout(width: width, transition: transition)
         return buttonSize.height

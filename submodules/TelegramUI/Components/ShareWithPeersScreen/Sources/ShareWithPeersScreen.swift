@@ -1960,7 +1960,7 @@ final class ShareWithPeersScreenComponent: Component {
                             transition: itemTransition,
                             component: AnyComponent(ListActionItemComponent(
                                 theme: environment.theme,
-                                style: .legacy,
+                                style: .glass,
                                 background: nil,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
@@ -3059,7 +3059,7 @@ final class ShareWithPeersScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .legacy,
+                            style: .glass,
                             color: environment.theme.list.itemCheckColors.fillColor,
                             foreground: environment.theme.list.itemCheckColors.foregroundColor,
                             pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

@@ -39,7 +39,7 @@ public final class MessagePriceItem: Equatable, ListViewItem, ItemListItem, List
     let openPremiumInfo: (() -> Void)?
     public let tag: ItemListItemTag?
     
-    public init(theme: PresentationTheme, strings: PresentationStrings, fontSize: PresentationFontSize, systemStyle: ItemListSystemStyle = .legacy, isEnabled: Bool, minValue: Int64, maxValue: Int64, value: Int64, price: String, sectionId: ItemListSectionId, updated: @escaping (Int64, Bool) -> Void, openSetCustom: (() -> Void)? = nil, openPremiumInfo: (() -> Void)? = nil, tag: ItemListItemTag? = nil) {
+    public init(theme: PresentationTheme, strings: PresentationStrings, fontSize: PresentationFontSize, systemStyle: ItemListSystemStyle = .glass, isEnabled: Bool, minValue: Int64, maxValue: Int64, value: Int64, price: String, sectionId: ItemListSectionId, updated: @escaping (Int64, Bool) -> Void, openSetCustom: (() -> Void)? = nil, openPremiumInfo: (() -> Void)? = nil, tag: ItemListItemTag? = nil) {
         self.theme = theme
         self.strings = strings
         self.fontSize = fontSize
@@ -495,7 +495,7 @@ private class MessagePriceItemNode: ListViewItemNode, ItemListItemNode {
                             component: AnyComponent(
                                 ButtonComponent(
                                     background: ButtonComponent.Background(
-                                        style: .legacy,
+                                        style: .glass,
                                         color: item.theme.list.itemCheckColors.fillColor,
                                         foreground: item.theme.list.itemCheckColors.foregroundColor,
                                         pressedColor: item.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

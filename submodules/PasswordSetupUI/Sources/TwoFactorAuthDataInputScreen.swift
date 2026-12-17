@@ -2010,7 +2010,7 @@ private final class TwoFactorDataInputScreenNode: ViewControllerTracingNode, ASS
             transition: ComponentTransition(transition),
             component: AnyComponent(ButtonComponent(
                 background: ButtonComponent.Background(
-                    style: .legacy,
+                    style: .glass,
                     color: self.presentationData.theme.list.itemCheckColors.fillColor,
                     foreground: self.presentationData.theme.list.itemCheckColors.foregroundColor,
                     pressedColor: self.presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),

@@ -114,7 +114,7 @@ final class ThemeColorsGridControllerNode: ASDisplayNode {
         self.maskNode.isUserInteractionEnabled = false
         
         self.customColorItemNode = ItemListActionItemNode()
-        self.customColorItem = ItemListActionItem(presentationData: ItemListPresentationData(presentationData), systemStyle: .legacy, title: presentationData.strings.WallpaperColors_SetCustomColor, kind: .generic, alignment: .natural, sectionId: 0, style: .blocks, action: {
+        self.customColorItem = ItemListActionItem(presentationData: ItemListPresentationData(presentationData), systemStyle: .glass, title: presentationData.strings.WallpaperColors_SetCustomColor, kind: .generic, alignment: .natural, sectionId: 0, style: .blocks, action: {
             presentColorPicker()
         })
         
@@ -298,7 +298,7 @@ final class ThemeColorsGridControllerNode: ASDisplayNode {
         self.bottomBackgroundNode.backgroundColor = presentationData.theme.list.blocksBackgroundColor
         self.maskNode.image = PresentationResourcesItemList.cornersImage(presentationData.theme, top: true, bottom: true, glass: true)
         
-        self.customColorItem = ItemListActionItem(presentationData: ItemListPresentationData(presentationData), systemStyle: .legacy, title: presentationData.strings.WallpaperColors_SetCustomColor, kind: .generic, alignment: .natural, sectionId: 0, style: .blocks, action: { [weak self] in
+        self.customColorItem = ItemListActionItem(presentationData: ItemListPresentationData(presentationData), systemStyle: .glass, title: presentationData.strings.WallpaperColors_SetCustomColor, kind: .generic, alignment: .natural, sectionId: 0, style: .blocks, action: { [weak self] in
             self?.presentColorPicker()
         })
         

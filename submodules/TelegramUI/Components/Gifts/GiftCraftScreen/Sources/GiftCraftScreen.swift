@@ -1111,7 +1111,7 @@ private final class CraftGiftPageContent: Component {
                         component: AnyComponent(
                             GiftItemComponent(
                                 context: component.context,
-                                style: .legacy,
+                                style: .glass,
                                 theme: environment.theme,
                                 strings: environment.strings,
                                 peer: nil,
@@ -1840,7 +1840,7 @@ private final class SheetContainerComponent: CombinedComponent {
                     bottomItem: hideButtons ? nil : AnyComponent(
                         ButtonComponent(
                             background: ButtonComponent.Background(
-                                style: .legacy,
+                                style: .glass,
                                 color: colors.4,
                                 foreground: environment.theme.list.itemCheckColors.foregroundColor,
                                 pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

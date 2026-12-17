@@ -293,7 +293,7 @@ private enum InviteLinksEditEntry: ItemListNodeEntry {
             case let .titleHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .title(_, placeholder, value):
-                return ItemListSingleLineInputItem(context: arguments.context, presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(), text: value, placeholder: placeholder, maxLength: 32, sectionId: self.section, textUpdated: { value in
+                return ItemListSingleLineInputItem(context: arguments.context, presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(), text: value, placeholder: placeholder, maxLength: 32, sectionId: self.section, textUpdated: { value in
                     arguments.updateState { state in
                         var updatedState = state
                         updatedState.title = value
@@ -303,7 +303,7 @@ private enum InviteLinksEditEntry: ItemListNodeEntry {
             case let .titleInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .subscriptionFeeToggle(_, text, value, enabled):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.updateState { state in
                         var updatedState = state
                         updatedState.subscriptionEnabled = value
@@ -326,7 +326,7 @@ private enum InviteLinksEditEntry: ItemListNodeEntry {
                     title.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .stars(tinted: false)), range: NSRange(range, in: title.string))
                     title.addAttribute(.baselineOffset, value: -1.0, range: NSRange(range, in: title.string))
                 }
-                return ItemListSingleLineInputItem(context: arguments.context, presentationData: presentationData, systemStyle: .legacy, title: title, text: value.flatMap { "\($0)" } ?? "", placeholder: placeholder, label: label, type: .number, spacing: 3.0, enabled: enabled, tag: InviteLinksEditEntryTag.subscriptionFee, sectionId: self.section, textUpdated: { text in
+                return ItemListSingleLineInputItem(context: arguments.context, presentationData: presentationData, systemStyle: .glass, title: title, text: value.flatMap { "\($0)" } ?? "", placeholder: placeholder, label: label, type: .number, spacing: 3.0, enabled: enabled, tag: InviteLinksEditEntryTag.subscriptionFee, sectionId: self.section, textUpdated: { text in
                     arguments.updateState { state in
                         var updatedState = state
                         if var value = Int64(text).flatMap({ StarsAmount(value: $0, nanos: 0) }) {
@@ -344,7 +344,7 @@ private enum InviteLinksEditEntry: ItemListNodeEntry {
             case let .subscriptionFeeInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
             case let .requestApproval(_, text, value, enabled):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .legacy, title: text, value: value, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.updateState { state in
                         var updatedState = state
                         updatedState.requestApproval = value
@@ -356,7 +356,7 @@ private enum InviteLinksEditEntry: ItemListNodeEntry {
             case let .timeHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .timePicker(_, value, enabled):
-                return ItemListInviteLinkTimeLimitItem(theme: presentationData.theme, systemStyle: .legacy, strings: presentationData.strings, value: value, enabled: enabled, sectionId: self.section, updated: { value in
+                return ItemListInviteLinkTimeLimitItem(theme: presentationData.theme, systemStyle: .glass, strings: presentationData.strings, value: value, enabled: enabled, sectionId: self.section, updated: { value in
                     arguments.updateState({ state in
                         var updatedState = state
                         if value != updatedState.time {
@@ -374,7 +374,7 @@ private enum InviteLinksEditEntry: ItemListNodeEntry {
                 } else {
                     text = presentationData.strings.InviteLink_Create_TimeLimitExpiryDateNever
                 }
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .legacy, title: presentationData.strings.InviteLink_Create_TimeLimitExpiryDate, enabled: enabled, label: text, labelStyle: active ? .coloredText(theme.list.itemAccentColor) : .text, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: {
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: presentationData.strings.InviteLink_Create_TimeLimitExpiryDate, enabled: enabled, label: text, labelStyle: active ? .coloredText(theme.list.itemAccentColor) : .text, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: {
                     arguments.dismissInput()
                     arguments.updateState { state in
                         var updatedState = state
@@ -389,7 +389,7 @@ private enum InviteLinksEditEntry: ItemListNodeEntry {
             case let .timeCustomPicker(_, dateTimeFormat, date, displayingDateSelection, displayingTimeSelection, enabled):
                 let _ = enabled
                 let title = presentationData.strings.InviteLink_Create_TimeLimitExpiryTime
-                return ItemListDatePickerItem(presentationData: presentationData, systemStyle: .legacy, dateTimeFormat: dateTimeFormat, date: date, title: title, displayingDateSelection: displayingDateSelection, displayingTimeSelection: displayingTimeSelection, sectionId: self.section, style: .blocks, toggleDateSelection: {
+                return ItemListDatePickerItem(presentationData: presentationData, systemStyle: .glass, dateTimeFormat: dateTimeFormat, date: date, title: title, displayingDateSelection: displayingDateSelection, displayingTimeSelection: displayingTimeSelection, sectionId: self.section, style: .blocks, toggleDateSelection: {
                     arguments.updateState({ state in
                         var updatedState = state
                         updatedState.pickingExpiryDate = !updatedState.pickingExpiryDate
@@ -419,7 +419,7 @@ private enum InviteLinksEditEntry: ItemListNodeEntry {
             case let .usageHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .usagePicker(_, dateTimeFormat, value, enabled):
-                return ItemListInviteLinkUsageLimitItem(theme: presentationData.theme, systemStyle: .legacy, strings: presentationData.strings, dateTimeFormat: dateTimeFormat, value: value, enabled: enabled, sectionId: self.section, updated: { value in
+                return ItemListInviteLinkUsageLimitItem(theme: presentationData.theme, systemStyle: .glass, strings: presentationData.strings, dateTimeFormat: dateTimeFormat, value: value, enabled: enabled, sectionId: self.section, updated: { value in
                     arguments.dismissInput()
                     arguments.updateState({ state in
                         var updatedState = state
@@ -438,7 +438,7 @@ private enum InviteLinksEditEntry: ItemListNodeEntry {
                 } else {
                     text = focused ? "" : presentationData.strings.InviteLink_Create_UsersLimitNumberOfUsersUnlimited
                 }
-                return ItemListSingleLineInputItem(context: arguments.context, presentationData: presentationData, systemStyle: .legacy, title: NSAttributedString(string: presentationData.strings.InviteLink_Create_UsersLimitNumberOfUsers, textColor: theme.list.itemPrimaryTextColor), text: text, placeholder: "", type: .number, alignment: .right, enabled: enabled, selectAllOnFocus: true, secondaryStyle: !customValue, tag: InviteLinksEditEntryTag.usage, sectionId: self.section, textUpdated: { updatedText in
+                return ItemListSingleLineInputItem(context: arguments.context, presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: presentationData.strings.InviteLink_Create_UsersLimitNumberOfUsers, textColor: theme.list.itemPrimaryTextColor), text: text, placeholder: "", type: .number, alignment: .right, enabled: enabled, selectAllOnFocus: true, secondaryStyle: !customValue, tag: InviteLinksEditEntryTag.usage, sectionId: self.section, textUpdated: { updatedText in
                     arguments.updateState { state in
                         var updatedState = state
                         if updatedText.isEmpty {
@@ -473,7 +473,7 @@ private enum InviteLinksEditEntry: ItemListNodeEntry {
             case let .usageInfo(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
             case let .revoke(_, text):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .legacy, title: text, kind: .destructive, alignment: .center, sectionId: self.section, style: .blocks, action: {
+                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: .destructive, alignment: .center, sectionId: self.section, style: .blocks, action: {
                     arguments.revoke()
                 }, tag: nil)
         }

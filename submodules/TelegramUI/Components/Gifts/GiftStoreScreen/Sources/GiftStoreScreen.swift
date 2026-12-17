@@ -258,7 +258,7 @@ public final class GiftStoreContentComponent: Component {
                                     content: AnyComponent(
                                         GiftItemComponent(
                                             context: component.context,
-                                            style: .legacy,
+                                            style: .glass,
                                             theme: component.theme,
                                             strings: component.strings,
                                             peer: nil,

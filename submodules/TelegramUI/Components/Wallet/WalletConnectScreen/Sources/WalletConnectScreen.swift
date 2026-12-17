@@ -508,7 +508,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
             let cancelButton = cancelButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.1),
                         foreground: theme.list.itemPrimaryTextColor,
                         pressedColor: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.16),
@@ -538,7 +538,7 @@ private final class WalletConnectSheetContent: CombinedComponent {
             let connectButton = connectButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
@@ -653,7 +653,7 @@ private final class WalletConnectSheetComponent: CombinedComponent {
                         animateOut: animateOut,
                         getController: controller
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

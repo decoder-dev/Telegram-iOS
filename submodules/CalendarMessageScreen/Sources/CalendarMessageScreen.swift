@@ -1333,7 +1333,7 @@ public final class CalendarMessageScreen: ViewController {
                     transition: ComponentTransition(panelTransition),
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .legacy,
+                            style: .glass,
                             color: self.presentationData.theme.list.itemDestructiveColor,
                             foreground: .white,
                             pressedColor: self.presentationData.theme.list.itemDestructiveColor.withMultipliedAlpha(0.9)
@@ -1938,7 +1938,7 @@ public final class CalendarMessageScreen: ViewController {
 
         super.init(navigationBarPresentationData: NavigationBarPresentationData(presentationData: self.presentationData))
 
-        self._hasGlassStyle = false
+        self._hasGlassStyle = true
         self.navigationPresentation = .modal
 
         self.navigationItem.setLeftBarButton(UIBarButtonItem(title: "___close", style: .plain, target: self, action: #selector(dismissPressed)), animated: false)

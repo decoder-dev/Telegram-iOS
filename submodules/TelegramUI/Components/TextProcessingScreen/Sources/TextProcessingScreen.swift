@@ -308,7 +308,7 @@ final class TextProcessingContentComponent: Component {
         private func automaticStyleAction(title: String, style: AiComposeChatStyle?, theme: PresentationTheme, fontSize: CGFloat) -> AnyComponentWithIdentity<Empty> {
             return AnyComponentWithIdentity(id: style == nil ? "automaticStyleOff" : "automaticStyleSave", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
-                style: .legacy,
+                style: .glass,
                 title: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(
                     string: title,
                     font: Font.regular(fontSize),
@@ -1533,7 +1533,7 @@ final class TextProcessingContentComponent: Component {
                 if let copyTranslation = component.copyCurrentResult {
                     actionsSectionItems.append(AnyComponentWithIdentity(id: "copy", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         title: AnyComponent(
                             MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -1553,7 +1553,7 @@ final class TextProcessingContentComponent: Component {
                 if let translateChat = component.translateChat {
                     actionsSectionItems.append(AnyComponentWithIdentity(id: "translate", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         title: AnyComponent(
                             MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -1599,7 +1599,7 @@ final class TextProcessingContentComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         header: nil,
                         footer: nil,
                         items: actionsSectionItems
@@ -3075,7 +3075,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -3112,7 +3112,7 @@ private final class ActionButtonsComponent: Component {
                 transition: transition,
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: component.theme.list.itemCheckColors.fillColor,
                         foreground: component.theme.list.itemCheckColors.foregroundColor,
                         pressedColor: component.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)

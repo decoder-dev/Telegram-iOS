@@ -1458,7 +1458,7 @@ private final class DemoSheetContent: CombinedComponent {
             let button = button.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: premiumGradientColors[0],
                         foreground: .white,
                         pressedColor: premiumGradientColors[0],
@@ -1563,7 +1563,7 @@ private final class DemoSheetComponent: CombinedComponent {
                             })
                         }
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     followContentSizeChanges: context.component.source == .other,
                     animateOut: animateOut

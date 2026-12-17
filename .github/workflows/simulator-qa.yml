@@ -452,6 +452,9 @@ jobs:
           done
           xcrun simctl ui "$UDID" appearance dark
           for target in chats saved chat:user:1001 extras banana-security; do capture dark night "$target"; done
+          for target in settings extras:appearance extras:network chat:user:1002:reply chat:user:1001:profile search; do
+            capture dark-ru night "$target" ru
+          done
           capture dark-ru night chats-folders ru video
           # Extras › Compact Chat List ("compact-") and Compact Message Preview ("compact-preview-"): one line of text per
           # row, centred, the badge on that line; also in dark, cream and at the largest text size.
@@ -461,6 +464,11 @@ jobs:
           for target in chats archive; do capture compact day "$target"; done
           capture compact-cream cream chats
           xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large || true
+          QA_ARGS=""
+          for target in settings extras:appearance chat:user:1002:reply; do
+            capture glass-xl day "$target" ru
+          done
+          QA_ARGS="--ui-test-compact list"
           capture compact-xl day chats
           xcrun simctl ui "$UDID" content_size large || true
           QA_ARGS="--ui-test-compact preview"

@@ -1513,13 +1513,13 @@ private final class GiftSetupScreenComponent: Component {
                         transition: transition,
                         component: AnyComponent(ListSectionComponent(
                             theme: theme,
-                            style: .legacy,
+                            style: .glass,
                             header: nil,
                             footer: nil,
                             items: [
                                 AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                     theme: theme,
-                                    style: .legacy,
+                                    style: .glass,
                                     title: AnyComponent(VStack([
                                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(
                                             MultilineTextComponent(
@@ -1596,7 +1596,7 @@ private final class GiftSetupScreenComponent: Component {
                         transition: transition,
                         component: AnyComponent(ListSectionComponent(
                             theme: theme,
-                            style: .legacy,
+                            style: .glass,
                             header: nil,
                             footer: AnyComponent(MultilineTextWithEntitiesComponent(
                                 context: component.context,
@@ -1632,7 +1632,7 @@ private final class GiftSetupScreenComponent: Component {
                             items: [
                                 AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                     theme: theme,
-                                    style: .legacy,
+                                    style: .glass,
                                     title: AnyComponent(VStack([
                                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(
                                             MultilineTextWithEntitiesComponent(
@@ -1702,7 +1702,7 @@ private final class GiftSetupScreenComponent: Component {
                         transition: transition,
                         component: AnyComponent(ListSectionComponent(
                             theme: theme,
-                            style: .legacy,
+                            style: .glass,
                             header: nil,
                             footer: AnyComponent(MultilineTextComponent(
                                 text: .plain(upgradeFooterText),
@@ -1734,7 +1734,7 @@ private final class GiftSetupScreenComponent: Component {
                             items: [
                                 AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                     theme: theme,
-                                    style: .legacy,
+                                    style: .glass,
                                     title: AnyComponent(VStack([
                                         AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(
                                             MultilineTextWithEntitiesComponent(
@@ -1783,7 +1783,7 @@ private final class GiftSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
@@ -1796,7 +1796,7 @@ private final class GiftSetupScreenComponent: Component {
                         items: [
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .legacy,
+                                style: .glass,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -2047,7 +2047,7 @@ private final class GiftSetupScreenComponent: Component {
                 transition: .spring(duration: 0.2),
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),

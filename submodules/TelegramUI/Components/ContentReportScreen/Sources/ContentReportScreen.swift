@@ -166,7 +166,7 @@ private final class SheetPageContent: CombinedComponent {
                 for item in options  {
                     items.append(AnyComponentWithIdentity(id: item.title, component: AnyComponent(ListActionItemComponent(
                         theme: theme,
-                        style: .legacy,
+                        style: .glass,
                         title: AnyComponent(VStack([
                             AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                 text: .plain(NSAttributedString(
@@ -206,7 +206,7 @@ private final class SheetPageContent: CombinedComponent {
                 items.append(
                     AnyComponentWithIdentity(id: items.count, component: AnyComponent(ListMultilineTextFieldItemComponent(
                         externalState: state.textInputState,
-                        style: .legacy,
+                        style: .glass,
                         context: component.context,
                         theme: theme,
                         strings: strings,
@@ -240,7 +240,7 @@ private final class SheetPageContent: CombinedComponent {
             let section = section.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .legacy,
+                    style: .glass,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: component.subtitle.uppercased(),
@@ -275,7 +275,7 @@ private final class SheetPageContent: CombinedComponent {
                 let button = button.update(
                     component: ButtonComponent(
                         background: ButtonComponent.Background(
-                            style: .legacy,
+                            style: .glass,
                             color: theme.list.itemCheckColors.fillColor,
                             foreground: theme.list.itemCheckColors.foregroundColor,
                             pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
@@ -640,7 +640,7 @@ private final class SheetContainerComponent: CombinedComponent {
                         },
                         requestSelectMessages: context.component.requestSelectMessages
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

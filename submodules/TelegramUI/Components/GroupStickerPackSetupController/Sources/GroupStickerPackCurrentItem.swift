@@ -31,7 +31,7 @@ final class GroupStickerPackCurrentItem: ListViewItem, ItemListItem {
     let action: (() -> Void)?
     let remove: (() -> Void)?
     
-    init(theme: PresentationTheme, strings: PresentationStrings, fontSize: CGFloat, systemStyle: ItemListSystemStyle = .legacy, account: Account, content: GroupStickerPackCurrentItemContent, sectionId: ItemListSectionId, action: (() -> Void)?, remove: (() -> Void)?) {
+    init(theme: PresentationTheme, strings: PresentationStrings, fontSize: CGFloat, systemStyle: ItemListSystemStyle = .glass, account: Account, content: GroupStickerPackCurrentItemContent, sectionId: ItemListSectionId, action: (() -> Void)?, remove: (() -> Void)?) {
         self.theme = theme
         self.strings = strings
         self.fontSize = fontSize

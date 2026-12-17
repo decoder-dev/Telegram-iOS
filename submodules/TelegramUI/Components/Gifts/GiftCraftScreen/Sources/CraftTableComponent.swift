@@ -207,7 +207,7 @@ final class CraftTableComponent: Component {
                     component: AnyComponent(
                         GiftItemComponent(
                             context: component.context,
-                            style: .legacy,
+                            style: .glass,
                             theme: presentationData.theme,
                             strings: presentationData.strings,
                             peer: nil,
@@ -617,7 +617,7 @@ final class GiftSlotComponent: Component {
                     component: AnyComponent(
                         GiftItemComponent(
                             context: component.context,
-                            style: .legacy,
+                            style: .glass,
                             theme: presentationData.theme,
                             strings: presentationData.strings,
                             peer: nil,

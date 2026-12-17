@@ -242,7 +242,7 @@ private final class ChatParticipantRightsContent: CombinedComponent {
             )
             rankSectionItems.append(
                 AnyComponentWithIdentity(id: 1, component: AnyComponent(ListTextFieldItemComponent(
-                    style: .legacy,
+                    style: .glass,
                     theme: theme,
                     initialText: state.initialRank ?? "",
                     resetText: nil,
@@ -280,7 +280,7 @@ private final class ChatParticipantRightsContent: CombinedComponent {
             let rankSection = rankSection.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .legacy,
+                    style: .glass,
                     header: nil,
                     footer: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -320,7 +320,7 @@ private final class ChatParticipantRightsContent: CombinedComponent {
             let doneButton = doneButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .legacy,
+                        style: .glass,
                         color: theme.list.itemCheckColors.fillColor,
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
@@ -402,7 +402,7 @@ private final class ChatParticipantRightsComponent: CombinedComponent {
                             }
                         }
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: false,
                     clipsContent: true,

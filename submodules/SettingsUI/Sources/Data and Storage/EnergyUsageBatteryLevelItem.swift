@@ -20,7 +20,7 @@ class EnergyUsageBatteryLevelItem: ListViewItem, ItemListItem {
     let sectionId: ItemListSectionId
     let updated: (Int32) -> Void
     
-    init(systemStyle: ItemListSystemStyle = .legacy, theme: PresentationTheme, strings: PresentationStrings, listFontSize: CGFloat = 17.0, value: Int32, sectionId: ItemListSectionId, updated: @escaping (Int32) -> Void) {
+    init(systemStyle: ItemListSystemStyle = .glass, theme: PresentationTheme, strings: PresentationStrings, listFontSize: CGFloat = 17.0, value: Int32, sectionId: ItemListSectionId, updated: @escaping (Int32) -> Void) {
         self.systemStyle = systemStyle
         self.theme = theme
         self.strings = strings

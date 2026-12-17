@@ -205,7 +205,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 let item = ContactsPeerItem(
                     presentationData: ItemListPresentationData(presentationData),
                     style: .plain,
-                    systemStyle: .legacy,
+                    systemStyle: .glass,
                     sectionId: 0,
                     sortOrder: presentationData.nameSortOrder,
                     displayOrder: presentationData.nameDisplayOrder,

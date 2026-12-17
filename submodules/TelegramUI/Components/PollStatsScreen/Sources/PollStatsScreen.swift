@@ -169,7 +169,7 @@ private final class PollStatsSheetContent: CombinedComponent {
             let section = section.update(
                 component: ListSectionComponent(
                     theme: theme,
-                    style: .legacy,
+                    style: .glass,
                     header: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: strings.PollStats_GraphHeader.uppercased(),
@@ -183,7 +183,7 @@ private final class PollStatsSheetContent: CombinedComponent {
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListItemComponentAdaptor(
                             itemGenerator: StatsGraphItem(
                                 presentationData: ItemListPresentationData(presentationData),
-                                systemStyle: .legacy,
+                                systemStyle: .glass,
                                 graph: graph,
                                 type: .lines5Min,
                                 getDetailsData: { date, completion in
@@ -275,7 +275,7 @@ private final class PollStatsSheetComponent: CombinedComponent {
                         animateOut: animateOut,
                         getController: controller
                     )),
-                    style: .legacy,
+                    style: .glass,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,

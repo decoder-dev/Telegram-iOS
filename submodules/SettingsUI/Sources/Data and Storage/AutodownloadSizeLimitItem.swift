@@ -65,7 +65,7 @@ final class AutodownloadSizeLimitItem: ListViewItem, ItemListItem {
     /// VoiceOver name of the slider (the section title above it); its value is `text`.
     let accessibilityLabel: String?
     
-    init(theme: PresentationTheme, listFontSize: CGFloat = 17.0, strings: PresentationStrings, systemStyle: ItemListSystemStyle = .legacy, decimalSeparator: String, text: String, value: Int64, range: Range<Int64>?, sectionId: ItemListSectionId, updated: @escaping (Int64) -> Void, tag: ItemListItemTag? = nil) {
+    init(theme: PresentationTheme, listFontSize: CGFloat = 17.0, strings: PresentationStrings, systemStyle: ItemListSystemStyle = .glass, decimalSeparator: String, text: String, value: Int64, range: Range<Int64>?, sectionId: ItemListSectionId, updated: @escaping (Int64) -> Void, tag: ItemListItemTag? = nil) {
         self.theme = theme
         self.listFontSize = listFontSize
         self.strings = strings
