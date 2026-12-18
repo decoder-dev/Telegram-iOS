@@ -10,7 +10,6 @@ import AccountContext
 import DeviceAccess
 import Display
 import AnimatedStickerNode
-import LottieSettings
 import WebPBinding
 import SaveToCameraRoll
 
@@ -30,7 +29,6 @@ func forkSaveStickerToPhotos(context: AccountContext, fileReference: FileMediaRe
         })
         return EmptyDisposable
     }
-    let settings = context.lottieRenderingSettings
     return authorized
     |> mapToSignal { allowed -> Signal<Bool, NoError> in
         guard allowed else {
@@ -55,7 +53,7 @@ func forkSaveStickerToPhotos(context: AccountContext, fileReference: FileMediaRe
                     guard !cancelled.with({ $0 }) else {
                         return
                     }
-                    guard let url = forkExportSticker(path: path, file: fileReference.media, settings: settings, cancelled: cancelled) else {
+                    guard let url = forkExportSticker(path: path, file: fileReference.media, cancelled: cancelled) else {
                         subscriber.putNext(false)
                         subscriber.putCompletion()
                         return
@@ -84,7 +82,7 @@ func forkSaveStickerToPhotos(context: AccountContext, fileReference: FileMediaRe
     }
 }
 
-private func forkExportSticker(path: String, file: TelegramMediaFile, settings: LottieRenderingSettings, cancelled: Atomic<Bool>) -> URL? {
+private func forkExportSticker(path: String, file: TelegramMediaFile, cancelled: Atomic<Bool>) -> URL? {
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe), data.count <= 32 * 1024 * 1024 else {
         return nil
     }
@@ -115,7 +113,7 @@ private func forkExportSticker(path: String, file: TelegramMediaFile, settings: 
         if file.isVideoSticker {
             return makeVideoStickerDirectFrameSource(queue: forkStickerExportQueue, path: path, hintVP9: true, width: width, height: height, cachePathPrefix: nil, unpremultiplyAlpha: false)
         }
-        return AnimatedStickerDirectFrameSource(queue: forkStickerExportQueue, data: data, width: width, height: height, cachePathPrefix: nil, fitzModifier: nil, lottieSettings: settings)
+        return AnimatedStickerDirectFrameSource(queue: forkStickerExportQueue, data: data, width: width, height: height, cachePathPrefix: nil, fitzModifier: nil)
     }
     guard var frames = source() else {
         return nil

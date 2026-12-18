@@ -980,7 +980,7 @@ final class AuthorizedApplicationContext {
         }))
     }
     
-    private func openBotNotificationThread(peerId: EnginePeer.Id, threadId: Int64, messageId: EngineMessage.Id?) {
+    private func openBotNotificationThread(peerId: EnginePeer.Id, threadId: Int64, messageId: EngineMessage.Id?, completion: @escaping (ViewController?) -> Void) {
         if let controller = self.rootController.topViewController as? ChatControllerImpl,
            controller.chatLocation.peerId == peerId, controller.chatLocation.threadId == threadId,
            controller.subject != .scheduledMessages {
@@ -992,6 +992,7 @@ final class AuthorizedApplicationContext {
                     forceInCurrentChat: true
                 )
             }
+            completion(controller)
             return
         }
 
@@ -1008,11 +1009,13 @@ final class AuthorizedApplicationContext {
             chatController: controller,
             context: self.context,
             chatLocation: location,
-            useExisting: false
+            useExisting: false,
+            completion: { completion($0) },
+            chatListCompletion: { completion($0) }
         ))
     }
 
-    func openChatWithPeerId(peerId: EnginePeer.Id, threadId: Int64?, messageId: EngineMessage.Id? = nil, notificationMessageId: EngineMessage.Id? = nil, activateInput: Bool = false, storyId: EngineStoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false) -> Signal<Never, NoError> {
+    func openChatWithPeerId(peerId: EnginePeer.Id, threadId: Int64?, messageId: EngineMessage.Id? = nil, notificationMessageId: EngineMessage.Id? = nil, activateInput: Bool = false, storyId: EngineStoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false, completion: @escaping (ViewController?) -> Void = { _ in }) -> Signal<Never, NoError> {
         if let storyId {
             let controllers = self.rootController.viewControllers.filter { !($0 is StoryContainerScreen) }
             self.rootController.setViewControllers(controllers, animated: false)
@@ -1056,7 +1059,7 @@ final class AuthorizedApplicationContext {
                 isThreadedBot = false
             }
             if isThreadedBot, let threadId {
-                self.openBotNotificationThread(peerId: peerId, threadId: threadId, messageId: notificationMessageId)
+                self.openBotNotificationThread(peerId: peerId, threadId: threadId, messageId: notificationMessageId, completion: completion)
                 return .complete()
             }
 
@@ -1090,7 +1093,7 @@ final class AuthorizedApplicationContext {
                 } else {
                     chatLocation = .peer(peer)
                 }
-                self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: self.rootController, context: self.context, chatLocation: chatLocation, subject: alwaysKeepMessageId || isOutgoingMessage ? messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false) } : nil, activateInput: activateInput ? .text : nil))
+                self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: self.rootController, context: self.context, chatLocation: chatLocation, subject: alwaysKeepMessageId || isOutgoingMessage ? messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false) } : nil, activateInput: activateInput ? .text : nil, completion: { completion($0) }, chatListCompletion: { completion($0) }))
             }
 
             if isThreadedBot, let notificationMessageId, notificationMessageId.namespace == Namespaces.Message.Cloud {
@@ -1098,7 +1101,7 @@ final class AuthorizedApplicationContext {
                 |> deliverOnMainQueue
                 |> mapToSignal { [weak self] message -> Signal<Never, NoError> in
                     if let message, message.id == notificationMessageId, let threadId = message.threadId, threadId > 0 {
-                        self?.openBotNotificationThread(peerId: peerId, threadId: threadId, messageId: notificationMessageId)
+                        self?.openBotNotificationThread(peerId: peerId, threadId: threadId, messageId: notificationMessageId, completion: completion)
                     } else {
                         openChat()
                     }

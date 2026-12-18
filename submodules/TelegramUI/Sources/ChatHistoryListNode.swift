@@ -244,13 +244,13 @@ private func ArenaHiddenUnseenMentions(_ view: ChatHistoryView, indexRange: (Int
             break
         }
         let message = entry.message
-        if !message.tags.contains(.unseenPersonalMessage) || !TelegramShadowBan.isHidden(message) {
+        if !TelegramShadowBan.isHidden(message) {
             continue
         }
         var hasMention = false
         var hasUnconsumedContent = false
         for attribute in message.attributes {
-            if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.pending {
+            if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.consumed, !attribute.pending {
                 hasMention = true
             } else if let attribute = attribute as? ConsumableContentMessageAttribute, !attribute.consumed {
                 hasUnconsumedContent = true
@@ -1487,11 +1487,6 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 if strongSelf.listView.scrollGestureHostView.gestureRecognizers?.contains(where: { $0.state == .began || $0.state == .changed }) == true {
                     strongSelf.messageReadMetricsTracker?.reportUserActivity()
                 }
-                if let maxMessage {
-                    strongSelf.updateMaxVisibleReadIncomingMessageIndex(strongSelf.ArenaReadIndexPastHiddenMessages(maxMessage))
-                }
-                
-                strongSelf.messageReadMetricsTracker?.reportUserActivity()
                 strongSelf.updateMessageReadTracker()
             }
         }
@@ -3119,16 +3114,16 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             }
         }
         let lastGhostLocalReadsRestored = Atomic<Int>(value: 0)
-        let readHistory = combineLatest(self.maxVisibleIncomingMessageIndex.get(), self.canReadHistory.get(), self.holdsReadsForSender.get(), ghostLocalReadsRestored)
+        let readHistory = combineLatest(self.maxVisibleIncomingMessageIndex.get(), self.canReadHistory.get(), ghostLocalReadsRestored)
         
-        self.readHistoryDisposable.set((readHistory |> deliverOnMainQueue).startStrict(next: { [weak self] messageIndex, canRead, holdsReadsForSender, ghostLocalReadsRestoredCount in
+        self.readHistoryDisposable.set((readHistory |> deliverOnMainQueue).startStrict(next: { [weak self] messageIndex, canRead, ghostLocalReadsRestoredCount in
             guard let strongSelf = self else {
                 return
             }
             if lastGhostLocalReadsRestored.swap(ghostLocalReadsRestoredCount) != ghostLocalReadsRestoredCount {
                 let _ = previousMaxIncomingMessageIndexByNamespace.swap([:])
             }
-            if !canRead || holdsReadsForSender {
+            if !canRead {
                 return
             }
             
@@ -3164,12 +3159,6 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     strongSelf.updateReadHistoryActions()
                     strongSelf.messageReadMetricsTracker?.setIsActive(strongSelf.canReadHistoryValue)
 
-                    if strongSelf.canReadHistoryValue && !strongSelf.suspendReadingReactions && !(strongSelf.context.sharedContext.immediateExperimentalUISettings.skipReadHistory || strongSelf.ghostSuppressesReads) && !strongSelf.messageIdsScheduledForMarkAsSeen.isEmpty {
-                        let messageIds = strongSelf.messageIdsScheduledForMarkAsSeen
-                        strongSelf.messageIdsScheduledForMarkAsSeen.removeAll()
-                        context?.account.viewTracker.updateMarkMentionsSeenForMessageIds(messageIds: messageIds)
-                    }
-                    
                     strongSelf.attemptReadingMentions()
                     strongSelf.attemptReadingReactions()
                 }
@@ -3178,7 +3167,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     }
     
     private func attemptReadingMentions() {
-        if self.canReadHistoryValue && !self.suspendReadingReactions && !self.messageIdsScheduledForMarkAsSeen.isEmpty {
+        if !self.ghostSuppressesReads && !self.context.sharedContext.immediateExperimentalUISettings.skipReadHistory && self.canReadHistoryValue && !self.suspendReadingReactions && !self.messageIdsScheduledForMarkAsSeen.isEmpty {
             let messageIds = self.messageIdsScheduledForMarkAsSeen
             self.messageIdsScheduledForMarkAsSeen.removeAll()
             self.context.account.viewTracker.updateMarkMentionsSeenForMessageIds(messageIds: messageIds)
@@ -4714,7 +4703,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             }
         }
         if let maxMessage = chatHistoryMaxVisibleReadIndex(rows: rows, topInset: self.insets.top, lastMessageId: lastMessageId, isThread: self.chatLocation.threadId != nil) {
-            self.updateMaxVisibleReadIncomingMessageIndex(maxMessage)
+            self.updateMaxVisibleReadIncomingMessageIndex(self.ArenaReadIndexPastHiddenMessages(maxMessage))
         }
     }
     
@@ -5802,8 +5791,26 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.historyDisposable.set(nil)
     }
     
+    private func updateStreamingDraftOnScreen() {
+        guard self.tag == nil else {
+            return
+        }
+        var value = false
+        self.forEachVisibleMessageItemNode { itemNode in
+            if !value, let item = itemNode.item, item.content.contains(where: { message, _ in
+                message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false })
+            }) {
+                value = true
+            }
+        }
+        if value != self.isStreamingDraftOnScreen {
+            self.isStreamingDraftOnScreen = value
+            self.updateReadHistoryActions()
+        }
+    }
+
     func updateReadHistoryActions() {
-        let canRead = self.canReadHistoryValue && self.isScrollAtBottomPosition
+        let canRead = self.canReadHistoryValue && (self.isScrollAtBottomPosition || self.isStreamingDraftOnScreen)
         
         if canRead != (self.interactiveReadActionDisposable != nil) {
             if let interactiveReadActionDisposable = self.interactiveReadActionDisposable {

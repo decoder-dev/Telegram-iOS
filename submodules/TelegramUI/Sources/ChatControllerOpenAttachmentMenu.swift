@@ -1437,7 +1437,7 @@ extension ChatControllerImpl {
             return self?.getCaptionPanelView(isFile: false, hasTimer: false)
         }, photoToolbarView: { backButton, doneButton, solidBackground, hasSendStarsButton in
             return makeMediaPickerPhotoToolbarView(backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
-        }, sendMessagesWithSignals: { [weak self] signals, _, _, _ in
+        }, sendMessagesWithSignals: { [weak self] signals, _, _, isCaptionAbove in
             guard let self, let signals else {
                 return
             }
@@ -1751,7 +1751,7 @@ extension ChatControllerImpl {
         self.present(actionSheet, in: .window(.root))
     }
 
-    func presentMediaPicker(subject: MediaPickerScreenImpl.Subject = .assets(nil, .default), saveEditedPhotos: Bool, bannedSendPhotos: (Int32, Bool)?, bannedSendVideos: (Int32, Bool)?, enableMultiselection: Bool, isEditingMessage: Bool = false, mainButton: (state: AttachmentMainButtonState, action: () -> Void)? = nil, present: @escaping (MediaPickerScreenImpl, AttachmentMediaPickerContext?) -> Void, updateMediaPickerContext: @escaping (AttachmentMediaPickerContext?) -> Void, completion: @escaping (Bool, [Any], Bool, Int32?, ChatSendMessageActionSheetController.SendParameters?, @escaping (String) -> UIView?, @escaping () -> Void) -> Void) {
+    func presentMediaPicker(subject: MediaPickerScreenImpl.Subject = .assets(nil, .default), saveEditedPhotos: Bool, bannedSendPhotos: (Int32, Bool)?, bannedSendVideos: (Int32, Bool)?, enableMultiselection: Bool, isEditingMessage: Bool = false, mainButton: (state: AttachmentMainButtonState, action: () -> Void)? = nil, present: @escaping (MediaPickerScreenImpl, AttachmentMediaPickerContext?) -> Void, updateMediaPickerContext: @escaping (AttachmentMediaPickerContext?) -> Void, completion: @escaping (Bool, [Any], Bool, Int32?, ChatSendMessageActionSheetController.SendParameters?, @escaping (String) -> UIView?, @escaping () -> Void) -> Void, preparedCompletion: ((Bool, Signal<[LegacyAssetPickerEnqueueMessage], Void>, Int32, Bool, Int32?, ChatSendMessageActionSheetController.SendParameters?, @escaping (String) -> UIView?, @escaping () -> Void) -> Void)? = nil) {
         var isScheduledMessages = false
         if case .scheduledMessages = self.presentationInterfaceState.subject {
             isScheduledMessages = true
@@ -1812,6 +1812,7 @@ extension ChatControllerImpl {
         controller.legacyCompletion = { fromGallery, signals, silently, scheduleTime, parameters, getAnimatedTransitionSource, sendCompletion in
             completion(fromGallery, signals, silently, scheduleTime, parameters, getAnimatedTransitionSource, sendCompletion)
         }
+        controller.preparedCompletion = preparedCompletion
         controller.openRoundVideoPreview = { [weak self] request in
             self?.presentRoundVideoPreview(request)
         }
@@ -2334,7 +2335,7 @@ extension ChatControllerImpl {
         }
         |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
             guard let strongSelf = self else {
-                cameraHolder?.restore()
+                (cameraView as? CameraHolder)?.restore()
                 return
             }
 

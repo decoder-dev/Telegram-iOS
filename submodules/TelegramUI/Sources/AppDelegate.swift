@@ -2515,6 +2515,7 @@ public func openAnvaNewThreadFromControl() {
     }
 
     func handleWillEnterForeground() {
+        self.chatReadHold.willEnterForeground()
         let application = UIApplication.shared
         if self.isActiveValue {
             self.isInForegroundValue = true
@@ -3525,7 +3526,7 @@ public func openAnvaNewThreadFromControl() {
         }))
     }
     
-    private func openChatWhenReady(accountId: AccountRecordId?, peerId: PeerId, threadId: Int64?, messageId: MessageId? = nil, notificationMessageId: MessageId? = nil, activateInput: Bool = false, storyId: StoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false) {
+    private func openChatWhenReady(accountId: AccountRecordId?, peerId: PeerId, threadId: Int64?, messageId: MessageId? = nil, notificationMessageId: MessageId? = nil, activateInput: Bool = false, storyId: StoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false, chatReadHold: NotificationOpenChatReadHold? = nil) {
         if let messageId, messageId.namespace == Namespaces.Message.Cloud,
            peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(777000)) {
             // This route opens after a download and does not report: the chats on screen leaving it, the timeout or the next
@@ -3560,7 +3561,14 @@ public func openAnvaNewThreadFromControl() {
         self.openChatWhenReadyDisposable.set((signal
         |> deliverOnMainQueue
         |> mapToSignal { context in
-            return context.openChatWithPeerId(peerId: peerId, threadId: threadId, messageId: messageId, notificationMessageId: notificationMessageId, activateInput: activateInput, storyId: storyId, openAppIfAny: openAppIfAny, alwaysKeepMessageId: alwaysKeepMessageId)
+            return context.openChatWithPeerId(peerId: peerId, threadId: threadId, messageId: messageId, notificationMessageId: notificationMessageId, activateInput: activateInput, storyId: storyId, openAppIfAny: openAppIfAny, alwaysKeepMessageId: alwaysKeepMessageId, completion: { landedController in
+                // An in-place topic switch reports before swapping the notification's topic in, or without switching:
+                // the topic on screen is still the one left open, so the hold waits for the chat to leave.
+                if let chat = landedController as? ChatControllerImpl, !chat.isShowingHistory(peerId: peerId, threadId: threadId) {
+                    return
+                }
+                chatReadHold?.landed(on: landedController)
+            })
         }).start())
     }
     
@@ -3692,7 +3700,7 @@ public func openAnvaNewThreadFromControl() {
                         let notificationMessageId = messageIdFromNotification(peerId: peerId, notification: response.notification)
                         let messageId = category == "c" || category == "t" ? notificationMessageId : nil
                         let storyId = storyIdFromNotification(peerId: peerId, notification: response.notification)
-                        self.openChatWhenReady(accountId: accountId, peerId: peerId, threadId: threadId, messageId: messageId, notificationMessageId: notificationMessageId, storyId: storyId)
+                        self.openChatWhenReady(accountId: accountId, peerId: peerId, threadId: threadId, messageId: messageId, notificationMessageId: notificationMessageId, storyId: storyId, chatReadHold: chatReadHold)
                     }
                 }
                 completionHandler()

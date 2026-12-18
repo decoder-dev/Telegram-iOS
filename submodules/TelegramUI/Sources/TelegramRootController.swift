@@ -1,3 +1,4 @@
+import ChatMediaSend
 import Foundation
 import UIKit
 import Display
@@ -81,6 +82,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     private let context: AccountContext
     
     public var rootTabController: TabBarController?
+    private weak var pushedContactsController: ContactsController?
     
     public var contactsController: ContactsController?
     public var anvaThreadsController: AnvaThreadsScreen?
@@ -457,7 +459,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                     didPresentShare = true
                     commit()
                     let context = self.context
-                    controller.present(context.sharedContext.makeShareController(context: context, params: ShareControllerParams(subject: .fromExternal(1, { peerIds, _, _, _, account, _ in
+                    controller.present(context.sharedContext.makeShareScreen(context: context, params: ShareControllerParams(subject: .fromExternal(1, { peerIds, _, _, _, account, _ in
                         guard let account = account as? ShareControllerAppAccountContext else {
                             return .single(.done)
                         }

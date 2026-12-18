@@ -115,7 +115,7 @@ private enum VerticalListContextResultsChatInputContextPanelEntry: Equatable {
     func item(engine: TelegramEngine, strings: PresentationStrings, actionSelected: @escaping () -> Void, resultSelected: @escaping (ChatContextResult, ASDisplayNode, CGRect) -> Bool, widgetHeightReported: @escaping (String, CGFloat) -> Void) -> ListViewItem {
         switch self {
             case let .action(theme, title):
-                return VerticalListContextResultsChatInputPanelButtonItem(theme: theme, title: title, titleFontSize: fontSize, pressed: actionSelected)
+                return VerticalListContextResultsChatInputPanelButtonItem(theme: theme, title: title, pressed: actionSelected)
             case let .result(_, theme, result):
                 return VerticalListContextResultsChatInputPanelItem(engine: engine, theme: theme, result: result, resultSelected: resultSelected)
             case let .widgetResult(_, theme, result, widget, appearance, reportedHeight):

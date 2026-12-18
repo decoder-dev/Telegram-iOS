@@ -304,7 +304,7 @@ private final class UITestDirectStickerController: ViewController {
     private var started = false
 
     init(context: AccountContext) {
-        self.sticker = DirectAnimatedStickerNode(lottieSettings: context.lottieRenderingSettings)
+        self.sticker = DirectAnimatedStickerNode()
         self.background = context.sharedContext.currentPresentationData.with { $0 }.theme.list.plainBackgroundColor
         super.init(navigationBarPresentationData: nil)
     }

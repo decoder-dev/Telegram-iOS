@@ -3400,7 +3400,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     textSelection.perform(.speak(text.string))
                 case .translate:
                     textSelection.perform(.translate(text.string, entities ?? [], canCopy: canCopy))
-                case .quote:
+                case .quote, .addFilter:
                     // A feed bubble's selection offers no Quote: it replies in a chat.
                     break
                 }
@@ -4453,17 +4453,20 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 case .unlocked, .notProtected:
                     break
                 }
-                self.pushPeerInfoController(
-                    context: context,
-                    updatedPresentationData: nil,
-                    peer: peer,
-                    mode: .generic,
-                    avatarInitiallyExpanded: peer.smallProfileImage != nil,
-                    fromChat: false,
-                    requestsContext: nil,
-                    source: controller
-                ) { [weak controller] infoController in
-                    controller?.replace(with: infoController)
+                Task { @MainActor [weak self, weak controller] in
+                    guard let self, let controller else { return }
+                    self.pushPeerInfoController(
+                        context: context,
+                        updatedPresentationData: nil,
+                        peer: peer,
+                        mode: .generic,
+                        avatarInitiallyExpanded: peer.smallProfileImage != nil,
+                        fromChat: false,
+                        requestsContext: nil,
+                        source: controller
+                    ) { [weak controller] infoController in
+                        controller?.replace(with: infoController)
+                    }
                 }
             })
         }

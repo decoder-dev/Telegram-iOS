@@ -957,6 +957,14 @@ public extension ChatControllerImpl {
                 }
             })
         } else {
+            // The Main Mini App reports the chat the link was opened in, as a Direct Link App does
+            // above (`requestAppWebView(peerId:)`): the server derives the init data's `chat_type` and
+            // `chat_instance` from it. With no chat (or a secret chat, which has no input peer) the
+            // bot itself is sent.
+            var chatPeer: EnginePeer?
+            if let chatController, let peer = chatController.presentationInterfaceState.renderedPeer?.peer, peer.id == peerId, !(peer is TelegramSecretChat) {
+                chatPeer = EnginePeer(peer)
+            }
             // Called directly rather than through SharedAccountContext.openWebApp (a plain forwarder to this
             // function) so that the module-internal dismissal callback can be passed.
             openWebAppImpl(

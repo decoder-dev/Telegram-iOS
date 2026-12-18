@@ -284,7 +284,8 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
                     hasTimers: false,
                     sendPaidMessageStars: selfController.presentationInterfaceState.sendPaidMessageStars,
                     isMonoforum: selfController.presentationInterfaceState.renderedPeer?.peer?.isMonoForum ?? false,
-                    draftTranslation: mediaPreview == nil ? selfController.forkDraftTranslation() : nil
+                    draftTranslation: mediaPreview == nil ? selfController.forkDraftTranslation() : nil,
+                    aiRewrite: aiRewrite
                 )),
                 hasEntityKeyboard: hasEntityKeyboard,
                 gesture: gesture,

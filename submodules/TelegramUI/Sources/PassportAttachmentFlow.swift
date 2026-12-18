@@ -321,25 +321,17 @@ private final class PassportAttachmentFlow {
 
     private func openICloud() {
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
-        let picker = legacyICloudFilePicker(theme: presentationData.theme, documentTypes: ["public.image"], completion: { [self] urls in
-            guard let url = urls.first, let signal = TGPassportICloud.fetchFile(with: url) else {
+        let picker = legacyICloudFilePicker(theme: presentationData.theme, mode: .import, documentTypes: ["public.image"], completion: { [self] urls in
+            guard let url = urls.first else {
                 return
             }
             self.iCloudDisposable.set((Signal<UIImage?, NoError> { subscriber in
-                let disposable = signal.start(next: { next in
-                    if let url = next as? URL {
-                        subscriber.putNext(UIImage(contentsOfFile: url.path))
-                    }
-                }, error: { _ in
-                    subscriber.putCompletion()
-                }, completed: {
-                    subscriber.putCompletion()
-                })
-                return ActionDisposable {
-                    disposable?.dispose()
-                }
+                let image = (try? Data(contentsOf: url)).flatMap { UIImage(data: $0) }
+                subscriber.putNext(image)
+                subscriber.putCompletion()
+                return EmptyDisposable
             }
-            |> take(1)
+            |> runOn(Queue.concurrentDefaultQueue())
             |> mapToSignal { image -> Signal<TelegramMediaResource?, NoError> in
                 guard let image else {
                     return .single(nil)

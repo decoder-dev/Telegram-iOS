@@ -304,23 +304,6 @@ private enum CreateGroupEntry: ItemListNodeEntry {
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
             case let .member(_, _, _, dateTimeFormat, nameDisplayOrder, peer, presence):
                 return ItemListPeerItem(presentationData: presentationData, systemStyle: .glass, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, context: arguments.context, peer: EnginePeer(peer), presence: presence.flatMap(EnginePeer.Presence.init), text: .presence, label: .none, editing: ItemListPeerItemEditing(editable: false, editing: false, revealed: false), switchValue: nil, enabled: true, selectable: true, sectionId: self.section, action: nil, setPeerIdWithRevealedOptions: { _, _ in }, removePeer: { _ in })
-            case let .locationHeader(_, title):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: title, sectionId: self.section)
-            case let .location(theme, location):
-                let imageSignal = chatMapSnapshotImage(engine: arguments.context.engine, resource: MapSnapshotMediaResource(latitude: location.latitude, longitude: location.longitude, width: 90, height: 90))
-                return ItemListAddressItem(theme: theme, systemStyle: .glass, label: "", text: location.address.replacingOccurrences(of: ", ", with: "\n"), imageSignal: imageSignal, selected: nil, sectionId: self.section, style: .blocks, action: nil)
-            case let .changeLocation(_, text):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: .generic, alignment: .natural, sectionId: ItemListSectionId(self.section), style: .blocks, action: {
-                    arguments.changeLocation()
-                })
-            case let .locationInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
-            case let .venueHeader(_, title):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: title, sectionId: self.section)
-            case let .venue(_, _, venue):
-                return ItemListVenueItem(presentationData: presentationData, systemStyle: .glass, engine: arguments.context.engine, venue: venue, sectionId: self.section, style: .blocks, action: {
-                    arguments.updateWithVenue(venue)
-                })
         }
     }
 }
@@ -871,67 +854,6 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
                 pushImpl?(mainController)
             }
         }
-    }, changeLocation: {
-        endEditingImpl?()
-                 
-        let controller = LocationPickerController(context: context, style: .glass, mode: .pick, completion: { location, _, _, address, _ in
-            let addressSignal: Signal<String, NoError>
-            if let address = address {
-                addressSignal = .single(address)
-            } else {
-                addressSignal = reverseGeocodeLocation(latitude: location.latitude, longitude: location.longitude)
-                |> map { placemark in
-                    if let placemark = placemark {
-                        return placemark.fullAddress
-                    } else {
-                        return "\(location.latitude), \(location.longitude)"
-                    }
-                }
-            }
-            
-            let _ = (addressSignal
-            |> deliverOnMainQueue).start(next: { address in
-                addressPromise.set(.single(address))
-                updateState { current in
-                    var current = current
-                    current.location = PeerGeoLocation(latitude: location.latitude, longitude: location.longitude, address: address)
-                    return current
-                }
-            })
-        })
-        pushImpl?(controller)
-    }, updateWithVenue: { venue in
-        guard let venueData = venue.venue else {
-            return
-        }
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        updateState { current in
-            var current = current
-            if current.editingName.isEmpty || current.nameSetFromVenue {
-                current.editingName = .title(title: venueData.title, type: .group)
-                current.nameSetFromVenue = true
-            }
-            current.location = PeerGeoLocation(latitude: venue.latitude, longitude: venue.longitude, address: presentationData.strings.Map_Locating + "\n\n")
-            return current
-        }
-        
-        let _ = (reverseGeocodeLocation(latitude: venue.latitude, longitude: venue.longitude)
-        |> map { placemark -> String in
-            if let placemark = placemark {
-                return placemark.fullAddress
-            } else {
-                return venueData.address ?? ""
-            }
-        }
-        |> deliverOnMainQueue).start(next: { address in
-            addressPromise.set(.single(address))
-            updateState { current in
-                var current = current
-                current.location = PeerGeoLocation(latitude: venue.latitude, longitude: venue.longitude, address: address)
-                return current
-            }
-        })
-        ensureItemVisibleImpl?(.info, true)
     }, updateAutoDelete: {
         let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Configuration.GlobalAutoremoveTimeout())
         |> deliverOnMainQueue).start(next: { maybeGlobalAutoremoveTimeout in
