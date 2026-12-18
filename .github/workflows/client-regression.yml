@@ -17,6 +17,8 @@ on:
         default: false
   push:
     paths:
+      - 'submodules/TgVoipWebrtc/**'
+      - '.github/workflows/**'
       - 'submodules/TelegramVLESS/**'
       - 'submodules/MTWebSocketTransport/**'
       - 'submodules/UrlEscaping/**'

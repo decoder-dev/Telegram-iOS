@@ -16,6 +16,10 @@
 name: Build sideload IPA
 
 on:
+  # Integrate tip: push builds an unpublished IPA artifact (no GitHub Release).
+  # Releases stay workflow_dispatch-only — publish is gated on event_name below.
+  push:
+    branches: [integrate/m159-diagnostic]
   # Releases are cut by workflow_dispatch on the xcode-27 runner; a tag-push build
   # races the dispatched run for the same concurrency group and gets it cancelled.
   workflow_dispatch:
@@ -55,7 +59,8 @@ on:
 
 concurrency:
   # Unpublished candidates for different toolchains can be built in parallel.
-  group: telegram-ios-ipa-${{ github.ref }}-${{ inputs.create_release && 'publish' || inputs.toolchain }}
+  # Push never publishes; coalesce toolchain when inputs are absent.
+  group: telegram-ios-ipa-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' && inputs.create_release) && 'publish' || (inputs.toolchain || 'xcode27') }}
   cancel-in-progress: false
 
 # Read-only by default. Only `publish`, which runs no code from submodules or third-party archives, may write
@@ -67,8 +72,8 @@ jobs:
   regression:
     name: Regression tests
     # A stable release never skips it; skip_regression is for pre-releases only.
-    if: ${{ !inputs.skip_regression || inputs.stable_release }}
-    runs-on: ${{ inputs.toolchain == 'xcode27' && 'xcode-27' || inputs.toolchain == 'xcode26-intel' && 'macos-26-intel' || 'macos-26' }}
+    if: ${{ github.event_name == 'push' || !inputs.skip_regression || inputs.stable_release }}
+    runs-on: ${{ (inputs.toolchain || 'xcode27') == 'xcode27' && 'xcode-27' || (inputs.toolchain || 'xcode27') == 'xcode26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -169,8 +174,8 @@ jobs:
     # `skip_regression` leaves the regression job skipped; a skipped need would skip this job too.
     if: ${{ !cancelled() && (needs.regression.result == 'success' || needs.regression.result == 'skipped') }}
     # The runner architecture is independent of the ARM64 iPhone archive target.
-    name: Build IPA (${{ inputs.toolchain }})
-    runs-on: ${{ inputs.toolchain == 'xcode27' && 'xcode-27' || inputs.toolchain == 'xcode26-intel' && 'macos-26-intel' || 'macos-26' }}
+    name: Build IPA (${{ inputs.toolchain || 'xcode27' }})
+    runs-on: ${{ (inputs.toolchain || 'xcode27') == 'xcode27' && 'xcode-27' || (inputs.toolchain || 'xcode27') == 'xcode26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 240
     permissions:
       contents: read
@@ -251,7 +256,7 @@ jobs:
       - name: Prepare Apple toolchain
         uses: ./.github/actions/prepare-apple-toolchain
         with:
-          toolchain: ${{ inputs.toolchain || 'xcode26' }}
+          toolchain: ${{ inputs.toolchain || 'xcode27' }}
 
       - name: Free disk space
         run: |
@@ -276,10 +281,10 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || inputs.toolchain == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-${{ (inputs.toolchain || 'xcode27') == 'xcode27' && 'xcode27-' || (inputs.toolchain || 'xcode27') == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
           restore-keys: |
-            bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || inputs.toolchain == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
-            bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || inputs.toolchain == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-
+            bazel-warm-${{ (inputs.toolchain || 'xcode27') == 'xcode27' && 'xcode27-' || (inputs.toolchain || 'xcode27') == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            bazel-warm-${{ (inputs.toolchain || 'xcode27') == 'xcode27' && 'xcode27-' || (inputs.toolchain || 'xcode27') == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-
 
       - name: Write sideload configuration
         env:
@@ -372,7 +377,7 @@ jobs:
           set -euo pipefail
           xcrun simctl list runtimes
           python3 -u build-system/Make/Make.py \
-            --bazelArguments="--define=liquidThemeTestsOSVersion=${{ inputs.toolchain == 'xcode27' && '27.0' || '26.5' }}" \
+            --bazelArguments="--define=liquidThemeTestsOSVersion=${{ (inputs.toolchain || 'xcode27') == 'xcode27' && '27.0' || '26.5' }}" \
             --overrideXcodeVersion \
             --bazelUserRoot="$BAZEL_USER_ROOT" \
             --cacheDir="$BAZEL_CACHE_DIR" \
@@ -398,7 +403,7 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-${{ inputs.toolchain == 'xcode27' && 'xcode27-' || inputs.toolchain == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-${{ (inputs.toolchain || 'xcode27') == 'xcode27' && 'xcode27-' || (inputs.toolchain || 'xcode27') == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
 
       - name: Report compiler errors
         if: failure()
@@ -508,7 +513,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           STABLE_RELEASE: ${{ inputs.stable_release == true }}
-          TOOLCHAIN_LABEL: ${{ inputs.toolchain == 'xcode27' && 'Xcode 27 / iOS 27 SDK (xcode-27 runner)' || inputs.toolchain == 'xcode26-intel' && 'Xcode from versions.json (macos-26-intel)' || 'Xcode from versions.json (macos-26)' }}
+          TOOLCHAIN_LABEL: ${{ (inputs.toolchain || 'xcode27') == 'xcode27' && 'Xcode 27 / iOS 27 SDK (xcode-27 runner)' || (inputs.toolchain || 'xcode27') == 'xcode26-intel' && 'Xcode from versions.json (macos-26-intel)' || 'Xcode from versions.json (macos-26)' }}
         run: |
           set -euo pipefail
           IPA="$PWD/artifacts/${IPA_NAME}"

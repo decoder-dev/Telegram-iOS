@@ -1,6 +1,9 @@
 name: Simulator QA evidence
 
 on:
+  # Integrate tip: push starts a full QA run (workflow_dispatch stays available for focused reruns).
+  push:
+    branches: [integrate/m159-diagnostic]
   workflow_dispatch:
     inputs:
       toolchain:
@@ -37,14 +40,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain }}-${{ inputs.scope == 'interactive' && inputs.interaction_appearance || 'screens' }}-${{ inputs.scope == 'compile-only' && inputs.intel_runner || 'default' }}
+  # Push has no inputs; coalesce to the same defaults as workflow_dispatch.
+  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain || 'xcode27' }}-${{ (inputs.scope || 'full') == 'interactive' && (inputs.interaction_appearance || 'both') || 'screens' }}-${{ (inputs.scope || 'full') == 'compile-only' && (inputs.intel_runner || 'macos-26-intel') || 'default' }}
   cancel-in-progress: false
 
 jobs:
   capture:
-    if: inputs.scope != 'compile-only'
+    if: (inputs.scope || 'full') != 'compile-only'
     name: First-launch and signed-in screenshots
-    runs-on: ${{ inputs.toolchain == 'xcode27' && 'xcode-27' || inputs.qa_runner }}
+    runs-on: ${{ (inputs.toolchain || 'xcode27') == 'xcode27' && 'xcode-27' || (inputs.qa_runner || 'macos-26') }}
     timeout-minutes: 240
     env:
       BAZEL_USER_ROOT: /private/var/tmp/_bazel_telegram_ios_qa
@@ -118,9 +122,9 @@ jobs:
       - name: Prepare Apple toolchain
         uses: ./.github/actions/prepare-apple-toolchain
         with:
-          toolchain: ${{ inputs.toolchain }}
+          toolchain: ${{ inputs.toolchain || 'xcode27' }}
           # macOS 15 provides Xcode 26.3 for a diagnostic simulator run.
-          allow_older_xcode: ${{ inputs.qa_runner == 'macos-15' && 'true' || 'false' }}
+          allow_older_xcode: ${{ (inputs.qa_runner || 'macos-26') == 'macos-15' && 'true' || 'false' }}
 
       # A cold simulator build filled the runner's disk before the app could be installed ("No space left on
       # device", 2026-11-05). The build workflow's cleanup, plus toolchains this job never uses; the Xcode the
@@ -150,12 +154,12 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-simulator-${{ inputs.qa_runner }}-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
           restore-keys: |
-            bazel-warm-simulator-${{ inputs.qa_runner }}-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
-            bazel-warm-simulator-${{ inputs.qa_runner }}-${{ inputs.toolchain }}-
-            bazel-warm-simulator-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
-            bazel-warm-simulator-${{ inputs.toolchain }}-
+            bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || 'xcode27' }}-
+            bazel-warm-simulator-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            bazel-warm-simulator-${{ inputs.toolchain || 'xcode27' }}-
 
       - name: Build Telegram for iOS Simulator
         env:
@@ -283,7 +287,7 @@ jobs:
 
       - name: Open an offline fixture account and capture the signed-in screens
         env:
-          QA_SCOPE: ${{ inputs.scope }}
+          QA_SCOPE: ${{ inputs.scope || 'full' }}
         run: |
           set -euo pipefail
           BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"
@@ -505,7 +509,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Capture every other screen
-        if: inputs.scope == 'full'
+        if: (inputs.scope || 'full') == 'full'
         run: |
           set -euo pipefail
           BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"
@@ -586,8 +590,8 @@ jobs:
         timeout-minutes: 50
         env:
           GH_TOKEN: ${{ github.token }}
-          INTERACTION_APPEARANCE: ${{ inputs.interaction_appearance }}
-          INTERACTION_SCENARIOS: ${{ inputs.interaction_scenarios }}
+          INTERACTION_APPEARANCE: ${{ inputs.interaction_appearance || 'both' }}
+          INTERACTION_SCENARIOS: ${{ inputs.interaction_scenarios || '' }}
         run: |
           set -euo pipefail
           AXE_VERSION=v2.2.0
@@ -614,7 +618,7 @@ jobs:
             --scenarios "$INTERACTION_SCENARIOS"
 
       - name: Check small phone, landscape and tablet layouts
-        if: inputs.scope == 'full' && !cancelled() && hashFiles('qa-artifacts/screens/light-chats.png') != ''
+        if: (inputs.scope || 'full') == 'full' && !cancelled() && hashFiles('qa-artifacts/screens/light-chats.png') != ''
         timeout-minutes: 25
         run: |
           set -euo pipefail
@@ -652,7 +656,7 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-simulator-${{ inputs.qa_runner }}-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
 
       - name: Collect crash reports
         if: always()
@@ -677,9 +681,9 @@ jobs:
           retention-days: 14
 
   compile-intel:
-    if: inputs.scope == 'compile-only'
+    if: (inputs.scope || 'full') == 'compile-only'
     name: Device compilation on Intel Mac
-    runs-on: ${{ inputs.intel_runner }}
+    runs-on: ${{ inputs.intel_runner || 'macos-26-intel' }}
     timeout-minutes: 240
     env:
       BAZEL_USER_ROOT: /private/var/tmp/_bazel_telegram_ios_qa
@@ -776,10 +780,10 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-device-intel-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-device-intel-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
           restore-keys: |
-            bazel-warm-device-intel-${{ inputs.toolchain }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
-            bazel-warm-device-intel-${{ inputs.toolchain }}-
+            bazel-warm-device-intel-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            bazel-warm-device-intel-${{ inputs.toolchain || 'xcode27' }}-
 
       - name: Compile Telegram for iOS device
         env:
