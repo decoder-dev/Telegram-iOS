@@ -150,7 +150,7 @@ jobs:
 
   regression:
     if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.parse_only && !inputs.portable_only) }}
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'xcode-27' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5

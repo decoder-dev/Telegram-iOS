@@ -41,14 +41,14 @@ permissions:
 
 concurrency:
   # Push has no inputs; coalesce to the same defaults as workflow_dispatch.
-  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain || 'xcode27' }}-${{ (inputs.scope || 'full') == 'interactive' && (inputs.interaction_appearance || 'both') || 'screens' }}-${{ (inputs.scope || 'full') == 'compile-only' && (inputs.intel_runner || 'macos-26-intel') || 'default' }}
+  group: telegram-ios-simulator-qa-${{ github.ref }}-${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}-${{ (inputs.scope || 'full') == 'interactive' && (inputs.interaction_appearance || 'both') || 'screens' }}-${{ (inputs.scope || 'full') == 'compile-only' && (inputs.intel_runner || 'macos-26-intel') || 'default' }}
   cancel-in-progress: false
 
 jobs:
   capture:
     if: (inputs.scope || 'full') != 'compile-only'
     name: First-launch and signed-in screenshots
-    runs-on: ${{ (inputs.toolchain || 'xcode27') == 'xcode27' && 'xcode-27' || (inputs.qa_runner || 'macos-26') }}
+    runs-on: ${{ (inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27')) == 'xcode27' && 'xcode-27' || (inputs.qa_runner || 'macos-26') }}
     timeout-minutes: 240
     env:
       BAZEL_USER_ROOT: /private/var/tmp/_bazel_telegram_ios_qa
@@ -122,7 +122,7 @@ jobs:
       - name: Prepare Apple toolchain
         uses: ./.github/actions/prepare-apple-toolchain
         with:
-          toolchain: ${{ inputs.toolchain || 'xcode27' }}
+          toolchain: ${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}
           # macOS 15 provides Xcode 26.3 for a diagnostic simulator run.
           allow_older_xcode: ${{ (inputs.qa_runner || 'macos-26') == 'macos-15' && 'true' || 'false' }}
 
@@ -154,12 +154,12 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
           restore-keys: |
-            bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
-            bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || 'xcode27' }}-
-            bazel-warm-simulator-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
-            bazel-warm-simulator-${{ inputs.toolchain || 'xcode27' }}-
+            bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}-
+            bazel-warm-simulator-${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            bazel-warm-simulator-${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}-
 
       - name: Build Telegram for iOS Simulator
         env:
@@ -656,7 +656,7 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-simulator-${{ inputs.qa_runner || 'macos-26' }}-${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
 
       - name: Collect crash reports
         if: always()
@@ -780,10 +780,10 @@ jobs:
           path: |
             ${{ env.BAZEL_CACHE_DIR }}
             ${{ env.BAZEL_REPO_CACHE }}
-          key: bazel-warm-device-intel-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          key: bazel-warm-device-intel-${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-${{ github.run_id }}
           restore-keys: |
-            bazel-warm-device-intel-${{ inputs.toolchain || 'xcode27' }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
-            bazel-warm-device-intel-${{ inputs.toolchain || 'xcode27' }}-
+            bazel-warm-device-intel-${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
+            bazel-warm-device-intel-${{ inputs.toolchain || (github.event_name == 'push' && 'xcode26' || 'xcode27') }}-
 
       - name: Compile Telegram for iOS device
         env:
