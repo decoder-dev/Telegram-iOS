@@ -6589,6 +6589,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             return self?.foldersCount ?? 0
         }, openFilterSettings: { [weak self] in
             self?.openFilterSettings()
+        }, readAllChats: { [weak self] in
+            self?.presentReadAllChats()
         }, selectTab: { [weak self] id in
             self?.selectTab(id: id)
         })
@@ -6881,6 +6883,7 @@ public func presentChatListTabBarMenu(
     state: @escaping () -> (presentationData: PresentationData, isFolderOpen: Bool)?,
     foldersCount: @escaping () -> Int32,
     openFilterSettings: @escaping () -> Void,
+    readAllChats: (() -> Void)? = nil,
     selectTab: @escaping (ChatListFilterTabEntryId) -> Void
 ) {
     let _ = (combineLatest(queue: .mainQueue(),
@@ -6921,6 +6924,13 @@ public func presentChatListTabBarMenu(
             })
         })))
         
+        if let readAllChats {
+            items.append(.action(ContextMenuActionItem(text: ForkPresentationLanguage.prefersRussianStrings ? "Прочитать все чаты" : "Read All Chats", icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadAll"), color: theme.contextMenu.primaryColor)
+            }, action: { c, _ in
+                c?.dismiss(completion: { readAllChats() })
+            })))
+        }
         if isFolderOpen {
             items.append(.separator)
             

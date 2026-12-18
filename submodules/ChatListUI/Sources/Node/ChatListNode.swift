@@ -2622,7 +2622,8 @@ public final class ChatListNode: ListViewImpl {
             chatListFilters,
             accountIsPremium
         )
-        |> mapToQueue { [weak self] (hideArchivedFolderByDefault, archiveFolderPresentation, archiveFolderContentsHidden, displayArchiveIntro, storageInfo, savedMessagesPeerAndSponsor, updateAndFilter, state, contacts, chatListFilters, accountIsPremium) -> Signal<ChatListNodeListViewTransition, NoError> in
+        |> mapToQueue { [weak self] (hideArchivedFolderByDefault, archiveFolderPresentation, archiveFolderContentsHidden, displayArchiveIntro, storageInfo, savedMessagesPeerAndSponsor, updateAndFilter, state, contacts, chatListFilters, accountIsPremiumAndPeer) -> Signal<ChatListNodeListViewTransition, NoError> in
+            let accountIsPremium = accountIsPremiumAndPeer.isPremium
             let (savedMessagesPeer, listSwitches) = savedMessagesPeerAndSponsor
             let hideProxySponsor = listSwitches[0]
             let hideEmptyReplyDrafts = listSwitches[1]
@@ -2640,7 +2641,12 @@ public final class ChatListNode: ListViewImpl {
             
             let innerIsMainTab = location == .chatList(groupId: .root) && chatListFilter == nil
             
-            let (rawEntries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: savedMessagesPeer, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: innerIsMainTab, omitArchiveFolder: omitArchiveFolder, forceArchiveCollapsed: forceArchiveCollapsed, redactArchiveFolderContents: archiveFolderContentsHidden.archive, hideSavedMessages: archiveFolderContentsHidden.savedMessages, individuallyLockedPeers: archiveFolderContentsHidden.individual, hideProxySponsor: hideProxySponsor, hideEmptyReplyDrafts: hideEmptyReplyDrafts)
+            let (baseEntries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: savedMessagesPeer, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: innerIsMainTab, omitArchiveFolder: omitArchiveFolder, forceArchiveCollapsed: forceArchiveCollapsed, redactArchiveFolderContents: archiveFolderContentsHidden.archive, hideSavedMessages: archiveFolderContentsHidden.savedMessages, individuallyLockedPeers: archiveFolderContentsHidden.individual, hideProxySponsor: hideProxySponsor, hideEmptyReplyDrafts: hideEmptyReplyDrafts)
+            var rawEntries = baseEntries
+            if isSideList, !archiveFolderContentsHidden.savedMessages, case .savedMessagesChats = location, let parentPeer = accountIsPremiumAndPeer.parentPeer, let allThreadsEntry = chatListSideListAllThreadsEntry(entries: rawEntries, parentPeer: parentPeer) {
+                rawEntries.append(allThreadsEntry)
+                rawEntries.sort()
+            }
             var isEmpty = true
             var entries = rawEntries.filter { entry in
                 switch entry {
