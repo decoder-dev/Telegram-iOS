@@ -112,7 +112,7 @@ private func chatContextMenuPeerIsMuted(peer: EnginePeer, notificationSettings: 
     }
 }
 
-func individualChatLockItem(context: AccountContext, peerId: EnginePeer.Id, settings: ChatArchiveSettings, controller: ChatListControllerImpl) -> ContextMenuItem {
+func individualChatLockItem(context: AccountContext, peerId: EnginePeer.Id, settings: ChatArchiveSettings, controller: ChatListMenuHost) -> ContextMenuItem {
     let isLocked = settings.locksPeer(peerId)
     return .action(ContextMenuActionItem(text: isLocked ? ArchiveLockLocalizedString.individualChatRemove : ArchiveLockLocalizedString.individualChatAdd, icon: { theme in
         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor)
@@ -1104,7 +1104,7 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
             if canDeleteMessages {
                 items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_Delete, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { [weak chatListController] c, _ in
                     c?.dismiss(completion: {
-                        if let chatListController {
+                        if let chatListController = chatListController as? ChatListMenuHost {
                             chatListController.deletePeerThread(peerId: peerId, threadId: threadId)
                         } else if let chatListController {
                             let alertScreen = AlertScreen(
@@ -1127,7 +1127,7 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
             }
         }
         
-        if canSelect, let chatListController {
+        if canSelect, let chatListController = chatListController as? ChatListMenuHost {
             items.append(.separator)
             items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_Select, textColor: .primary, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Select"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
                 f(.default)
