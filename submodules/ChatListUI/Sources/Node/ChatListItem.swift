@@ -2695,7 +2695,28 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         }
     }
     
-    func updateIsHighlighted(transition: ContainedViewLayoutTransition) {
+    private var separatorBaseIsHidden = false
+
+    func updateSideListSeparatorVisibility() {
+        guard let item = self.item, item.interaction.isSideListMode else {
+            return
+        }
+        var nextIsHighlighted = false
+        switch self.nextSideListHighlightKey {
+        case .allThreads:
+            nextIsHighlighted = item.interaction.highlightedChatLocation == nil
+        case let .location(location):
+            nextIsHighlighted = item.interaction.highlightedChatLocation?.location == location
+        case let .thread(peerId, threadId):
+            nextIsHighlighted = ChatListSideListHighlightKey.thread(peerId: peerId, threadId: threadId).matchesThread(item.interaction.highlightedChatLocation?.location)
+        case .none:
+            break
+        }
+        self.separatorNode.isHidden = self.separatorBaseIsHidden || self.reallyHighlighted || nextIsHighlighted
+    }
+
+    public func updateIsHighlighted(transition: ContainedViewLayoutTransition) {
+        defer { self.updateSideListSeparatorVisibility() }
         let highlightProgress: CGFloat = self.item?.interaction.highlightedChatLocation?.progress ?? 1.0
         self.applyHighlightedBackgroundCorners(revealActive: self.isRevealOptionsActive)
         transition.updateCornerRadius(node: self.highlightedBackgroundNode, cornerRadius: self.isRevealOptionsActive ? 26.0 : self.backgroundNode.cornerRadius)
