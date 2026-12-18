@@ -309,7 +309,31 @@ sources = glob([
     "tgcalls/tgcalls/v2/SignalingSctpConnection.cpp",
     "tgcalls/tgcalls/v2/CustomDcSctpSocket.cpp",
     "tgcalls/tgcalls/v2/SignalingTranslator.cpp",
+] + av1_sources
 
+# Broadcast audio (the broadcast-out-of-tgcalls work, Plan 3): outside tgcalls, compiled into the app and into the host
+# library `broadcast_audio_core` below. tgcalls never includes it.
+broadcast_audio_sources = [
+    "BroadcastAudio/BroadcastAudioClock.cpp",
+    "BroadcastAudio/BroadcastAudioCore.cpp",
+    "BroadcastAudio/BroadcastAudioLevels.cpp",
+    "BroadcastAudio/BroadcastPlayoutObserver.cpp",
+    "BroadcastAudio/BroadcastAudioCoreC.cpp",
+]
+
+# Broadcast part parsing and decoding (Plan 4): outside tgcalls like the audio core, compiled into the app and into the
+# host library `broadcast_media` below.
+broadcast_media_sources = [
+    "BroadcastMedia/BroadcastPartHeader.cpp",
+    "BroadcastMedia/BroadcastMediaIO.cpp",
+    "BroadcastMedia/BroadcastListenerAudio.cpp",
+    "BroadcastMedia/BroadcastVideoDecoder.cpp",
+    "BroadcastMedia/BroadcastMediaC.cpp",
+]
+
+sources = sources + broadcast_audio_sources + glob(["BroadcastAudio/*.h"]) + broadcast_media_sources + glob(["BroadcastMedia/*.h"]) + [
+    # The shared call audio device's mixer (`.cpp` in Sources/ is not globbed); host test below.
+    "Sources/SharedAudioDeviceMixer.cpp",
 ]
 
 objc_library(
@@ -323,6 +347,7 @@ objc_library(
     copts = [
         "-I{}/tgcalls/tgcalls".format(package_name()),
         "-I{}/BroadcastAudio".format(package_name()),
+        "-I{}/BroadcastMedia".format(package_name()),
         "-Ithird-party/webrtc/webrtc",
         "-Ithird-party/webrtc/dependencies",
         "-Ithird-party/webrtc/webrtc/sdk/objc",
@@ -1036,9 +1061,6 @@ cc_library(
         "//visibility:public",
     ],
 )
-
-broadcast_audio_sources = glob(["BroadcastAudio/*.cpp"])
-broadcast_media_sources = glob(["BroadcastMedia/*.cpp"])
 
 broadcast_audio_copts = [
     "-I{}/BroadcastAudio".format(package_name()),
