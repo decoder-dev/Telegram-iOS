@@ -7123,7 +7123,7 @@ private let chatListHeaderSettingsImage: UIImage = UIImage(systemName: "gearshap
 /// iPhone Duo: titles, menu icons and overflow priorities of the chat list's header buttons in the
 /// side column (spec 2026-10-06): compose stays longest, then proxy (it shows status), then story. The title
 /// also labels the button for VoiceOver, so the settings gear (shown while the tab bar is hidden) needs its entry too.
-private func chatListHeaderOverflowInfo(strings: PresentationStrings) -> [AnyHashable: NavigationBarComponent.OverflowInfo] {
+public func chatListHeaderOverflowInfo(strings: PresentationStrings) -> [AnyHashable: NavigationBarComponent.OverflowInfo] {
     return [
         "settings": NavigationBarComponent.OverflowInfo(title: strings.Settings_Title, iconName: nil, priority: 0, image: chatListHeaderSettingsImage),
         "compose": NavigationBarComponent.OverflowInfo(title: strings.Compose_NewMessage, iconName: "Chat List/ComposeIcon", priority: 3),

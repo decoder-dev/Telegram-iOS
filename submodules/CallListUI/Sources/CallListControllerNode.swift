@@ -320,7 +320,7 @@ final class CallListControllerNode: ASDisplayNode {
         self.emptyTextNode.maximumNumberOfLines = 0
         self.emptyTextNode.isAccessibilityElement = true
         
-        self.emptyAnimationNode = DefaultAnimatedStickerNodeImpl(lottieSettings: self.context.lottieRenderingSettings)
+        self.emptyAnimationNode = DefaultAnimatedStickerNodeImpl()
         self.emptyAnimationNode.isUserInteractionEnabled = false
         
         self.emptyButtonNode = HighlightTrackingButtonNode()

@@ -193,7 +193,7 @@ public final class WallpaperNavigationButtonNode: HighlightTrackingButtonNode {
     
     private let fontSize: CGFloat
     
-    init(content: Content, dark: Bool, fontSize: CGFloat) {
+    public init(content: Content, dark: Bool, fontSize: CGFloat = 17.0) {
         self.content = content
         self.dark = dark
         self.fontSize = fontSize

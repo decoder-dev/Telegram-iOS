@@ -298,7 +298,8 @@ extension ChatListV2Screen {
             },
             selectedTab: selectedTab,
             isEditing: isEditing,
-            liftWhileSwitching: !isTablet
+            liftWhileSwitching: !isTablet,
+            listsFontSizeBase: presentationData.listsFontSize.baseDisplaySize
         ))
         if self.isUnreadOnly {
             panels.insert(HeaderPanelContainerComponent.Panel(

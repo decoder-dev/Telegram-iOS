@@ -154,7 +154,7 @@ func individualChatLockItem(context: AccountContext, peerId: EnginePeer.Id, sett
     }))
 }
 
-func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoInfo: ChatListNodeEntryPromoInfo?, source: ChatContextMenuSource, chatListController: ChatListControllerImpl?, joined: Bool) -> Signal<[ContextMenuItem], NoError> {
+public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoInfo: ChatListNodeEntryPromoInfo?, source: ChatContextMenuSource, chatListController: ChatListMenuHost?, joined: Bool) -> Signal<[ContextMenuItem], NoError> {
     let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
     let strings = presentationData.strings
 
@@ -1104,7 +1104,7 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
             if canDeleteMessages {
                 items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_Delete, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { [weak chatListController] c, _ in
                     c?.dismiss(completion: {
-                        if let chatListController = chatListController as? ChatListMenuHost {
+                        if let chatListController {
                             chatListController.deletePeerThread(peerId: peerId, threadId: threadId)
                         } else if let chatListController {
                             let alertScreen = AlertScreen(
@@ -1127,7 +1127,7 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
             }
         }
         
-        if canSelect, let chatListController = chatListController as? ChatListMenuHost {
+        if canSelect, let chatListController {
             items.append(.separator)
             items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_Select, textColor: .primary, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Select"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
                 f(.default)

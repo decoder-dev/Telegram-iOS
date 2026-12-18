@@ -769,7 +769,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
             }
         }, openDateEditing: {
         }, displaySlowmodeTooltip: { _, _ in
-        }, displaySendMessageOptions: { [weak self, weak controller] node, gesture in
+        }, displaySendMessageOptions: { [weak self] node, gesture in
             guard let strongSelf = self else {
                 return
             }

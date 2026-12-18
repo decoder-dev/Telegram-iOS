@@ -408,26 +408,6 @@ final class BusinessLinkListItemComponent: Component {
             transition.setFrame(view: self.extractedContainerView.contentView, frame: resultBounds)
             self.extractedContainerView.contentRect = resultBounds
             
-            var rightOptions: [ListItemSwipeOptionContainer.Option] = []
-            rightOptions = [
-                ListItemSwipeOptionContainer.Option(
-                    key: 0,
-                    title: component.strings.Business_Links_ItemActionShare,
-                    icon: .none,
-                    color: component.theme.list.itemDisclosureActions.accent.fillColor,
-                    textColor: component.theme.list.itemDisclosureActions.accent.foregroundColor
-                ),
-                ListItemSwipeOptionContainer.Option(
-                    key: 1,
-                    title: component.strings.Common_Delete,
-                    icon: .none,
-                    color: component.theme.list.itemDisclosureActions.destructive.fillColor,
-                    textColor: component.theme.list.itemDisclosureActions.destructive.foregroundColor
-                )
-            ]
-            self.swipeOptionContainer.fontSize = fontSize
-            self.swipeOptionContainer.setRevealOptions(([], rightOptions))
-            
             self.separatorInset = leftContentInset
             
             return size

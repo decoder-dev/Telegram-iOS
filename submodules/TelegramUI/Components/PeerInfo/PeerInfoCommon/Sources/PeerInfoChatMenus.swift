@@ -132,7 +132,7 @@ public enum PeerInfoChatMenus {
                 context.engine.peers.updateSavedMessagesViewAsTopics(value: true)
                 
                 if let infoController = navigationController.viewControllers.first(where: { c in
-                    if let c = c as? PeerInfoScreen, case .peer(context.account.peerId) = c.chatLocation {
+                    if let c = c as? PeerInfoScreen, c.peerId == context.account.peerId {
                         return true
                     }
                     return false

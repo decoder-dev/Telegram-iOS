@@ -58,7 +58,7 @@ public final class ChatListEmptyNode: ASDisplayNode {
     private var globalPrivacySettings: GlobalPrivacySettings = .default
     private var archiveSettingsDisposable: Disposable?
     
-    init(context: AccountContext, subject: Subject, isLoading: Bool, hidesButton: Bool = false, presentationData: PresentationData, action: @escaping () -> Void, secondaryAction: @escaping () -> Void, openArchiveSettings: @escaping () -> Void) {
+    public init(context: AccountContext, subject: Subject, isLoading: Bool, hidesButton: Bool = false, presentationData: PresentationData, action: @escaping () -> Void, secondaryAction: @escaping () -> Void, openArchiveSettings: @escaping () -> Void) {
         self.context = context
         let theme = presentationData.theme
         self.theme = theme
@@ -189,7 +189,7 @@ public final class ChatListEmptyNode: ASDisplayNode {
         self.animationNode.play(firstFrame: false, fromIndex: nil)
     }
 
-    func updatePresentationData(_ presentationData: PresentationData) {
+    public func updatePresentationData(_ presentationData: PresentationData) {
         let theme = presentationData.theme
         let strings = presentationData.strings
         self.theme = theme
@@ -261,7 +261,7 @@ public final class ChatListEmptyNode: ASDisplayNode {
         self.animationNode.visibility = !self.reduceMotion && !self.isLoading && self.animationNode.alpha > 0.0
     }
 
-    func updateLayout(size: CGSize, insets: UIEdgeInsets, transition: ContainedViewLayoutTransition) {
+    public func updateLayout(size: CGSize, insets: UIEdgeInsets, transition: ContainedViewLayoutTransition) {
         self.validLayout = (size, insets)
         let bandMinX = insets.left != insets.right ? insets.left : 0.0
         let bandWidth = max(0.0, insets.left != insets.right ? size.width - insets.left - insets.right : size.width)
@@ -344,7 +344,7 @@ public final class ChatListEmptyNode: ASDisplayNode {
         transition.updateFrame(node: self.activityIndicator, frame: CGRect(origin: CGPoint(x: bandMinX + floor((bandWidth - indicatorSize.width) * 0.5), y: insets.top + max(0.0, floor((availableHeight - indicatorSize.height) * 0.5))), size: indicatorSize))
     }
 
-    func updateScrollingOffset(navigationHeight: CGFloat, offset: CGFloat, transition: ContainedViewLayoutTransition) {
+    public func updateScrollingOffset(navigationHeight: CGFloat, offset: CGFloat, transition: ContainedViewLayoutTransition) {
         self.scrollingOffset = (navigationHeight, offset)
         
         guard let (size, _) = self.validLayout else {

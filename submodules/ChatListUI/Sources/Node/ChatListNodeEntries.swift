@@ -359,7 +359,7 @@ public enum ChatListNodeEntry: Comparable, Identifiable {
     }
     
     public struct GroupReferenceEntryData: Equatable {
-        var index: EngineChatList.Item.Index
+        public var index: EngineChatList.Item.Index
         var presentationData: ChatListPresentationData
         var groupId: EngineChatList.Group
         var peers: [EngineChatList.GroupItem.Item]
@@ -367,7 +367,7 @@ public enum ChatListNodeEntry: Comparable, Identifiable {
         var editing: Bool
         var unreadCount: Int
         var revealed: Bool
-        var hiddenByDefault: Bool
+        public var hiddenByDefault: Bool
         var appearsPinned: Bool
         var storyState: ChatListNodeState.StoryState?
         var contentsHidden: Bool
@@ -649,7 +649,7 @@ private func chatListItemIsPinned(_ item: EngineChatList.Item?) -> Bool {
     return false
 }
 
-func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool, omitArchiveFolder: Bool = false, forceArchiveCollapsed: Bool = false, redactArchiveFolderContents: Bool = false, hideSavedMessages: Bool? = nil, individuallyLockedPeers: Set<EnginePeer.Id> = [], hideProxySponsor: Bool = false, hideEmptyReplyDrafts: Bool = false) -> (entries: [ChatListNodeEntry], loading: Bool) {
+public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, savedMessagesPeer: EnginePeer?, foundPeers: [(EnginePeer, EnginePeer?)], hideArchivedFolderByDefault: Bool, displayArchiveIntro: Bool, mode: ChatListNodeMode, chatListLocation: ChatListControllerLocation, contacts: [ChatListContactPeer], accountPeerId: EnginePeer.Id, isMainTab: Bool, omitArchiveFolder: Bool = false, forceArchiveCollapsed: Bool = false, redactArchiveFolderContents: Bool = false, hideSavedMessages: Bool? = nil, individuallyLockedPeers: Set<EnginePeer.Id> = [], hideProxySponsor: Bool = false, hideEmptyReplyDrafts: Bool = false) -> (entries: [ChatListNodeEntry], loading: Bool) {
     let hideSavedMessages = hideSavedMessages ?? redactArchiveFolderContents
     let savedMessagesPeer = hideSavedMessages ? nil : savedMessagesPeer
     let foundPeers = hideSavedMessages ? foundPeers.filter { $0.0.id != accountPeerId } : foundPeers

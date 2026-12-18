@@ -418,7 +418,7 @@ final class ChatListV2PageView: UIView {
         self.listView.accessibilityPageScrolledString = { row, count in
             return strings.VoiceOver_ScrollStatus(row, count).string
         }
-        self.emptyNode?.updateThemeAndStrings(theme: presentationData.theme, strings: presentationData.strings)
+        self.emptyNode?.updatePresentationData(presentationData)
     }
 
     /// The empty and loading states (`ChatListContainerItemNode`, its `isEmptyUpdated`): a loading list shows the
@@ -473,7 +473,7 @@ final class ChatListV2PageView: UIView {
                 } else {
                     subject = .chats(hasArchive: hasOnlyArchive)
                 }
-                let emptyNode = ChatListEmptyNode(context: context, subject: subject, isLoading: isLoading, hidesButton: self.data.interactionHost.isSideList, theme: presentationData.theme, strings: presentationData.strings, action: { [weak self] in
+                let emptyNode = ChatListEmptyNode(context: context, subject: subject, isLoading: isLoading, hidesButton: self.data.interactionHost.isSideList, presentationData: presentationData, action: { [weak self] in
                     self?.onEmptyAction?(filter)
                 }, secondaryAction: { [weak self] in
                     self?.onSecondaryEmptyAction?()

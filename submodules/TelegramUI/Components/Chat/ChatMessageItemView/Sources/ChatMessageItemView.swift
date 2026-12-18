@@ -104,6 +104,8 @@ public final class ChatMessageAccessibilityData {
     public let traits: UIAccessibilityTraits
     public let customActions: [ChatMessageAccessibilityCustomAction]?
     public let singleUrl: String?
+    public let singleUrlConcealed: Bool
+    public let links: [ChatMessageAccessibilityLink]
     public let respondsToUserInteraction: Bool
     
     public init(item: ChatMessageItem, isSelected: Bool?) {
@@ -582,6 +584,11 @@ public final class ChatMessageAccessibilityData {
                             break
                     }
                 }
+                if links.count == 1 {
+                    singleUrl = links[0].url
+                    singleUrlConcealed = links[0].concealed
+                    links = []
+                }
             } else if let attribute = attribute as? ReplyMessageAttribute {
                 replyMessageId = attribute.messageId
                 guard let replyMessage = item.message.associatedMessages[attribute.messageId] else {
@@ -688,7 +695,9 @@ public final class ChatMessageAccessibilityData {
         self.traits = traits
         self.customActions = customActions.isEmpty ? nil : customActions
         self.singleUrl = singleUrl
-        self.respondsToUserInteraction = singleUrl != nil || !item.message.media.isEmpty
+        self.singleUrlConcealed = singleUrlConcealed
+        self.links = links
+        self.respondsToUserInteraction = singleUrl != nil || !links.isEmpty || !item.message.media.isEmpty
     }
     
     @objc private func noop() {

@@ -48,7 +48,16 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         self.update(component: component, environment: environment, availableWidth: self.bounds.width, visibleBounds: self.visibleBounds, peers: self.pagePeers, query: self.pageQuery ?? "", filterId: self.pageFilterId, isLoading: self.pageLoading, transition: .immediate)
     }
 
-    func update(component: ShareScreenContentComponent, environment: ViewControllerComponentContainer.Environment, availableWidth: CGFloat, visibleBounds: CGRect, peers: [EnginePeer] = [], filterId: Int32, isLoading: Bool, transition: ComponentTransition) {
+    func resetResults() {
+        self.pageQuery = nil
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        self.recommendationsWillBeginDragging?()
+    }
+
+    // `query` is the one `peers` answer, which is the previous query while a new one runs.
+    func update(component: ShareScreenContentComponent, environment: ViewControllerComponentContainer.Environment, availableWidth: CGFloat, visibleBounds: CGRect, peers: [EnginePeer] = [], query: String, filterId: Int32, isLoading: Bool, transition: ComponentTransition) {
         self.isUpdating = true
         defer { self.isUpdating = false }
         let model = component.model
