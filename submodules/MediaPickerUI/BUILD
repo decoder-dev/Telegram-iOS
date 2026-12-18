@@ -62,6 +62,9 @@ swift_library(
         "//submodules/TelegramUI/Components/LottieComponent",
         "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/Components/BundleIconComponent",
+        "//submodules/TelegramUI/Components/ChatMediaSend",
+        "//submodules/TelegramUI/Components/MediaGrid",
+        "//submodules/TelegramUI/Components/MediaGridPhotoLibrary",
         "//submodules/TelegramUI/Components/EmptyStateIndicatorComponent",
     ],
     visibility = [

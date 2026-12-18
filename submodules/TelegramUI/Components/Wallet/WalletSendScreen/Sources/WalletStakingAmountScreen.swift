@@ -488,6 +488,7 @@ private final class WalletStakingAmountScreenComponent: Component {
             }
 
             let theme = environment.theme
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let strings = environment.strings
             let dateTimeFormat = environment.dateTimeFormat
             let isEnabled = !self.isInProgress
@@ -729,6 +730,7 @@ private final class WalletStakingAmountScreenComponent: Component {
                     mode: .decimal(separator: dateTimeFormat.decimalSeparator),
                     deleteTitle: strings.Common_Delete,
                     isEnabled: isEnabled && environment.isVisible,
+                    fontSize: fontSize,
                     action: { [weak self] action in
                         guard let self, !self.isInProgress else {
                             return
@@ -933,6 +935,7 @@ private final class WalletStakingAmountScreenComponent: Component {
                 dateTimeFormat: dateTimeFormat,
                 theme: theme,
                 isVisible: environment.isVisible,
+                listsFontSizeBase: fontSize,
                 transition: transition
             )
             if self.needsFieldAmount {
@@ -948,7 +951,8 @@ private final class WalletStakingAmountScreenComponent: Component {
                 isVisible: environment.isVisible && showRate,
                 isEnabled: showRate && isEnabled,
                 timing: (self.amountField as? WalletSendAnimatedAmountField)?.motionTiming,
-                maxWidth: contentWidth - 64.0
+                maxWidth: contentWidth - 64.0,
+                listsFontSizeBase: fontSize
             )
             self.rateButton.bounds = CGRect(origin: .zero, size: rateSize)
             transition.setPosition(view: self.rateButton, position: CGPoint(x: contentMidX, y: amountY + amountHeight - 1.0 + rateSize.height * 0.5))

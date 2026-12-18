@@ -224,24 +224,33 @@ final class AdjustmentsComponent: Component {
     typealias EnvironmentType = Empty
     
     let tools: [AdjustmentTool]
+    let bottomInset: CGFloat
+    let bottomContentInset: CGFloat?
+    let ignoresSafeArea: Bool
     let fontSize: CGFloat
     let valueUpdated: (EditorToolKey, Float) -> Void
     let isTrackingUpdated: (Bool) -> Void
     
     init(
         tools: [AdjustmentTool],
+        bottomInset: CGFloat = 0.0,
+        bottomContentInset: CGFloat? = nil,
+        ignoresSafeArea: Bool = false,
         fontSize: CGFloat,
         valueUpdated: @escaping (EditorToolKey, Float) -> Void,
         isTrackingUpdated: @escaping (Bool) -> Void
     ) {
         self.tools = tools
+        self.bottomInset = bottomInset
+        self.bottomContentInset = bottomContentInset
+        self.ignoresSafeArea = ignoresSafeArea
         self.fontSize = fontSize
         self.valueUpdated = valueUpdated
         self.isTrackingUpdated = isTrackingUpdated
     }
     
     static func ==(lhs: AdjustmentsComponent, rhs: AdjustmentsComponent) -> Bool {
-        if lhs.tools != rhs.tools {
+        if lhs.tools != rhs.tools || lhs.bottomInset != rhs.bottomInset || lhs.bottomContentInset != rhs.bottomContentInset || lhs.ignoresSafeArea != rhs.ignoresSafeArea {
             return false
         }
         if lhs.fontSize != rhs.fontSize {

@@ -867,6 +867,9 @@ private final class MediaToolsScreenComponent: Component {
                     transition: optionsTransition,
                     component: AnyComponent(AdjustmentsComponent(
                         tools: tools,
+                        bottomInset: chatSidePanelFrame.flatMap { max(0.0, $0.height - MediaToolsScreen.adjustmentsPanelBaseHeight) } ?? optionsBottomExtension,
+                        bottomContentInset: chatSidePanelFrame != nil ? 0.0 : optionsBottomContentInset,
+                        ignoresSafeArea: chatSidePanelFrame != nil,
                         fontSize: presentationData.listsFontSize.baseDisplaySize,
                         valueUpdated: { [weak state] key, value in
                             if let controller = environment.controller() as? MediaToolsScreen {

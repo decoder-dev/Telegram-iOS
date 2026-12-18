@@ -142,7 +142,6 @@ final class InstantPageV2AudioContentNode: ASDisplayNode {
         self.addSubnode(self.descriptionNode)
 
         self.statusNode.transitionToState(file.isMusic || file.isVoice ? .play : .customIcon(UIImage(systemName: "doc.fill") ?? UIImage()), animated: false)
-        self.streamingStatusNode.transitionToState(.none, animated: false)
 
         if let messageId = self.message?.id {
             self.resourceStatusDisposable = (messageMediaFileStatus(context: context, messageId: messageId, file: file)

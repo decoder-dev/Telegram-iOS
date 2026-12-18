@@ -99,6 +99,7 @@ public final class InstantPageV2RenderContext {
         shouldAutoplayVideo: @escaping (TelegramMediaFile) -> Bool = { _ in false },
         wallpaperBackgroundNode: @escaping () -> WallpaperBackgroundNode? = { nil },
         captureProtected: Bool = false,
+        isIncoming: Bool = false,
         message: MessageReference?,
         canShareDocuments: Bool = false
     ) {
