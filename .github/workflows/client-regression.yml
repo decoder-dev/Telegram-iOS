@@ -150,7 +150,8 @@ jobs:
 
   regression:
     if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.parse_only && !inputs.portable_only) }}
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-26-intel' }}
+    # Push: Apple Silicon macos-26 (M4-class). Dispatch keeps inputs.runner (default xcode-27).
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
