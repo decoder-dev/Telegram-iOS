@@ -35,10 +35,10 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertNotIn('submodules: recursive', publish)
 
     def test_stable_release_never_skips_regression(self):
-        # Push always runs regression; on dispatch, stable_release still forces it
-        # even when skip_regression is set (pre-releases may skip).
+        # Push skips this job (hosted Mac ARM starvation); on dispatch, stable_release
+        # still forces it even when skip_regression is set (pre-releases may skip).
         self.assertIn(
-            'if: ${{ github.event_name == \'push\' || !inputs.skip_regression || inputs.stable_release }}',
+            'if: ${{ github.event_name != \'push\' && (!inputs.skip_regression || inputs.stable_release) }}',
             job('regression'),
         )
 
