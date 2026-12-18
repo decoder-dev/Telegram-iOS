@@ -71,11 +71,12 @@ permissions:
 jobs:
   regression:
     name: Regression tests
-    # A stable release never skips it; skip_regression is for pre-releases only.
-    if: ${{ github.event_name == 'push' || !inputs.skip_regression || inputs.stable_release }}
-    # Push: use macos-latest so python/swift regression does not sit behind the single
-    # xcode-27 runner (Sim QA). Dispatch keeps the toolchain-selected Mac pool.
-    runs-on: ${{ github.event_name == 'push' && 'macos-latest' || ((inputs.toolchain || 'xcode27') == 'xcode27' && 'xcode-27' || (inputs.toolchain || 'xcode27') == 'xcode26-intel' && 'macos-26-intel' || 'macos-26') }}
+    # Dispatch: stable_release never skips; skip_regression is for pre-releases only.
+    # Push: skip this job — hosted macOS ARM is capacity-starved (jobs cancel after ~15m
+    # with no runner), and a single xcode-27 is held by Sim QA. Client-regression workflow
+    # + Codemagic cover tip checks; the IPA archive job still runs on push.
+    if: ${{ github.event_name != 'push' && (!inputs.skip_regression || inputs.stable_release) }}
+    runs-on: ${{ (inputs.toolchain || 'xcode27') == 'xcode27' && 'xcode-27' || (inputs.toolchain || 'xcode27') == 'xcode26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 60
     permissions:
       contents: read
