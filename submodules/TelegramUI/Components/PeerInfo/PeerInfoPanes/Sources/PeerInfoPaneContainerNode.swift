@@ -67,12 +67,14 @@ private final class GiftsTabItemComponent: Component {
         icons: [ProfileGiftsContext.State.StarGift],
         title: String,
         theme: PresentationTheme,
+        tintsTitle: Bool,
         fontSize: CGFloat
     ) {
         self.context = context
         self.icons = icons
         self.title = title
         self.theme = theme
+        self.tintsTitle = tintsTitle
         self.fontSize = fontSize
     }
     
@@ -86,7 +88,7 @@ private final class GiftsTabItemComponent: Component {
         if lhs.theme !== rhs.theme {
             return false
         }
-        if lhs.fontSize != rhs.fontSize {
+        if lhs.tintsTitle != rhs.tintsTitle || lhs.fontSize != rhs.fontSize {
             return false
         }
         return true
@@ -111,7 +113,8 @@ private final class GiftsTabItemComponent: Component {
             let titleSize = self.title.update(
                 transition: component.tintsTitle && self.title.view != nil ? transition : .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.title, font: Font.medium(floor(component.fontSize * 15.0 / 17.0)), textColor: effectiveColor))
+                    text: .plain(NSAttributedString(string: component.title, font: Font.medium(floor(component.fontSize * 15.0 / 17.0)), textColor: component.tintsTitle ? .white : effectiveColor)),
+                    tintColor: component.tintsTitle ? effectiveColor : nil
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width, height: 100.0)
@@ -1477,7 +1480,7 @@ public final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizer
                             icons = Array(gifts)
                         }
                         content = .custom(AnyComponent(
-                            GiftsTabItemComponent(context: self.context, icons: icons, title: presentationData.strings.PeerInfo_PaneGifts, theme: presentationData.theme, fontSize: presentationData.listsFontSize.baseDisplaySize)
+                            GiftsTabItemComponent(context: self.context, icons: icons, title: presentationData.strings.PeerInfo_PaneGifts, theme: presentationData.theme, tintsTitle: self.tintsTabTitles, fontSize: presentationData.listsFontSize.baseDisplaySize)
                         ))
                         canReorder = true
                     case .polls:
