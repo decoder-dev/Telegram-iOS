@@ -83,7 +83,7 @@ final class ProfileMediaEditing {
             }, getCaptionPanelView: {
                 return nil
             }, photoToolbarView: { backButton, doneButton, solidBackground, hasSendStarsButton in
-                return makeMediaPickerPhotoToolbarView(context: context, backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
+                return makeMediaPickerPhotoToolbarView(backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
             }, hasSilentPosting: hasSilentPosting, hasSchedule: hasSchedule, reminder: isReminder, presentSchedulePicker: { [weak self] _, done in
                 self?.presentScheduleTimePicker(completion: { time, silentPosting in
                     done(time, silentPosting)

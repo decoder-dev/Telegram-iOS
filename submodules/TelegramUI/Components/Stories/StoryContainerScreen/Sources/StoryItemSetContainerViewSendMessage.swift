@@ -2876,8 +2876,8 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                     return nil
                 }
                 return self.getCaptionPanelView(view: view, peer: peer)
-            }, photoToolbarView: { [context = component.context] backButton, doneButton, solidBackground, hasSendStarsButton in
-                return makeMediaPickerPhotoToolbarView(context: context, backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
+            }, photoToolbarView: { backButton, doneButton, solidBackground, hasSendStarsButton in
+                return makeMediaPickerPhotoToolbarView(backButton: backButton, doneButton: doneButton, solidBackground: solidBackground, hasSendStarsButton: hasSendStarsButton)
             }, dismissedWithResult: { [weak self] in
                 guard let self else {
                     return

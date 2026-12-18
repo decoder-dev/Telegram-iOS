@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Display
 import ComponentFlow
+import LegacyMediaPickerUI
 import MediaPickerUI
 import MediaEditorBottomControls
 import LegacyComponents
