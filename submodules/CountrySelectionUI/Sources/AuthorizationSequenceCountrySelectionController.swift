@@ -408,7 +408,7 @@ public final class AuthorizationSequenceCountrySelectionController: ViewControll
                 action: { [weak self] _ in
                     self?.cancelPressed()
                 },
-                accessibilityLabel: self.strings.Common_Close
+                accessibility: ComponentAccessibility(label: self.strings.Common_Close)
             ))
         )
         
@@ -431,7 +431,7 @@ public final class AuthorizationSequenceCountrySelectionController: ViewControll
                         self?.controllerNode.isSearching = true
                         self?.requestLayout(transition: .animated(duration: 0.5, curve: .spring))
                     },
-                    accessibilityLabel: self.strings.Common_Search
+                    accessibility: ComponentAccessibility(label: self.strings.Common_Search)
                 ))
             )
         } else {
