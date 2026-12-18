@@ -5578,6 +5578,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     private func updateActionButtons(hasText: Bool, sendButtonIsLaidOut: Bool, transition: ContainedViewLayoutTransition) {
         let alphaTransition: ContainedViewLayoutTransition = transition.isAnimated ? .animated(duration: 0.2, curve: .easeInOut) : .immediate
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let blurTransition: ComponentTransition = transition.isAnimated && !reduceMotion ? .easeInOut(duration: 0.18) : .immediate
         
         var hideMicButton = false
         var hideMicButtonBackground = false
@@ -5632,6 +5634,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 
                 self.sendActionButtons.animatingSendButton = true
                 self.sendActionButtons.updateSendButtonGlassVisibility(false, transition: alphaTransition)
+                blurTransition.setBlur(layer: self.sendActionButtons.sendContainerNode.layer, radius: reduceMotion ? 0.0 : 4.0)
                 alphaTransition.updateAlpha(node: self.sendActionButtons.sendContainerNode, alpha: 0.0, completion: { [weak self] _ in
                     if let strongSelf = self {
                         strongSelf.sendActionButtons.animatingSendButton = false
@@ -5673,8 +5676,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 if self.sendActionButtons.sendContainerNode.alpha.isZero && self.rightSlowModeInset.isZero {
                     alphaTransition.updateAlpha(node: self.sendActionButtons.sendContainerNode, alpha: 1.0)
                     self.sendActionButtons.updateSendButtonGlassVisibility(true, transition: alphaTransition)
-                    blurTransitionIn.setBlur(layer: self.sendActionButtons.sendContainerNode.layer, radius: 0.0)
-                    transition.animatePositionAdditive(layer: self.sendActionButtons.sendButton.imageNode.layer, offset: CGPoint(x: -22.0, y: 18.0))
+                    blurTransition.setBlur(layer: self.sendActionButtons.sendContainerNode.layer, radius: 0.0)
+                    if !reduceMotion {
+                        transition.animatePositionAdditive(layer: self.sendActionButtons.sendButton.imageNode.layer, offset: CGPoint(x: -22.0, y: 18.0))
+                    }
                     if let sendButtonRadialStatusNode = self.sendActionButtons.sendButtonRadialStatusNode {
                         alphaTransition.updateAlpha(node: sendButtonRadialStatusNode, alpha: 1.0)
                     }
@@ -5683,6 +5688,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 if !self.sendActionButtons.sendContainerNode.alpha.isZero {
                     self.sendActionButtons.animatingSendButton = true
                     self.sendActionButtons.updateSendButtonGlassVisibility(false, transition: alphaTransition)
+                    blurTransition.setBlur(layer: self.sendActionButtons.sendContainerNode.layer, radius: reduceMotion ? 0.0 : 4.0)
                     alphaTransition.updateAlpha(node: self.sendActionButtons.sendContainerNode, alpha: 0.0, completion: { [weak self] _ in
                         if let strongSelf = self {
                             strongSelf.sendActionButtons.animatingSendButton = false
