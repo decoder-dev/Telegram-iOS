@@ -1393,6 +1393,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
 
         self.automaticAIStyleDisposable?.dispose()
         self.automaticAISendRequest?.dispose()
+        self.companionSettingsDisposable?.dispose()
         self.interactiveEmojisDisposable?.dispose()
         self.openStickersDisposable?.dispose()
         self.displayVideoUnmuteTipDisposable?.dispose()
