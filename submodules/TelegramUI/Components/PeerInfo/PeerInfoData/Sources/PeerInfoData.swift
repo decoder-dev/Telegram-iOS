@@ -1675,11 +1675,11 @@ public func peerInfoScreenData(
                 premiumGiftOptions,
                 webAppPermissions,
                 savedMusicContext.state,
-                combineLatest(businessConnectedBot, walletBalance),
+                combineLatest(businessConnectedBot, walletBalance, agentState),
                 hasDisappearedGifts
             )
             |> mapToSignal { peerView, availablePanes, globalNotificationSettings, encryptionKeyFingerprint, status, hasStories, hasStoryArchive, recommendedBots, accountIsPremium, savedMessagesPeer, hasSavedMessagesChats, hasSavedMessages, hasSavedMessageTags, hasBotPreviewItems, personalChannel, privacySettings, starsRevenueContextAndState, revenueContextAndState, premiumGiftOptions, webAppPermissions, savedMusicState, businessConnectedBotAndWalletBalance, hasDisappearedGifts -> Signal<PeerInfoScreenData, NoError> in
-                let (businessConnectedBot, walletBalance) = businessConnectedBotAndWalletBalance
+                let (businessConnectedBot, walletBalance, agentState) = businessConnectedBotAndWalletBalance
                 var availablePanes = availablePanes
                 if isMyProfile {
                     availablePanes?.insert(.stories, at: 0)

@@ -491,17 +491,8 @@ private final class BubbleSettingsToolbarNode: ASDisplayNode {
     }
     
     func updatePresentationData(presentationData: PresentationData) {
-        self.presentationData = presentationData
-        self.backgroundColor = presentationData.theme.rootController.tabBar.backgroundColor
-        self.separatorNode.backgroundColor = presentationData.theme.rootController.tabBar.separatorColor
-        self.topSeparatorNode.backgroundColor = presentationData.theme.rootController.tabBar.separatorColor
-        
-        let barFont = Font.regular(presentationData.listsFontSize.itemListBaseFontSize)
-        self.cancelButton.setTitle(presentationData.strings.Common_Cancel, with: barFont, with: presentationData.theme.list.itemPrimaryTextColor, for: [])
-        self.doneButton.setTitle(presentationData.strings.Wallpaper_Set, with: barFont, with: presentationData.theme.list.itemPrimaryTextColor, for: [])
-        
-        self.cancelButton.accessibilityLabel = presentationData.strings.Common_Cancel
-        self.doneButton.accessibilityLabel = presentationData.strings.Wallpaper_Set
+        self.sectionNode.backgroundColor = presentationData.theme.list.itemBlocksBackgroundColor
+        self.buttonsNode.updateThemeAndStrings(theme: presentationData.theme, strings: presentationData.strings)
     }
     
     func updatePresentationThemeSettings(presentationThemeSettings: PresentationThemeSettings) {

@@ -93,7 +93,7 @@ final class DeleteAccountPhoneItem: ListViewItem, ItemListItem {
     let selectCountryCode: () -> Void
     let updated: (Int) -> Void
     
-    public init(theme: PresentationTheme, strings: PresentationStrings, fontSize: CGFloat = 17.0, value: (Int32?, String?, String), sectionId: ItemListSectionId, selectCountryCode: @escaping () -> Void, updated: @escaping (Int) -> Void) {
+    public init(theme: PresentationTheme, systemStyle: ItemListSystemStyle = .glass, strings: PresentationStrings, fontSize: CGFloat = 17.0, value: (Int32?, String?, String), sectionId: ItemListSectionId, selectCountryCode: @escaping () -> Void, updated: @escaping (Int) -> Void) {
         self.theme = theme
         self.systemStyle = systemStyle
         self.strings = strings

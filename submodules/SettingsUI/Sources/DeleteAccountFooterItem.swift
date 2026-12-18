@@ -66,36 +66,7 @@ final class DeleteAccountFooterItemNode: ItemListControllerFooterItemNode {
         
         super.init()
         
-        self.addSubnode(self.backgroundNode)
-        self.addSubnode(self.separatorNode)
-        self.addSubnode(self.clipNode)
-        self.clipNode.addSubnode(self.buttonNode)
-        self.clipNode.addSubnode(self.secondaryButtonNode)
-    
-        self.secondaryButtonNode.addTarget(self, action: #selector(self.secondaryButtonPressed), forControlEvents: .touchUpInside)
-        
-        self.updateItem()
-    }
-
-    @objc private func secondaryButtonPressed() {
-        self.item.secondaryAction()
-    }
-    
-    private func updateItem() {
-        self.backgroundNode.updateColor(color: self.item.theme.rootController.tabBar.backgroundColor, transition: .immediate)
-        self.separatorNode.backgroundColor = self.item.theme.rootController.tabBar.separatorColor
-        
-        let backgroundColor = self.item.theme.list.itemCheckColors.fillColor
-        let textColor = self.item.theme.list.itemCheckColors.foregroundColor
-        
-        self.buttonNode.updateTheme(SolidRoundedButtonTheme(backgroundColor: backgroundColor, foregroundColor: textColor), animated: false)
-        self.buttonNode.title = self.item.title
-                
-        self.buttonNode.pressed = { [weak self] in
-            self?.item.action()
-        }
-        
-        self.secondaryButtonNode.setTitle(self.item.secondaryTitle, with: Font.regular(self.item.listFontSize), with: self.item.theme.list.itemAccentColor, for: .normal)
+        self.view.addSubview(self.edgeEffectView)
     }
     
     override func updateBackgroundAlpha(_ alpha: CGFloat, transition: ContainedViewLayoutTransition) {

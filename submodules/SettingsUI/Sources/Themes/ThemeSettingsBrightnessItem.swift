@@ -5,7 +5,6 @@ import AsyncDisplayKit
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
-import SliderComponent
 import ItemListUI
 import PresentationDataUtils
 import AppBundle
@@ -70,7 +69,7 @@ class ThemeSettingsBrightnessItemNode: ListViewItemNode {
     private let bottomStripeNode: ASDisplayNode
     private let maskNode: ASImageNode
     
-    private var sliderView: EditorStyleSliderView?
+    private let slider = ComponentView<Empty>()
     private let leftIconNode: ASImageNode
     private let rightIconNode: ASImageNode
     
@@ -101,31 +100,6 @@ class ThemeSettingsBrightnessItemNode: ListViewItemNode {
         
         self.addSubnode(self.leftIconNode)
         self.addSubnode(self.rightIconNode)
-    }
-    
-    override func didLoad() {
-        super.didLoad()
-        
-        let sliderView = EditorStyleSliderView()
-        sliderView.enablePanHandling = true
-        sliderView.trackCornerRadius = 1.0
-        sliderView.lineSize = 2.0
-        sliderView.minimumValue = 0.0
-        sliderView.startValue = 0.0
-        sliderView.maximumValue = 100.0
-        sliderView.disablesInteractiveTransitionGestureRecognizer = true
-        if let item = self.item, let params = self.layoutParams {
-            sliderView.value = CGFloat(item.value)
-            sliderView.backgroundColor = item.theme.list.itemBlocksBackgroundColor
-            sliderView.backColor = item.theme.list.itemSwitchColors.frameColor
-            sliderView.trackColor = item.theme.list.itemAccentColor
-            sliderView.knobImage = PresentationResourcesItemList.knobImage(item.theme)
-            
-            sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + 38.0, y: 8.0), size: CGSize(width: params.width - params.leftInset - params.rightInset - 38.0 * 2.0, height: PresentationLayoutMetrics.minimumInteractiveSize))
-        }
-        self.view.addSubview(sliderView)
-        sliderView.addTarget(self, action: #selector(self.sliderValueChanged), for: .valueChanged)
-        self.sliderView = sliderView
     }
     
     func asyncLayout() -> (_ item: ThemeSettingsBrightnessItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {
@@ -242,8 +216,7 @@ class ThemeSettingsBrightnessItemNode: ListViewItemNode {
                         if sliderView.superview == nil {
                             strongSelf.view.addSubview(sliderView)
                         }
-                        
-                        sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + 38.0, y: 8.0), size: CGSize(width: params.width - params.leftInset - params.rightInset - 38.0 * 2.0, height: PresentationLayoutMetrics.minimumInteractiveSize))
+                        sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + 38.0, y: 8.0), size: sliderSize)
                     }
                 }
             })

@@ -6,7 +6,6 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
-import SliderComponent
 import ItemListUI
 import PresentationDataUtils
 import AppBundle
@@ -125,7 +124,7 @@ class ThemeSettingsFontSizeItemNode: ListViewItemNode, ItemListItemNode {
     private let bottomStripeNode: ASDisplayNode
     private let maskNode: ASImageNode
     
-    private var sliderView: EditorStyleSliderView?
+    private let slider = ComponentView<Empty>()
     private let leftIconNode: ASImageNode
     private let rightIconNode: ASImageNode
     private let disabledOverlayNode: ASDisplayNode
@@ -165,56 +164,6 @@ class ThemeSettingsFontSizeItemNode: ListViewItemNode, ItemListItemNode {
         self.addSubnode(self.rightIconNode)
         
         self.addSubnode(self.disabledOverlayNode)
-    }
-    
-    override func didLoad() {
-        super.didLoad()
-        
-        let sliderView = EditorStyleSliderView()
-        sliderView.enablePanHandling = true
-        sliderView.enablePanHandling = true
-        sliderView.trackCornerRadius = 1.0
-        sliderView.lineSize = 4.0
-        sliderView.dotSize = 8.0
-        sliderView.minimumValue = 0.0
-        sliderView.maximumValue = 6.0
-        sliderView.startValue = 0.0
-        sliderView.positionsCount = 7
-        sliderView.useLinesForPositions = true
-        sliderView.disablesInteractiveTransitionGestureRecognizer = true
-        if let item = self.item, let params = self.layoutParams {
-            sliderView.isUserInteractionEnabled = item.enabled
-            
-            let value: CGFloat
-            switch item.fontSize {
-                case .extraSmall:
-                    value = 0.0
-                case .small:
-                    value = 1.0
-                case .medium:
-                    value = 2.0
-                case .regular:
-                    value = 3.0
-                case .large:
-                    value = 4.0
-                case .extraLarge:
-                    value = 5.0
-                case .extraLargeX2:
-                    value = 6.0
-            }
-            sliderView.value = value
-            sliderView.backgroundColor = item.theme.list.itemBlocksBackgroundColor
-            sliderView.backColor = item.theme.list.itemSwitchColors.frameColor
-            sliderView.trackColor = item.enabled ? item.theme.list.itemAccentColor : item.theme.list.itemDisabledTextColor
-            sliderView.knobImage = PresentationResourcesItemList.knobImage(item.theme)
-            
-            let sliderInset: CGFloat = item.displayIcons ? 38.0 : PresentationLayoutMetrics.listHorizontalInset
-            
-            sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + sliderInset, y: 8.0), size: CGSize(width: params.width - params.leftInset - params.rightInset - sliderInset * 2.0, height: PresentationLayoutMetrics.minimumInteractiveSize))
-        }
-        self.view.insertSubview(sliderView, belowSubview: self.disabledOverlayNode.view)
-        sliderView.addTarget(self, action: #selector(self.sliderValueChanged), for: .valueChanged)
-        self.sliderView = sliderView
     }
     
     func asyncLayout() -> (_ item: ThemeSettingsFontSizeItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {
@@ -354,37 +303,6 @@ class ThemeSettingsFontSizeItemNode: ListViewItemNode, ItemListItemNode {
                         }
                         sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + sliderInset, y: 8.0), size: sliderSize)
                         sliderView.isUserInteractionEnabled = item.enabled
-                        sliderView.trackColor = item.enabled ? item.theme.list.itemAccentColor : item.theme.list.itemDisabledTextColor
-                        
-                        if themeUpdated {
-                            sliderView.backgroundColor = item.theme.list.itemBlocksBackgroundColor
-                            sliderView.backColor = item.theme.list.itemSwitchColors.frameColor
-                            sliderView.knobImage = PresentationResourcesItemList.knobImage(item.theme)
-                        }
-                        
-                        let value: CGFloat
-                        switch item.fontSize {
-                        case .extraSmall:
-                            value = 0.0
-                        case .small:
-                            value = 1.0
-                        case .medium:
-                            value = 2.0
-                        case .regular:
-                            value = 3.0
-                        case .large:
-                            value = 4.0
-                        case .extraLarge:
-                            value = 5.0
-                        case .extraLargeX2:
-                            value = 6.0
-                        }
-                        if firstTime {
-                            sliderView.value = value
-                        }
-                        
-                        let sliderInset: CGFloat = item.displayIcons ? 38.0 : PresentationLayoutMetrics.listHorizontalInset
-                        sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + sliderInset, y: 8.0), size: CGSize(width: params.width - params.leftInset - params.rightInset - sliderInset * 2.0, height: PresentationLayoutMetrics.minimumInteractiveSize))
                     }
                 }
             })

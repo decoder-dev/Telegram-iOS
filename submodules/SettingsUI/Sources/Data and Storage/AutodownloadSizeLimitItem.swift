@@ -5,7 +5,6 @@ import AsyncDisplayKit
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
-import SliderComponent
 import ItemListUI
 import PresentationDataUtils
 import ComponentFlow
@@ -65,7 +64,7 @@ final class AutodownloadSizeLimitItem: ListViewItem, ItemListItem {
     /// VoiceOver name of the slider (the section title above it); its value is `text`.
     let accessibilityLabel: String?
     
-    init(theme: PresentationTheme, listFontSize: CGFloat = 17.0, strings: PresentationStrings, systemStyle: ItemListSystemStyle = .glass, decimalSeparator: String, text: String, value: Int64, range: Range<Int64>?, sectionId: ItemListSectionId, updated: @escaping (Int64) -> Void, tag: ItemListItemTag? = nil) {
+    init(theme: PresentationTheme, listFontSize: CGFloat = 17.0, strings: PresentationStrings, systemStyle: ItemListSystemStyle = .glass, decimalSeparator: String, text: String, value: Int64, range: Range<Int64>?, sectionId: ItemListSectionId, updated: @escaping (Int64) -> Void, tag: ItemListItemTag? = nil, accessibilityLabel: String? = nil) {
         self.theme = theme
         self.listFontSize = listFontSize
         self.strings = strings
@@ -77,6 +76,7 @@ final class AutodownloadSizeLimitItem: ListViewItem, ItemListItem {
         self.sectionId = sectionId
         self.updated = updated
         self.tag = tag
+        self.accessibilityLabel = accessibilityLabel
     }
     
     func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
@@ -122,7 +122,7 @@ private final class AutodownloadSizeLimitItemNode: ListViewItemNode, ItemListIte
     private let minTextNode: TextNode
     private let maxTextNode: TextNode
     private let textNode: TextNode
-    private var sliderView: EditorStyleSliderView?
+    private let slider = ComponentView<Empty>()
     
     private var item: AutodownloadSizeLimitItem?
     private var layoutParams: ListViewItemLayoutParams?
@@ -160,35 +160,6 @@ private final class AutodownloadSizeLimitItemNode: ListViewItemNode, ItemListIte
         self.addSubnode(self.textNode)
         self.addSubnode(self.minTextNode)
         self.addSubnode(self.maxTextNode)
-    }
-    
-    override func didLoad() {
-        super.didLoad()
-        
-        let sliderView = EditorStyleSliderView()
-        sliderView.enablePanHandling = true
-        sliderView.trackCornerRadius = 2.0
-        sliderView.lineSize = 4.0
-        sliderView.dotSize = 5.0
-        sliderView.minimumValue = 0.0
-        sliderView.maximumValue = 1.0
-        sliderView.startValue = 0.0
-        sliderView.displayEdges = true
-        sliderView.disablesInteractiveTransitionGestureRecognizer = true
-        if let item = self.item, let params = self.layoutParams {
-            sliderView.value = sliderValue(for: item.value)
-            sliderView.backgroundColor = item.theme.list.itemBlocksBackgroundColor
-            sliderView.backColor = item.theme.list.itemSwitchColors.frameColor
-            sliderView.startColor = item.theme.list.itemSwitchColors.frameColor
-            sliderView.trackColor = item.theme.list.itemAccentColor
-            sliderView.knobImage = PresentationResourcesItemList.knobImage(item.theme)
-            
-            sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + 15.0, y: 37.0), size: CGSize(width: params.width - params.leftInset - params.rightInset - 15.0 * 2.0, height: 44.0))
-            sliderView.expandedHitTestEdgeInsets = UIEdgeInsets(top: -sliderView.frame.minX, left: 0.0, bottom: 0.0, right: -sliderView.frame.minX)
-        }
-        self.view.addSubview(sliderView)
-        sliderView.addTarget(self, action: #selector(self.sliderValueChanged), for: .valueChanged)
-        self.sliderView = sliderView
     }
     
     func asyncLayout() -> (_ item: AutodownloadSizeLimitItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {
@@ -306,9 +277,7 @@ private final class AutodownloadSizeLimitItemNode: ListViewItemNode, ItemListIte
                         if sliderView.superview == nil {
                             strongSelf.view.addSubview(sliderView)
                         }
-                        
-                        sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + 15.0, y: 37.0), size: CGSize(width: params.width - params.leftInset - params.rightInset - 15.0 * 2.0, height: 44.0))
-                        sliderView.expandedHitTestEdgeInsets = UIEdgeInsets(top: -sliderView.frame.minX, left: 0.0, bottom: 0.0, right: -(params.rightInset + 15.0))
+                        sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + 15.0, y: 37.0), size: sliderSize)
                     }
                 }
             })

@@ -93,7 +93,7 @@ class BubbleSettingsRadiusItemNode: ListViewItemNode, ItemListItemNode {
     
     private let valueNode = ASTextNode()
     private let accessibilityArea = AccessibilityAreaNode()
-    private var sliderView: EditorStyleSliderView?
+    private let slider = ComponentView<Empty>()
     private let leftIconNode: ASImageNode
     private let rightIconNode: ASImageNode
     private let disabledOverlayNode: ASDisplayNode
@@ -145,34 +145,6 @@ class BubbleSettingsRadiusItemNode: ListViewItemNode, ItemListItemNode {
         
         self.isAccessibilityElement = false
         
-        let sliderView = EditorStyleSliderView()
-        sliderView.isAccessibilityElement = false
-        sliderView.enablePanHandling = true
-        sliderView.trackCornerRadius = 2.0
-        sliderView.lineSize = 4.0
-        sliderView.dotSize = 8.0
-        sliderView.minimumValue = 0.0
-        sliderView.maximumValue = 26.0
-        sliderView.startValue = 0.0
-        sliderView.positionsCount = 27
-        sliderView.useLinesForPositions = true
-        sliderView.disablesInteractiveTransitionGestureRecognizer = true
-        if let item = self.item, let params = self.layoutParams {
-            sliderView.isUserInteractionEnabled = item.enabled
-            
-            sliderView.value = bubbleRadiusSliderValue(item.value)
-            sliderView.backgroundColor = item.theme.list.itemBlocksBackgroundColor
-            sliderView.backColor = item.theme.list.itemSwitchColors.frameColor
-            sliderView.trackColor = item.enabled ? item.theme.list.itemAccentColor : item.theme.list.itemDisabledTextColor
-            sliderView.knobImage = PresentationResourcesItemList.knobImage(item.theme)
-            
-            let sliderInset: CGFloat = item.displayIcons ? 38.0 : PresentationLayoutMetrics.listHorizontalInset
-            
-            sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + sliderInset, y: 8.0), size: CGSize(width: max(0.0, params.width - params.leftInset - params.rightInset - sliderInset * 2.0 - 40.0), height: PresentationLayoutMetrics.minimumInteractiveSize))
-        }
-        self.view.insertSubview(sliderView, belowSubview: self.disabledOverlayNode.view)
-        sliderView.addTarget(self, action: #selector(self.sliderValueChanged), for: .valueChanged)
-        self.sliderView = sliderView
     }
     
     func asyncLayout() -> (_ item: BubbleSettingsRadiusItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {
@@ -294,14 +266,14 @@ class BubbleSettingsRadiusItemNode: ListViewItemNode, ItemListItemNode {
                         component: AnyComponent(
                             SliderComponent(
                                 content: .discrete(.init(
-                                    valueCount: 5,
-                                    value: (item.value - 8) / 2,
+                                    valueCount: 27,
+                                    value: Int(bubbleRadiusSliderValue(item.value)),
                                     markPositions: true,
                                     valueUpdated: { [weak self] position in
                                         guard let self, let item = self.item else {
                                             return
                                         }
-                                        let value = position * 2 + 8
+                                        let value = bubbleRadiusFromSliderValue(CGFloat(position))
                                         if value != item.value {
                                             item.updated(value)
                                         }
@@ -313,7 +285,7 @@ class BubbleSettingsRadiusItemNode: ListViewItemNode, ItemListItemNode {
                             )
                         ),
                         environment: {},
-                        containerSize: CGSize(width: params.width - params.leftInset - params.rightInset - sliderInset * 2.0, height: 44.0)
+                        containerSize: CGSize(width: max(0.0, params.width - params.leftInset - params.rightInset - sliderInset * 2.0 - 40.0), height: 44.0)
                     )
                     if let sliderView = strongSelf.slider.view {
                         if sliderView.superview == nil {
@@ -321,19 +293,7 @@ class BubbleSettingsRadiusItemNode: ListViewItemNode, ItemListItemNode {
                         }
                         sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + sliderInset, y: 8.0), size: sliderSize)
                         sliderView.isUserInteractionEnabled = item.enabled
-                        sliderView.trackColor = item.enabled ? item.theme.list.itemAccentColor : item.theme.list.itemDisabledTextColor
-                        
-                        if themeUpdated {
-                            sliderView.backgroundColor = item.theme.list.itemBlocksBackgroundColor
-                            sliderView.backColor = item.theme.list.itemSwitchColors.frameColor
-                            sliderView.knobImage = PresentationResourcesItemList.knobImage(item.theme)
-                        }
-                        
-                        let value: CGFloat = bubbleRadiusSliderValue(item.value)
-                        sliderView.value = value
-                        
-                        let sliderInset: CGFloat = item.displayIcons ? 38.0 : PresentationLayoutMetrics.listHorizontalInset
-                        sliderView.frame = CGRect(origin: CGPoint(x: params.leftInset + sliderInset, y: 8.0), size: CGSize(width: params.width - params.leftInset - params.rightInset - sliderInset * 2.0, height: PresentationLayoutMetrics.minimumInteractiveSize))
+                        sliderView.accessibilityElementsHidden = true
                     }
                 }
             })
@@ -355,12 +315,4 @@ class BubbleSettingsRadiusItemNode: ListViewItemNode, ItemListItemNode {
         if value != current { item.updated(value) }
     }
 
-    @objc func sliderValueChanged() {
-        guard let sliderView = self.sliderView else {
-            return
-        }
-        guard let item = self.item, item.enabled else { return }
-        let value = bubbleRadiusFromSliderValue(sliderView.value)
-        if value != item.value { item.updated(value) }
-    }
 }
