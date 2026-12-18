@@ -898,7 +898,7 @@ private final class TextSelectionToolbarNode: ASDisplayNode {
     
     func updatePresentationData(presentationData: PresentationData) {
         self.sectionNode.backgroundColor = presentationData.theme.list.itemBlocksBackgroundColor
-        self.buttonsNode.updateThemeAndStrings(theme: presentationData.theme, strings: presentationData.strings)
+        self.buttonsNode.updateThemeAndStrings(theme: presentationData.theme, strings: presentationData.strings, listFontSize: presentationData.listsFontSize.baseDisplaySize)
     }
     
     func updatePresentationThemeSettings(presentationThemeSettings: PresentationThemeSettings) {

@@ -155,45 +155,8 @@ private final class VisualMediaItemNode: ASDisplayNode {
         return true
     }
     
-    private func performTap() {
-        if let (item, _, _, _) = self.item {
-            var media: EngineRawMedia?
-            for value in item.message.effectiveMedia {
-                if let image = value as? TelegramMediaImage {
-                    media = image
-                    break
-                } else if let file = value as? TelegramMediaFile {
-                    media = file
-                    break
-                }
-            }
-            
-            if let media = media {
-                if let file = media as? TelegramMediaFile {
-                    if isMediaStreamable(message: EngineMessage(item.message), media: file) {
-                        self.interaction.openMessage(item.message)
-                    } else {
-                        self.progressPressed()
-                    }
-                } else {
-                    self.interaction.openMessage(item.message)
-                }
-            }
-        }
-    }
+
     
-    /// VoiceOver: activating does what a tap does; in selection mode it toggles the item, as the check does.
-    override func accessibilityActivate() -> Bool {
-        guard let (item, _, _, _) = self.item else {
-            return false
-        }
-        if let selectedMessageIds = self.interaction.selectedMessageIds {
-            self.interaction.toggleSelection(item.message.id, !selectedMessageIds.contains(item.message.id))
-        } else {
-            self.performTap()
-        }
-        return true
-    }
     
     private func updateAccessibility() {
         guard let (item, _, _, _) = self.item else {
