@@ -8,9 +8,18 @@ export BUILD_CONFIGURATION=release_arm64
 export DSYM_FLAG=--skipDsym EXTENSION_FLAG=
 xcodebuild -version
 df -h /
-if ! xcrun metal -v >/dev/null 2>&1; then
-  sudo xcodebuild -downloadComponent MetalToolchain
+# Use the same selected Xcode for installation and for the unprivileged Bazel worker.
+if ! xcrun --no-cache metal -v >/dev/null 2>&1; then
+  xcodebuild -downloadComponent MetalToolchain
+  for delay in 0 2 5 10 20; do
+    sleep "$delay"
+    xcrun --kill-cache
+    if xcrun --no-cache metal -v; then
+      break
+    fi
+  done
 fi
+xcrun --find metal
 xcrun metal -v
 git config --file=.gitmodules submodule.submodules/rlottie/rlottie.url \
   https://github.com/TelegramMessenger/rlottie.git
