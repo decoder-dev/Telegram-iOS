@@ -43,7 +43,13 @@ final class ActionSheetItemGroupNode: ASDisplayNode, ASScrollViewDelegate {
         self.clippingNode.clipsToBounds = true
         self.clippingNode.cornerRadius = 16.0
         
-        self.backgroundEffectView = UIVisualEffectView(effect: UIBlurEffect(style: self.theme.backgroundType == .light ? .light : .dark))
+        // Match AlertControllerNode: drop the blur when Reduce Transparency is on and
+        // fill with the opaque item background instead.
+        let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
+        self.backgroundEffectView = UIVisualEffectView(effect: reduceTransparency ? nil : UIBlurEffect(style: self.theme.backgroundType == .light ? .light : .dark))
+        if reduceTransparency {
+            self.backgroundEffectView.contentView.backgroundColor = self.theme.itemBackgroundColor
+        }
         
         self.scrollNode = ASScrollNode()
         self.scrollNode.canCancelAllTouchesInViews = true
