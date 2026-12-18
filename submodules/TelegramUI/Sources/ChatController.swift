@@ -1985,7 +1985,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             
             self.controllerInteraction?.isOpeningMediaSignal = openChatMessageParams.blockInteraction.get()
             
-            return context.sharedContext.openChatMessage(openChatMessageParams)
+            let opened = context.sharedContext.openChatMessage(openChatMessageParams)
+            if !opened {
+                begun?.drop()
+            }
+            return opened
         }
 
         let openPeerClosure: (EnginePeer, ChatControllerInteractionNavigateToPeer, MessageReference?, OpenPeerSource) -> Void = { [weak self] peer, navigation, fromMessage, source in
