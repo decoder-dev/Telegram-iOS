@@ -1801,7 +1801,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     /// it is shown the selection node covers the page and takes its touches: a tap ends it, scrolling keeps it.
     private func beginTextSelection(at location: CGPoint) {
         self.endTextSelection(animated: false)
-        self.installTextSelection()?.beginSelection(at: location)
+        _ = self.installTextSelection()?.selectWord(at: location)
     }
     
     private func selectableTextEntries() -> [InstantPageMultiTextAdapter.Entry] {
@@ -1994,7 +1994,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
                     self.present(controller, nil)
                 }
             })
-        case .speak, .quote:
+        case .speak, .quote, .addFilter:
             break
         }
     }

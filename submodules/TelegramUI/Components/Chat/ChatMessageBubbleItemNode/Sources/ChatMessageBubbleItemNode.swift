@@ -3242,6 +3242,39 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 if !hasTitleTopicNavigation, rankBadgeSizeAndApply.0.size.width > 0.0 {
                     nameTrailingWidth += rankBadgeSizeAndApply.0.size.width + 3.0
                 }
+                var bubblelessHeaderRunWidth: CGFloat = 0.0
+                if bubbleStyle.isBubbleless {
+                    // Without a bubble the time leaves the corner and follows the name and its rank badge, on the name's
+                    // baseline. It is just the time: who signed a post and when a message was edited are at the top of
+                    // its context menu. A post keeps its view count after it: an eye and a short number.
+                    let dateFont = Font.regular(chatMessageBubblelessHeaderTimeFontSize(baseDisplaySize: item.presentationData.fontSize.baseDisplaySize))
+                    let timeText = stringForMessageTimestampStatus(context: item.context, message: EngineMessage(firstMessage), dateTimeFormat: item.presentationData.dateTimeFormat, nameDisplayOrder: item.presentationData.nameDisplayOrder, strings: item.presentationData.strings, format: item.presentationData.isPreview ? .full : .regular, associatedData: item.associatedData, ignoreAuthor: true)
+                    let dateLayout = bubblelessHeaderDateLayout ?? TextNode.asyncLayout(nil)
+                    let dateSizeAndApply = dateLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: timeText, font: dateFont, textColor: messageTheme.secondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, maximumNodeWidth * 0.5), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                    var rankSpace: CGFloat = 0.0
+                    if rankBadgeSizeAndApply.0.size.width > 0.0 {
+                        bubblelessHeaderRankOffset = credibilityIconWidth + chatMessageBubblelessHeaderTimeSpacing + chatMessageBubblelessHeaderRankSpacing
+                        rankSpace = rankBadgeSizeAndApply.0.size.width + chatMessageBubblelessHeaderRankTrailingSpacing + chatMessageBubblelessHeaderTimeSpacing
+                    }
+                    let dateOffset = CGPoint(x: credibilityIconWidth + chatMessageBubblelessHeaderTimeSpacing + rankSpace, y: floorToScreenPixels(nameFont.ascender - dateFont.ascender))
+                    bubblelessHeaderRunWidth = dateOffset.x + dateSizeAndApply.0.size.width
+
+                    var views: (icon: UIImage, iconOrigin: CGPoint, size: CGSize, origin: CGPoint, apply: () -> TextNode)?
+                    if let viewCount = firstMessage.attributes.first(where: { $0 is ViewCountMessageAttribute }) as? ViewCountMessageAttribute {
+                        let viewsText = compactNumericCountString(viewCount.count, decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator)
+                        let viewsLayout = bubblelessHeaderViewsLayout ?? TextNode.asyncLayout(nil)
+                        let viewsSizeAndApply = viewsLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: viewsText, font: dateFont, textColor: messageTheme.secondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                        let viewsIcon = PresentationResourcesChat.principalGraphics(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper, bubbleCorners: item.presentationData.chatBubbleCorners).incomingDateAndStatusImpressionIcon
+                        let viewsIconOrigin = CGPoint(x: bubblelessHeaderRunWidth + chatMessageBubblelessHeaderViewsSpacing, y: dateOffset.y + 1.0 + floor((dateSizeAndApply.0.size.height - viewsIcon.size.height) * 0.5))
+                        let viewsOrigin = CGPoint(x: viewsIconOrigin.x + viewsIcon.size.width + chatMessageBubblelessHeaderViewsIconSpacing, y: dateOffset.y)
+                        views = (viewsIcon, viewsIconOrigin, viewsSizeAndApply.0.size, viewsOrigin, viewsSizeAndApply.1)
+                        bubblelessHeaderRunWidth = viewsOrigin.x + viewsSizeAndApply.0.size.width
+                    }
+                    bubblelessHeaderTime = BubblelessHeaderTime(dateSize: dateSizeAndApply.0.size, dateOffset: dateOffset, dateApply: dateSizeAndApply.1, views: views)
+
+                    // The time's run follows the name on its line. The clipping node is as wide as the header, so it
+                    // must hold the run.
+                    nameTrailingWidth += max(0.0, bubblelessHeaderRunWidth - credibilityIconWidth)
                 var nameReservedWidth = nameAvatarSpaceWidth + nameTrailingWidth
                 if hasTitleTopicNavigation, rankBadgeSizeAndApply.0.size.width > 0.0 {
                     // Not part of `headerSizeWidth` in this case, but the budget kept reserving it

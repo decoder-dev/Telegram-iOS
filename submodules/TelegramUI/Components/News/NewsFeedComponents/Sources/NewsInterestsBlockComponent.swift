@@ -143,7 +143,7 @@ public final class NewsInterestsBlockComponent: Component {
     public let fontSize: CGFloat
     public let toggle: (Int32) -> Void
 
-    public init(context: AccountContext, theme: PresentationTheme, icon: String, title: String, categories: [EngineInterestCategory], selectedIds: Set<Int32>, fontSize: CGFloat, toggle: @escaping (Int32) -> Void) {
+    public init(context: AccountContext, theme: PresentationTheme, title: String, categories: [EngineInterestCategory], selectedIds: Set<Int32>, fontSize: CGFloat, toggle: @escaping (Int32) -> Void) {
         self.context = context
         self.theme = theme
         self.title = title
@@ -154,7 +154,7 @@ public final class NewsInterestsBlockComponent: Component {
     }
 
     public static func ==(lhs: NewsInterestsBlockComponent, rhs: NewsInterestsBlockComponent) -> Bool {
-        return lhs.context === rhs.context && lhs.theme === rhs.theme && lhs.icon == rhs.icon && lhs.title == rhs.title && lhs.categories == rhs.categories && lhs.selectedIds == rhs.selectedIds && lhs.fontSize == rhs.fontSize
+        return lhs.context === rhs.context && lhs.theme === rhs.theme && lhs.title == rhs.title && lhs.categories == rhs.categories && lhs.selectedIds == rhs.selectedIds && lhs.fontSize == rhs.fontSize
     }
 
     public final class View: UIView {
@@ -200,23 +200,7 @@ public final class NewsInterestsBlockComponent: Component {
                 transition.setFrame(view: view, frame: titleFrame)
             }
 
-            let iconTextSize = self.iconView.update(
-                transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: component.icon, font: Font.regular(floor(fontSize * 14.0 / 17.0)), textColor: theme.list.itemPrimaryTextColor)))),
-                environment: {},
-                containerSize: CGSize(width: 100.0, height: 100.0)
-            )
-            if let view = self.iconView.view {
-                if view.superview == nil {
-                    self.addSubview(view)
-                }
-                // Centred in the avatar's slot, on the title, as a post's avatar is.
-                transition.setFrame(view: view, frame: CGRect(origin: CGPoint(x: sideInset + floorToScreenPixels((iconSize - iconTextSize.width) * 0.5), y: floorToScreenPixels(titleFrame.midY - iconTextSize.height * 0.5)), size: iconTextSize))
-            }
-
-            var x = sideInset
-            var y = titleFrame.maxY + contentSpacing
-            var rowHeight: CGFloat = 0.0
+            // Every chip measured first, then wrapped into rows that are centred on the block.
             let maxRowWidth = max(1.0, availableSize.width - sideInset * 2.0)
             var validIds = Set<Int32>()
             var chips: [(view: ComponentView<Empty>, size: CGSize)] = []

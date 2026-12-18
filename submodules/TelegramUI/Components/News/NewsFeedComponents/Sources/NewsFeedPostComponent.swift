@@ -136,10 +136,37 @@ public final class NewsFeedPostComponent: Component {
     public let appearTime: Double?
     /// The row's swipe actions (For you's); nil for rows that do not swipe (Added's, search results).
     public let swipe: NewsPostSwipe?
+    /// Compact (the default) or the expanded post; `expanded` carries what the expanded row needs.
+    public let displayMode: NewsFeedDisplayMode
+    public let expanded: NewsFeedPostExpandedContent?
+    /// The spoiler photos and videos revealed on the screen: a spoiler picture not in it is drawn concealed, and a tap
+    /// on it reveals it. Nil (the skeleton's measuring row): pictures are drawn as they are.
+    public let spoilerReveals: NewsSpoilerReveals?
+    /// A long press on the row (its context gesture): the post's context menu, lifting the row's content
+    /// (`contextContentView`). nil for rows without one.
+    public let contextMenu: ((View, ContextGesture) -> Void)?
+    /// The row above a block that is not a post (the interests block): an expanded row's separator then runs from the
+    /// row's 16 pt inset, as a compact row's does, rather than under the content column (the design of 2026-11-27).
+    public let separatorFromEdge: Bool
+    /// A sponsored post's "Ad ⋮" badge tapped (the badge is its source view): the ad's menu. A sponsored post is a
+    /// message with an `AdMessageAttribute` (`isAd`).
+    public let adBadgeAction: ((UIView) -> Void)?
+    /// The post as a long press's preview shows it (the design of 2026-11-27): the expanded layout on its own card, its
+    /// own avatar drawn (no list floats one), no chevron and no separator.
+    public let isPreview: Bool
+    /// The query a search's result answers (the search list only): its matches are highlighted, as the chat list's
+    /// search results highlight theirs.
+    public let searchQuery: String?
     public let searchWords: [String]
     public let action: () -> Void
 
-    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, searchWords: [String] = [], action: @escaping () -> Void) {
+    /// A sponsored post (the design of 2026-11-27): "Ad ⋮" where a post shows its badge and time, or its views, time
+    /// and chevron; its name in the text colour. It is not swiped and not counted as read (the caller leaves those out).
+    public var isAd: Bool {
+        return self.messages.first?.adAttribute != nil
+    }
+
+    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, spoilerReveals: NewsSpoilerReveals? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, separatorFromEdge: Bool = false, adBadgeAction: ((UIView) -> Void)? = nil, isPreview: Bool = false, searchQuery: String? = nil, searchWords: [String] = [], action: @escaping () -> Void) {
         self.context = context
         self.theme = theme
         self.strings = strings
@@ -154,7 +181,15 @@ public final class NewsFeedPostComponent: Component {
         self.fading = fading
         self.appearTime = appearTime
         self.swipe = swipe
-        self.searchWords = searchWords
+        self.displayMode = displayMode
+        self.expanded = expanded
+        self.spoilerReveals = spoilerReveals
+        self.contextMenu = contextMenu
+        self.separatorFromEdge = separatorFromEdge
+        self.adBadgeAction = adBadgeAction
+        self.isPreview = isPreview
+        self.searchQuery = searchQuery
+        self.searchWords = searchWords.isEmpty ? (searchQuery?.lowercased().split(separator: " ").map { String($0) } ?? []) : searchWords
         self.action = action
     }
 
@@ -1041,16 +1076,15 @@ public final class NewsFeedPostComponent: Component {
             }
         }
 
-        func update(component: NewsFeedPostComponent, availableSize: CGSize, state: EmptyComponentState, transition: ComponentTransition) -> CGSize {
-            let isFirstUpdate = self.component == nil
-            self.component = component
-            self.state = state
-            let theme = component.theme
-            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
-            let timeText = newsPostTimeText(component: component)
-            self.renderedTimeText = timeText
-            defer {
-                self.updateTimeTimer()
+        /// The compact row (Feed2's): the channel line, up to three lines of text and a thumbnail on the right.
+        /// The "Ad ⋮" badge laid out for `component`; its size.
+        private func updateAdBadge(component: NewsFeedPostComponent) -> CGSize {
+            let action = component.adBadgeAction
+            self.adBadge.action = { [weak self] in
+                guard let self else {
+                    return
+                }
+                action?(self.adBadge)
             }
             return self.adBadge.update(title: component.strings.Chat_BotAd_Title, theme: component.theme)
         }
@@ -1071,6 +1105,7 @@ public final class NewsFeedPostComponent: Component {
         }
 
         private func updateCompact(component: NewsFeedPostComponent, availableSize: CGSize, timeText: String, transition: ComponentTransition) -> (CGSize, CGRect, NSAttributedString) {
+            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             let theme = component.theme
             if let expandedContentView = self.expandedContentView {
                 // Back to compact: the expanded content fades out as the compact text and thumbnail come back.
@@ -1107,12 +1142,19 @@ public final class NewsFeedPostComponent: Component {
             let thumbnail = newsPostThumbnail(component.messages)
             let textWidth = newsPostTextWidth(width: availableSize.width, hasThumbnail: thumbnail != nil)
 
-            let timeSize = self.time.update(
-                transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.regular(floor(fontSize * 13.0 / 17.0)), textColor: theme.list.itemSecondaryTextColor)))),
-                environment: {},
-                containerSize: CGSize(width: 100.0, height: 100.0)
-            )
+            // A sponsored post's badge takes the time's place in the header line.
+            let isAd = component.isAd
+            let timeSize: CGSize
+            if isAd {
+                timeSize = self.updateAdBadge(component: component)
+            } else {
+                timeSize = self.time.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.regular(13.0), textColor: theme.list.itemSecondaryTextColor)))),
+                    environment: {},
+                    containerSize: CGSize(width: 100.0, height: 100.0)
+                )
+            }
 
             var credibilitySize = CGSize()
             if component.peer.isVerified && !isAd {
@@ -1277,21 +1319,7 @@ public final class NewsFeedPostComponent: Component {
 
                 if let videoDuration {
                     // A text shadow, not a layer shadow: no offscreen pass for every video row while scrolling.
-                    let shadow = NSShadow()
-                    shadow.shadowColor = UIColor(white: 0.0, alpha: 0.35)
-                    shadow.shadowBlurRadius = 3.0
-                    shadow.shadowOffset = CGSize()
-                    let string = NSMutableAttributedString()
-                    let videoLabelFont = Font.semibold(floor(fontSize * 11.0 / 17.0))
-                    if let playImage = UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(font: videoLabelFont))?.withTintColor(.white, renderingMode: .alwaysOriginal) {
-                        let attachment = NSTextAttachment()
-                        attachment.image = playImage
-                        string.append(NSAttributedString(attachment: attachment))
-                        string.append(NSAttributedString(string: " "))
-                    }
-                    string.append(NSAttributedString(string: stringForDuration(Int32(videoDuration)), font: videoLabelFont, textColor: .white))
-                    string.addAttribute(.shadow, value: shadow, range: NSRange(location: 0, length: string.length))
-                    self.videoLabel.attributedText = string
+                    self.videoLabel.attributedText = newsVideoDurationString(duration: videoDuration)
                     let labelSize = self.videoLabel.sizeThatFits(CGSize(width: thumbnailFrame.width, height: 100.0))
                     self.videoLabel.frame = newsVideoLabelFrame(pictureFrame: thumbnailFrame, labelSize: labelSize, inset: NewsPostRowMetrics.videoLabelInset)
                     self.videoLabel.isHidden = false
