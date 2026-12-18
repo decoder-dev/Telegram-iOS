@@ -49,13 +49,20 @@ class GlassSurfaces(unittest.TestCase):
             self.assertIn('usesClassicAppearance: false', read(path))
         self.assertNotIn('classicBackgroundColor:', read('submodules/TelegramPresentationData/Sources/ComponentsThemes.swift'))
 
-    def test_composer_and_shared_controls_use_glass(self):
+    def test_composer_uses_classic_solid_field_not_glass(self):
+        # Zero Liquid Glass on the chat composer: GlassBackgroundView stays for layout but is never shown;
+        # the visible field is textInputBackgroundNode with theme fill + stroke (pre–Liquid Glass).
         panel = read(f'{COMPONENTS}/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift')
         self.assertIn('self.glassBackgroundContainer.listsShownContentForAccessibility = true', panel)
+        self.assertIn('self.textInputBackgroundNode.backgroundColor = composerFillColor', panel)
+        self.assertIn('inputStrokeColor.cgColor', panel)
         for control in ['attachmentButtonBackground', 'textInputContainerBackgroundView', 'menuButtonBackgroundView']:
             updates = [line for line in panel.splitlines() if f'self.{control}.update(' in line]
             self.assertTrue(updates, control)
-            self.assertTrue(all('isVisible: false' not in line for line in updates), control)
+            self.assertTrue(any('isVisible: false' in line for line in updates), control)
+        actions = read(f'{COMPONENTS}/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift')
+        self.assertIn('return false', actions.split('func usesSendButtonGlass', 1)[1].split('func ', 1)[0])
+        self.assertTrue(any('micButtonBackgroundView.update(' in line and 'isVisible: false' in line for line in actions.splitlines()))
         self.assertIn('GlassControlPanelComponent(', read('submodules/TabBarUI/Sources/TabBarContollerNode.swift'))
         self.assertIn('self.glass = glass', read('submodules/SolidRoundedButtonNode/Sources/SolidRoundedButtonNode.swift'))
         for name in ['AttachmentController', 'AttachmentPanel']:
