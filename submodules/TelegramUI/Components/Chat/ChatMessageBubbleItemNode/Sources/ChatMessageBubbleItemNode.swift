@@ -3275,6 +3275,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     // The time's run follows the name on its line. The clipping node is as wide as the header, so it
                     // must hold the run.
                     nameTrailingWidth += max(0.0, bubblelessHeaderRunWidth - credibilityIconWidth)
+                }
                 var nameReservedWidth = nameAvatarSpaceWidth + nameTrailingWidth
                 if hasTitleTopicNavigation, rankBadgeSizeAndApply.0.size.width > 0.0 {
                     // Not part of `headerSizeWidth` in this case, but the budget kept reserving it

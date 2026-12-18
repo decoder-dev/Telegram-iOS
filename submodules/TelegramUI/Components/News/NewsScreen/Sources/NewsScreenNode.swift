@@ -123,7 +123,43 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var skeletonRowLayoutCache: (width: CGFloat, theme: PresentationTheme, strings: PresentationStrings, layout: NewsSkeletonModelRow)?
     private var foregroundDisposable: Disposable?
     var isScreenVisible = false
+    /// The feeds' held requests went out (`didAppear`, the first time News is shown).
     private var didReleaseRequests = false
+    private var isInForeground = true
+    /// Another screen is over News (the media viewer, the in-app browser): its reads end until it is back.
+    private var isCovered = false
+    /// Actions for `messages.reportFeedEvents`; the lists' reads are their own (`NewsFeedListView.readMetrics`).
+    private let feedEvents: NewsFeedEvents
+    /// The page News opens on has shown what it starts with: its stored posts, or the skeleton when nothing is stored
+    /// (`NewsScreen.ready`). Latched: later passes never take it back.
+    private let readyValue = ValuePromise<Bool>(false, ignoreRepeated: true)
+    private var isReady = false
+    var ready: Signal<Bool, NoError> {
+        return self.readyValue.get()
+    }
+
+    /// Compact rows or expanded posts: the header's switch (and the "…" menu's choice), kept across launches
+    /// (`NewsFeedSettings`).
+    private(set) var displayMode: NewsFeedDisplayMode = .compact
+    /// The stored choice's reads and this screen's saves of it not yet completed (`setDisplayMode`).
+    private var displayModeReports = NewsDisplayModeReports()
+    /// The spoiler photos and videos revealed here, for the screen's lifetime: every list's rows read it.
+    private let spoilerReveals = NewsSpoilerReveals()
+    /// Pinching the feed switches the modes (`NewsFeedPinch`): the lists' container scales about its centre.
+    private var pinchRecognizer: UIPinchGestureRecognizer?
+    private var pinchState = NewsFeedPinchState()
+    /// The list whose open search the pinch folded under the top row while the list rested at its top. The fold was the
+    /// pinch's, not the user's: once the pinch is over and the list rests, a search still within its fold opens again
+    /// (`openSearchFoldedByPinch`).
+    private weak var searchFoldedByPinch: NewsFeedListView?
+    /// A tap of haptics with every switch between the feed's modes.
+    private let modeHaptic = HapticFeedback()
+    /// Posts whose Show more was tapped: their whole text rather than its first lines.
+    private var expandedTextPosts = Set<AnyHashable>()
+    /// For the expanded rows' bubble.
+    private var accountPeer: EnginePeer?
+    private var settingsDisposable: Disposable?
+    private var accountPeerDisposable: Disposable?
 
     private var searchDisplayController: SearchDisplayController?
     private var searchContentNode: NewsSearchContentNode?
@@ -839,13 +875,18 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
     }
 
+    /// Loaded before it is shown (the tab bar preloads News beside the selected tab), News sent nothing so far: its
+    /// feeds held their requests. They go out once, when News is first shown or the user acts on it from its tab's
+    /// menu (Mark All as Read, Reload Feed), which does not count as opening it.
     private func releaseRequestsIfNeeded() {
-        guard !self.didReleaseRequests else {
+        if self.didReleaseRequests {
             return
         }
         self.didReleaseRequests = true
         self.forYou.releaseRequests()
-        self.added.feed.releaseRequests()
+        self.added.releaseRequests()
+        // Events a previous run left in the reporter's outbox go out now, not with the next action.
+        self.context.engine.feed.resumeEventReporting()
     }
 
     func didAppear() {
@@ -1823,9 +1864,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         let size = pill.update(
             transition: transition,
-            component: AnyComponent(NewsNewPostsPillComponent(theme: self.presentationData.theme, title: title, fontSize: self.presentationData.listsFontSize.baseDisplaySize, action: { [weak self] in
-                self?.pillTapped()
-            })),
+            component: AnyComponent(NewsNewPostsPillComponent(theme: self.presentationData.theme, title: title, fontSize: self.presentationData.listsFontSize.baseDisplaySize, action: action)),
             environment: {},
             containerSize: CGSize(width: layout.size.width - 32.0, height: 36.0)
         )

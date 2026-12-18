@@ -98,7 +98,7 @@ private func newsPostPeer(_ message: EngineMessage) -> EnginePeer? {
     return message.enginePeers[message.id.peerId] ?? message.author
 }
 
-func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMessage], environment: NewsFeedItemEnvironment, fresh: NewsFreshSegment? = nil, searchWords: [String] = []) -> CoreListComponentItem? {
+func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMessage], environment: NewsFeedItemEnvironment, fresh: NewsFreshSegment? = nil, separatorFromEdge: Bool = false, searchQuery: String? = nil) -> CoreListComponentItem? {
     let resolved = entry.messageIds.compactMap { messages[$0] }
     guard let first = resolved.first, let peer = newsPostPeer(first) else {
         return nil
@@ -163,7 +163,16 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
         fading: fading,
         appearTime: environment.feedback?.postAppearTimes[identity],
         swipe: isLeaving ? nil : environment.postSwipe?(peer, messageId, identity),
-        searchWords: searchWords,
+        displayMode: displayMode,
+        expanded: displayMode == .expanded ? environment.expandedContent?(first, identity) : nil,
+        spoilerReveals: environment.spoilerReveals,
+        contextMenu: isLeaving ? nil : environment.postContextMenu.map { menu in
+            return { row, gesture in
+                menu(row, gesture, peer, resolved, identity)
+            }
+        },
+        separatorFromEdge: separatorFromEdge,
+        searchQuery: searchQuery,
         action: {
             if !isLeaving {
                 openPost(peer, messageId)

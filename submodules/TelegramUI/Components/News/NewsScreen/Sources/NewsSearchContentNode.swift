@@ -180,18 +180,23 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
         let strings = self.presentationData.strings
 
         var items: [CoreListComponentItem] = []
-        if !self.queryWords.isEmpty, let environment = self.itemEnvironment(self.listView) {
-            let corpus = self.cachedCorpus ?? self.corpus()
-            self.cachedCorpus = corpus
-            // `newsSearchResults` finds each post once; still never hand CoreList a repeated identity.
-            var usedIdentities = Set<AnyHashable>()
-            for document in newsSearchResults(queryWords: self.queryWords, documents: corpus.documents) {
-                if let item = newsPostItem(entry: document.entry, messages: corpus.messages, environment: environment, searchWords: self.queryWords), usedIdentities.insert(item.identity).inserted {
-                    items.append(item)
+        if !self.query.isEmpty, let (resultsQuery, results) = self.results {
+            switch results {
+            case let .posts(entries, messages):
+                if let environment = self.itemEnvironment(self.listView) {
+                    // CoreList rejects a repeated identity with a precondition failure; never hand it one.
+                    var usedIdentities = Set<AnyHashable>()
+                    for entry in newsResolvedEntries(entries, availableMessageIds: Set(messages.keys)) {
+                        // Highlighted: the query these results answer (the field may hold a newer one, still waiting).
+                        if let item = newsPostItem(entry: entry, messages: messages, environment: environment, searchQuery: resultsQuery), usedIdentities.insert(item.identity).inserted {
+                            items.append(item)
+                        }
+                    }
                 }
-            }
-            if items.isEmpty {
-                items.append(newsStatusItem(theme: self.presentationData.theme, text: self.presentationData.strings.ChatList_Search_NoResults, actionTitle: nil, action: nil, fontSize: self.presentationData.listsFontSize.baseDisplaySize))
+            case .failed:
+                items.append(newsStatusItem(theme: theme, text: strings.News_Error_Text, actionTitle: strings.News_Error_Retry, action: { [weak self] in
+                    self?.search()
+                }, fontSize: self.presentationData.listsFontSize.baseDisplaySize))
             }
         }
         let scrollTo = scrollToTop && !items.isEmpty ? CoreListScrollTarget(index: 0, pointOffset: 0.0) : nil
