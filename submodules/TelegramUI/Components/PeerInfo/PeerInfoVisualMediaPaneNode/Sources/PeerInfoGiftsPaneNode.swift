@@ -1550,7 +1550,14 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         self.currentParams = (size, topInset, sideInset, bottomInset, deviceMetrics, visibleHeight, isScrollingLockedAtTop, expandProgress, navigationHeight, presentationData)
         self.presentationDataPromise.set(.single(presentationData))
         
-        self.backgroundNode.backgroundColor = GhostSettings.profileV2 ? .clear : presentationData.theme.list.blocksBackgroundColor
+        let backgroundColor = self.pageColor ?? (GhostSettings.profileV2 ? UIColor.clear : presentationData.theme.list.blocksBackgroundColor)
+        if self.receivesPageColor {
+            peerInfoApplyPageColor(layer: self.backgroundNode.layer, keyPath: "backgroundColor", previous: self.backgroundNode.backgroundColor?.cgColor, color: backgroundColor, transition: transition, set: {
+                self.backgroundNode.backgroundColor = backgroundColor
+            })
+        } else {
+            self.backgroundNode.backgroundColor = backgroundColor
+        }
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: topInset), size: CGSize(width: size.width, height: size.height - topInset)))
         transition.updateFrame(node: self.scrollNode, frame: CGRect(origin: CGPoint(), size: size))
         

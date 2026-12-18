@@ -1390,8 +1390,8 @@ final class GiftsListView: UIView {
             }
         }
         
-        fadeTransition.setAlpha(view: self.emptyResultsClippingView, alpha: emptyResultsMinY < contentTopInset ? 0.0 : 1.0)
-        self.emptyResultsClippingView.accessibilityElementsHidden = (!self.resultsAreEmpty && !self.filteredResultsAreEmpty) || self.emptyResultsClippingView.isHidden || emptyResultsMinY < contentTopInset
+        fadeTransition.setAlpha(view: self.emptyResultsClippingView, alpha: !emptyResultsAreVisible ? 0.0 : 1.0)
+        self.emptyResultsClippingView.accessibilityElementsHidden = (!self.resultsAreEmpty && !self.filteredResultsAreEmpty) || self.emptyResultsClippingView.isHidden || !emptyResultsAreVisible
         
         if self.peerId == self.context.account.peerId, !self.canSelect && !self.filteredResultsAreEmpty && self.profileGifts.collectionId == nil && self.emptyResultsClippingView.isHidden {
             let footerText: ComponentView<Empty>

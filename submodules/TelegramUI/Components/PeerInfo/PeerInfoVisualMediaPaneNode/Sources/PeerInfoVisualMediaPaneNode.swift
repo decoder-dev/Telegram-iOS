@@ -304,7 +304,7 @@ final class VisualMediaDurationLayer: CALayer {
         return nullAction
     }
 
-    func update(duration: Int32, isMin: Bool, fontSize: CGFloat) {
+    func update(duration: Int32, isMin: Bool, fontSize: CGFloat = 17.0) {
         if isMin {
             self.contents = minDurationImage.cgImage
         } else {
@@ -426,7 +426,7 @@ private final class GenericItemLayer: CALayer, ItemLayer {
             if let durationLayer = self.durationLayer {
                 durationLayer.update(duration: duration, isMin: isMin, fontSize: fontSize)
             } else {
-                let durationLayer = DurationLayer()
+                let durationLayer = VisualMediaDurationLayer()
                 durationLayer.update(duration: duration, isMin: isMin, fontSize: fontSize)
                 self.addSublayer(durationLayer)
                 durationLayer.frame = CGRect(origin: CGPoint(x: self.bounds.width - 3.0, y: self.bounds.height - 3.0), size: CGSize())
@@ -759,6 +759,8 @@ private final class ListShimmerLayer: CALayer, SparseItemGridShimmerLayer {
 }
 
 private final class SparseItemGridBindingImpl: SparseItemGridBinding, ListShimmerLayerImageProvider {
+    var tintsListItems = false
+    var baseTheme: (() -> PresentationTheme?)?
     let context: AccountContext
     let chatLocation: ChatLocation
     let directMediaImageCache: DirectMediaImageCache
