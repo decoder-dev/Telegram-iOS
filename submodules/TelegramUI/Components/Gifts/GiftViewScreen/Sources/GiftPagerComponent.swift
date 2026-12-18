@@ -48,7 +48,8 @@ final class GiftPagerComponent: Component {
         itemSpacing: CGFloat = 0.0,
         isSwitching: Bool = false,
         headerText: String? = nil,
-        updated: @escaping (CGFloat, Int) -> Void
+        updated: @escaping (CGFloat, Int) -> Void,
+        centeredIndexUpdated: ((Int) -> Void)? = nil
     ) {
         self.context = context
         self.items = items

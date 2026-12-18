@@ -670,6 +670,10 @@ private func channelAdminRightsErrorText(strings: PresentationStrings, error: Up
         return strings.Login_UnknownError
     case .adminsTooMuch:
         return isBroadcast ? strings.Channel_ErrorAdminsTooMuch : strings.Group_ErrorAdminsTooMuch
+    case .notMemberCannotInvite:
+        return strings.Channel_Members_AddAdminErrorNotAMember
+    case .userBlocked:
+        return isBroadcast ? strings.Channel_ErrorAddBlocked : strings.Group_ErrorAddBlocked
     case let .addMemberError(addMemberError):
         switch addMemberError {
         case .restricted:

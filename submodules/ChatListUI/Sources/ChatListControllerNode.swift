@@ -568,7 +568,27 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
         self.applyItemNodeAsCurrent(id: .all, itemNode: itemNode)
         
         let panRecognizer = InteractiveTransitionGestureRecognizer(target: self, action: #selector(self.panGesture(_:)), allowedDirections: { [weak self] _ in
-            guard let self, self.availableFilters.count > 1 || (self.controller?.isStoryPostingAvailable == true && !self.context.sharedContext.immediateForkExtrasSettings.disableStoryCameraSwipe && !(self.context.sharedContext.callManager?.hasActiveCall ?? false)) else {
+            guard let self else {
+                return []
+            }
+            // Where this list is a tab and the tab bar takes swipes (compact, the horizontal bar), the swipe away from the
+            // other folders at the first and the last one is the tab bar's, between tabs (`tabBarSwipeAllowedDirections`),
+            // and so is every swipe without folders: the story camera's swipe gives way to it (with the rightward
+            // direction gone at the first folder, `panGesture` never opens the camera). Anywhere else, as before.
+            if let tabBarController = self.controller?.parent as? TabBarController, tabBarController.takesSwipesBetweenTabs {
+                guard self.swipeFilters.count > 1, self.canBeginHorizontalSwipe else {
+                    return []
+                }
+                var directions: InteractiveTransitionGestureRecognizerDirections = [.leftCenter, .rightCenter]
+                if self.swipeFilters.first?.id == self.selectedId {
+                    directions.remove(.rightCenter)
+                }
+                if self.swipeFilters.last?.id == self.selectedId {
+                    directions.remove(.leftCenter)
+                }
+                return directions
+            }
+            guard self.swipeFilters.count > 1 || (self.controller?.isStoryPostingAvailable == true && !self.context.sharedContext.immediateForkExtrasSettings.disableStoryCameraSwipe && !(self.context.sharedContext.callManager?.hasActiveCall ?? false)) else {
                 return []
             }
             guard case .chatList(.root) = self.location else {
@@ -650,18 +670,25 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
     /// moving right (`.rightCenter`) at the first folder and moving left (`.leftCenter`) at the last one. At the last
     /// folder a free account may switch to, with locked ones after it, the swipe left stays the pager's: it shows the
     /// folders limit.
+    private var swipeFilters: [ChatListContainerNodeFilter] {
+        if ForkExtrasHotFlags.hideAllChats && self.availableFilters.count > 1 {
+            return self.availableFilters.filter { $0 != .all }
+        }
+        return self.availableFilters
+    }
+
     var tabBarSwipeAllowedDirections: InteractiveTransitionGestureRecognizerDirections {
         if !self.transitionFraction.isZero || self.isSwitchingCurrentItemFilterByDragging || !self.canBeginHorizontalSwipe {
             return []
         }
-        if self.availableFilters.count <= 1 {
+        if self.swipeFilters.count <= 1 {
             return [.leftCenter, .rightCenter]
         }
         var directions: InteractiveTransitionGestureRecognizerDirections = []
-        if self.availableFilters.first?.id == self.selectedId {
+        if self.swipeFilters.first?.id == self.selectedId {
             directions.insert(.rightCenter)
         }
-        if self.availableFilters.last?.id == self.selectedId {
+        if self.swipeFilters.last?.id == self.selectedId {
             directions.insert(.leftCenter)
         }
         return directions
@@ -669,10 +696,7 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
     
     @objc private func panGesture(_ recognizer: InteractiveTransitionGestureRecognizer) {
         // The All Chats page stays in the container but is not reachable by swiping while its tab is hidden.
-        var swipeableFilters = self.availableFilters
-        if ForkExtrasHotFlags.hideAllChats && swipeableFilters.count > 1 {
-            swipeableFilters.removeAll { $0 == .all }
-        }
+        let swipeableFilters = self.swipeFilters
         let filtersLimit = self.filtersLimit.flatMap({ $0 + 1 }) ?? Int32(swipeableFilters.count)
         let maxFilterIndex = min(Int(filtersLimit), swipeableFilters.count) - 1
 
@@ -1617,6 +1641,22 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         if let headerOptionsObserver = self.headerOptionsObserver {
             NotificationCenter.default.removeObserver(headerOptionsObserver)
         }
+    }
+
+    /// The directions the tab bar's swipe between tabs may take from a touch at `point` (in this node's view): none
+    /// unless the list is in its plain state (no search, no editing or folder reordering, no inline list pushed) and
+    /// the touch lands on the lists, not on the header over them; then what the folder pager leaves.
+    func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        if self.isReorderingFilters || self.isEditing || self.inlineStackContainerNode != nil || self.searchDisplayController != nil {
+            return []
+        }
+        if self.mainContainerNode.currentItemNode.currentState.editing {
+            return []
+        }
+        guard let hitView = self.view.hitTest(point, with: nil), hitView.isDescendant(of: self.mainContainerNode.view) else {
+            return []
+        }
+        return self.mainContainerNode.tabBarSwipeAllowedDirections
     }
 
     func updatePresentationData(_ presentationData: PresentationData) {
