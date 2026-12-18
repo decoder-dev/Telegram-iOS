@@ -9,6 +9,32 @@ SOURCE_DIR="$2"
 BUILD_DIR=$(echo "$(cd "$(dirname "$3")"; pwd -P)/$(basename "$3")")
 OPENSSL_DIR="$4"
 
+# Bazel genrules strip PATH to /bin:/usr/bin:/usr/local/bin. CMake's find_program still
+# searches Homebrew (/opt/homebrew/bin), so TD may set RULE_LAUNCH_COMPILE=ccache (bare
+# name) while make cannot resolve it → /bin/sh: ccache: command not found (Exit 127).
+# /usr/sbin is required for sysctl (same pattern as svt-av1 / ffmpeg hermetic builds).
+PATH="/usr/sbin:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:${PATH:-}"
+export PATH
+
+JOBS="$(/usr/sbin/sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+
+# If ccache is still missing after PATH fix, strip TD's bare RULE_LAUNCH_* from the
+# generated Makefiles so the compile proceeds without a launcher.
+clear_td_ccache_launchers() {
+  if command -v ccache >/dev/null 2>&1; then
+    return 0
+  fi
+  find . -type f \( -name Makefile -o -name build.make -o -name flags.make -o -name link.txt \) \
+    2>/dev/null | while IFS= read -r f; do
+      if grep -q '^RULE_LAUNCH_COMPILE = ccache$' "$f" 2>/dev/null \
+        || grep -q '^RULE_LAUNCH_LINK = ccache$' "$f" 2>/dev/null; then
+        sed -e 's/^RULE_LAUNCH_COMPILE = ccache$/RULE_LAUNCH_COMPILE =/' \
+            -e 's/^RULE_LAUNCH_LINK = ccache$/RULE_LAUNCH_LINK =/' \
+            "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+      fi
+    done
+}
+
 openssl_crypto_library="${OPENSSL_DIR}/lib/libcrypto.a"
 options=""
 options="$options -DOPENSSL_FOUND=1"
@@ -23,7 +49,8 @@ cd "$BUILD_DIR"
 mkdir native-build
 cd native-build
 cmake -DTD_GENERATE_SOURCE_FILES=ON ../td
-cmake --build . -- -j$(sysctl -n hw.ncpu)
+clear_td_ccache_launchers
+cmake --build . -- -j"$JOBS"
 cd ..
 
 if [ "$ARCH" = "arm64" ]; then
@@ -62,4 +89,5 @@ fi
 echo "set(CMAKE_C_COMPILER $(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang)" >> toolchain.cmake
 
 cmake -G"Unix Makefiles" -DCMAKE_TOOLCHAIN_FILE=toolchain.cmake -DCMAKE_OSX_SYSROOT=${IOS_SYSROOT[0]} ../td $options
-make tde2e -j$(sysctl -n hw.ncpu)
+clear_td_ccache_launchers
+make tde2e -j"$JOBS"
