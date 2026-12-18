@@ -358,7 +358,8 @@ private final class ButtonEditorSheetContent: Component {
             // 82pt is what `TextProcessingScreen` reserves; the title is centred at y=38 in a ~76pt bar.
             contentSize.height += 82.0
 
-            let headerFont = Font.regular(13.0)
+            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let headerFont = Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize)
             let sectionWidth = availableSize.width - sideInset * 2.0
 
             // Live preview — a real V2 pill.
@@ -541,7 +542,7 @@ private final class ButtonEditorSheetContent: Component {
                         theme: theme,
                         title: choice.title(strings),
                         isSelected: choice == current,
-                        fontSize: 17.0,
+                        fontSize: presentationData.listsFontSize.baseDisplaySize,
                         action: { [weak self] in
                             guard let self, let component = self.component else { return }
                             component.update(choice.apply(to: component.button))
@@ -579,7 +580,7 @@ private final class ButtonEditorSheetContent: Component {
                             title: strings.RichText_ButtonDelete,
                             isSelected: false,
                             isDestructive: true,
-                            fontSize: 17.0,
+                            fontSize: presentationData.listsFontSize.baseDisplaySize,
                             action: { [weak self] in self?.component?.complete(nil) }
                         )
                     ))],
@@ -621,16 +622,19 @@ private final class ButtonStyleRowComponent: Component {
     let title: String
     let isSelected: Bool
     let isDestructive: Bool
+    let isAccent: Bool
     let fontSize: CGFloat
     let action: () -> Void
 
     init(theme: PresentationTheme, title: String, isSelected: Bool, isDestructive: Bool = false,
+         isAccent: Bool = false,
          fontSize: CGFloat = 17.0,
          action: @escaping () -> Void) {
         self.theme = theme
         self.title = title
         self.isSelected = isSelected
         self.isDestructive = isDestructive
+        self.isAccent = isAccent
         self.fontSize = fontSize
         self.action = action
     }
@@ -638,6 +642,7 @@ private final class ButtonStyleRowComponent: Component {
     static func ==(lhs: ButtonStyleRowComponent, rhs: ButtonStyleRowComponent) -> Bool {
         lhs.theme === rhs.theme && lhs.title == rhs.title
             && lhs.isSelected == rhs.isSelected && lhs.isDestructive == rhs.isDestructive
+            && lhs.isAccent == rhs.isAccent
             && lhs.fontSize == rhs.fontSize
     }
 
@@ -668,9 +673,13 @@ private final class ButtonStyleRowComponent: Component {
             self.component = component
             self.titleLabel.text = component.title
             self.titleLabel.font = Font.regular(component.fontSize)
-            self.titleLabel.textColor = component.isDestructive
-                ? component.theme.list.itemDestructiveColor
-                : component.theme.list.itemPrimaryTextColor
+            if component.isDestructive {
+                self.titleLabel.textColor = component.theme.list.itemDestructiveColor
+            } else if component.isAccent {
+                self.titleLabel.textColor = component.theme.list.itemAccentColor
+            } else {
+                self.titleLabel.textColor = component.theme.list.itemPrimaryTextColor
+            }
             self.checkLabel.text = component.isSelected ? "✓" : ""
             self.checkLabel.font = Font.semibold(component.fontSize)
             self.checkLabel.textColor = component.theme.list.itemAccentColor

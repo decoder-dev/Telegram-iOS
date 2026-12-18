@@ -2376,8 +2376,8 @@ final class RichTextAttachmentScreenComponent: Component {
             
             // The bottom row spans iPhone Duo's side strip; it keeps clear only of a corner block at the bottom.
             let bottomRowInsets = environment.bottomEdgeSideInsets()
-            let aiButtonIsHidden = ForkExtrasHotFlags.current.hideAIButton
-            let actionBarLeadingWidth = aiButtonIsHidden ? 0.0 : aiButtonSize.width + actionBarSpacing
+            let aiButtonIsHidden = self.isSecretChat || ForkExtrasHotFlags.current.hideAIButton
+            let actionBarLeadingWidth = aiButtonIsHidden ? 0.0 : aiButtonWidth
             let actionBarSize = self.actionBar.update(
                 transition: transition,
                 component: AnyComponent(RichTextActionBarComponent(

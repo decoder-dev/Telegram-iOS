@@ -2337,7 +2337,7 @@ private final class CameraScreenComponent: CombinedComponent {
                 )
             }
             
-            let isVideoRecording = component.cameraState.recording != .none
+            let isVideoRecording = component.cameraState.recording != .none && (chatParams == nil || state.hasChatRecordingData)
             let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
             if isVideoRecording && !state.isTransitioning && !state.displayingCollageSelection {
                 let durationString = cameraScreenTimecode(mode: modeKind, duration: component.cameraState.duration)
@@ -2620,7 +2620,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
     public var recognizedCode: ((String) -> Bool)?
     public var capturePermission: ((Bool) -> Bool)?
     private var lastHandledCode: String?
-    public enum Mode {
+    public enum Mode: Equatable {
         case story
         case sticker
         case avatar

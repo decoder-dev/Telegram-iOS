@@ -236,8 +236,10 @@ extension ChatControllerImpl {
                                             case .unlocked, .notProtected:
                                                 break
                                             }
-                                            if let infoController = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: expandAvatar, fromChat: false, requestsContext: nil) {
-                                                strongSelf.effectiveNavigationController?.pushViewController(infoController)
+                                            Task { @MainActor in
+                                                strongSelf.context.sharedContext.pushPeerInfoController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: expandAvatar, fromChat: false, source: strongSelf) { infoController in
+                                                    strongSelf.effectiveNavigationController?.pushViewController(infoController)
+                                                }
                                             }
                                         })
                                     }

@@ -283,26 +283,30 @@ final class StarsBalanceComponent: Component {
                 }
             }
             
-            let subtitleSize = self.subtitle.update(
-                transition: .immediate,
-                component: AnyComponent(
-                    MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: subtitleText, font: Font.regular(component.fontSize), textColor: component.theme.list.itemSecondaryTextColor)),
-                        horizontalAlignment: .center
-                    )
-                ),
-                environment: {},
-                containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 50.0)
-            )
-            if let subtitleView = self.subtitle.view {
-                if subtitleView.superview == nil {
-                    self.addSubview(subtitleView)
+            if let subtitleText {
+                let subtitleSize = self.subtitle.update(
+                    transition: .immediate,
+                    component: AnyComponent(
+                        MultilineTextComponent(
+                            text: .plain(NSAttributedString(string: subtitleText, font: Font.regular(component.fontSize), textColor: component.theme.list.itemSecondaryTextColor)),
+                            horizontalAlignment: .center
+                        )
+                    ),
+                    environment: {},
+                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 50.0)
+                )
+                if let subtitleView = self.subtitle.view {
+                    if subtitleView.superview == nil {
+                        self.addSubview(subtitleView)
+                    }
+                    let subtitleFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - subtitleSize.width) / 2.0), y: contentHeight - 4.0), size: subtitleSize)
+                    subtitleView.frame = subtitleFrame
                 }
                 contentHeight += subtitleSize.height
             } else {
                 self.subtitle.view?.removeFromSuperview()
             }
-            
+
             if component.actionAvailable {
                 contentHeight += 12.0
                 

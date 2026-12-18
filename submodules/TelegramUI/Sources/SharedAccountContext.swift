@@ -2653,7 +2653,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         handleTextLinkActionImpl(context: context, peerId: peerId, navigateDisposable: navigateDisposable, controller: controller, action: action, itemLink: itemLink, sourceView: sourceView, sourceRect: sourceRect)
     }
     
-    public func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController? {
+    private func canOpenProfile(context: AccountContext, peer: EnginePeer, mode: PeerInfoControllerMode, fromChat: Bool) -> Bool {
         let isOwnPublicProfile: Bool
         switch mode {
         case .myProfile, .myProfileGifts, .upgradableGifts, .storyAlbum, .giftCollection:
@@ -2663,10 +2663,97 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         // Saved Messages uses the same peer ID, but locking it must not disable
         // the user's public profile, profile editing, gifts or story albums.
-        if !fromChat && !isOwnPublicProfile && !archivePeerInfoAllowed(context: context, peerId: peer.id) {
+        return fromChat || isOwnPublicProfile || archivePeerInfoAllowed(context: context, peerId: peer.id)
+    }
+
+    @MainActor
+    public func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) async -> ViewController? {
+        guard self.canOpenProfile(context: context, peer: peer, mode: mode, fromChat: fromChat) else { return nil }
+        switch profileScreenRoute(context: context, peer: peer) {
+        case .today:
+            return self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext)
+        case .v2IfBotWidgetPage:
+            if !(await botProfileIsWidgetPage(context: context, botId: peer.id)) {
+                guard self.canOpenProfile(context: context, peer: peer, mode: mode, fromChat: fromChat) else { return nil }
+                return self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext)
+            }
+        case .v2:
+            break
+        }
+        // A community has no profile.
+        guard let entry = profileEntryForPeer(context: context, peer: peer, mode: mode) else {
             return nil
         }
-        let controller = peerInfoControllerImpl(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat)
+        let controller = await self.profileScreenAfterLoading(context: context, updatedPresentationData: updatedPresentationData, peer: peer, entry: entry, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext, isCurrent: { true })
+        return self.canOpenProfile(context: context, peer: peer, mode: mode, fromChat: fromChat) ? controller : nil
+    }
+
+    public func peerHasInfoController(_ peer: EnginePeer) -> Bool {
+        return profilePeerHasInfoScreen(peer)
+    }
+
+    @MainActor
+    public func pushPeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?, source: ViewController?, push: @escaping (ViewController) -> Void) {
+        // Only the latest open runs (the async opening): today's pending push blocked touches while it waited, the async
+        // wait doesn't, so a double tap starts two opens. The token does the work: the previous open's is no longer
+        // current, so it builds no screen once its data is read, and pushes nothing. Cancelling its task changes nothing
+        // today (the local read doesn't check for cancellation); it is kept for anything that will.
+        self.profileOpenTask?.cancel()
+        self.profileOpenTask = nil
+        let token = self.profileOpenGate.begin()
+        guard self.canOpenProfile(context: context, peer: peer, mode: mode, fromChat: fromChat) else { return }
+        let route = profileScreenRoute(context: context, peer: peer)
+        if case .today = route {
+            // Today's screen is built and pushed in this turn, with today's timing; an open in flight is superseded.
+            if let controller = self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext) {
+                push(controller)
+            }
+            return
+        }
+        // A community has no profile; an open in flight is superseded all the same.
+        guard let entry = profileEntryForPeer(context: context, peer: peer, mode: mode) else {
+            return
+        }
+        let hasSource = source != nil
+        self.profileOpenTask = Task { @MainActor [weak source] in
+            let controller: ViewController?
+            if case .v2IfBotWidgetPage = route, !(await botProfileIsWidgetPage(context: context, botId: peer.id)) {
+                // A bot without a widget page, with Profile v2 off: today's screen, once its cached full user is read.
+                guard self.profileOpenGate.isCurrent(token) else {
+                    return
+                }
+                controller = self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext)
+            } else {
+                controller = await self.profileScreenAfterLoading(context: context, updatedPresentationData: updatedPresentationData, peer: peer, entry: entry, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext, isCurrent: {
+                    return self.profileOpenGate.isCurrent(token)
+                })
+            }
+            guard let controller, self.profileOpenGate.isCurrent(token), self.canOpenProfile(context: context, peer: peer, mode: mode, fromChat: fromChat) else {
+                return
+            }
+            // No push onto a screen the user has left during the wait. The navigation container attaches a controller's
+            // node, not its `view`, so the node's view is what is in a window.
+            if hasSource {
+                guard let source, source.isNodeLoaded, source.displayNode.view.window != nil else {
+                    return
+                }
+            }
+            push(controller)
+        }
+    }
+
+    /// Today's screen (`PeerInfoScreenImpl`) while Profile v2 is off (`profileScreenRoute`), built at once as before v2.
+    private func immediatePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController? {
+        let controller = peerInfoControllerImpl(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, requestsContext: requestsContext)
+        controller?.navigationPresentation = .modalInLargeLayout
+        return controller
+    }
+
+    /// The profile once its local data is read (`ProfileScreen`'s async init). `isCurrent`, asked then, false
+    /// builds no screen.
+    @MainActor
+    private func profileScreenAfterLoading(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, entry: ProfileEntry, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext?, isCurrent: () -> Bool) async -> ViewController? {
+        let controller = await ProfileScreen(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id, entry: entry, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, requestsContext: requestsContext, isCurrent: isCurrent)
         controller?.navigationPresentation = .modalInLargeLayout
         return controller
     }
@@ -4366,16 +4453,17 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 case .unlocked, .notProtected:
                     break
                 }
-                if let infoController = self.makePeerInfoController(
+                self.pushPeerInfoController(
                     context: context,
                     updatedPresentationData: nil,
                     peer: peer,
                     mode: .generic,
                     avatarInitiallyExpanded: peer.smallProfileImage != nil,
                     fromChat: false,
-                    requestsContext: nil
-                ) {
-                    controller.replace(with: infoController)
+                    requestsContext: nil,
+                    source: controller
+                ) { [weak controller] infoController in
+                    controller?.replace(with: infoController)
                 }
             })
         }
@@ -4580,54 +4668,59 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                                 }
                                 
                                 let finishNavigation: (Bool) -> Void = { openPeer in
-                                    var controllers = navigationController.viewControllers
-                                    controllers = controllers.filter { !($0 is ContactSelectionController) }
-                                    if openPeer, !isChannelGift {
-                                        if peer.id.namespace == Namespaces.Peer.CloudChannel {
-                                            if let controller = context.sharedContext.makePeerInfoController(
-                                                context: context,
-                                                updatedPresentationData: nil,
-                                                peer: peer,
-                                                mode: .gifts,
-                                                avatarInitiallyExpanded: false,
-                                                fromChat: false,
-                                                requestsContext: nil
-                                            ) {
-                                                controllers.append(controller)
-                                            }
-                                        } else {
-                                            var foundController = false
-                                            for controller in controllers.reversed() {
-                                                if let chatController = controller as? ChatController, case .peer(id: peer.id) = chatController.chatLocation {
+                                    Task { @MainActor in
+                                        let originalTop = navigationController.topViewController
+                                        var controllers = navigationController.viewControllers
+                                        controllers = controllers.filter { !($0 is ContactSelectionController) }
+                                        if openPeer, !isChannelGift {
+                                            if peer.id.namespace == Namespaces.Peer.CloudChannel {
+                                                let controller = await context.sharedContext.makePeerInfoController(
+                                                    context: context,
+                                                    updatedPresentationData: nil,
+                                                    peer: peer,
+                                                    mode: .gifts,
+                                                    avatarInitiallyExpanded: false,
+                                                    fromChat: false,
+                                                    requestsContext: nil
+                                                )
+                                                guard navigationController.topViewController === originalTop else { return }
+                                                if let controller {
+                                                    controllers.append(controller)
+                                                }
+                                            } else {
+                                                var foundController = false
+                                                for controller in controllers.reversed() {
+                                                    if let chatController = controller as? ChatController, case .peer(id: peer.id) = chatController.chatLocation {
+                                                        chatController.hintPlayNextOutgoingGift()
+                                                        foundController = true
+                                                        break
+                                                    }
+                                                }
+                                                if !foundController {
+                                                    let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
                                                     chatController.hintPlayNextOutgoingGift()
-                                                    foundController = true
-                                                    break
+                                                    controllers.append(chatController)
                                                 }
                                             }
-                                            if !foundController {
-                                                let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
-                                                chatController.hintPlayNextOutgoingGift()
-                                                controllers.append(chatController)
+                                        }
+                                        navigationController.setViewControllers(controllers, animated: true)
+
+                                        Queue.mainQueue().after(0.3) {
+                                            let tooltipController = UndoOverlayController(
+                                                presentationData: presentationData,
+                                                content: .forward(savedMessages: false, text: presentationData.strings.Gift_Transfer_Success("\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))", peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)).string),
+                                                elevatedLayout: false,
+                                                action: { _ in return true }
+                                            )
+                                            if let lastController = navigationController.viewControllers.last as? ViewController {
+                                                lastController.present(tooltipController, in: .window(.root))
                                             }
-                                        }
-                                    }
-                                    navigationController.setViewControllers(controllers, animated: true)
-                                    
-                                    Queue.mainQueue().after(0.3) {
-                                        let tooltipController = UndoOverlayController(
-                                            presentationData: presentationData,
-                                            content: .forward(savedMessages: false, text: presentationData.strings.Gift_Transfer_Success("\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))", peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)).string),
-                                            elevatedLayout: false,
-                                            action: { _ in return true }
-                                        )
-                                        if let lastController = navigationController.viewControllers.last as? ViewController {
-                                            lastController.present(tooltipController, in: .window(.root))
-                                        }
-                                        
-                                        Queue.mainQueue().after(0.5) {
-                                            var controllers = navigationController.viewControllers
-                                            controllers = controllers.filter { !($0 is GiftViewScreen) }
-                                            navigationController.setViewControllers(controllers, animated: false)
+
+                                            Queue.mainQueue().after(0.5) {
+                                                var controllers = navigationController.viewControllers
+                                                controllers = controllers.filter { !($0 is GiftViewScreen) }
+                                                navigationController.setViewControllers(controllers, animated: false)
+                                            }
                                         }
                                     }
                                 }

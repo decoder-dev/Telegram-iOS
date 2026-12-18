@@ -199,7 +199,7 @@ public struct AnvaStrings {
             return self.localized("BotThreads.MediaGame")
         case .action:
             return ""
-        case .expiredContent, .unsupported, .webFile, .giveaway, .giveawayResults, .paidContent, .liveStream, .custom:
+        case .widget, .expiredContent, .unsupported, .webFile, .giveaway, .giveawayResults, .paidContent, .liveStream, .custom:
             return self.localized("BotThreads.MediaMessage")
         }
     }

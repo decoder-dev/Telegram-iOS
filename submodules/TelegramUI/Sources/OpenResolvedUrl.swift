@@ -1960,18 +1960,20 @@ func openResolvedUrlImpl(
                     case .unlocked, .notProtected:
                         break
                     }
-                    guard let controller = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: updatedPresentationData,
-                        peer: peer,
-                        mode: .storyAlbum(id: id),
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    ) else {
-                        return
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(
+                            context: context,
+                            updatedPresentationData: updatedPresentationData,
+                            peer: peer,
+                            mode: .storyAlbum(id: id),
+                            avatarInitiallyExpanded: false,
+                            fromChat: false,
+                            requestsContext: nil,
+                            source: nil
+                        ) { [weak navigationController] controller in
+                            navigationController?.pushViewController(controller)
+                        }
                     }
-                    navigationController?.pushViewController(controller)
                 })
             }
         case let .giftCollection(peerId, id):
@@ -1991,18 +1993,20 @@ func openResolvedUrlImpl(
                     case .unlocked, .notProtected:
                         break
                     }
-                    guard let controller = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: updatedPresentationData,
-                        peer: peer,
-                        mode: .giftCollection(id: id),
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    ) else {
-                        return
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(
+                            context: context,
+                            updatedPresentationData: updatedPresentationData,
+                            peer: peer,
+                            mode: .giftCollection(id: id),
+                            avatarInitiallyExpanded: false,
+                            fromChat: false,
+                            requestsContext: nil,
+                            source: nil
+                        ) { [weak navigationController] controller in
+                            navigationController?.pushViewController(controller)
+                        }
                     }
-                    navigationController?.pushViewController(controller)
                 })
             }
         case let .sendGift(peerId):

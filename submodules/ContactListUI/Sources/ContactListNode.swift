@@ -948,7 +948,15 @@ private func preparedContactListNodeTransition(context: AccountContext, presenta
         scrollToItem = ListViewScrollToItem(index: 0, position: .top(-50.0), animated: false, curve: .Default(duration: 0.0), directionHint: .Up)
     }
     
-    return ContactsListNodeTransition(deletions: deletions, insertions: insertions, updates: updates, indexSections: indexSections, firstTime: firstTime, isEmpty: isEmpty, hasOptions: hasOptions, scrollToItem: scrollToItem, animation: animation, entries: toEntries)
+    let hasContacts = toEntries.contains(where: { entry in
+        if case .peer = entry {
+            return true
+        } else {
+            return false
+        }
+    })
+
+    return ContactsListNodeTransition(deletions: deletions, insertions: insertions, updates: updates, indexSections: indexSections, firstTime: firstTime, isEmpty: isEmpty, hasOptions: hasOptions, hasContacts: hasContacts, scrollToItem: scrollToItem, animation: animation, entries: toEntries)
 }
 
 private struct ContactsListNodeTransition {
@@ -2387,6 +2395,12 @@ public final class ContactListNode: ASDisplayNode {
                             break
                         }
                     }
+                }
+
+                if self.hasContacts != transition.hasContacts {
+                    let isFirstContents = self.hasContacts == nil
+                    self.hasContacts = transition.hasContacts
+                    self.hasContactsUpdated?(isFirstContents)
                 }
 
                 self.listNode.transaction(deleteIndices: transition.deletions, insertIndicesAndItems: transition.insertions, updateIndicesAndItems: transition.updates, options: options, scrollToItem: transition.scrollToItem, updateOpaqueState: nil, completion: { [weak self] _ in

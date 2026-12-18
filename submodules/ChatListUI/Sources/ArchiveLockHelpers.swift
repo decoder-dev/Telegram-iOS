@@ -385,16 +385,19 @@ public func presentPeerInfoEnsuringArchiveAccess(
         case .unlocked, .notProtected:
             break
         }
-        if let infoController = context.sharedContext.makePeerInfoController(
-            context: context,
-            updatedPresentationData: updatedPresentationData,
-            peer: peer,
-            mode: .generic,
-            avatarInitiallyExpanded: avatarInitiallyExpanded,
-            fromChat: false,
-            requestsContext: nil
-        ) {
-            push(infoController)
+        Task { @MainActor in
+            context.sharedContext.pushPeerInfoController(
+                context: context,
+                updatedPresentationData: updatedPresentationData,
+                peer: peer,
+                mode: .generic,
+                avatarInitiallyExpanded: avatarInitiallyExpanded,
+                fromChat: false,
+                requestsContext: nil,
+                source: nil
+            ) { infoController in
+                push(infoController)
+            }
         }
     })
 }

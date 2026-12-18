@@ -165,11 +165,15 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                 }
                 if screen == "saved" {
                     context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: rootController, context: context, chatLocation: .peer(peer)))
-                } else if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: true, fromChat: false, requestsContext: nil) {
-                    rootController.pushViewController(controller)
-                    if screen == "saved-chats:roundtrip" {
-                        Queue.mainQueue().after(4.0) {
-                            let _ = rootController.popViewController(animated: true)
+                } else {
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: true, fromChat: false, source: nil) { controller in
+                            rootController.pushViewController(controller)
+                            if screen == "saved-chats:roundtrip" {
+                                Queue.mainQueue().after(4.0) {
+                                    let _ = rootController.popViewController(animated: true)
+                                }
+                            }
                         }
                     }
                 }

@@ -391,8 +391,10 @@ public final class CallListController: TelegramBaseController {
                             case .unlocked, .notProtected:
                                 break
                             }
-                            if let controller = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: nil, peer: peer, mode: .calls(messages: messages), avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                (strongSelf.navigationController as? NavigationController)?.pushViewController(controller)
+                            Task { @MainActor in
+                                strongSelf.context.sharedContext.pushPeerInfoController(context: strongSelf.context, updatedPresentationData: nil, peer: peer, mode: .calls(messages: messages), avatarInitiallyExpanded: false, fromChat: false, source: strongSelf) { controller in
+                                    (strongSelf.navigationController as? NavigationController)?.pushViewController(controller)
+                                }
                             }
                         })
                     }
