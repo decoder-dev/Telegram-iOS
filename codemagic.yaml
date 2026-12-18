@@ -16,3 +16,29 @@ workflows:
       - artifacts/*.ipa
       - artifacts/*.sha256
       - release-build.log
+
+  bananagram-sim-qa:
+    name: BananaGram Simulator QA
+    instance_type: mac_mini_m4
+    max_build_duration: 180
+    environment:
+      xcode: "26.6"
+      vars:
+        BAZEL_CACHE_DIR: $HOME/banana-bazel-qa-actions
+        BAZEL_REPO_CACHE: $HOME/banana-bazel-qa-repositories
+    cache:
+      cache_paths:
+        - $HOME/banana-bazel-qa-actions
+        - $HOME/banana-bazel-qa-repositories
+    scripts:
+      - name: Build simulator app and capture QA screenshots
+        script: bash build-system/codemagic-sim-qa.sh
+    artifacts:
+      - artifacts/*-sim-qa.zip
+      - artifacts/*.sha256
+      - qa-artifacts/welcome-*.png
+      - qa-artifacts/first-launch.mp4
+      - qa-artifacts/screens/**
+      - qa-artifacts/navigation/**
+      - qa-artifacts/simulator-build.log
+      - qa-artifacts/environment.txt

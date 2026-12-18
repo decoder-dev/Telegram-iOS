@@ -1,0 +1,279 @@
+#!/bin/bash
+# Codemagic Simulator QA: build the sim app and capture first-launch + signed-in screenshots/recordings.
+# Mirrors the core of .github/workflows/simulator-qa.yml (priority stills + key navigation videos).
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+export BAZEL_USER_ROOT=/private/var/tmp/_bazel_telegram_ios_qa
+export BAZEL_CACHE_DIR="${BAZEL_CACHE_DIR:-$HOME/banana-bazel-qa-actions}"
+export BAZEL_REPO_CACHE="${BAZEL_REPO_CACHE:-$HOME/banana-bazel-qa-repositories}"
+export SIM_CONFIGURATION=debug_sim_arm64
+QA_OUT="${QA_OUT:-qa-artifacts}"
+mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE" "$QA_OUT/screens" "$QA_OUT/navigation" artifacts
+
+xcodebuild -version
+df -h /
+if ! xcrun --no-cache metal -v >/dev/null 2>&1; then
+  xcodebuild -downloadComponent MetalToolchain || true
+  for delay in 0 2 5 10 20; do
+    sleep "$delay"
+    xcrun --kill-cache
+    xcrun --no-cache metal -v && break || true
+  done
+fi
+
+git config --file=.gitmodules submodule.submodules/rlottie/rlottie.url \
+  https://github.com/TelegramMessenger/rlottie.git
+git config --file=.gitmodules submodule.submodules/TgVoipWebrtc/tgcalls.url \
+  https://github.com/TelegramMessenger/tgcalls.git
+git submodule sync --recursive
+git submodule update --init --recursive --depth 1 --jobs 8
+
+mkdir -p third-party/libxray
+if [ ! -d third-party/libxray/LibXray.xcframework ]; then
+  curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors -o /tmp/libxray-apple-cgo.zip \
+    "https://github.com/XTLS/libxray/releases/download/v26.9.9/libxray-apple-cgo.zip" || \
+    curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -H "Accept: application/octet-stream" \
+      -o /tmp/libxray-apple-cgo.zip "https://api.github.com/repos/XTLS/libxray/releases/assets/552003020"
+  echo "84a11f0923efb65be7631b3c4cac75bd4351fc13b9cc2394def6af5c1696e9fa  /tmp/libxray-apple-cgo.zip" | shasum -a 256 -c -
+  unzip -q -o /tmp/libxray-apple-cgo.zip -d /tmp/libxray-extract
+  XCFW="$(find /tmp/libxray-extract -name 'LibXray.xcframework' -type d -print -quit)"
+  test -n "$XCFW"
+  mkdir -p third-party/libxray/LibXray.xcframework
+  cp "$XCFW/Info.plist" third-party/libxray/LibXray.xcframework/
+  for slice in ios-arm64 ios-arm64-simulator ios-arm64_x86_64-simulator; do
+    if [ -d "$XCFW/$slice" ]; then
+      cp -R "$XCFW/$slice" third-party/libxray/LibXray.xcframework/
+    fi
+  done
+fi
+
+python3 Tests/Upstream13/webrtc_compat.py
+(
+  cd submodules/TgVoipWebrtc/tgcalls
+  git apply --check ../patches/m159-managed-media.patch
+  git apply ../patches/m159-managed-media.patch
+  python3 ../../../Tests/Upstream13/m159_media.py .
+)
+
+python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+
+set -o pipefail
+python3 -u build-system/Make/Make.py \
+  --overrideXcodeVersion \
+  --bazelUserRoot="$BAZEL_USER_ROOT" \
+  --cacheDir="$BAZEL_CACHE_DIR" \
+  build --continueOnError \
+  --configurationPath=build-system/sideload-configuration.json \
+  --codesigningInformationPath=build-system/fake-codesigning \
+  --buildNumber=10000 \
+  --configuration="$SIM_CONFIGURATION" \
+  --disableExtensions \
+  2>&1 | tee "$QA_OUT/simulator-build.log"
+
+# --- Boot a plain numbered iPhone on the newest available iOS runtime ---
+RUNTIMES="$(xcrun simctl list runtimes -j)"
+PICK="$(echo "$RUNTIMES" | jq -r '
+  [.runtimes[] | select(.isAvailable and (.name | startswith("iOS")))
+   | {runtime: .identifier, version: .version,
+      devices: [.supportedDeviceTypes[]? | select(.productFamily == "iPhone" and (.name | test("^iPhone [0-9]+( Pro)?$")))]}
+   | select(.devices | length > 0)]
+  | sort_by(.version | split(".") | map(tonumber))
+  | last
+  | if . == null then empty else "\(.runtime) \(.devices | sort_by(.name | capture("(?<n>[0-9]+)").n | tonumber) | last | .identifier)" end')"
+test -n "$PICK"
+RUNTIME="${PICK%% *}"
+DEVICE_TYPE="${PICK##* }"
+echo "Runtime: $RUNTIME"
+echo "Device type: $DEVICE_TYPE"
+for attempt in 1 2; do
+  UDID="$(xcrun simctl create "Telegram-CM-QA-$attempt" "$DEVICE_TYPE" "$RUNTIME")"
+  if xcrun simctl bootstatus "$UDID" -b; then
+    break
+  fi
+  xcrun simctl shutdown "$UDID" || true
+  if [ "$attempt" = 2 ]; then
+    echo "Failed to boot $DEVICE_TYPE on $RUNTIME twice" >&2
+    exit 1
+  fi
+done
+echo "UDID=$UDID"
+xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
+xcrun simctl spawn "$UDID" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true || true
+xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+  --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+
+STAGE="$(mktemp -d /tmp/cm-sim-qa.XXXXXX)"
+unzip -q bazel-bin/Telegram/Telegram.ipa -d "$STAGE"
+APP="$STAGE/Payload/Telegram.app"
+test -x "$APP/Telegram"
+BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"
+{
+  git rev-parse HEAD
+  xcodebuild -version
+  xcrun simctl list runtimes
+} > "$QA_OUT/environment.txt"
+
+if ! xcrun simctl install "$UDID" "$APP"; then
+  xcrun simctl bootstatus "$UDID" -b
+  xcrun simctl install "$UDID" "$APP"
+fi
+
+launch_and_wait() {
+  local settle="$1" started pid
+  shift
+  for attempt in 1 2; do
+    if started="$(xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" "$@")"; then
+      echo "$started"
+      pid="${started##*: }"
+      sleep "$settle"
+      if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+        return 0
+      fi
+    fi
+    echo "Simulator launch attempt $attempt did not keep Telegram running"
+    sleep 5
+  done
+  echo "Telegram did not stay running for the first-launch capture" >&2
+  return 1
+}
+
+# First-launch light + recording, then dark
+xcrun simctl ui "$UDID" appearance light
+xcrun simctl io "$UDID" recordVideo --codec h264 --force "$QA_OUT/first-launch.mp4" \
+  > "$QA_OUT/first-launch.recording.log" 2>&1 &
+VIDEO_PID=$!
+trap 'kill -INT "$VIDEO_PID" 2>/dev/null || true' EXIT
+for _ in $(seq 1 50); do
+  if grep -q 'Recording started' "$QA_OUT/first-launch.recording.log"; then break; fi
+  sleep 0.1
+done
+grep -q 'Recording started' "$QA_OUT/first-launch.recording.log"
+launch_and_wait 20 --ui-test
+xcrun simctl io "$UDID" screenshot "$QA_OUT/welcome-light.png"
+kill -INT "$VIDEO_PID"
+wait "$VIDEO_PID" || true
+trap - EXIT
+
+xcrun simctl ui "$UDID" appearance dark
+launch_and_wait 12 --ui-test --ui-test-keep-data
+xcrun simctl io "$UDID" screenshot "$QA_OUT/welcome-dark.png"
+test -s "$QA_OUT/welcome-light.png"
+test -s "$QA_OUT/welcome-dark.png"
+test -s "$QA_OUT/first-launch.mp4"
+
+wait_for_marker() {
+  local name="$1" seconds="$2" data
+  data="$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data 2>/dev/null || true)"
+  for i in $(seq 1 "$seconds"); do
+    if [ -n "$data" ] && [ -f "$data/Documents/$name" ]; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "$name did not appear within ${seconds}s" >&2
+  xcrun simctl io "$UDID" screenshot "$QA_OUT/diagnostics-$name.png" || true
+  return 1
+}
+
+xcrun simctl ui "$UDID" appearance light
+xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" --ui-test --ui-test-fixture
+wait_for_marker ui-test-login.done 180
+sleep 2
+xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+
+capture() {
+  local appearance="$1" theme="$2" target="$3" language="${4:-}" video="${5:-}"
+  local name recording data marker settle=5 ready=false
+  name="$(echo "$target" | sed -E 's#^url:##; s#^tg://##; s#[^A-Za-z0-9]+#-#g; s#-+$##')"
+  [ -f "$QA_OUT/screens/$appearance-$name.png" ] && return 0
+  data="$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)"
+  marker="$data/Documents/ui-test-screen.started"
+  rm -f "$marker" "$data/Documents/ui-test-traits.json"
+  if [ -n "$video" ]; then
+    local recording_path="$QA_OUT/navigation/$appearance-$name.mp4"
+    xcrun simctl io "$UDID" recordVideo --codec h264 --force "$recording_path" \
+      > "$recording_path.log" 2>&1 &
+    recording=$!
+    trap "kill -INT $recording 2>/dev/null || true" EXIT
+    for _ in $(seq 1 50); do
+      if grep -q 'Recording started' "$recording_path.log"; then break; fi
+      sleep 0.1
+    done
+    grep -q 'Recording started' "$recording_path.log"
+  fi
+  if [ -n "$language" ]; then
+    xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-keep-data \
+      --ui-test-theme "$theme" --ui-test-language "$language" --ui-test-screen "$target" >/dev/null
+  else
+    xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-keep-data \
+      --ui-test-theme "$theme" --ui-test-screen "$target" >/dev/null
+  fi
+  for _ in $(seq 1 50); do
+    if [ -f "$marker" ] && [ "$(cat "$marker")" = "$target" ]; then
+      ready=true
+      break
+    fi
+    sleep 1
+  done
+  if [ "$ready" != true ]; then
+    echo "Telegram did not open $appearance-$name" >&2
+    xcrun simctl io "$UDID" screenshot "$QA_OUT/waiting-$appearance-$name.png" || true
+    return 1
+  fi
+  sleep "$settle"
+  xcrun simctl io "$UDID" screenshot "$QA_OUT/screens/$appearance-$name.png"
+  if [ -n "$video" ]; then
+    kill -INT "$recording"
+    wait "$recording" || true
+    trap - EXIT
+    test -s "$recording_path"
+  fi
+  if ! xcrun simctl terminate "$UDID" "$BUNDLE_ID"; then
+    echo "Telegram exited before the $appearance-$name capture finished" >&2
+    return 1
+  fi
+}
+
+PRIORITY=(
+  chats recordings local-news bookmarks saved saved-chats
+  chat:user:1001 chat:user:1002 chat:channel:2001
+  settings extras extras:appearance extras:messages extras:sending
+  extras:privacy extras:ninja extras:ghost banana-security archive-settings accounts
+)
+
+for appearance in light dark; do
+  theme=day
+  if [ "$appearance" = dark ]; then theme=night; fi
+  xcrun simctl ui "$UDID" appearance "$appearance"
+  for target in chat:user:1001:roundtrip chat:user:1002:keyboard chat:user:1002:reply \
+      saved-chats:roundtrip search chat:user:1001:profile extras:appearance; do
+    capture "$appearance" "$theme" "$target" "" video
+  done
+done
+
+xcrun simctl ui "$UDID" appearance light
+for target in "${PRIORITY[@]}"; do capture light day "$target"; done
+xcrun simctl ui "$UDID" appearance dark
+for target in chats saved chat:user:1001 settings extras banana-security; do
+  capture dark night "$target"
+done
+# BananaGram themes (classic UI review)
+capture cream cream chats
+capture cream cream settings
+capture cream cream extras:appearance
+capture graphite graphite chats
+capture graphite graphite settings
+
+ls "$QA_OUT/screens" | wc -l | tee "$QA_OUT/screen-count.txt"
+test "$(find "$QA_OUT/screens" -name '*.png' | wc -l | tr -d ' ')" -ge 20
+
+APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')"
+BUILD_NUMBER="${BUILD_NUMBER:-0}"
+ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-sim-qa.zip"
+(
+  cd "$QA_OUT"
+  zip -r "../artifacts/$ZIP_NAME" .
+)
+shasum -a 256 "artifacts/$ZIP_NAME" | tee "artifacts/$ZIP_NAME.sha256"
+echo "Wrote artifacts/$ZIP_NAME"
