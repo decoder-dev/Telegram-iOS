@@ -2351,9 +2351,19 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
             case .richText:
                 accessibilityTitle = self.presentationData.strings.Attachment_Article
             }
-            buttonView.isAccessibilityElement = true
-            buttonView.accessibilityLabel = accessibilityTitle
-            buttonView.accessibilityTraits = i == self.selectedIndex ? [.button, .selected] : [.button]
+            let tabElement: AttachmentPanelTabAccessibilityElement
+            if let current = self.tabAccessibilityElements[type.key] {
+                tabElement = current
+            } else {
+                tabElement = AttachmentPanelTabAccessibilityElement(accessibilityContainer: self.scrollNode.view)
+                self.tabAccessibilityElements[type.key] = tabElement
+            }
+            tabElement.accessibilityLabel = accessibilityTitle
+            tabElement.accessibilityTraits = i == self.selectedIndex ? [.button, .selected] : .button
+            tabElement.activate = { [weak self] in
+                return self?.selectButton(at: i, type: type, buttonCount: buttons.count) ?? false
+            }
+            tabAccessibilityElements.append(tabElement)
         }
         var removeIds: [AnyHashable] = []
         for (id, itemView) in self.itemViews {

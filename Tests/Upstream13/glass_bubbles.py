@@ -99,6 +99,14 @@ class ChatTitleSize(unittest.TestCase):
 
 
 class NoMessagesLook(unittest.TestCase):
+    def test_attachment_tabs_expose_the_scroll_containers_actions(self):
+        panel = read("submodules/AttachmentUI/Sources/AttachmentPanel.swift")
+        self.assertIn("tabAccessibilityElements.append(tabElement)", panel)
+        self.assertIn("tabElement.accessibilityLabel = accessibilityTitle", panel)
+        self.assertIn("tabElement.activate = { [weak self]", panel)
+        self.assertIn("self?.selectButton(at: i, type: type, buttonCount: buttons.count) ?? false", panel)
+        self.assertIn("self.scrollNode.tabAccessibilityElements = self.hideButtons ? [] : tabAccessibilityElements", panel)
+
     def test_the_messages_look_and_glass_pills_are_gone(self):
         # The iOS Messages look, its motion and the glass pills were taken out again before 4511.
         for path in ['submodules/Display/Source/ChatBubbleMotion.swift',
