@@ -6,9 +6,10 @@ WORKFLOW = (ROOT / '.github/workflows/simulator-qa.yml').read_text(encoding='utf
 
 
 class SimulatorQAWorkflow(unittest.TestCase):
-    def test_manual_only_and_read_only_permissions(self):
+    def test_integrate_push_and_dispatch_are_read_only(self):
         self.assertIn('workflow_dispatch:', WORKFLOW)
-        self.assertNotIn('\n  push:', WORKFLOW)
+        # Integrate tip push starts full QA; do not open push on other branches.
+        self.assertIn('\n  push:\n    branches: [integrate/m159-diagnostic]\n', WORKFLOW)
         self.assertIn('permissions:\n  contents: read', WORKFLOW)
 
     def test_builds_isolated_simulator_app_and_captures_evidence(self):
@@ -44,7 +45,10 @@ class SimulatorQAWorkflow(unittest.TestCase):
         for workflow in (WORKFLOW, build):
             self.assertIn('uses: ./.github/actions/prepare-apple-toolchain', workflow)
         self.assertIn('options: [xcode27, xcode26]', WORKFLOW)
-        self.assertIn('bazel-warm-simulator-${{ inputs.toolchain }}-', WORKFLOW)
+        # Cache keys coalesce push defaults with inputs.toolchain (not bare inputs.toolchain).
+        cache_lines = [line for line in WORKFLOW.splitlines() if 'bazel-warm-simulator-' in line]
+        self.assertTrue(cache_lines)
+        self.assertTrue(any('inputs.toolchain' in line for line in cache_lines))
         # Device builds now run Simulator tests too; their runtimes must survive disk cleanup.
         self.assertNotIn('/CoreSimulator/Profiles/Runtimes/*', build)
 
