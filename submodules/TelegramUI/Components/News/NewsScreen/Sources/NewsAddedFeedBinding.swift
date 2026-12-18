@@ -75,6 +75,7 @@ final class NewsAddedFeedBinding {
 
     init(context: AccountContext) {
         self.feed = context.engine.feed.addedFeedContext(filterId: 0, requestsHeld: true)
+        self.ads = NewsFeedAdsModel(engine: context.engine, feed: .added)
         let engine = context.engine
         let state = self.feed.state
         let ids = state

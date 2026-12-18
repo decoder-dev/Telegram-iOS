@@ -616,8 +616,6 @@ private final class ChatMessagePeerContentNode: ASDisplayNode {
         }
         self.addSubnode(self.labelNode)
                 
-        let titleFont = Font.medium(min(18.0, floor(presentationData.fontSize.baseDisplaySize * 12.0 / 17.0)))
-        
         let labelSize = self.layoutLabel()
         self.labelNode.frame = CGRect(origin: CGPoint(), size: labelSize)
         
@@ -637,13 +635,7 @@ private final class ChatMessagePeerContentNode: ASDisplayNode {
         self.backgroundNode.updateColor(color: selectDateFillStaticColor(theme: presentationData.theme.theme, wallpaper: presentationData.theme.wallpaper), enableBlur: fullTranslucency && dateFillNeedsBlur(theme: presentationData.theme.theme, wallpaper: presentationData.theme.wallpaper), transition: .immediate)
         self.stickBackgroundNode.image = graphics.dateFloatingBackground
         
-        let titleFont = Font.medium(min(18.0, floor(presentationData.fontSize.baseDisplaySize * 12.0 / 17.0)))
-        
-        let attributedString = NSAttributedString(string: self.text, font: titleFont, textColor: bubbleVariableColor(variableColor: presentationData.theme.theme.chat.serviceMessage.dateTextColor, wallpaper: presentationData.theme.wallpaper))
-        let labelLayout = TextNode.asyncLayout(self.labelNode)
-        
-        let (size, apply) = labelLayout(TextNodeLayoutArguments(attributedString: attributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: 320.0, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
-        let _ = apply()
+        let labelSize = self.layoutLabel()
         
         if presentationData.fontSize != previousPresentationData.fontSize {
             self.labelNode.bounds = CGRect(origin: CGPoint(), size: labelSize)

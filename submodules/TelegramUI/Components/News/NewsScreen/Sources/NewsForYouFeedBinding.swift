@@ -61,6 +61,7 @@ final class NewsForYouFeedBinding {
     init(context: AccountContext) {
         self.context = context
         self.feed = context.engine.feed.forYouFeedContext(requestsHeld: true)
+        self.ads = NewsFeedAdsModel(engine: context.engine, feed: .forYou)
         let engine = context.engine
         let state = self.feed.state
         let ids = state
@@ -134,6 +135,7 @@ final class NewsForYouFeedBinding {
 
     func releaseRequests() {
         self.feed.releaseRequests()
+        self.ads.releaseRequests()
         self.interestsRefreshDisposable.set(self.context.engine.feed.refreshInterestCategories().start())
     }
 
