@@ -1088,11 +1088,15 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.inputPanelOverlayNode = SparseNode()
         self.inputPanelClippingNode = SparseNode()
         
-        if case let .color(color) = self.chatPresentationInterfaceState.chatWallpaper, UIColor(rgb: color).isEqual(self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColorNoWallpaper) {
-            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColorNoWallpaper)
+        // Classic pre–Liquid Glass composer strip: opaque edge-to-edge panel with a hairline
+        // separator (Telegram iOS 12 / earlier BananaGram restore). Blur + alpha < 0.95 on
+        // NavigationBackgroundNode reads as a frosted float under the field; keep blur off.
+        let inputPanelTheme = self.chatPresentationInterfaceState.theme.chat.inputPanel
+        if case let .color(color) = self.chatPresentationInterfaceState.chatWallpaper, UIColor(rgb: color).isEqual(inputPanelTheme.panelBackgroundColorNoWallpaper) {
+            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: inputPanelTheme.panelBackgroundColorNoWallpaper.withAlphaComponent(1.0), enableBlur: false)
             self.usePlainInputSeparator = true
         } else {
-            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColor)
+            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: inputPanelTheme.panelBackgroundColor.withAlphaComponent(1.0), enableBlur: false)
             self.usePlainInputSeparator = false
             self.plainInputSeparatorAlpha = nil
         }
@@ -4283,7 +4287,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 }
                                 
                 let inputPanelTheme = self.chatPresentationInterfaceState.theme.chat.inputPanel
-                self.inputPanelBackgroundNode.updateColor(color: self.usePlainInputSeparator ? inputPanelTheme.panelBackgroundColorNoWallpaper : inputPanelTheme.panelBackgroundColor, transition: .immediate)
+                let panelColor = (self.usePlainInputSeparator ? inputPanelTheme.panelBackgroundColorNoWallpaper : inputPanelTheme.panelBackgroundColor).withAlphaComponent(1.0)
+                self.inputPanelBackgroundNode.updateColor(color: panelColor, enableBlur: false, transition: .immediate)
                 self.inputPanelSeparator.backgroundColor = inputPanelTheme.panelSeparatorColor
                 self.updatePlainInputSeparator(transition: .immediate)
 

@@ -50,11 +50,16 @@ class GlassSurfaces(unittest.TestCase):
         self.assertNotIn('classicBackgroundColor:', read('submodules/TelegramPresentationData/Sources/ComponentsThemes.swift'))
 
     def test_composer_uses_classic_solid_field_not_glass(self):
-        # Zero Liquid Glass on the chat composer: GlassBackgroundView stays for layout but is never shown;
-        # the visible field is textInputBackgroundNode with theme fill + stroke (pre–Liquid Glass).
+        # Docked classic composer: opaque edge-to-edge panel (no NavigationBackground blur) + solid
+        # outlined field. GlassBackgroundView stays for layout but is never shown on field/attach/menu/mic.
+        chat_node = read('submodules/TelegramUI/Sources/ChatControllerNode.swift')
+        self.assertIn('enableBlur: false', chat_node)
+        self.assertIn('panelBackgroundColor.withAlphaComponent(1.0)', chat_node)
+        self.assertIn('panelBackgroundColorNoWallpaper.withAlphaComponent(1.0)', chat_node)
         panel = read(f'{COMPONENTS}/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift')
         self.assertIn('self.glassBackgroundContainer.listsShownContentForAccessibility = true', panel)
         self.assertIn('self.textInputBackgroundNode.backgroundColor = composerFillColor', panel)
+        self.assertIn('inputBackgroundColor.withAlphaComponent(1.0)', panel)
         self.assertIn('inputStrokeColor.cgColor', panel)
         for control in ['attachmentButtonBackground', 'textInputContainerBackgroundView', 'menuButtonBackgroundView']:
             updates = [line for line in panel.splitlines() if f'self.{control}.update(' in line]
@@ -63,6 +68,12 @@ class GlassSurfaces(unittest.TestCase):
         actions = read(f'{COMPONENTS}/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift')
         self.assertIn('return false', actions.split('func usesSendButtonGlass', 1)[1].split('func ', 1)[0])
         self.assertTrue(any('micButtonBackgroundView.update(' in line and 'isVisible: false' in line for line in actions.splitlines()))
+        liquid = read('submodules/TelegramPresentationData/Sources/LiquidPresentationTheme.swift')
+        self.assertIn('panelBackgroundColor: palette.background,', liquid)
+        self.assertNotIn('panelBackgroundColor: palette.background.withAlphaComponent(0.9)', liquid)
+        banana = read('submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift')
+        self.assertRegex(banana, r'let inputPanel = theme\.chat\.inputPanel\.withUpdated\(\s*//[^\n]*\s*panelBackgroundColor: surface,')
+        self.assertNotIn('panelBackgroundColor: surface.withAlphaComponent(0.94)', banana)
         self.assertIn('GlassControlPanelComponent(', read('submodules/TabBarUI/Sources/TabBarContollerNode.swift'))
         self.assertIn('self.glass = glass', read('submodules/SolidRoundedButtonNode/Sources/SolidRoundedButtonNode.swift'))
         for name in ['AttachmentController', 'AttachmentPanel']:

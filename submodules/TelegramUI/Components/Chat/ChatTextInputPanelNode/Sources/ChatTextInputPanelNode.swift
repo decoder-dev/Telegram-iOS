@@ -3822,11 +3822,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         self.updateCounterTextNode(backgroundSize: textInputContainerBackgroundFrame.size, transition: transition)
         
-        // Classic pre–Liquid Glass field: solid fill + hairline stroke. Reply/accessory sit above the
-        // field (not inside a frosted capsule). GlassBackgroundView stays in the hierarchy for layout
-        // but is never shown.
+        // Classic docked field on the opaque input strip: opaque fill + hairline stroke (not a
+        // frosted floating capsule). Reply/accessory sit above the field. GlassBackgroundView stays
+        // in the hierarchy for layout but is never shown.
         let textInputContainerBackgroundTransition = chatInputDictationComponentTransition(transition)
-        let composerFillColor = interfaceState.theme.chat.inputPanel.inputBackgroundColor
+        let composerFillColor = interfaceState.theme.chat.inputPanel.inputBackgroundColor.withAlphaComponent(1.0)
         let fieldBackgroundFrame = CGRect(
             x: textInputContainerBackgroundFrame.minX,
             y: textInputContainerBackgroundFrame.minY + accessoryPanelHeight + (accessoryPanelHeight > 0.0 ? 2.0 : 0.0),
