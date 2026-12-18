@@ -534,7 +534,7 @@ final class AuthorizedApplicationContext {
 
                                             if let botThreadId {
                                                 strongSelf.notificationController.removeItemsWithGroupingKey(firstMessage.id.peerId)
-                                                strongSelf.openBotNotificationThread(peerId: firstMessage.id.peerId, threadId: botThreadId, messageId: firstMessage.id)
+                                                strongSelf.openBotNotificationThread(peerId: firstMessage.id.peerId, threadId: botThreadId, messageId: firstMessage.id, completion: { _ in })
                                                 return false
                                             }
 

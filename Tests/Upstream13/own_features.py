@@ -609,7 +609,10 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
         attempt = history.split('private func attemptReadingReactions() {', 1)[1][:300]
         self.assertNotIn('ghostSuppressesReads', attempt)
         self.assertIn('skipReadHistory || self.ghostSuppressesReads) && !self.context.account.isSupportUser', history)
-        self.assertIn('skipReadHistory || strongSelf.ghostSuppressesReads) && !strongSelf.messageIdsScheduledForMarkAsSeen.isEmpty', history)
+        mentions = history.split('private func attemptReadingMentions() {', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('if !self.ghostSuppressesReads && !self.context.sharedContext.immediateExperimentalUISettings.skipReadHistory && self.canReadHistoryValue', mentions)
+        self.assertIn('updateMarkMentionsSeenForMessageIds', mentions)
+        self.assertIn('strongSelf.attemptReadingMentions()', history)
 
     def test_proxy_screens_are_not_stacked_twice(self):
         preview = read('submodules/TelegramUI/Components/ProxyServerPreviewScreen/Sources/ProxyServerPreviewScreen.swift')

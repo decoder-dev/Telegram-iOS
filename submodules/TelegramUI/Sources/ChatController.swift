@@ -7074,34 +7074,34 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 let previousChatWallpaper = strongSelf.presentationData.chatWallpaper
 
                 var chatWallpaper = chatWallpaper
-                var chatTheme = chatTheme
+                var effectiveChatTheme = chatTheme
                 // Extras "disable custom backgrounds" (Donutgram): a chat's own wallpaper and theme are
                 // ignored and it draws with the app's. A theme being previewed still applies below.
                 if ArenaSettings.shared.disablesCustomBackgrounds {
                     chatWallpaper = nil
-                    chatTheme = nil
+                    effectiveChatTheme = nil
                 }
                 if let chatThemePreview {
                     if !chatThemePreview.isEmpty {
-                        if chatTheme?.id != chatThemePreview.id {
+                        if effectiveChatTheme?.id != chatThemePreview.id {
                             chatWallpaper = nil
-                            chatTheme = chatThemePreview
+                            effectiveChatTheme = chatThemePreview
                         }
                     } else {
-                        chatTheme = nil
+                        effectiveChatTheme = nil
                     }
                 }
                 if strongSelf.chatLocation.peerId == strongSelf.context.account.peerId {
-                    chatTheme = nil
+                    effectiveChatTheme = nil
                 }
 
                 // The chat's look: one rule with the profile's chat tabs (`resolveChatLook`), or its host's.
-                let resolution = externalLook.flatMap { ChatLookResolution(look: $0, chatTheme: nil, useDarkAppearance: $0.theme.overallDarkAppearance) } ?? resolveChatLook(ChatLookInputs(
+                let resolution = externalLook.flatMap { ChatLookResolution(look: $0, effectiveChatTheme: nil, useDarkAppearance: $0.theme.overallDarkAppearance) } ?? resolveChatLook(ChatLookInputs(
                     base: ChatLook(theme: presentationData.theme, wallpaper: presentationData.chatWallpaper, bubbleCorners: presentationData.chatBubbleCorners),
                     autoNightModeTriggered: presentationData.autoNightModeTriggered,
                     themeSettings: themeSettings,
                     chatThemes: chatThemes,
-                    chatTheme: chatTheme,
+                    chatTheme: effectiveChatTheme,
                     chatWallpaper: chatWallpaper,
                     chatThemePreview: chatThemePreview,
                     darkAppearancePreview: darkAppearancePreview,
