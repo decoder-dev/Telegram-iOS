@@ -106,12 +106,9 @@ final class MediaGroupsContextMenuContent: ContextControllerItemsContent {
                 self.highlightBackgroundView.frame = highlightFrame
                 self.highlightBackgroundView.layer.cornerRadius = MediaGroupsContextMenuLayout.highlightCornerRadius(highlightHeight: highlightFrame.height)
 
-                self.highlightBackgroundNode.frame = CGRect(origin: CGPoint(), size: size)
-
                 self.titleLabelNode.attributedText = NSAttributedString(string: item.collection.localizedTitle ?? "", font: Font.regular(presentationData.listsFontSize.baseDisplaySize), textColor: presentationData.theme.contextMenu.primaryColor)
                 
                 self.subtitleLabelNode.attributedText = NSAttributedString(string: "\(item.count)", font: Font.regular(15.0), textColor: presentationData.theme.contextMenu.secondaryColor)
-                let maxTextWidth: CGFloat = size.width - leftInset - rightInset
 
                 let maxTextWidth = MediaGroupsContextMenuLayout.maxTextWidth(itemWidth: size.width)
                 let titleSize = self.titleLabelNode.updateLayout(CGSize(width: maxTextWidth, height: 100.0))

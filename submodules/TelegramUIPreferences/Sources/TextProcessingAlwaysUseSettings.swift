@@ -34,6 +34,10 @@ public struct TextProcessingAlwaysUseSettings: Equatable {
     /// The chat's server style as the editor's parameters: Translate with a language, Stylize without. Nil for a tone
     /// given by its link (`slug`), which another client may have saved and this one cannot show or apply.
     public init?(chatStyle: AiComposeChatStyle) {
+        if chatStyle.proofread {
+            self.init(kind: .fix, language: nil, emojify: false, style: .neutral)
+            return
+        }
         let style: Style
         switch chatStyle.tone {
         case .none:
@@ -52,7 +56,7 @@ public struct TextProcessingAlwaysUseSettings: Equatable {
         }
     }
 
-    /// The parameters in the server's form; nil where it has none (Fix, a prompt style) or where they would leave the
+    /// The parameters in the server's form; nil where it has none (a prompt style) or where they would leave the
     /// text as it is (Stylize with no style and no emoji), which the server reads as no style.
     public var chatStyle: AiComposeChatStyle? {
         let tone: AiComposeChatStyle.Tone?
@@ -76,7 +80,7 @@ public struct TextProcessingAlwaysUseSettings: Equatable {
         case .stylize:
             result = AiComposeChatStyle(tone: tone, toLanguage: nil, emojify: self.emojify)
         case .fix:
-            return nil
+            result = AiComposeChatStyle(tone: nil, toLanguage: nil, emojify: false, proofread: true)
         }
         return result.isEmpty ? nil : result
     }

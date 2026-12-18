@@ -143,6 +143,14 @@ final class TextProcessingContentComponent: Component {
 
         private let modeTabs = ComponentView<Empty>()
         private let actionsSection = ComponentView<Empty>()
+        private let alwaysUseSection = ComponentView<Empty>()
+
+        /// "Always use in this chat": the chat keeps the editor's parameters and rewrites what is sent there with them.
+        private var isAlwaysUseOn = false
+        /// The parameters last saved for the chat, or the ones the editor opened with: only a change is saved.
+        private var lastAlwaysUseSettings: TextProcessingAlwaysUseSettings?
+        private var isAlwaysUseTracking = false
+        private var isAlwaysUseSectionDisplayed = false
         private var automaticStyle: AiComposeChatStyle?
         private var automaticStyleDisposable: Disposable?
         private var isSavingAutomaticStyle = false
@@ -268,17 +276,17 @@ final class TextProcessingContentComponent: Component {
                 guard let result = self.translateState.result, result.text != nil, !result.language.isEmpty, !self.translateState.isProcessing else {
                     return nil
                 }
-                return AiComposeChatStyle(style: self.translateState.style, toLanguage: result.language, emojify: self.translateState.emojify)
+                return self.currentEditorSettings()?.chatStyle
             case .stylize:
                 guard self.stylizeState.result?.text != nil, !self.stylizeState.isProcessing else {
                     return nil
                 }
-                return AiComposeChatStyle(style: self.stylizeState.style, toLanguage: nil, emojify: self.stylizeState.emojify)
+                return self.currentEditorSettings()?.chatStyle
             case .fix:
                 guard self.fixState.result?.text != nil, !self.fixState.isProcessing else {
                     return nil
                 }
-                return AiComposeChatStyle(style: .neutral, toLanguage: nil, emojify: false, proofread: true)
+                return self.currentEditorSettings()?.chatStyle
             }
         }
 
@@ -1575,7 +1583,7 @@ final class TextProcessingContentComponent: Component {
                 }
             }
             
-            if component.automaticStylePeerId != nil {
+            if component.automaticStylePeerId != nil && component.alwaysUsePeerId == nil {
                 if let style = self.selectedAutomaticStyle, style != self.automaticStyle {
                     actionsSectionItems.append(self.automaticStyleAction(
                         title: self.automaticStyle == nil ? environment.strings.TextProcessing_AlwaysUse : environment.strings.TextProcessing_AutomaticStyleUpdate,
@@ -2282,7 +2290,7 @@ private final class TextProcessingSheetComponent: Component {
                             action: { _ in
                                 dismiss(true)
                             },
-                            accessibilityLabel: environmentValue.strings.TextProcessing_ActionClose
+                            accessibility: ComponentAccessibility(label: environmentValue.strings.TextProcessing_ActionClose)
                         )
                     ),
                     rightItem: displayInfoButton ? AnyComponent(

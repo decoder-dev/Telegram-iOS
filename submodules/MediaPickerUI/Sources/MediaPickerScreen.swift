@@ -474,7 +474,9 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
         fileprivate let cameraWrapperView: MediaPickerCameraWrapperView
         fileprivate var cameraView: TGAttachmentCameraView?
         
-        fileprivate var modernCamera: CameraProtocol?
+        fileprivate var modernCamera: CameraProtocol? {
+            didSet { self.appliedIsCameraActive = nil }
+        }
         fileprivate var modernCameraView: CameraSimplePreviewView?
         fileprivate var modernCameraTapGestureRecognizer: UITapGestureRecognizer?
         fileprivate var cameraCellBranch: MediaPickerCameraCellBranch = .none
@@ -1208,22 +1210,22 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
         
         func updateIsCameraActive() {
             let isCameraActive = !self.isSuspended && !self.hasGallery && self.isCameraPreviewVisible
-            if let camera = self.modernCamera, let cameraView = self.modernCameraView {
-                // visibleItemsUpdated drives this on every scroll frame, so only act on an actual
-                // change: otherwise each frame dispatched another capture-session start/stop.
-                guard self.appliedIsCameraActive != isCameraActive else {
-                    return
-                }
-            } else if let camera = self.modernCamera, let cameraView = self.modernCameraView {
-                if self.cameraCellBranch == .chatCamera {
-                    self.scheduleChatCameraCaptureUpdate()
-                } else if isCameraActive {
-                    cameraView.isEnabled = true
-                    camera.startCapture()
-                } else {
-                    cameraView.isEnabled = false
-                    camera.stopCapture()
-                }
+            guard let camera = self.modernCamera, let cameraView = self.modernCameraView else {
+                return
+            }
+            if self.cameraCellBranch == .chatCamera {
+                self.scheduleChatCameraCaptureUpdate()
+                return
+            }
+            guard self.appliedIsCameraActive != isCameraActive else {
+                return
+            }
+            self.appliedIsCameraActive = isCameraActive
+            cameraView.isEnabled = isCameraActive
+            if isCameraActive {
+                camera.startCapture()
+            } else {
+                camera.stopCapture()
             }
         }
         
@@ -2409,7 +2411,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                     if let current = self.placeholderNode {
                         placeholderNode = current
                     } else {
-                        placeholderNode = MediaPickerPlaceholderNode(content: .bannedSendMedia(text: banDescription, canBoost: controller.canBoostToUnrestrict))
+                        placeholderNode = MediaPickerPlaceholderNode(context: controller.context)
                         placeholderNode.boostPressed = { [weak controller] in
                             controller?.openBoost()
                         }
@@ -2611,7 +2613,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 if let current = self.placeholderNode {
                     placeholderNode = current
                 } else {
-                    placeholderNode = MediaPickerPlaceholderNode(content: qrCode ? .qrCodeIntro : .intro(story: story))
+                    placeholderNode = MediaPickerPlaceholderNode(context: controller.context)
                     placeholderNode.settingsPressed = { [weak self] in
                         self?.controller?.context.sharedContext.applicationBindings.openSettings()
                     }
@@ -2638,7 +2640,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                     self?.dismissInput()
                     self?.controller?.openCamera?(nil)
                 }
-                placeholderNode.update(content: .intro(story: story), layout: layout, navigationBarHeight: navigationBarHeight, presentationData: self.presentationData, hasCamera: hasCamera, transition: placeholderTransition)
+                placeholderNode.update(content: qrCode ? .qrCodeIntro : .intro(story: story), layout: layout, navigationBarHeight: navigationBarHeight, presentationData: self.presentationData, hasCamera: hasCamera, transition: placeholderTransition)
                 placeholderTransition.updateFrame(node: placeholderNode, frame: innerBounds)
             } else if let placeholderNode = self.placeholderNode, bannedSendMedia == nil {
                 self.placeholderNode = nil
@@ -3594,6 +3596,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 transition: buttonTransition,
                 component: AnyComponent(GlassControlPanelComponent(
                     theme: isDarkBar ? defaultDarkColorPresentationTheme : self.presentationData.theme,
+                    sideItemsAppearWithBlur: true,
                     leftItem: GlassControlPanelComponent.Item(
                         items: leftControlItems,
                         background: .panel
@@ -3604,8 +3607,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                         background: .panel
                     ),
                     centerAlignmentIfPossible: true,
-                    isDark: isDarkBar || self.presentationData.theme.overallDarkAppearance,
-                    sideItemsAppearWithBlur: true
+                    isDark: isDarkBar || self.presentationData.theme.overallDarkAppearance
                 )),
                 environment: {},
                 containerSize: CGSize(width: layout.size.width - barButtonSideInset * 2.0 - layout.safeInsets.left - layout.safeInsets.right, height: 44.0)
