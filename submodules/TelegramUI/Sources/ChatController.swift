@@ -7074,34 +7074,34 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 let previousChatWallpaper = strongSelf.presentationData.chatWallpaper
 
                 var chatWallpaper = chatWallpaper
-                var effectiveChatTheme = chatTheme
+                var chatTheme = chatTheme
                 // Extras "disable custom backgrounds" (Donutgram): a chat's own wallpaper and theme are
                 // ignored and it draws with the app's. A theme being previewed still applies below.
                 if ArenaSettings.shared.disablesCustomBackgrounds {
                     chatWallpaper = nil
-                    effectiveChatTheme = nil
+                    chatTheme = nil
                 }
                 if let chatThemePreview {
                     if !chatThemePreview.isEmpty {
-                        if effectiveChatTheme?.id != chatThemePreview.id {
+                        if chatTheme?.id != chatThemePreview.id {
                             chatWallpaper = nil
-                            effectiveChatTheme = chatThemePreview
+                            chatTheme = chatThemePreview
                         }
                     } else {
-                        effectiveChatTheme = nil
+                        chatTheme = nil
                     }
                 }
                 if strongSelf.chatLocation.peerId == strongSelf.context.account.peerId {
-                    effectiveChatTheme = nil
+                    chatTheme = nil
                 }
 
                 // The chat's look: one rule with the profile's chat tabs (`resolveChatLook`), or its host's.
-                let resolution = externalLook.flatMap { ChatLookResolution(look: $0, effectiveChatTheme: nil, useDarkAppearance: $0.theme.overallDarkAppearance) } ?? resolveChatLook(ChatLookInputs(
+                let resolution = externalLook.flatMap { ChatLookResolution(look: $0, chatTheme: nil, useDarkAppearance: $0.theme.overallDarkAppearance) } ?? resolveChatLook(ChatLookInputs(
                     base: ChatLook(theme: presentationData.theme, wallpaper: presentationData.chatWallpaper, bubbleCorners: presentationData.chatBubbleCorners),
                     autoNightModeTriggered: presentationData.autoNightModeTriggered,
                     themeSettings: themeSettings,
                     chatThemes: chatThemes,
-                    chatTheme: effectiveChatTheme,
+                    chatTheme: chatTheme,
                     chatWallpaper: chatWallpaper,
                     chatThemePreview: chatThemePreview,
                     darkAppearancePreview: darkAppearancePreview,
@@ -7110,7 +7110,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     forcedTheme: strongSelf.forcedTheme,
                     forcedWallpaper: strongSelf.forcedWallpaper
                 ), resources: ChatLookThemeResources(mediaBox: accountManager.mediaBox), cache: chatLookCache)
-                let chatTheme = resolution.chatTheme
+                let resolvedChatTheme = resolution.chatTheme
                 let useDarkAppearance = resolution.useDarkAppearance
                 let presentationData = presentationData.withUpdated(theme: resolution.look.theme).withUpdated(chatWallpaper: resolution.look.wallpaper).withChatBubbleCorners(resolution.look.bubbleCorners)
                 
@@ -7118,7 +7118,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 strongSelf.presentationData = presentationData
                 strongSelf.didSetPresentationData = true
                 
-                let previousChatTheme = currentChatTheme.swap((chatTheme, useDarkAppearance))
+                let previousChatTheme = currentChatTheme.swap((resolvedChatTheme, useDarkAppearance))
                 
                 if isFirstTime || previousTheme != presentationData.theme || previousStrings !== presentationData.strings || presentationData.chatWallpaper != previousChatWallpaper {
                     strongSelf.themeAndStringsUpdated()
@@ -7126,7 +7126,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     controllerInteraction.updatedPresentationData = strongSelf.updatedPresentationData
                     strongSelf.presentationDataPromise.set(.single(strongSelf.presentationData))
                     
-                    if !isFirstTime && (previousChatTheme?.0 != chatTheme || previousChatTheme?.1 != useDarkAppearance) {
+                    if !isFirstTime && (previousChatTheme?.0 != resolvedChatTheme || previousChatTheme?.1 != useDarkAppearance) {
                         strongSelf.presentCrossfadeSnapshot()
                     }
                 }

@@ -78,21 +78,23 @@ jobs:
           fetch-depth: 0
       - name: Telegram 13 migration and fork compatibility
         run: |
-          python3 Tests/Upstream13/parse.py
-          python3 Tests/Upstream13/migration.py
-          python3 Tests/Upstream13/own_features.py
-          python3 Tests/Upstream13/audio_rich_text.py
-          python3 -m unittest discover -s Tests/Upstream13 -p 'donut*.py'
-          python3 -m unittest discover -s Tests/Upstream13 -p 'regram*.py'
-          python3 -m unittest Tests.Upstream13.madgram_features Tests.Upstream13.whitegram_features Tests.Upstream13.glass_bubbles Tests.Upstream13.share_link_guard
-          python3 Tests/Upstream13/sticker_settings.py
-          python3 Tests/Upstream13/queued_reads.py
-          python3 Tests/Customization/greeting_live.py
-          python3 Tests/Upstream13/passcode.py
-          python3 Tests/Upstream13/passcode_codec.py
-          python3 Tests/Upstream13/proxy_switching.py
-          python3 Tests/Upstream13/web_codecs.py
-          python3 Tests/Upstream13/siri_objc_names.py
+          failed=0
+          python3 Tests/Upstream13/parse.py || failed=1
+          python3 Tests/Upstream13/migration.py || failed=1
+          python3 Tests/Upstream13/own_features.py || failed=1
+          python3 Tests/Upstream13/audio_rich_text.py || failed=1
+          python3 -m unittest discover -s Tests/Upstream13 -p 'donut*.py' || failed=1
+          python3 -m unittest discover -s Tests/Upstream13 -p 'regram*.py' || failed=1
+          python3 -m unittest Tests.Upstream13.madgram_features Tests.Upstream13.whitegram_features Tests.Upstream13.glass_bubbles Tests.Upstream13.share_link_guard || failed=1
+          python3 Tests/Upstream13/sticker_settings.py || failed=1
+          python3 Tests/Upstream13/queued_reads.py || failed=1
+          python3 Tests/Customization/greeting_live.py || failed=1
+          python3 Tests/Upstream13/passcode.py || failed=1
+          python3 Tests/Upstream13/passcode_codec.py || failed=1
+          python3 Tests/Upstream13/proxy_switching.py || failed=1
+          python3 Tests/Upstream13/web_codecs.py || failed=1
+          python3 Tests/Upstream13/siri_objc_names.py || failed=1
+          exit "$failed"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

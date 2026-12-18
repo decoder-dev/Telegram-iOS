@@ -157,24 +157,28 @@ jobs:
       - name: Simulator input recovery
         run: python3 -m unittest discover -s Tests/SimulatorInteractions -v
       - name: Telegram 13 migration and fork compatibility
+        if: ${{ !cancelled() }}
         run: |
-          python3 Tests/Upstream13/parse.py
-          python3 Tests/Upstream13/merge_recovery.py
-          python3 Tests/Upstream13/migration.py
-          python3 Tests/Upstream13/own_features.py
-          python3 Tests/Upstream13/audio_rich_text.py
-          python3 -m unittest discover -s Tests/Upstream13 -p 'donut*.py'
-          python3 -m unittest discover -s Tests/Upstream13 -p 'regram*.py'
-          python3 -m unittest Tests.Upstream13.madgram_features Tests.Upstream13.whitegram_features Tests.Upstream13.glass_bubbles Tests.Upstream13.share_link_guard Tests.Upstream13.message_menu_editor Tests.Upstream13.translate_before_sending Tests.Upstream13.read_all_and_member_extras Tests.Upstream13.app_tools Tests.Upstream13.duress_and_local_pins Tests.Upstream13.kept_media_and_content_restrictions Tests.Upstream13.ghostgram_voice_and_text Tests.Upstream13.audit_stabilization Tests.Upstream13.audit_iteration2 Tests.Upstream13.audit_iteration3 Tests.Upstream13.audit_iteration4
-          python3 Tests/Upstream13/sticker_settings.py
-          python3 Tests/Upstream13/queued_reads.py
-          python3 Tests/Customization/greeting_live.py
-          python3 Tests/Upstream13/passcode.py
-          python3 Tests/Upstream13/passcode_codec.py
-          python3 Tests/Upstream13/proxy_switching.py
-          python3 Tests/Upstream13/web_codecs.py
-          python3 Tests/Upstream13/siri_objc_names.py
+          failed=0
+          python3 Tests/Upstream13/parse.py || failed=1
+          python3 Tests/Upstream13/merge_recovery.py || failed=1
+          python3 Tests/Upstream13/migration.py || failed=1
+          python3 Tests/Upstream13/own_features.py || failed=1
+          python3 Tests/Upstream13/audio_rich_text.py || failed=1
+          python3 -m unittest discover -s Tests/Upstream13 -p 'donut*.py' || failed=1
+          python3 -m unittest discover -s Tests/Upstream13 -p 'regram*.py' || failed=1
+          python3 -m unittest Tests.Upstream13.madgram_features Tests.Upstream13.whitegram_features Tests.Upstream13.glass_bubbles Tests.Upstream13.share_link_guard Tests.Upstream13.message_menu_editor Tests.Upstream13.translate_before_sending Tests.Upstream13.read_all_and_member_extras Tests.Upstream13.app_tools Tests.Upstream13.duress_and_local_pins Tests.Upstream13.kept_media_and_content_restrictions Tests.Upstream13.ghostgram_voice_and_text Tests.Upstream13.audit_stabilization Tests.Upstream13.audit_iteration2 Tests.Upstream13.audit_iteration3 Tests.Upstream13.audit_iteration4 || failed=1
+          python3 Tests/Upstream13/sticker_settings.py || failed=1
+          python3 Tests/Upstream13/queued_reads.py || failed=1
+          python3 Tests/Customization/greeting_live.py || failed=1
+          python3 Tests/Upstream13/passcode.py || failed=1
+          python3 Tests/Upstream13/passcode_codec.py || failed=1
+          python3 Tests/Upstream13/proxy_switching.py || failed=1
+          python3 Tests/Upstream13/web_codecs.py || failed=1
+          python3 Tests/Upstream13/siri_objc_names.py || failed=1
+          exit "$failed"
       - name: Safe tracking-link cleanup
+        if: ${{ !cancelled() }}
         run: python3 Tests/ForkRefinements/run.py
       - run: swift test --package-path submodules/TelegramVLESS
         if: ${{ !cancelled() }}
