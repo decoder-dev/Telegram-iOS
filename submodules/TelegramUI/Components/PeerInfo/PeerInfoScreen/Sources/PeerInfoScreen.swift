@@ -6807,8 +6807,10 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         switchToStoryFolder: Int64? = nil,
         switchToMediaTarget: PeerInfoSwitchToMediaTarget? = nil,
         settingsSharedData: PeerInfoSettingsSharedData? = nil,
+        hidesSavedMessagesChats: Bool = false
     ) {
         self.context = context
+        self.hidesSavedMessagesChats = hidesSavedMessagesChats
         let sharedData = isSettings ? settingsSharedData : nil
         self.settingsSharedData = sharedData
         self.activeSessionsContextAndCount = sharedData?.activeSessionsContextAndCount ?? Promise(nil)
