@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Display
 import AccountContext
+import PeerInfoData
 import ItemListUI
 import TelegramPresentationData
 import TelegramCore

@@ -727,10 +727,10 @@ extension PeerInfoMembersPaneNode {
     }
 }
 
-final class PeerInfoMemberExtractedContentSource: ContextExtractedContentSource {
-    var keepInPlace: Bool
-    let ignoreContentTouches: Bool = false
-    let blurBackground: Bool
+public final class PeerInfoMemberExtractedContentSource: ContextExtractedContentSource {
+    public var keepInPlace: Bool
+    public let ignoreContentTouches: Bool = false
+    public let blurBackground: Bool
 
     private let sourceNode: ContextExtractedContentContainingNode
     

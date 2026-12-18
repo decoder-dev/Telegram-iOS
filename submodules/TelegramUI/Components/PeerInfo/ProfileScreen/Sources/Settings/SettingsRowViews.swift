@@ -186,6 +186,8 @@ enum SettingsRowBuilder {
                         label = strings.SocksProxySetup_ProxyWeb
                     case .socks5:
                         label = strings.SocksProxySetup_ProxySocks5
+                    case .vless:
+                        label = "VLESS"
                     }
                     cardRows.append(disclosure("proxy", icon: PresentationResourcesSettings.proxy, title: strings.Settings_Proxy, value: .text(label), destination: .proxy))
                 case .savedMessages:
@@ -288,6 +290,8 @@ func settingsFacts(data: PeerInfoScreenData, context: AccountContext) -> Setting
                     f.proxy = .web
                 case .socks5:
                     f.proxy = .socks5
+                case .vless:
+                    f.proxy = .vless
                 }
             } else {
                 f.proxy = .disabled

@@ -181,6 +181,10 @@ public func peerInfoNavigationBarTheme(glass: PeerInfoNavigationGlass, base: Nav
         buttonColor = .black
         glassTintColor = color
     }
+    return peerInfoNavigationBarTheme(glassTintColor: glassTintColor, buttonColor: buttonColor, base: base)
+}
+
+public func peerInfoNavigationBarTheme(glassTintColor: UIColor?, buttonColor: UIColor, base: NavigationBarTheme) -> NavigationBarTheme {
     return NavigationBarTheme(overallDarkAppearance: base.overallDarkAppearance, buttonColor: buttonColor, disabledButtonColor: base.disabledButtonColor, primaryTextColor: base.primaryTextColor, badgeBackgroundColor: base.badgeBackgroundColor, badgeTextColor: base.badgeTextColor, edgeEffectColor: .clear, accentButtonColor: base.accentButtonColor, accentDisabledButtonColor: base.accentDisabledButtonColor, accentForegroundColor: base.accentForegroundColor, glassStyle: base.glassStyle, glassTintColor: glassTintColor, classicBackgroundColor: base.classicBackgroundColor.map { _ in UIColor.clear })
 }
 

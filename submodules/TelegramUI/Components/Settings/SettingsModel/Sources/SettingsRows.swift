@@ -72,6 +72,7 @@ public enum SettingsProxyState: Equatable {
     case telegram
     case web
     case socks5
+    case vless
 }
 
 /// The Devices row's label.

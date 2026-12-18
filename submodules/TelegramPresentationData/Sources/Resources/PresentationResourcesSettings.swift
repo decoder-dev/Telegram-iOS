@@ -236,6 +236,9 @@ let colorGray = UIColor(rgb: 0x8E8E93)
 let colorViolet = UIColor(rgb: 0x5E5CE6)
 
 public struct PresentationResourcesSettings {
+    public static var contacts: UIImage? { return renderSettingsIcon(name: "Item List/Icons/Members", backgroundColors: [colorViolet]) }
+    public static var camera: UIImage? { return renderSettingsIcon(name: "Item List/Icons/Video", backgroundColors: [colorGreen]) }
+    public static var microphone: UIImage? { return renderSettingsIcon(name: "Item List/Icons/Microphone", backgroundColors: [colorOrange]) }
     public static var proxy: UIImage? { return renderSettingsIcon(name: "Item List/Icons/Proxy", backgroundColors: [colorGreen]) }
     public static var savedMessages: UIImage? { return renderSettingsIcon(name: "Item List/Icons/SavedMessages", backgroundColors: [colorBlue]) }
     public static var recentCalls: UIImage? { return renderSettingsIcon(name: "Item List/Icons/Phone", backgroundColors: [colorGreen]) }

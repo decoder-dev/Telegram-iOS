@@ -84,6 +84,7 @@ func makeProfilePaneInteraction(environment: ProfileActionEnvironment, router: P
     }, openCheckoutOrReceipt: { _, _ in
     }, openSearch: {
     }, setupReply: { _ in
+    }, setupEditMessage: { _ in
     }, canSetupReply: { _ in
         return .none
     }, canSendMessages: {

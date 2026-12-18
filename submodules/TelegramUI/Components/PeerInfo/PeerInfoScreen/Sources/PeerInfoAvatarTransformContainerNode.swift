@@ -59,7 +59,6 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
     
     /// VoiceOver: the avatar as one button (the tap opens the photos), over the whole avatar; the image, video, emoji
     /// markup and story ring under it are not separate elements.
-    private let accessibilityArea = AccessibilityAreaNode()
     
     init(context: AccountContext) {
         self.context = context

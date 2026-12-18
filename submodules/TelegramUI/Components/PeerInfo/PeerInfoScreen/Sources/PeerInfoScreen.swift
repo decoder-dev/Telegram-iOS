@@ -536,7 +536,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         if case let .replyThread(message) = chatLocation {
             forumTopicThreadId = message.threadId
         }
-        self.headerNode = PeerInfoHeaderNode(context: context, controller: controller, avatarInitiallyExpanded: avatarInitiallyExpanded || (GhostSettings.profileV2 && GhostSettings.profileCover && !isSettings), isOpenedFromChat: isOpenedFromChat, isMediaOnly: self.isMediaOnly, isSettings: isSettings, isMyProfile: isMyProfile, forumTopicThreadId: forumTopicThreadId, chatLocation: self.chatLocation)
+        self.headerNode = PeerInfoHeaderNode(context: context, controller: controller, avatarInitiallyExpanded: avatarInitiallyExpanded || (GhostSettings.profileV2 && GhostSettings.profileCover && !isSettings), isInUserChat: isOpenedFromChat, isMediaOnly: self.isMediaOnly, isSettings: isSettings, isMyProfile: isMyProfile, forumTopicThreadId: forumTopicThreadId, chatLocation: self.chatLocation)
         
         var switchToGiftCollection: Int64?
         switch switchToGiftsTarget {
@@ -6266,27 +6266,6 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             transition.updateFrame(node: self.headerNode.searchBarContainer, frame: CGRect(origin: CGPoint(x: layout.safeInsets.left, y: searchBarContainerY), size: CGSize(width: navigationButtonsWidth, height: navigationBarHeight)))
             transition.updateFrame(node: self.headerNode.searchContainer, frame: CGRect(origin: CGPoint(), size: layout.size))
 
-            var navigationFlags = PeerInfoNavigationFlags()
-            navigationFlags.isEditing = self.state.isEditing
-            navigationFlags.isSettings = self.isSettings
-            navigationFlags.isMyProfile = self.isMyProfile
-            navigationFlags.canEdit = peerInfoCanEdit(peer: self.data?.peer, chatLocation: self.chatLocation, threadData: self.data?.threadData, cachedData: self.data?.cachedData, isContact: self.data?.isContact)
-            if let data = self.data, !data.isPremiumRequiredForStoryPosting || data.accountIsPremium, case let .channel(channel) = data.peer, channel.hasPermission(.postStories) {
-                navigationFlags.channelCanPostStories = true
-            }
-            navigationFlags.paneKey = self.paneContainerNode.currentPaneKey
-            navigationFlags.isSelectingOrReordering = self.state.selectedMessageIds != nil || self.state.selectedStoryIds != nil || self.state.paneIsReordering
-            navigationFlags.hasSavedMessageTags = self.data?.hasSavedMessageTags ?? false
-            if let data = self.data, data.hasBotPreviewItems, case let .user(user) = data.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
-                navigationFlags.canEditBotPreviews = true
-            }
-            navigationFlags.isOwnStories = self.data?.peer?.id == self.context.account.peerId
-            var navigationSets = peerInfoNavigationButtonSets(navigationFlags)
-            if self.isSettings && self.controller?.previousItem != nil {
-                // Fork: Settings pushed onto a stack shows the bar's own back button instead of the QR code.
-                navigationSets.normal.left.removeAll(where: { $0 == .qrCode })
-                navigationSets.expanded.left.removeAll(where: { $0 == .qrCode })
-            }
             let showsPaneSet = self.paneSetLatch.update(fraction: effectiveAreaExpansionFraction)
             // Again: the pane container's update above may have switched the current pane.
             let navigationSets = self.updateNavigationButtonSets(layout: layout)
@@ -6312,7 +6291,12 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             navigationFlags.canEditBotPreviews = true
         }
         navigationFlags.isOwnStories = self.data?.peer?.id == self.context.account.peerId
-        let navigationSets = peerInfoNavigationButtonSets(navigationFlags)
+        var navigationSets = peerInfoNavigationButtonSets(navigationFlags)
+        if self.isSettings && self.controller?.previousItem != nil {
+            // Fork: Settings pushed onto a stack shows the bar's own back button instead of the QR code.
+            navigationSets.normal.left.removeAll(where: { $0 == .qrCode })
+            navigationSets.expanded.left.removeAll(where: { $0 == .qrCode })
+        }
 
         // iPhone Duo: the bar's column takes the icons; the header's title clears what stays in the row.
         let iconsInSideColumn = !layout.presentedInFormSheet && sideColumnRegion(layout: layout, minY: (layout.navigationBarStatusBarHeight ?? 0.0) + 8.0, reservedBelow: (self.controller?.parent as? TabBarController)?.verticalTabBarFrame(for: layout)) != nil

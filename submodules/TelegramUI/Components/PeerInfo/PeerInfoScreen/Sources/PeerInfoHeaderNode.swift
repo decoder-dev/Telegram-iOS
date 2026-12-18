@@ -314,7 +314,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         self.controller = controller
         self.isMediaOnly = isMediaOnly
         self.isAvatarExpanded = !isMediaOnly && avatarInitiallyExpanded
-        self.isOpenedFromChat = isOpenedFromChat
+        self.isInUserChat = isInUserChat
         self.isSettings = isSettings
         self.isMyProfile = isMyProfile
         self.videoCallsEnabled = true
@@ -1551,6 +1551,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             titleAccessibilityText += ", \(presentationData.strings.Message_FakeAccount)"
         case .scam:
             titleAccessibilityText += ", \(presentationData.strings.Message_ScamAccount)"
+        case let .localText(text):
+            titleAccessibilityText += ", " + text
         case .none, .emojiStatus:
             break
         }
