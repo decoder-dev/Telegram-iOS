@@ -20,8 +20,7 @@ class ChatListEmptyInfoItem: ListViewItem {
     
     let selectable: Bool = false
     
-    init(theme: PresentationTheme, strings: PresentationStrings, lottieSettings: LottieRenderingSettings, titleFontSize: CGFloat = 17.0) {
-        self.lottieSettings = lottieSettings
+    init(theme: PresentationTheme, strings: PresentationStrings, titleFontSize: CGFloat = 17.0) {
         self.theme = theme
         self.strings = strings
         self.titleFontSize = titleFontSize

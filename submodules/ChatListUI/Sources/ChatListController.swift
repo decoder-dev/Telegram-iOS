@@ -94,7 +94,7 @@ private final class ContextControllerContentSourceImpl: ContextControllerContent
     }
 }
 
-public class ChatListControllerImpl: TelegramBaseController, ChatListController {
+public class ChatListControllerImpl: TelegramBaseController, ChatListController, ChatListMenuHost {
     private let forkLiveToken = ForkLiveToken(kind: "chat list controller")
 
     private var bananaSnowView: BananaSnowView?
@@ -6584,128 +6584,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             guard let self else {
                 return nil
             }
-            
-            let (accountPeer, limits, _) = result
-            let isPremium = accountPeer?.isPremium ?? false
-            
-            let _ = strongSelf.context.engine.peers.markChatListFeaturedFiltersAsSeen().startStandalone()
-            let (_, filterItems) = filterItemsAndTotalCount
-            
-            // The list keeps an .allChats entry (the server's dialogFilterDefault) without any folders
-            let hasFolders = presetList.contains(where: { filter in
-                if case .filter = filter {
-                    return true
-                }
-                return false
-            })
-            
-            var items: [ContextMenuItem] = []
-            items.append(.action(ContextMenuActionItem(text: hasFolders ? strongSelf.presentationData.strings.ChatList_EditFolders : strongSelf.presentationData.strings.ChatList_AddFolder, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: hasFolders ? "Chat/Context Menu/EditFolder" : "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
-            }, action: { c, f in
-                c?.dismiss(completion: {
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    strongSelf.openFilterSettings()
-                })
-            })))
-            items.append(.action(ContextMenuActionItem(text: ForkPresentationLanguage.prefersRussianStrings ? "Прочитать все чаты" : "Read All Chats", icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadAll"), color: theme.contextMenu.primaryColor)
-            }, action: { c, _ in
-                c?.dismiss(completion: {
-                    self?.presentReadAllChats()
-                })
-            })))
-            
-            if strongSelf.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter != nil {
-                items.append(.separator)
-                
-                items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.ChatList_FolderAllChats, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Chats"), color: theme.contextMenu.primaryColor)
-                }, action: { c, f in
-                    f(.dismissWithoutContent)
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    strongSelf.selectTab(id: .all)
-                })))
-            }
-            
-            if hasFolders {
-                if strongSelf.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter == nil {
-                    items.append(.separator)
-                }
-                
-                var filterCount = 0
-                for case let .filter(id, title, _, data) in presetList {
-                    let filterType = chatListFilterType(data)
-                    var badge: ContextMenuActionBadge?
-                    var isDisabled = false
-                    if !isPremium && filterCount >= limits.maxFoldersCount {
-                        isDisabled = true
-                    }
-                    
-                    for item in filterItems {
-                        if item.0.id == id && item.1 != 0 {
-                            badge = ContextMenuActionBadge(value: "\(item.1)", color: item.2 ? .accent : .inactive)
-                        }
-                    }
-                    items.append(.action(ContextMenuActionItem(text: title.text, entities: title.entities, enableEntityAnimations: title.enableAnimations, badge: badge, icon: { theme in
-                        let imageName: String
-                        if isDisabled {
-                            imageName = "Chat/Context Menu/Lock"
-                        } else {
-                            switch filterType {
-                            case .generic:
-                                imageName = "Chat/Context Menu/List"
-                            case .unmuted:
-                                imageName = "Chat/Context Menu/Unmute"
-                            case .unread:
-                                imageName = "Chat/Context Menu/MarkAsUnread"
-                            case .channels:
-                                imageName = "Chat/Context Menu/Channels"
-                            case .groups:
-                                imageName = "Chat/Context Menu/Groups"
-                            case .bots:
-                                imageName = "Chat/Context Menu/Bots"
-                            case .contacts:
-                                imageName = "Chat/Context Menu/User"
-                            case .nonContacts:
-                                imageName = "Chat/Context Menu/UnknownUser"
-                            }
-                        }
-                        return generateTintedImage(image: UIImage(bundleImageName: imageName), color: theme.contextMenu.primaryColor)
-                    }, action: { _, f in
-                        f(.dismissWithoutContent)
-                        guard let strongSelf = self else {
-                            return
-                        }
-                        if isDisabled {
-                            let context = strongSelf.context
-                            var replaceImpl: ((ViewController) -> Void)?
-                            let controller = PremiumLimitScreen(context: context, subject: .folders, count: strongSelf.foldersCount, action: {
-                                let controller = PremiumIntroScreen(context: context, source: .folders)
-                                replaceImpl?(controller)
-                                return true
-                            })
-                            replaceImpl = { [weak controller] c in
-                                controller?.replace(with: c)
-                            }
-                            if let navigationController = strongSelf.context.sharedContext.mainWindow?.viewController as? NavigationController {
-                                navigationController.pushViewController(controller)
-                            }
-                        } else {
-                            strongSelf.selectTab(id: .filter(id))
-                        }
-                    })))
-                    
-                    filterCount += 1
-                }
-            }
-            
-            let controller = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: .reference(ChatListTabBarContextReferenceContentSource(controller: strongSelf, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
-            strongSelf.context.sharedContext.mainWindow?.presentInGlobalOverlay(controller)
+            return (self.presentationData, self.chatListDisplayNode.effectiveContainerNode.currentItemNode.chatListFilter != nil)
+        }, foldersCount: { [weak self] in
+            return self?.foldersCount ?? 0
+        }, openFilterSettings: { [weak self] in
+            self?.openFilterSettings()
+        }, selectTab: { [weak self] id in
+            self?.selectTab(id: id)
         })
     }
 
@@ -7927,7 +7812,8 @@ private final class ChatListLocationContext {
                         let controller = self.context.sharedContext.makeProxySettingsController(context: self.context)
                         self.presentedProxySettingsController = controller
                         navigationController.pushViewController(controller)
-                    }
+                    },
+                    accessibilityValue: proxyAccessibilityValue
                 )
                 
                 titleContent.hasProxy = false

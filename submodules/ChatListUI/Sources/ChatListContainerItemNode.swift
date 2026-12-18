@@ -168,7 +168,7 @@ final class ChatListContainerItemNode: ASDisplayNode {
                         }
                     }
                     
-                    let emptyNode = ChatListEmptyNode(context: context, subject: subject, isLoading: isLoading, presentationData: strongSelf.presentationData, action: {
+                    let emptyNode = ChatListEmptyNode(context: context, subject: subject, isLoading: isLoading, hidesButton: strongSelf.isInlineMode && (strongSelf.controller?.isSideList ?? false), presentationData: strongSelf.presentationData, action: {
                         self?.emptyAction(filter)
                     }, secondaryAction: {
                         self?.secondaryEmptyAction()

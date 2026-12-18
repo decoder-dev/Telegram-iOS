@@ -58,7 +58,7 @@ public final class ChatListEmptyNode: ASDisplayNode {
     private var globalPrivacySettings: GlobalPrivacySettings = .default
     private var archiveSettingsDisposable: Disposable?
     
-    init(context: AccountContext, subject: Subject, isLoading: Bool, presentationData: PresentationData, action: @escaping () -> Void, secondaryAction: @escaping () -> Void, openArchiveSettings: @escaping () -> Void) {
+    init(context: AccountContext, subject: Subject, isLoading: Bool, hidesButton: Bool = false, presentationData: PresentationData, action: @escaping () -> Void, secondaryAction: @escaping () -> Void, openArchiveSettings: @escaping () -> Void) {
         self.context = context
         let theme = presentationData.theme
         self.theme = theme
@@ -401,7 +401,7 @@ public final class ChatListEmptyNode: ASDisplayNode {
         }
     }
     
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if self.contentScrollNode.supernode === self && !self.contentScrollNode.isHidden && self.contentScrollNode.frame.contains(point) {
             let scrollView = self.contentScrollNode.view
             if scrollView.isScrollEnabled {

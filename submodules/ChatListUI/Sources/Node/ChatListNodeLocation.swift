@@ -122,12 +122,8 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
     // folder's excludeArchived flag (including pinned / explicitly included peers).
     let includeAdditionalPeerGroupIds: [PeerGroupId] = []
     
-    var messageTagSummary: ChatListMessageTagSummaryResultCalculation?
-    if (filter.excludeRead || filter.excludeMuted) && !ForkRemovePingsSettings.enabled {
-        messageTagSummary = ChatListMessageTagSummaryResultCalculation(addCount: ChatListMessageTagSummaryResultComponent(tag: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud), subtractCount: ChatListMessageTagActionsSummaryResultComponent(type: PendingMessageActionType.consumeUnseenPersonalMessage, namespace: Namespaces.Message.Cloud))
-    }
     var messageCounterKind: MessageCounterKind?
-    if filter.excludeRead || filter.excludeMuted {
+    if (filter.excludeRead || filter.excludeMuted) && !ForkRemovePingsSettings.enabled {
         messageCounterKind = .mention
     }
     return ChatListFilterPredicate(includePeerIds: includePeers, excludePeerIds: excludePeers, pinnedPeerIds: filter.includePeers.pinnedPeers, messageCounterKind: messageCounterKind, includeAdditionalPeerGroupIds: includeAdditionalPeerGroupIds, include: { peer, isMuted, isUnread, isContact, messageTagSummaryResult in

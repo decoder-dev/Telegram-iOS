@@ -932,7 +932,7 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
         case let .ArchiveIntro(presentationData):
             return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListArchiveInfoItem(theme: presentationData.theme, strings: presentationData.strings), directionHint: entry.directionHint)
         case let .EmptyIntro(presentationData):
-            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyInfoItem(theme: presentationData.theme, strings: presentationData.strings, lottieSettings: context.lottieRenderingSettings, titleFontSize: 17.0), directionHint: entry.directionHint)
+            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyInfoItem(theme: presentationData.theme, strings: presentationData.strings, titleFontSize: presentationData.fontSize.baseDisplaySize), directionHint: entry.directionHint)
         case let .SectionHeader(presentationData, displayHide):
             return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListSectionHeaderItem(theme: presentationData.theme, strings: presentationData.strings, hide: displayHide ? {
                 hideChatListContacts(context: context)
@@ -1264,7 +1264,7 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
             case let .ArchiveIntro(presentationData):
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListArchiveInfoItem(theme: presentationData.theme, strings: presentationData.strings), directionHint: entry.directionHint)
             case let .EmptyIntro(presentationData):
-                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyInfoItem(theme: presentationData.theme, strings: presentationData.strings, lottieSettings: context.lottieRenderingSettings, titleFontSize: 17.0), directionHint: entry.directionHint)
+                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyInfoItem(theme: presentationData.theme, strings: presentationData.strings, titleFontSize: presentationData.fontSize.baseDisplaySize), directionHint: entry.directionHint)
             case let .SectionHeader(presentationData, displayHide):
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListSectionHeaderItem(theme: presentationData.theme, strings: presentationData.strings, hide: displayHide ? {
                     hideChatListContacts(context: context)
@@ -1534,6 +1534,7 @@ public final class ChatListNode: ListViewImpl {
     }
     
     private var currentLocation: ChatListNodeLocation?
+    private lazy var messageCounterContext: Int = ObjectIdentifier(self).hashValue
     /// Defaults to true, as upstream: a list paginates as soon as the user scrolls it. Nothing in the main chat list
     /// ever activated a list that started out paused, so a false default left every tab on its first page of chats.
     private(set) var isActiveForFolderPagination: Bool = true
@@ -2250,8 +2251,9 @@ public final class ChatListNode: ListViewImpl {
             self.chatListLocation.get() |> distinctUntilChanged,
             bananaRemovePingsEnabled()
         )
-        |> mapToSignal { listLocation, _ -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in
-            var viewUpdate = chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
+        |> mapToSignal { request, _ -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in
+            let listLocation = request.location
+            var viewUpdate = chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: request.unreadOnly)
             if showsLocalPins && listLocation.filter == nil {
                 viewUpdate = viewUpdate
                 |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
@@ -2613,7 +2615,7 @@ public final class ChatListNode: ListViewImpl {
             storageInfo,
             combineLatest(savedMessagesPeer, forkExtrasSettings(accountManager: context.sharedContext.accountManager)
             |> map { settings -> [Bool] in [settings.hideProxySponsor, settings.hideEmptyReplyDrafts] }
-            |> distinctUntilChanged),
+            |> distinctUntilChanged(isEqual: { $0 == $1 })),
             chatListViewUpdateForFilters,
             self.statePromise.get(),
             contacts,
@@ -3673,7 +3675,18 @@ public final class ChatListNode: ListViewImpl {
         })
     }
 
+    override public func didEnterHierarchy() {
+        super.didEnterHierarchy()
+        self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: true)
+    }
+
+    override public func didExitHierarchy() {
+        super.didExitHierarchy()
+        self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: false)
+    }
+
     deinit {
+        self.context.account.viewTracker.endMessageCounterContext(context: self.messageCounterContext)
         if let TelegramShadowBanObserver = self.TelegramShadowBanObserver {
             NotificationCenter.default.removeObserver(TelegramShadowBanObserver)
         }

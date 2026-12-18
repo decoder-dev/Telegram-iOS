@@ -1391,6 +1391,7 @@ private let telegramCodeRegex = try? NSRegularExpression(pattern: "(?<=: )\\b\\d
 private let loginCodeRegex = try? NSRegularExpression(pattern: "\\b\\d{5,8}\\b", options: [])
 
 public class ChatListItemNode: ItemListRevealOptionsItemNode {
+    var nextSideListHighlightKey: ChatListSideListHighlightKey?
     /// How much smaller the avatar is in the compact chat list.
     static let compactAvatarDivisor: CGFloat = 1.3
 

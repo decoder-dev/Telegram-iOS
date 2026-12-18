@@ -187,67 +187,9 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
                             }
                         }
                     }
-                    // Archived chats are always excluded from folder unread badges.
-                    // (Previously merged archive totals when !data.excludeArchived.)
-                    for peerId in expand(data.includePeers.peers + data.includePeers.pinnedPeers) {
-                        if let (tag, peerCount, hasUnmuted, groupIdValue, isMuted) = peerTagAndCount[peerId], peerCount != 0, let groupId = groupIdValue {
-                            // Skip archived peers that were explicitly included in the folder.
-                            if groupId == Namespaces.PeerGroup.archive {
-                                continue
-                            }
-                            var matches = true
-                            if tags.contains(tag) {
-                                if isMuted && data.excludeMuted {
-                                } else {
-                                    matches = false
-                                }
-                            }
-                            if matches {
-                                let matchesGroup: Bool
-                                switch groupId {
-                                case .root:
-                                    matchesGroup = true
-                                case .group:
-                                    // Archived peers never contribute to folder badges.
-                                    matchesGroup = false
-                                }
-                                if matchesGroup && peerCount != 0 {
-                                    count += 1
-                                    if hasUnmuted {
-                                        unmutedUnreadCount += 1
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    for peerId in expand(data.excludePeers) {
-                        if let (tag, peerCount, _, groupIdValue, isMuted) = peerTagAndCount[peerId], peerCount != 0, let groupId = groupIdValue {
-                            var matches = false
-                            if tags.contains(tag) {
-                                matches = true
-                                if isMuted && data.excludeMuted {
-                                    matches = false
-                                }
-                            }
-                            
-                            if matches {
-                                let matchesGroup: Bool
-                                switch groupId {
-                                case .root:
-                                    matchesGroup = true
-                                case .group:
-                                    // Archived peers never contribute to folder badges.
-                                    matchesGroup = false
-                                }
-                                if matchesGroup && peerCount != 0 {
-                                    count -= 1
-                                    if !isMuted {
-                                        unmutedUnreadCount -= 1
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    let correction = chatListFilterBadgeCorrection(data: data, accountPeerId: context.account.peerId, unreadChats: unreadChats, secretChatsByUserId: secretChatsByUserId, userIdBySecretChatId: userIdBySecretChatId)
+                    count += correction.count
+                    unmutedUnreadCount += correction.unmuted
                 }
                 result.append((filter, max(0, count), unmutedUnreadCount > 0))
             }
@@ -356,7 +298,7 @@ func chatListFilterBadgeCorrection(data: ChatListFilterData, accountPeerId: Engi
     var count = 0
     var unmuted = 0
     for peerId in chatListFilterBadgePeerIds(data.includePeers.peers + data.includePeers.pinnedPeers + data.excludePeers + [accountPeerId], secretChatsByUserId: secretChatsByUserId) {
-        guard let chat = unreadChats[peerId] else {
+        guard let chat = unreadChats[peerId], chat.groupId != Namespaces.PeerGroup.archive else {
             continue
         }
         let isGroupListed: Bool

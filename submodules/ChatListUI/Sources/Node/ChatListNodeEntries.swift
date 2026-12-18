@@ -358,7 +358,7 @@ public enum ChatListNodeEntry: Comparable, Identifiable {
         }
     }
     
-    struct GroupReferenceEntryData: Equatable {
+    public struct GroupReferenceEntryData: Equatable {
         var index: EngineChatList.Item.Index
         var presentationData: ChatListPresentationData
         var groupId: EngineChatList.Group
