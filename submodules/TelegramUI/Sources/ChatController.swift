@@ -845,7 +845,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         default:
             // Flat classic Telegram iOS 12 chat chrome: opaque bar, text/icon Back, no Liquid Glass capsules.
             navigationBarPresentationData = NavigationBarPresentationData(
-                theme: ChatController.makeClassicChatNavigationBarTheme(presentationTheme: self.presentationData.theme, hideBadge: false),
+                theme: ChatControllerImpl.makeClassicChatNavigationBarTheme(presentationTheme: self.presentationData.theme, hideBadge: false),
                 strings: NavigationBarStrings(presentationStrings: self.presentationData.strings)
             )
         }
@@ -7761,7 +7761,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     func updateNavigationBarPresentation() {
         let presentationTheme = self.forcedNavigationBarTheme ?? self.presentationData.theme
-        let navigationBarTheme = ChatController.makeClassicChatNavigationBarTheme(
+        let navigationBarTheme = ChatControllerImpl.makeClassicChatNavigationBarTheme(
             presentationTheme: presentationTheme,
             hideBadge: self.forcedNavigationBarTheme != nil
         )

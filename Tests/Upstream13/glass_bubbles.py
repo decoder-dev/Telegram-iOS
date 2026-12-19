@@ -54,7 +54,7 @@ class GlassSurfaces(unittest.TestCase):
         # no left Ai+attach stack, ~5pt outlined rectangle, flat Send label on the bar (not a disc).
         # Chat nav also classic: opaque bar + classicBackgroundColor so Back/avatar Liquid Glass capsules stay off.
         chat_controller = read('submodules/TelegramUI/Sources/ChatController.swift')
-        self.assertIn('makeClassicChatNavigationBarTheme', chat_controller)
+        self.assertIn('ChatControllerImpl.makeClassicChatNavigationBarTheme', chat_controller)
         self.assertIn('classicBackgroundColor: bar.opaqueBackgroundColor', chat_controller)
         chat_node = read('submodules/TelegramUI/Sources/ChatControllerNode.swift')
         self.assertIn('enableBlur: false', chat_node)
