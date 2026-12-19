@@ -48,6 +48,7 @@ class GlassSurfaces(unittest.TestCase):
         tab_bar = read('submodules/TabBarUI/Sources/TabBarContollerNode.swift')
         self.assertIn('let usesClassicAppearance = true', tab_bar)
         self.assertIn('usesClassicAppearance: usesClassicAppearance', tab_bar)
+        self.assertIn('let tabBarSideInset: CGFloat = 0.0', tab_bar)
         self.assertIn('usesClassicAppearance: true', read('submodules/SettingsUI/Sources/BananaTabBarPreviewItem.swift'))
         # App-wide classic nav: opaque bar + no Liquid Glass Back capsules (Appearance, Extras, …).
         self.assertIn('classicBackgroundColor: classicBackground', read('submodules/TelegramPresentationData/Sources/ComponentsThemes.swift'))
