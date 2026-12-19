@@ -94,7 +94,7 @@ public final class SearchBarPlaceholderContentView: UIView {
         self.plainBackgroundView = UIImageView()
         
         switch fieldStyle {
-        case .legacy, .modern, .classic:
+        case .legacy, .modern:
             self.glassBackgroundContainerView = nil
             self.glassBackgroundView = nil
         case .inlineNavigation, .glass:
@@ -325,15 +325,7 @@ public final class SearchBarPlaceholderContentView: UIView {
         }
         
         let outerAlpha = min(0.3, params.expansionProgress) / 0.3
-        // Classic is a flat iOS 12 rounded-rect (small radius). Other plain styles keep the
-        // stadium ends that modern/legacy search placeholders historically used.
-        let cornerRadius: CGFloat
-        switch self.fieldStyle {
-        case .classic:
-            cornerRadius = self.fieldStyle.cornerDiameter / 2.0
-        case .legacy, .modern, .inlineNavigation, .glass:
-            cornerRadius = height * 0.5
-        }
+        let cornerRadius = height * 0.5
         
         if self.plainBackgroundView.layer.cornerRadius != cornerRadius {
             if !transition.isAnimated {

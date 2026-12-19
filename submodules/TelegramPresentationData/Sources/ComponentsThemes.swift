@@ -48,12 +48,12 @@ public extension ToolbarTheme {
 public extension NavigationBarTheme {
     convenience init(rootControllerTheme: PresentationTheme, hideBadge: Bool = false, edgeEffectColor: UIColor? = nil, glassStyle: NavigationBar.GlassStyle = .default) {
         let theme = rootControllerTheme.rootController.navigationBar
-        // Classic Telegram iOS 12 chrome: opaque bar + classicBackgroundColor turns off Liquid Glass
-        // Back/avatar capsules app-wide (Appearance, Extras, chat list, settings).
+        // The system bar in every theme (Apple HIG, iOS 26 Liquid Glass): the capsules are clear glass, never washed
+        // with a theme's accent. Glyphs keep the theme's button color, a role of its own beside the title's
+        // (LiquidThemeTests pins the two apart), as an app's tint colors UIKit's bar items.
         let buttonColor = theme.buttonColor
         let glassTintColor: UIColor? = nil
-        let classicBackground = edgeEffectColor ?? theme.opaqueBackgroundColor
-        self.init(overallDarkAppearance: rootControllerTheme.overallDarkAppearance, buttonColor: buttonColor, disabledButtonColor: theme.disabledButtonColor, primaryTextColor: theme.primaryTextColor, badgeBackgroundColor: hideBadge ? .clear : theme.badgeBackgroundColor, badgeTextColor: hideBadge ? .clear : theme.badgeTextColor, edgeEffectColor: edgeEffectColor ?? rootControllerTheme.list.plainBackgroundColor, accentButtonColor: rootControllerTheme.list.itemCheckColors.fillColor, accentDisabledButtonColor: rootControllerTheme.chat.inputPanel.panelControlDisabledColor, accentForegroundColor: rootControllerTheme.list.itemCheckColors.foregroundColor, glassStyle: glassStyle, glassTintColor: glassTintColor, classicBackgroundColor: classicBackground, classicSeparatorColor: theme.separatorColor)
+        self.init(overallDarkAppearance: rootControllerTheme.overallDarkAppearance, buttonColor: buttonColor, disabledButtonColor: theme.disabledButtonColor, primaryTextColor: theme.primaryTextColor, badgeBackgroundColor: hideBadge ? .clear : theme.badgeBackgroundColor, badgeTextColor: hideBadge ? .clear : theme.badgeTextColor, edgeEffectColor: edgeEffectColor ?? rootControllerTheme.list.plainBackgroundColor, accentButtonColor: rootControllerTheme.list.itemCheckColors.fillColor, accentDisabledButtonColor: rootControllerTheme.chat.inputPanel.panelControlDisabledColor, accentForegroundColor: rootControllerTheme.list.itemCheckColors.foregroundColor, glassStyle: glassStyle, glassTintColor: glassTintColor)
     }
 }
 

@@ -6,6 +6,9 @@
 
 ## [Unreleased]
 
+### Changed
+- Restored official Telegram iOS 13.5 chrome: glass composer with the circular send control, floating tab bar with icons, glass chat-list search, and Liquid Glass navigation / chat headers. Homemade classic iOS 12 restyles (flat 4–5pt fields, blue text Send, docked tab bar) are gone. BananaGram fork features stay.
+
 ### Security
 - Calls: a short audio frame from the other side right after silence (comfort noise) no longer overruns a heap buffer in WebRTC's NetEq (CVE-2026-9119, ported from Telegram 13.1.3). The WebRTC submodule moves to 590a8b23dd; `//third-party/webrtc:neteq_normal_test` pins the fix.
 

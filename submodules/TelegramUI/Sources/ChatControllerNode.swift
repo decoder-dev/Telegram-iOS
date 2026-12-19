@@ -292,7 +292,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private let inputPanelOverlayNode: SparseNode
     private let inputPanelClippingNode: SparseNode
     let inputPanelBackgroundNode: NavigationBackgroundNode
-    private let inputPanelSeparator = ASDisplayNode()
     
     private var intrinsicInputPanelBackgroundNodeSize: CGSize?
     private var inputPanelBottomBackgroundSeparatorBaseOffset: CGFloat = 0.0
@@ -1088,15 +1087,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.inputPanelOverlayNode = SparseNode()
         self.inputPanelClippingNode = SparseNode()
         
-        // Classic pre–Liquid Glass composer strip: opaque edge-to-edge panel with a hairline
-        // separator (Telegram iOS 12 / earlier BananaGram restore). Blur + alpha < 0.95 on
-        // NavigationBackgroundNode reads as a frosted float under the field; keep blur off.
-        let inputPanelTheme = self.chatPresentationInterfaceState.theme.chat.inputPanel
-        if case let .color(color) = self.chatPresentationInterfaceState.chatWallpaper, UIColor(rgb: color).isEqual(inputPanelTheme.panelBackgroundColorNoWallpaper) {
-            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: inputPanelTheme.panelBackgroundColorNoWallpaper.withAlphaComponent(1.0), enableBlur: false)
+        if case let .color(color) = self.chatPresentationInterfaceState.chatWallpaper, UIColor(rgb: color).isEqual(self.chatPresentationInterfaceState.theme.chat.inputPanel.panelBackgroundColorNoWallpaper) {
+            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: .clear)
             self.usePlainInputSeparator = true
         } else {
-            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: inputPanelTheme.panelBackgroundColor.withAlphaComponent(1.0), enableBlur: false)
+            self.inputPanelBackgroundNode = NavigationBackgroundNode(color: .clear)
             self.usePlainInputSeparator = false
             self.plainInputSeparatorAlpha = nil
         }
@@ -1225,9 +1220,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.inputPanelContainerNode.addSubnode(self.inputPanelClippingNode)
         self.inputPanelContainerNode.addSubnode(self.inputPanelOverlayNode)
         self.inputPanelClippingNode.addSubnode(self.inputPanelBackgroundNode)
-        self.inputPanelSeparator.isLayerBacked = true
-        self.inputPanelSeparator.backgroundColor = self.chatPresentationInterfaceState.theme.chat.inputPanel.panelSeparatorColor
-        self.inputPanelBackgroundNode.addSubnode(self.inputPanelSeparator)
         
         self.wrappingNode.contentNode.addSubnode(self.messageTransitionNode.overlayContainerNode)
 
@@ -3193,13 +3185,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         transition.updatePosition(node: self.inputPanelOverlayNode, position: CGRect(origin: apparentInputBackgroundFrame.origin, size: layout.size).center, beginWithCurrentState: true)
         transition.updateBounds(node: self.inputPanelOverlayNode, bounds: CGRect(origin: CGPoint(x: 0.0, y: apparentInputBackgroundFrame.origin.y), size: layout.size), beginWithCurrentState: true)
         transition.updateFrame(node: self.inputPanelBackgroundNode, frame: apparentInputBackgroundFrame, beginWithCurrentState: true)
-        let hasInputPanel = apparentInputBackgroundFrame.height > 0.0 && !self.dismissedAsOverlay
-        let inputVisible = (layout.inputHeight ?? 0.0) > 0.0 || self.inputNode != nil
-        let bottom = layout.size.height - (inputVisible ? insets.bottom : 0.0)
-        let backdropSize = CGSize(width: apparentInputBackgroundFrame.width, height: max(apparentInputBackgroundFrame.height, bottom - apparentInputBackgroundFrame.minY))
-        self.inputPanelBackgroundNode.update(size: hasInputPanel ? backdropSize : .zero, transition: transition)
-        self.inputPanelBackgroundNode.isHidden = !hasInputPanel
-        transition.updateFrame(node: self.inputPanelSeparator, frame: CGRect(x: 0.0, y: 0.0, width: backdropSize.width, height: UIScreenPixel))
         
         if let headerPanelsComponentView = self.headerPanelsView?.view, let headerPanelsSize {
             sidePanelTopInset += 8.0
@@ -4286,10 +4271,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     self.plainInputSeparatorAlpha = nil
                 }
                                 
-                let inputPanelTheme = self.chatPresentationInterfaceState.theme.chat.inputPanel
-                let panelColor = (self.usePlainInputSeparator ? inputPanelTheme.panelBackgroundColorNoWallpaper : inputPanelTheme.panelBackgroundColor).withAlphaComponent(1.0)
-                self.inputPanelBackgroundNode.updateColor(color: panelColor, enableBlur: false, transition: .immediate)
-                self.inputPanelSeparator.backgroundColor = inputPanelTheme.panelSeparatorColor
                 self.updatePlainInputSeparator(transition: .immediate)
 
                 if self.ownsBackgroundNode {
@@ -6279,7 +6260,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         
         resolvedValue *= 1.0 - self.inputPanelContainerNode.expansionFraction
-        transition.updateAlpha(node: self.inputPanelSeparator, alpha: resolvedValue)
+        let _ = resolvedValue
     }
     
     private var previousConfettiAnimationTimestamp: Double?

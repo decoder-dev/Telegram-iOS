@@ -180,8 +180,7 @@ func makeLiquidPresentationTheme(_ theme: PresentationTheme, updateWallpaper: Bo
             outgoingCheckColor: .white
         ),
         inputPanel: theme.chat.inputPanel.withUpdated(
-            // Opaque docked strip (classic composer) — alpha < 0.95 would enable NavigationBackground blur.
-            panelBackgroundColor: palette.background,
+            panelBackgroundColor: palette.background.withAlphaComponent(0.9),
             panelBackgroundColorNoWallpaper: palette.background,
             panelSeparatorColor: palette.separator,
             panelControlAccentColor: palette.accent,

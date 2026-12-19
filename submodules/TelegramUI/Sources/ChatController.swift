@@ -843,14 +843,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         case .inline, .standard(.embedded):
             navigationBarPresentationData = nil
         default:
-            // Flat classic Telegram iOS 12 chat chrome: opaque bar, text/icon Back, no Liquid Glass capsules.
-            navigationBarPresentationData = NavigationBarPresentationData(
-                theme: ChatControllerImpl.makeClassicChatNavigationBarTheme(presentationTheme: self.presentationData.theme, hideBadge: false),
-                strings: NavigationBarStrings(presentationStrings: self.presentationData.strings)
-            )
+            navigationBarPresentationData = NavigationBarPresentationData(presentationData: self.presentationData, hideBackground: false, hideBadge: false, glassStyle: .default)
         }
         
-        self.moreBarButton = MoreHeaderButton(color: self.presentationData.theme.rootController.navigationBar.buttonColor)
+        self.moreBarButton = MoreHeaderButton(color: self.presentationData.theme.chat.inputPanel.panelControlColor)
         self.moreBarButton.isUserInteractionEnabled = true
         
         super.init(context: context, navigationBarPresentationData: navigationBarPresentationData)
@@ -7738,37 +7734,21 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.currentContextController?.updateTheme(presentationData: self.presentationData)
     }
     
-    /// Opaque classic bar for the chat screen: `classicBackgroundColor` turns on `usesClassicAppearance`, which hides
-    /// the Liquid Glass Back/avatar capsules and draws the iOS 12 chevron (+ badge or "Back") instead of a glass pill.
-    /// Kept out of `ComponentsThemes` so the shared default bar stays glass (pinned by `glass_bubbles`).
-    private static func makeClassicChatNavigationBarTheme(presentationTheme: PresentationTheme, hideBadge: Bool) -> NavigationBarTheme {
-        let bar = presentationTheme.rootController.navigationBar
-        return NavigationBarTheme(
-            overallDarkAppearance: presentationTheme.overallDarkAppearance,
-            buttonColor: bar.buttonColor,
-            disabledButtonColor: bar.disabledButtonColor,
-            primaryTextColor: bar.primaryTextColor,
-            badgeBackgroundColor: hideBadge ? .clear : bar.badgeBackgroundColor,
-            badgeTextColor: hideBadge ? .clear : bar.badgeTextColor,
-            edgeEffectColor: bar.opaqueBackgroundColor,
-            accentButtonColor: presentationTheme.list.itemCheckColors.fillColor,
-            accentDisabledButtonColor: presentationTheme.chat.inputPanel.panelControlDisabledColor,
-            accentForegroundColor: presentationTheme.list.itemCheckColors.foregroundColor,
-            classicBackgroundColor: bar.opaqueBackgroundColor,
-            classicSeparatorColor: bar.separatorColor
-        )
-    }
-    
     func updateNavigationBarPresentation() {
-        let presentationTheme = self.forcedNavigationBarTheme ?? self.presentationData.theme
-        let navigationBarTheme = ChatControllerImpl.makeClassicChatNavigationBarTheme(
-            presentationTheme: presentationTheme,
-            hideBadge: self.forcedNavigationBarTheme != nil
-        )
+        let navigationBarTheme: NavigationBarTheme
+        
+        let presentationTheme: PresentationTheme
+        if let forcedNavigationBarTheme = self.forcedNavigationBarTheme {
+            presentationTheme = forcedNavigationBarTheme
+            navigationBarTheme = NavigationBarTheme(rootControllerTheme: forcedNavigationBarTheme, hideBadge: true, edgeEffectColor: .clear, glassStyle: self.presentationInterfaceState.preferredGlassType == .clear ? .clear : .default)
+        } else {
+            presentationTheme = self.presentationData.theme
+            navigationBarTheme = NavigationBarTheme(rootControllerTheme: self.presentationData.theme, hideBadge: false, edgeEffectColor: .clear, glassStyle: self.presentationInterfaceState.preferredGlassType == .clear ? .clear : .default)
+        }
         
         self.navigationBar?.updatePresentationData(NavigationBarPresentationData(theme: navigationBarTheme, strings: NavigationBarStrings(presentationStrings: self.presentationData.strings)), transition: .immediate)
         
-        self.moreBarButton.updateColor(color: presentationTheme.rootController.navigationBar.buttonColor)
+        self.moreBarButton.updateColor(color: presentationTheme.chat.inputPanel.panelControlColor)
     }
     
     /// The chat's pinned list: `.unresolved` until it has answered, i.e. the history has loaded and the `.pinned`

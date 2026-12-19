@@ -379,10 +379,9 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         }
     }
     
-    /// Classic composer never uses Liquid Glass on the send disc (paid-send keeps its own colour path).
+    /// Bubble mode off: whether the send button is glass (not a paid one, which keeps its own colour).
     public func usesSendButtonGlass(interfaceState: ChatPresentationInterfaceState) -> Bool {
-        let _ = interfaceState
-        return false
+        return !interfaceState.bubbleCorners.bubbleMode && self.customSendColor == nil
     }
     
     /// System glass does not follow its container's alpha, so the panel shows and hides the glass together with
@@ -479,9 +478,11 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         }
     
         transition.updateFrame(view: self.micButtonBackgroundView, frame: CGRect(origin: CGPoint(), size: size))
-        // Classic composer: no Liquid Glass mic disc (recording blob still covers the control when active).
-        let _ = interfaceState.inputTextPanelState.mediaRecordingState != nil
-        self.micButtonBackgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: ComponentTransition(transition))
+        // While recording, the recording blob stands in for this button. On iOS 26 the circle is system glass, which
+        // does not follow its view's alpha (the panel's fade-out leaves it on screen, under the translucent blob), so
+        // it is dissolved through the glass itself.
+        let isRecording = interfaceState.inputTextPanelState.mediaRecordingState != nil
+        self.micButtonBackgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark:  interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: true, isVisible: !isRecording && !self.hidesMicBackground, transition: ComponentTransition(transition))
         
         transition.updatePosition(layer: self.micButton.layer, position: CGRect(origin: CGPoint(), size: size).center)
         transition.updateBounds(layer: self.micButton.layer, bounds: CGRect(origin: CGPoint(), size: size))
@@ -651,16 +652,13 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
             }
             self.sendButtonGlassParams = (glassFrame.size, interfaceState.theme.overallDarkAppearance, glassTintColor, true)
             self.applySendButtonGlass(transition: glassTransition)
-        } else {
-            // Classic: flat Send/Apply/Schedule label or glyph on the bar — no separate circular well.
-            if let glassContainer = self.sendButtonGlassContainer {
-                self.sendButtonGlassContainer = nil
-                self.sendButtonGlassView = nil
-                self.sendButtonGlassParams = nil
-                self.sendButtonGlassTintColor = nil
-                glassContainer.removeFromSuperview()
-            }
-            transition.updateAlpha(layer: self.sendButtonBackgroundView.layer, alpha: self.customSendColor != nil ? 1.0 : 0.0)
+        } else if let glassContainer = self.sendButtonGlassContainer {
+            self.sendButtonGlassContainer = nil
+            self.sendButtonGlassView = nil
+            self.sendButtonGlassParams = nil
+            self.sendButtonGlassTintColor = nil
+            glassContainer.removeFromSuperview()
+            transition.updateAlpha(layer: self.sendButtonBackgroundView.layer, alpha: 1.0)
         }
         
         if starsAmount == nil {
@@ -707,7 +705,7 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         
         transition.updateFrame(view: self.expandMediaInputButton, frame: CGRect(origin: CGPoint(), size: size))
         transition.updateFrame(view: self.expandMediaInputButtonBackgroundView, frame: CGRect(origin: CGPoint(), size: size))
-        self.expandMediaInputButtonBackgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: ComponentTransition(transition))
+        self.expandMediaInputButtonBackgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: true, transition: ComponentTransition(transition))
         if let image = self.expandMediaInputButtonIcon.image {
             let expandIconFrame = CGRect(origin: CGPoint(x: floor((size.width - image.size.width) * 0.5), y: floor((size.height - image.size.height) * 0.5)), size: image.size)
             self.expandMediaInputButtonIcon.center = expandIconFrame.center

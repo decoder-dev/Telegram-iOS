@@ -132,8 +132,7 @@ private func makeBananaGramTheme(dark: Bool, halloween: Bool = false) -> Present
         withoutWallpaper: incoming.bubble.withoutWallpaper.withUpdated(fill: [raisedSurface], highlightedFill: raisedSurface.withMultipliedBrightnessBy(dark ? 1.15 : 0.95))
     )
     let inputPanel = theme.chat.inputPanel.withUpdated(
-        // Opaque docked composer strip (no frosted panel under the field).
-        panelBackgroundColor: surface,
+        panelBackgroundColor: surface.withAlphaComponent(0.94),
         panelBackgroundColorNoWallpaper: surface,
         panelSeparatorColor: separator,
         panelControlAccentColor: accent,
@@ -165,7 +164,7 @@ private func makeBananaGramTheme(dark: Bool, halloween: Bool = false) -> Present
     )
     let buttonPanel = theme.chat.inputButtonPanel.withUpdated(
         panelSeparatorColor: separator,
-        panelBackgroundColor: surface,
+        panelBackgroundColor: surface.withAlphaComponent(0.94),
         buttonFillColor: dark ? raisedSurface : UIColor(rgb: 0xFFFFFF),
         buttonStrokeColor: separator,
         buttonHighlightedFillColor: highlighted,

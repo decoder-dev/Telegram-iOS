@@ -52,7 +52,7 @@ public class NavigationBarSearchContentNode: NavigationBarContentNode {
         self.displayGlassBackgroundWhenInactive = displayGlassBackgroundWhenInactive
         self.alignPlaceholderToLeftWhenInactive = alignPlaceholderToLeftWhenInactive
         
-        self.placeholderNode = SearchBarPlaceholderNode(fieldStyle: .classic, hasOwnGlassContainer: hasOwnGlassContainer)
+        self.placeholderNode = SearchBarPlaceholderNode(fieldStyle: .glass, hasOwnGlassContainer: hasOwnGlassContainer)
         self.placeholderNode.labelNode.displaysAsynchronously = false
         
         super.init()

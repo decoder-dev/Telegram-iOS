@@ -45,60 +45,36 @@ class GlassSurfaces(unittest.TestCase):
         self.assertIn('LegacyGlassView(frame:', surface)
         for path in ['Telegram/BUILD', 'Telegram/Telegram-iOS/Info.plist', 'Telegram/Telegram-iOS/InfoBazel.plist']:
             self.assertNotIn('UIDesignRequiresCompatibility', read(path))
+        for path in ['submodules/TabBarUI/Sources/TabBarContollerNode.swift', 'submodules/SettingsUI/Sources/BananaTabBarPreviewItem.swift']:
+            self.assertIn('usesClassicAppearance: false', read(path))
+        self.assertNotIn('classicBackgroundColor:', read('submodules/TelegramPresentationData/Sources/ComponentsThemes.swift'))
+        # Official 13.x floating tab bar: iOS 27 system layout insets the platter 21pt from the sides.
         tab_bar = read('submodules/TabBarUI/Sources/TabBarContollerNode.swift')
-        self.assertIn('let usesClassicAppearance = true', tab_bar)
-        self.assertIn('usesClassicAppearance: usesClassicAppearance', tab_bar)
-        self.assertIn('let tabBarSideInset: CGFloat = 0.0', tab_bar)
-        self.assertIn('usesClassicAppearance: true', read('submodules/SettingsUI/Sources/BananaTabBarPreviewItem.swift'))
-        # App-wide classic nav: opaque bar + no Liquid Glass Back capsules (Appearance, Extras, …).
-        self.assertIn('classicBackgroundColor: classicBackground', read('submodules/TelegramPresentationData/Sources/ComponentsThemes.swift'))
-        # Chat-list (and other) search placeholders: flat classic field, not glass capsule.
-        self.assertIn('fieldStyle: .classic', read('submodules/SearchUI/Sources/NavigationBarSearchContentNode.swift'))
-        search_style = read('submodules/SearchBarNode/Sources/SearchBarNode.swift')
-        self.assertIn('case classic', search_style)
-        self.assertIn('/// Flat iOS 12 Telegram search field: small radius, opaque fill (no Liquid Glass capsule).', search_style)
-        self.assertRegex(search_style, r'case \.classic:\s*\n\s*return 10\.0')
-        # Placeholder must apply classic's small radius — not height*0.5 stadium ends.
-        placeholder = read('submodules/SearchBarNode/Sources/SearchBarPlaceholderNode.swift')
-        self.assertIn('case .classic:\n            cornerRadius = self.fieldStyle.cornerDiameter / 2.0', placeholder)
-        self.assertNotRegex(placeholder, r'let cornerRadius = height \* 0\.5')
+        self.assertIn('tabBarSideInset = 21.0', tab_bar)
+        self.assertNotIn('let usesClassicAppearance = true', tab_bar)
+        self.assertNotIn('let tabBarSideInset: CGFloat = 0.0', tab_bar)
+        # Chat-list search stays the official glass capsule, not a homemade classic rounded-rect.
+        self.assertIn('fieldStyle: .glass', read('submodules/SearchUI/Sources/NavigationBarSearchContentNode.swift'))
+        self.assertNotIn('case classic', read('submodules/SearchBarNode/Sources/SearchBarNode.swift'))
 
-    def test_composer_uses_classic_solid_field_not_glass(self):
-        # Flat classic Telegram iOS 12 composer on an opaque docked strip: no glass field/attach/menu/mic,
-        # no left Ai+attach stack, ~4pt outlined rectangle, flat Send label on the bar (not a disc).
-        # Chat nav also classic: opaque bar + classicBackgroundColor so Back/avatar Liquid Glass capsules stay off.
-        chat_controller = read('submodules/TelegramUI/Sources/ChatController.swift')
-        self.assertIn('ChatControllerImpl.makeClassicChatNavigationBarTheme', chat_controller)
-        self.assertIn('classicBackgroundColor: bar.opaqueBackgroundColor', chat_controller)
-        chat_node = read('submodules/TelegramUI/Sources/ChatControllerNode.swift')
-        self.assertIn('enableBlur: false', chat_node)
-        self.assertIn('panelBackgroundColor.withAlphaComponent(1.0)', chat_node)
+    def test_composer_and_shared_controls_use_glass(self):
         panel = read(f'{COMPONENTS}/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift')
-        self.assertIn('classicBarVerticalInset', panel)
-        self.assertIn('classicFieldCornerRadius', panel)
-        self.assertIn('private let classicFieldCornerRadius: CGFloat = 4.0', panel)
-        self.assertIn('classicComposerActionLabelImage', panel)
-        self.assertIn('MediaPicker_Send', panel)
-        self.assertIn('never grow an Ai+attach left stack', panel)
-        self.assertIn('let sendActionButtonsInField = isAgentLayout', panel)
-        self.assertIn('classicTrailingActionX', panel)
-        self.assertIn('self.textInputBackgroundNode.backgroundColor = composerFillColor', panel)
-        self.assertIn('inputStrokeColor.cgColor', panel)
-        self.assertIn('isAgentLayout ? min(16.0, floor(max(minimalInputHeight, fieldBackgroundFrame.height) * 0.5)) : classicFieldCornerRadius', panel)
+        self.assertIn('self.glassBackgroundContainer.listsShownContentForAccessibility = true', panel)
+        self.assertNotIn('classicFieldCornerRadius', panel)
+        self.assertNotIn('classicComposerActionLabelImage', panel)
+        self.assertIn('usesSendButtonGlass(interfaceState:', panel)
         for control in ['attachmentButtonBackground', 'textInputContainerBackgroundView', 'menuButtonBackgroundView']:
             updates = [line for line in panel.splitlines() if f'self.{control}.update(' in line]
             self.assertTrue(updates, control)
-            self.assertTrue(any('isVisible: false' in line for line in updates), control)
+            self.assertTrue(all('isVisible: false' not in line for line in updates), control)
         actions = read(f'{COMPONENTS}/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift')
-        self.assertIn('return false', actions.split('func usesSendButtonGlass', 1)[1].split('func ', 1)[0])
-        self.assertIn('no separate circular well', actions)
-        self.assertIn('flat Send/Apply/Schedule label or glyph', actions)
-        self.assertTrue(any('micButtonBackgroundView.update(' in line and 'isVisible: false' in line for line in actions.splitlines()))
-        liquid = read('submodules/TelegramPresentationData/Sources/LiquidPresentationTheme.swift')
-        self.assertIn('panelBackgroundColor: palette.background,', liquid)
-        self.assertNotIn('panelBackgroundColor: palette.background.withAlphaComponent(0.9)', liquid)
-        banana = read('submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift')
-        self.assertNotIn('panelBackgroundColor: surface.withAlphaComponent(0.94)', banana)
+        self.assertNotIn('return false', actions.split('func usesSendButtonGlass', 1)[1].split('func ', 1)[0])
+        chat_controller = read('submodules/TelegramUI/Sources/ChatController.swift')
+        self.assertNotIn('makeClassicChatNavigationBarTheme', chat_controller)
+        self.assertIn('edgeEffectColor: .clear, glassStyle:', chat_controller)
+        chat_node = read('submodules/TelegramUI/Sources/ChatControllerNode.swift')
+        self.assertIn('NavigationBackgroundNode(color: .clear)', chat_node)
+        self.assertNotIn('enableBlur: false', chat_node)
         self.assertIn('GlassControlPanelComponent(', read('submodules/TabBarUI/Sources/TabBarContollerNode.swift'))
         self.assertIn('self.glass = glass', read('submodules/SolidRoundedButtonNode/Sources/SolidRoundedButtonNode.swift'))
         for name in ['AttachmentController', 'AttachmentPanel']:

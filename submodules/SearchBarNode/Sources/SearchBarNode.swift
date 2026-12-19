@@ -704,7 +704,7 @@ private class SearchBarTextField: UITextField, UIScrollViewDelegate {
         switch self.style {
         case .glass, .inlineNavigation:
             placeholderYOffset += 0.0
-        case .legacy, .modern, .classic:
+        case .legacy, .modern:
             break
         }
         
@@ -839,14 +839,12 @@ public final class SearchBarNodeTheme: Equatable {
 public enum SearchBarStyle {
     case modern
     case legacy
-    /// Flat iOS 12 Telegram search field: small radius, opaque fill (no Liquid Glass capsule).
-    case classic
     case inlineNavigation
     case glass
     
     func font(contentFontSize: CGFloat) -> UIFont {
         switch self {
-        case .modern, .classic, .inlineNavigation, .glass:
+        case .modern, .inlineNavigation, .glass:
             return Font.regular(contentFontSize)
         case .legacy:
             return Font.regular(14.0)
@@ -857,8 +855,6 @@ public enum SearchBarStyle {
         switch self {
         case .modern, .inlineNavigation:
             return 21.0
-        case .classic:
-            return 10.0
         case .glass:
             return 22.0
         case .legacy:
@@ -872,7 +868,7 @@ public enum SearchBarStyle {
             return 48.0
         case .glass:
             return 44.0
-        case .modern, .classic:
+        case .modern:
             return 36.0
         case .legacy:
             return 28.0
@@ -885,7 +881,7 @@ public enum SearchBarStyle {
             return 0.0
         case .glass:
             return 20.0
-        case .modern, .classic:
+        case .modern:
             return 10.0
         case .legacy:
             return 8.0
@@ -1061,7 +1057,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         self.icon = icon
         self.contentFontSize = contentFontSize
         
-        self.inlineSearchPlaceholder = SearchBarPlaceholderNode(fieldStyle: fieldStyle == .glass || fieldStyle == .inlineNavigation ? fieldStyle : .classic, hasOwnGlassContainer: hasOwnGlassContainer)
+        self.inlineSearchPlaceholder = SearchBarPlaceholderNode(fieldStyle: .glass, hasOwnGlassContainer: hasOwnGlassContainer)
                 
         self.backgroundNode = NavigationBackgroundNode(color: theme.background)
         self.backgroundNode.isUserInteractionEnabled = false
@@ -1104,7 +1100,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
             break
         case .inlineNavigation:
             break
-        case .legacy, .modern, .classic:
+        case .legacy, .modern:
             self.addSubnode(self.backgroundNode)
             self.addSubnode(self.separatorNode)
             self.addSubnode(self.textBackgroundNode)
@@ -1114,7 +1110,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         switch self.fieldStyle {
         case .glass, .inlineNavigation:
             break
-        case .legacy, .modern, .classic:
+        case .legacy, .modern:
             self.addSubnode(self.iconNode)
             self.addSubnode(self.cancelButton)
         }
@@ -1229,7 +1225,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         switch self.fieldStyle {
         case .inlineNavigation, .glass:
             verticalOffset = -textBackgroundHeight
-        case .legacy, .modern, .classic:
+        case .legacy, .modern:
             verticalOffset = boundingSize.height - 82.0
         }
         let cancelLabelSize = self.cancelButton.measure(CGSize(width: 100.0, height: CGFloat.infinity))
