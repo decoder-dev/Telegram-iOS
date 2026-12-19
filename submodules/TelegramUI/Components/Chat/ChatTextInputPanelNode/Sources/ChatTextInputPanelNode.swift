@@ -4325,7 +4325,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         // Same trailing slot as mic, on the docked bar (classic). Scale morphs in place.
-        var sendActionButtonsFrame = CGRect(origin: CGPoint(x: isAgentLayout ? (textInputContainerBackgroundFrame.maxX + 6.0) : classicTrailingActionX, y: composerControlsBaselineY - sendActionButtonsSize.height), size: sendActionButtonsSize)
+        let sendActionButtonsFrame = CGRect(origin: CGPoint(x: isAgentLayout ? (textInputContainerBackgroundFrame.maxX + 6.0) : classicTrailingActionX, y: composerControlsBaselineY - sendActionButtonsSize.height), size: sendActionButtonsSize)
         
         let micOccupiesActionSlot = !(sendOccupiesActionSlot || self.extendedSearchLayout || hasSlowmodeButton)
         let sendActionsScale: CGFloat = sendOccupiesActionSlot ? 1.0 : 0.001
