@@ -54,7 +54,14 @@ class GlassSurfaces(unittest.TestCase):
         self.assertIn('classicBackgroundColor: classicBackground', read('submodules/TelegramPresentationData/Sources/ComponentsThemes.swift'))
         # Chat-list (and other) search placeholders: flat classic field, not glass capsule.
         self.assertIn('fieldStyle: .classic', read('submodules/SearchUI/Sources/NavigationBarSearchContentNode.swift'))
-        self.assertIn('case classic', read('submodules/SearchBarNode/Sources/SearchBarNode.swift'))
+        search_style = read('submodules/SearchBarNode/Sources/SearchBarNode.swift')
+        self.assertIn('case classic', search_style)
+        self.assertIn('/// Flat iOS 12 Telegram search field: small radius, opaque fill (no Liquid Glass capsule).', search_style)
+        self.assertRegex(search_style, r'case \.classic:\s*\n\s*return 10\.0')
+        # Placeholder must apply classic's small radius — not height*0.5 stadium ends.
+        placeholder = read('submodules/SearchBarNode/Sources/SearchBarPlaceholderNode.swift')
+        self.assertIn('case .classic:\n            cornerRadius = self.fieldStyle.cornerDiameter / 2.0', placeholder)
+        self.assertNotRegex(placeholder, r'let cornerRadius = height \* 0\.5')
 
     def test_composer_uses_classic_solid_field_not_glass(self):
         # Flat classic Telegram iOS 12 composer on an opaque docked strip: no glass field/attach/menu/mic,

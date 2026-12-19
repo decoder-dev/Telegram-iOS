@@ -54,4 +54,26 @@ final class SearchBarLayoutTests: XCTestCase {
         cancel.sendActions(forControlEvents: .touchUpInside, with: nil)
         XCTAssertEqual(cancellations, 1)
     }
+
+    func testClassicPlaceholderUsesSmallRoundedRectNotStadium() {
+        // SearchBarStyle.classic: height 36, cornerDiameter 10 → radius 5 (not height/2 stadium).
+        let fieldHeight: CGFloat = 36.0
+        let expectedRadius: CGFloat = 5.0
+        let placeholder = SearchBarPlaceholderNode(fieldStyle: .classic, hasOwnGlassContainer: false)
+        _ = placeholder.updateLayout(
+            placeholderString: NSAttributedString(string: "Search"),
+            compactPlaceholderString: nil,
+            constrainedSize: CGSize(width: 320.0, height: fieldHeight),
+            expansionProgress: 1.0,
+            iconColor: .gray,
+            foregroundColor: UIColor(white: 0.9, alpha: 1.0),
+            backgroundColor: .white,
+            controlColor: .gray,
+            displayGlassBackgroundWhenInactive: false,
+            alignPlaceholderToLeftWhenInactive: false,
+            transition: .immediate
+        )
+        XCTAssertEqual(placeholder.backgroundView.layer.cornerRadius, expectedRadius, accuracy: 0.01)
+        XCTAssertLessThan(placeholder.backgroundView.layer.cornerRadius, fieldHeight * 0.5 - 1.0)
+    }
 }
