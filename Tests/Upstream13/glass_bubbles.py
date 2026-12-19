@@ -45,13 +45,19 @@ class GlassSurfaces(unittest.TestCase):
         self.assertIn('LegacyGlassView(frame:', surface)
         for path in ['Telegram/BUILD', 'Telegram/Telegram-iOS/Info.plist', 'Telegram/Telegram-iOS/InfoBazel.plist']:
             self.assertNotIn('UIDesignRequiresCompatibility', read(path))
-        for path in ['submodules/TabBarUI/Sources/TabBarContollerNode.swift', 'submodules/SettingsUI/Sources/BananaTabBarPreviewItem.swift']:
-            self.assertIn('usesClassicAppearance: false', read(path))
-        self.assertNotIn('classicBackgroundColor:', read('submodules/TelegramPresentationData/Sources/ComponentsThemes.swift'))
+        tab_bar = read('submodules/TabBarUI/Sources/TabBarContollerNode.swift')
+        self.assertIn('let usesClassicAppearance = true', tab_bar)
+        self.assertIn('usesClassicAppearance: usesClassicAppearance', tab_bar)
+        self.assertIn('usesClassicAppearance: true', read('submodules/SettingsUI/Sources/BananaTabBarPreviewItem.swift'))
+        # App-wide classic nav: opaque bar + no Liquid Glass Back capsules (Appearance, Extras, …).
+        self.assertIn('classicBackgroundColor: classicBackground', read('submodules/TelegramPresentationData/Sources/ComponentsThemes.swift'))
+        # Chat-list (and other) search placeholders: flat classic field, not glass capsule.
+        self.assertIn('fieldStyle: .classic', read('submodules/SearchUI/Sources/NavigationBarSearchContentNode.swift'))
+        self.assertIn('case classic', read('submodules/SearchBarNode/Sources/SearchBarNode.swift'))
 
     def test_composer_uses_classic_solid_field_not_glass(self):
         # Flat classic Telegram iOS 12 composer on an opaque docked strip: no glass field/attach/menu/mic,
-        # no left Ai+attach stack, ~5pt outlined rectangle, flat Send label on the bar (not a disc).
+        # no left Ai+attach stack, ~4pt outlined rectangle, flat Send label on the bar (not a disc).
         # Chat nav also classic: opaque bar + classicBackgroundColor so Back/avatar Liquid Glass capsules stay off.
         chat_controller = read('submodules/TelegramUI/Sources/ChatController.swift')
         self.assertIn('ChatControllerImpl.makeClassicChatNavigationBarTheme', chat_controller)
@@ -62,6 +68,7 @@ class GlassSurfaces(unittest.TestCase):
         panel = read(f'{COMPONENTS}/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift')
         self.assertIn('classicBarVerticalInset', panel)
         self.assertIn('classicFieldCornerRadius', panel)
+        self.assertIn('private let classicFieldCornerRadius: CGFloat = 4.0', panel)
         self.assertIn('classicComposerActionLabelImage', panel)
         self.assertIn('MediaPicker_Send', panel)
         self.assertIn('never grow an Ai+attach left stack', panel)

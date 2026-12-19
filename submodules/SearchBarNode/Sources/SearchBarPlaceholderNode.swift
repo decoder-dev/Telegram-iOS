@@ -94,7 +94,7 @@ public final class SearchBarPlaceholderContentView: UIView {
         self.plainBackgroundView = UIImageView()
         
         switch fieldStyle {
-        case .legacy, .modern:
+        case .legacy, .modern, .classic:
             self.glassBackgroundContainerView = nil
             self.glassBackgroundView = nil
         case .inlineNavigation, .glass:

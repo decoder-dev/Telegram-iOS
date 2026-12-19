@@ -77,8 +77,8 @@ public let chatTextInputMinFontSize: CGFloat = 5.0
 
 private let minInputFontSize = chatTextInputMinFontSize
 
-/// Classic iOS 12 field: shallow outlined rectangle, not a stadium capsule.
-private let classicFieldCornerRadius: CGFloat = 5.0
+/// Classic iOS 12 field: shallow outlined rectangle, not a stadium capsule (same empty + multiline).
+private let classicFieldCornerRadius: CGFloat = 4.0
 
 /// Flat trailing Send/Done label on the docked bar (no filled disc).
 private func classicComposerActionLabelImage(title: String, color: UIColor) -> UIImage? {
@@ -3984,7 +3984,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.slowmodePlaceholderNode?.isHidden = true
         }
         
-        var nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - accessoryButtonInset, y: textInputContainerBackgroundFrame.height - minimalInputHeight)
+        // Classic: emoji/sticker sits on the field's trailing edge of the bottom text row. Expand (when
+        // multiline) shares that same trailing column at the top — not stacked beside emoji.
+        let classicFieldTrailingInset: CGFloat = 2.0
+        var nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - classicFieldTrailingInset, y: textInputContainerBackgroundFrame.height - minimalInputHeight)
         if isAgentLayout {
             let firstButtonWidth = self.accessoryItemButtons.last?.1.buttonWidth ?? 0.0
             let rowMidY = isAgentCollapsed ? textInputContainerBackgroundFrame.height * 0.5 : textInputContainerBackgroundFrame.height - self.agentToolbarHeight * 0.5
@@ -4736,17 +4739,17 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 self.textInputContainerBackgroundView.contentView.addSubview(expandButton.button)
             }
             expandButton.icon.tintColor = interfaceState.theme.chat.inputPanel.inputControlColor
+            // The expand button always sits in the top-right corner, above the emoji/sticker row — never
+            // inline beside those icons. Same trailing edge as the accessory column (classic Telegram).
+            let isTallPanel = actualTextFieldFrame.height >= 70.0
+            let inputHasText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
             if let image = expandButton.icon.image {
-                let expandButtonSize = CGSize(width: 40.0, height: 40.0)
-                let expandButtonFrame = CGRect(origin: CGPoint(x: textInputContainerBackgroundFrame.width - expandButtonSize.width - 3.0, y: textInputNodeClippingContainerFrame.minY), size: expandButtonSize)
+                let expandButtonSize = CGSize(width: 32.0, height: 32.0)
+                let trailingInset: CGFloat = 2.0
+                let expandButtonFrame = CGRect(origin: CGPoint(x: textInputContainerBackgroundFrame.width - expandButtonSize.width - trailingInset, y: textInputNodeClippingContainerFrame.minY + 2.0), size: expandButtonSize)
                 transition.updateFrame(view: expandButton.button, frame: expandButtonFrame)
                 transition.updateFrame(view: expandButton.icon, frame: image.size.centered(in: expandButtonFrame))
             }
-            // The expand button always sits in the top-right corner, above the send button — never inline with the
-            // text row. It appears whenever the field is tall enough (multi-line) to have room above the send
-            // button, on all panel widths.
-            let isTallPanel = actualTextFieldFrame.height >= 70.0
-            let inputHasText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
             // Not while the words are still coming in: it comes up once the dictation is over.
             let isDictating = self.dictationStorage?.isDictating ?? false
 

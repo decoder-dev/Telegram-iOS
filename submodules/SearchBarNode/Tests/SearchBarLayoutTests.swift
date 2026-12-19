@@ -19,7 +19,7 @@ final class SearchBarLayoutTests: XCTestCase {
 
     func testClearTargetReceivesTouchesBesideTheGlyphAndClearsText() throws {
         for width: CGFloat in [320.0, 393.0, 768.0] {
-            for (style, height): (SearchBarStyle, CGFloat) in [(.legacy, 82.0), (.modern, 54.0), (.glass, 44.0), (.inlineNavigation, 48.0)] {
+            for (style, height): (SearchBarStyle, CGFloat) in [(.legacy, 82.0), (.modern, 54.0), (.classic, 54.0), (.glass, 44.0), (.inlineNavigation, 48.0)] {
                 let theme = makeDefaultPresentationTheme(reference: .day, serviceBackgroundColor: nil)
                 let node = SearchBarNode(theme: SearchBarNodeTheme(theme: theme), presentationTheme: theme, strings: self.strings, fieldStyle: style)
                 node.frame = CGRect(x: 0.0, y: 0.0, width: width, height: height)

@@ -1300,7 +1300,11 @@ public final class TabBarComponent: Component {
             }
 
             transition.setFrame(view: self.backgroundContainer, frame: CGRect(origin: CGPoint(), size: size))
-            self.backgroundContainer.update(size: size, isDark: component.theme.overallDarkAppearance, transition: transition)
+            // Classic mode draws an opaque NavigationBackgroundNode; hide the glass container so no frost remains.
+            self.backgroundContainer.isHidden = usesClassicAppearance
+            if !usesClassicAppearance {
+                self.backgroundContainer.update(size: size, isDark: component.theme.overallDarkAppearance, transition: transition)
+            }
 
             return size
         }

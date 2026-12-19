@@ -284,9 +284,14 @@ final class TabBarControllerNode: ASDisplayNode {
             sideInset = 20.0
         }
 
+        // Classic iOS 12: full-width docked bar (no floating side/bottom inset platter).
+        let usesClassicAppearance = true
         let tabBarBottomInset: CGFloat
         let tabBarSideInset: CGFloat
-        if isSystemLayout {
+        if usesClassicAppearance {
+            tabBarBottomInset = max(params.layout.insets(options: []).bottom, keyboardBottomInset)
+            tabBarSideInset = 0.0
+        } else if isSystemLayout {
             // iOS 27 floats the bar at least 21pt above the bottom edge and from the sides (`minimumPlatterInsets`),
             // and higher by as much as the safe area reaches past the home affordance's 21pt allowance in a 34pt
             // portrait inset.
@@ -391,7 +396,7 @@ final class TabBarControllerNode: ASDisplayNode {
                 axis: sidePlacement == nil ? .horizontal : .vertical,
                 isCompact: tabBarIsCompact(layout: params.layout, sidePlacement: sidePlacement),
                 layout: params.tabBarLayout,
-                usesClassicAppearance: false
+                usesClassicAppearance: usesClassicAppearance
             )),
             environment: {},
             containerSize: sidePlacement?.frame.size ?? CGSize(width: params.layout.size.width - tabBarSideInset * 2.0, height: 100.0)
