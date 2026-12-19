@@ -1830,10 +1830,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         return insets
     }
     
+    /// Classic docked strip: outlined field sits inset in the opaque bar (Telegram iOS 12 /
+    /// earlier BananaGram), not a full-height floating capsule.
+    private static let classicBarVerticalInset: CGFloat = 6.0
+    
     private func textFieldInsets(metrics: LayoutMetrics, bottomInset: CGFloat) -> UIEdgeInsets {
-        var insets = UIEdgeInsets(top: 0.0, left: 8.0, bottom: 0.0, right: 8.0)
+        var insets = UIEdgeInsets(top: Self.classicBarVerticalInset, left: 8.0, bottom: Self.classicBarVerticalInset, right: 8.0)
         if self.isAgentLayout {
-            return insets
+            return UIEdgeInsets(top: 0.0, left: 8.0, bottom: 0.0, right: 8.0)
         }
         if let customLeftAction = self.customLeftAction, case let .toggleExpanded(isVisible, _, _) = customLeftAction, !isVisible {
         } else if let customLeftAction = self.customLeftAction, case .empty = customLeftAction {
@@ -1858,7 +1862,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     override public func minimalHeight(interfaceState: ChatPresentationInterfaceState, metrics: LayoutMetrics) -> CGFloat {
         let textFieldMinHeight = calclulateTextFieldMinHeight(interfaceState, metrics: metrics)
         // Must match panelHeight(textFieldHeight:) for the empty field — same vertical insets.
-        let minimalHeight: CGFloat = textFieldMinHeight + self.textInputViewInternalInsets.top + self.textInputViewInternalInsets.bottom
+        let minimalHeight: CGFloat = textFieldMinHeight + self.textInputViewInternalInsets.top + self.textInputViewInternalInsets.bottom + Self.classicBarVerticalInset * 2.0
         return minimalHeight
     }
 
@@ -2773,7 +2777,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     }
                     self.sendActionButtons.sendButtonHasApplyIcon = sendButtonHasApplyIcon
                     if self.sendActionButtons.sendButtonHasApplyIcon {
-                        self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
+                        if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
+                            self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
+                        } else {
+                            // Classic: 33pt filled Apply composite on the bar (no separate circular well).
+                            self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelApplyButtonImage(interfaceState.theme), for: [])
+                        }
                     } else {
                         if isScheduledMessages {
                             if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
@@ -2782,8 +2791,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                             } else {
                                 self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelScheduleButtonImage(interfaceState.theme), for: [])
                             }
-                        } else {
+                        } else if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
                             self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
+                        } else {
+                            // Classic: 33pt filled Send composite on the bar (LegacyComponents style).
+                            self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelSendButtonImage(interfaceState.theme), for: [])
                         }
                     }
                 }
@@ -3833,7 +3845,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             width: textInputContainerBackgroundFrame.width,
             height: max(0.0, textInputContainerBackgroundFrame.height - accessoryPanelHeight - (accessoryPanelHeight > 0.0 ? 4.0 : 0.0))
         )
-        let fieldCornerRadius = min(18.0, floor(max(minimalInputHeight, fieldBackgroundFrame.height) * 0.5))
+        // Rounded rect on the strip (cap 16), not a full-height stadium capsule.
+        let fieldCornerRadius = min(16.0, floor(max(minimalInputHeight, fieldBackgroundFrame.height) * 0.5))
         self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: fieldCornerRadius, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: textInputContainerBackgroundTransition)
         self.isTextInputGlassInteractive = false
 
@@ -4230,6 +4243,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         // In the agent layout the mic and send buttons sit inside the input container, so they go on its glass and
         // follow it when it is pressed and stretches. Their frames stay in the panel's space and are offset into it.
+        // Classic docked strip: mic/send live on the opaque panel trailing edge (not inside/overflowing
+        // a field capsule). Agent layout still parks them in the field glass.
         let mediaActionButtonsParent: UIView = isAgentLayout ? self.textInputContainerBackgroundView.contentView : self.glassBackgroundContainer.contentView
         let mediaActionButtonsOffset: CGPoint = isAgentLayout ? textInputContainerBackgroundFrame.origin : CGPoint()
         var mediaActionButtonsTransition = transition
@@ -4237,22 +4252,26 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             mediaActionButtonsParent.addSubview(self.mediaActionButtons.view)
             mediaActionButtonsTransition = .immediate
         }
-        // The send button sits inside the input container in every layout (at its trailing end), on its glass, so that
-        // it goes with the glass as that gives under a finger (a drag on a voice draft's trim handles, a tap in the
-        // text). Except where it is live glass of its own (bubble-free mode, outside the agent layout): live glass in a
-        // glass's content renders nothing, so that one stays on the panel's glass, as it was.
-        let sendActionButtonsInField = isAgentLayout || !self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState)
+        let sendActionButtonsInField = isAgentLayout
         let sendActionButtonsParent: UIView = sendActionButtonsInField ? self.textInputContainerBackgroundView.contentView : self.glassBackgroundContainer.contentView
         let sendActionButtonsOffset: CGPoint = sendActionButtonsInField ? textInputContainerBackgroundFrame.origin : CGPoint()
         var sendActionButtonsTransition = transition
         if self.sendActionButtons.view.superview !== sendActionButtonsParent {
             if !sendActionButtonsInField && self.mediaActionButtons.view.superview === sendActionButtonsParent {
-                // On the panel's glass where it always was: under the mic and what the panel puts over both.
                 sendActionButtonsParent.insertSubview(self.sendActionButtons.view, belowSubview: self.mediaActionButtons.view)
             } else {
                 sendActionButtonsParent.addSubview(self.sendActionButtons.view)
             }
             sendActionButtonsTransition = .immediate
+        }
+        
+        // Trailing controls on the bar: field ends before this slot (textFieldInsets.right).
+        let classicTrailingActionX = hideOffset.x + width - rightInset - rightSlowModeInset - 8.0 - max(mediaActionButtonsSize.width, sendActionButtonsSize.width)
+        if !isAgentLayout {
+            mediaActionButtonsFrame.origin.x = classicTrailingActionX
+            if self.extendedSearchLayout || hasSlowmodeButton {
+                mediaActionButtonsFrame.origin.x = width + 8.0
+            }
         }
         
         let mediaActionButtonsHidden = inputHasText || self.extendedSearchLayout || hasMediaDraft || interfaceState.interfaceState.forwardMessageIds != nil || hasSlowmodeButton || isEditingMedia
@@ -4262,13 +4281,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateBounds(node: self.mediaActionButtons, bounds: CGRect(origin: CGPoint(), size: mediaActionButtonsFrame.size))
         self.updateAlwaysAI(peerId: interfaceState.chatLocation.peerId)
         if let dictation = self.dictationStorage {
-            dictation.updateLayout(fieldFrame: textInputContainerBackgroundFrame, cornerRadius: floor(minimalInputHeight * 0.5), micFrame: mediaActionButtonsFrame, accessoryFrame: dictationAccessoryFrame, transition: transition)
+            dictation.updateLayout(fieldFrame: textInputContainerBackgroundFrame, cornerRadius: min(16.0, floor(minimalInputHeight * 0.5)), micFrame: mediaActionButtonsFrame, accessoryFrame: dictationAccessoryFrame, transition: transition)
         }
         if let (rect, containerSize) = self.absoluteRect {
             self.mediaActionButtons.updateAbsoluteRect(CGRect(x: rect.origin.x + mediaActionButtonsFrame.origin.x, y: rect.origin.y + mediaActionButtonsFrame.origin.y, width: mediaActionButtonsFrame.width, height: mediaActionButtonsFrame.height), within: containerSize, transition: transition)
         }
         
-        var nextRightActionButtonX: CGFloat = textInputContainerBackgroundFrame.maxX + 6.0
+        var nextRightActionButtonX: CGFloat = isAgentLayout ? (textInputContainerBackgroundFrame.maxX + 6.0) : (classicTrailingActionX + max(mediaActionButtonsSize.width, sendActionButtonsSize.width) + 6.0)
         if let liveMicrophoneButtonView = self.liveMicrophoneButton?.view, let liveMicrophoneButtonSize {
             var liveMicrophoneButtonFrame = CGRect(origin: CGPoint(x: nextRightActionButtonX, y: composerControlsBaselineY - liveMicrophoneButtonSize.height), size: liveMicrophoneButtonSize)
             nextRightActionButtonX += 6.0 + liveMicrophoneButtonSize.width
@@ -4305,8 +4324,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             transition.updateFrame(view: starReactionButtonView, frame: starReactionButtonFrame)
         }
         
-        // Same slot as mic: outside the capsule with a 6 pt gap (Messages). Scale morphs in place.
-        let sendActionButtonsFrame = CGRect(origin: CGPoint(x: textInputContainerBackgroundFrame.maxX + 6.0, y: composerControlsBaselineY - sendActionButtonsSize.height), size: sendActionButtonsSize)
+        // Same trailing slot as mic, on the docked bar (classic). Scale morphs in place.
+        var sendActionButtonsFrame = CGRect(origin: CGPoint(x: isAgentLayout ? (textInputContainerBackgroundFrame.maxX + 6.0) : classicTrailingActionX, y: composerControlsBaselineY - sendActionButtonsSize.height), size: sendActionButtonsSize)
         
         let micOccupiesActionSlot = !(sendOccupiesActionSlot || self.extendedSearchLayout || hasSlowmodeButton)
         let sendActionsScale: CGFloat = sendOccupiesActionSlot ? 1.0 : 0.001
@@ -4396,76 +4415,23 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             transition.updateFrame(layer: self.searchLayoutClearButtonIcon.layer, frame: clearIconFrame.offsetBy(dx: clearButtonFrame.minX, dy: clearButtonFrame.minY))
         }
         
-        // AI-button visibility + capsule height (3-line rule). When shown, the attachment glass background
-        // grows UPWARD into a pill (bottom edge stays at textInputFrame.maxY): + at the bottom slot, AI at the top.
-        var isAIButtonVisible = false
-        var attachmentPillHeight: CGFloat = 40.0
-        let inputHasNonWhitespaceText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
-        if self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton, inputHasNonWhitespaceText, let node = self.richTextInputNode {
-            let threeLineHeight = self.threeLineFieldHeight(forWidth: baseWidth, node: node, metrics: metrics, bottomInset: bottomInset, textFieldInsets: textFieldInsets)
-            if textInputHeight >= threeLineHeight - 0.5 {
-                isAIButtonVisible = true
-                attachmentPillHeight = threeLineHeight
-            }
-        }
+        // Classic: flat 40×40 attach on the bar only — never grow an Ai+attach left stack/pill.
+        let attachmentPillHeight: CGFloat = 40.0
 
         let attachmentButtonFrame = CGRect(origin: CGPoint(x: attachmentButtonX, y: textInputFrame.maxY - attachmentPillHeight), size: CGSize(width: 40.0, height: attachmentPillHeight))
         attachmentButtonX += 40.0 + 6.0
-        // Classic composer: solid circular attach control, no glass disc.
+        // Classic composer: flat attach icon, no glass disc.
         self.attachmentButtonBackground.update(size: attachmentButtonFrame.size, cornerRadius: 40.0 * 0.5, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: chatInputDictationComponentTransition(transition))
 
         transition.updateFrame(layer: self.attachmentButtonBackground.layer, frame: attachmentButtonFrame)
-        // + tap target + disabled overlay + icon are pinned to the BOTTOM 40x40 slot of the capsule.
-        transition.updateFrame(layer: self.attachmentButton.layer, frame: CGRect(origin: CGPoint(x: 0.0, y: attachmentButtonFrame.height - 40.0), size: CGSize(width: 40.0, height: 40.0)))
-        transition.updateFrame(node: self.attachmentButtonDisabledNode, frame: CGRect(origin: CGPoint(x: attachmentButtonFrame.minX, y: attachmentButtonFrame.maxY - 40.0), size: CGSize(width: 40.0, height: 40.0)))
+        transition.updateFrame(layer: self.attachmentButton.layer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: 40.0, height: 40.0)))
+        transition.updateFrame(node: self.attachmentButtonDisabledNode, frame: attachmentButtonFrame)
 
         if let _ = self.attachmentButtonIcon.image {
-            transition.updateFrame(view: self.attachmentButtonIcon, frame: CGRect(origin: CGPoint(x: 0.0, y: attachmentButtonFrame.height - 40.0), size: CGSize(width: 40, height: 40)))
+            transition.updateFrame(view: self.attachmentButtonIcon, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: 40, height: 40)))
         }
 
-        // AI button in the TOP 40x40 slot of the capsule (fades in with the 3-line rule).
-        if self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton {
-            let aiButton: (button: HighlightTrackingButton, icon: UIImageView)
-            if let current = self.attachmentAIButton {
-                aiButton = current
-            } else {
-                aiButton = (HighlightTrackingButton(), UIImageView())
-                self.attachmentAIButton = aiButton
-                aiButton.button.highligthedChanged = { [weak self] highlighted in
-                    guard let self, let aiButton = self.attachmentAIButton else {
-                        return
-                    }
-                    if highlighted {
-                        aiButton.icon.alpha = 0.6
-                    } else {
-                        let transition: ContainedViewLayoutTransition = .animated(duration: 0.25, curve: .easeInOut)
-                        transition.updateAlpha(layer: aiButton.icon.layer, alpha: 1.0)
-                    }
-                }
-                aiButton.button.addTarget(self, action: #selector(self.aiButtonPressed), for: .touchUpInside)
-                aiButton.button.addSubview(aiButton.icon)
-                aiButton.icon.image = UIImage(bundleImageName: "Chat/Input/Text/InputAIIcon")?.withRenderingMode(.alwaysTemplate)
-                self.attachmentButtonBackground.contentView.addSubview(aiButton.icon)
-                self.attachmentButtonBackground.contentView.addSubview(aiButton.button)
-            }
-            aiButton.button.isAccessibilityElement = isAIButtonVisible
-            aiButton.button.accessibilityTraits = .button
-            aiButton.button.accessibilityIdentifier = "chat.ai-editor"
-            aiButton.button.accessibilityLabel = interfaceState.strings.TextProcessing_TitleEdit
-            aiButton.icon.tintColor = interfaceState.theme.chat.inputPanel.panelControlColor
-            let aiSlot = CGRect(origin: CGPoint(), size: CGSize(width: 40.0, height: 40.0))
-            transition.updateFrame(view: aiButton.button, frame: aiSlot)
-            if let image = aiButton.icon.image {
-                let transition = ComponentTransition(transition)
-                transition.setPosition(view: aiButton.icon, position: image.size.centered(in: aiSlot).center)
-                aiButton.icon.bounds = CGRect(origin: CGPoint(), size: image.size)
-            }
-            // Collapsed (pillHeight == 40): the AI slot coincides with the + slot, so it must NOT intercept + taps.
-            aiButton.button.isUserInteractionEnabled = isAIButtonVisible
-            ComponentTransition(transition).setAlpha(view: aiButton.button, alpha: isAIButtonVisible ? 1.0 : 0.0)
-            ComponentTransition(transition).setAlpha(view: aiButton.icon, alpha: isAIButtonVisible ? 1.0 : 0.0)
-            ComponentTransition(transition).setScale(view: aiButton.icon, scale: isAIButtonVisible ? 1.0 : 0.001)
-        } else if let aiButton = self.attachmentAIButton {
+        if let aiButton = self.attachmentAIButton {
             self.attachmentAIButton = nil
             aiButton.button.removeFromSuperview()
             aiButton.icon.removeFromSuperview()

@@ -651,13 +651,16 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
             }
             self.sendButtonGlassParams = (glassFrame.size, interfaceState.theme.overallDarkAppearance, glassTintColor, true)
             self.applySendButtonGlass(transition: glassTransition)
-        } else if let glassContainer = self.sendButtonGlassContainer {
-            self.sendButtonGlassContainer = nil
-            self.sendButtonGlassView = nil
-            self.sendButtonGlassParams = nil
-            self.sendButtonGlassTintColor = nil
-            glassContainer.removeFromSuperview()
-            transition.updateAlpha(layer: self.sendButtonBackgroundView.layer, alpha: 1.0)
+        } else {
+            // Classic: Send/Apply/Schedule are 33pt composites on the button image — no separate circular well.
+            if let glassContainer = self.sendButtonGlassContainer {
+                self.sendButtonGlassContainer = nil
+                self.sendButtonGlassView = nil
+                self.sendButtonGlassParams = nil
+                self.sendButtonGlassTintColor = nil
+                glassContainer.removeFromSuperview()
+            }
+            transition.updateAlpha(layer: self.sendButtonBackgroundView.layer, alpha: self.customSendColor != nil ? 1.0 : 0.0)
         }
         
         if starsAmount == nil {
