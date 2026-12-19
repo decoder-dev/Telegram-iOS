@@ -51,18 +51,21 @@ class GlassSurfaces(unittest.TestCase):
 
     def test_composer_uses_classic_solid_field_not_glass(self):
         # Flat classic Telegram iOS 12 composer on an opaque docked strip: no glass field/attach/menu/mic,
-        # no left Ai+attach stack, send is the 33pt composite on the bar (no separate circular well).
+        # no left Ai+attach stack, ~5pt outlined rectangle, flat Send label on the bar (not a disc).
         chat_node = read('submodules/TelegramUI/Sources/ChatControllerNode.swift')
         self.assertIn('enableBlur: false', chat_node)
         self.assertIn('panelBackgroundColor.withAlphaComponent(1.0)', chat_node)
         panel = read(f'{COMPONENTS}/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift')
         self.assertIn('classicBarVerticalInset', panel)
-        self.assertIn('chatInputPanelSendButtonImage', panel)
+        self.assertIn('classicFieldCornerRadius', panel)
+        self.assertIn('classicComposerActionLabelImage', panel)
+        self.assertIn('MediaPicker_Send', panel)
         self.assertIn('never grow an Ai+attach left stack', panel)
         self.assertIn('let sendActionButtonsInField = isAgentLayout', panel)
         self.assertIn('classicTrailingActionX', panel)
         self.assertIn('self.textInputBackgroundNode.backgroundColor = composerFillColor', panel)
         self.assertIn('inputStrokeColor.cgColor', panel)
+        self.assertIn('isAgentLayout ? min(16.0, floor(max(minimalInputHeight, fieldBackgroundFrame.height) * 0.5)) : classicFieldCornerRadius', panel)
         for control in ['attachmentButtonBackground', 'textInputContainerBackgroundView', 'menuButtonBackgroundView']:
             updates = [line for line in panel.splitlines() if f'self.{control}.update(' in line]
             self.assertTrue(updates, control)
@@ -70,6 +73,7 @@ class GlassSurfaces(unittest.TestCase):
         actions = read(f'{COMPONENTS}/Chat/ChatTextInputActionButtonsNode/Sources/ChatTextInputActionButtonsNode.swift')
         self.assertIn('return false', actions.split('func usesSendButtonGlass', 1)[1].split('func ', 1)[0])
         self.assertIn('no separate circular well', actions)
+        self.assertIn('flat Send/Apply/Schedule label or glyph', actions)
         self.assertTrue(any('micButtonBackgroundView.update(' in line and 'isVisible: false' in line for line in actions.splitlines()))
         liquid = read('submodules/TelegramPresentationData/Sources/LiquidPresentationTheme.swift')
         self.assertIn('panelBackgroundColor: palette.background,', liquid)

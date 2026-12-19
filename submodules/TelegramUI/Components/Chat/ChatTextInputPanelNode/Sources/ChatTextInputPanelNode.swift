@@ -77,6 +77,42 @@ public let chatTextInputMinFontSize: CGFloat = 5.0
 
 private let minInputFontSize = chatTextInputMinFontSize
 
+/// Classic iOS 12 field: shallow outlined rectangle, not a stadium capsule.
+private let classicFieldCornerRadius: CGFloat = 5.0
+
+/// Flat trailing Send/Done label on the docked bar (no filled disc).
+private func classicComposerActionLabelImage(title: String, color: UIColor) -> UIImage? {
+    let font = Font.semibold(16.0)
+    let attributes: [NSAttributedString.Key: Any] = [
+        .font: font,
+        .foregroundColor: color
+    ]
+    let textSize = (title as NSString).size(withAttributes: attributes)
+    let canvas = CGSize(width: max(40.0, ceil(textSize.width) + 12.0), height: 40.0)
+    return generateImage(canvas, rotatedContext: { size, context in
+        UIGraphicsPushContext(context)
+        defer {
+            UIGraphicsPopContext()
+        }
+        context.clear(CGRect(origin: CGPoint(), size: size))
+        let origin = CGPoint(x: floor((size.width - textSize.width) * 0.5), y: floor((size.height - textSize.height) * 0.5))
+        (title as NSString).draw(at: origin, withAttributes: attributes)
+    })
+}
+
+private func classicComposerScheduleIconImage(theme: PresentationTheme) -> UIImage? {
+    return generateImage(CGSize(width: 40.0, height: 40.0), rotatedContext: { size, context in
+        context.clear(CGRect(origin: CGPoint(), size: size))
+        let imageRect = CGRect(origin: CGPoint(), size: size)
+        context.translateBy(x: imageRect.midX, y: imageRect.midY)
+        context.scaleBy(x: 1.0, y: -1.0)
+        context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
+        if let image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/ScheduleIcon"), color: theme.chat.inputPanel.actionControlFillColor) {
+            context.draw(image.cgImage!, in: CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - image.size.width) / 2.0), y: floorToScreenPixels((size.height - image.size.height) / 2.0)), size: image.size))
+        }
+    })
+}
+
 /// The view VoiceOver should treat as the text field.
 ///
 /// The composer's input is several nested views deep and the outer one is not a `UITextInput`, so
@@ -2776,28 +2812,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                         imageNode.layer.animateScale(from: 0.2, to: 1.0, duration: 0.2)
                     }
                     self.sendActionButtons.sendButtonHasApplyIcon = sendButtonHasApplyIcon
-                    if self.sendActionButtons.sendButtonHasApplyIcon {
-                        if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
-                            self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
-                        } else {
-                            // Classic: 33pt filled Apply composite on the bar (no separate circular well).
-                            self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelApplyButtonImage(interfaceState.theme), for: [])
-                        }
-                    } else {
-                        if isScheduledMessages {
-                            if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
-                                // The glass is the button's disc: the clock alone, as the send glyph.
-                                self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelScheduleIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
-                            } else {
-                                self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelScheduleButtonImage(interfaceState.theme), for: [])
-                            }
-                        } else if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
-                            self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
-                        } else {
-                            // Classic: 33pt filled Send composite on the bar (LegacyComponents style).
-                            self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelSendButtonImage(interfaceState.theme), for: [])
-                        }
-                    }
+                    let sendImage = self.composerSendControlImage(interfaceState: interfaceState, apply: self.sendActionButtons.sendButtonHasApplyIcon, scheduled: isScheduledMessages)
+                    self.sendActionButtons.sendButton.setImage(sendImage, for: [])
                 }
             }
         }
@@ -3083,13 +3099,25 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 showTitle = true
             }
             
-            // Both are 40pt circles, at every Text Size. The node draws its background as a rounded rect of
-            // exactly the size it is handed with `cornerRadius = min(w, h) / 2`, so handing the send button
-            // the field's height (40pt at 17pt, up to 51pt at larger Text Size steps) drew it as a pill
-            // beside the round attachment and mic buttons. Both frames are bottom-anchored
-            // (`composerControlsBaselineY - size.height`), so a square sits on the field's baseline exactly like
-            // the attachment button does while the field grows above it.
-            sendActionButtonsSize = self.sendActionButtons.updateLayout(size: CGSize(width: 40.0, height: 40.0), isMediaInputExpanded: isMediaInputExpanded, showTitle: showTitle, currentMessageEffectId: presentationInterfaceState.interfaceState.sendMessageEffect, transition: transition, interfaceState: presentationInterfaceState)
+            // Classic trailing Send is a flat label on the bar, so the slot is as wide as that title.
+            // Agent layout keeps a 40pt control. Both frames are bottom-anchored
+            // (`composerControlsBaselineY - size.height`), so the control sits on the field's baseline
+            // while the field grows above it.
+            var sendLayoutSize = CGSize(width: 40.0, height: 40.0)
+            if !isAgentLayout && presentationInterfaceState.sendPaidMessageStars == nil {
+                var apply = presentationInterfaceState.interfaceState.editMessage != nil
+                if case let .customChatContents(customChatContents) = presentationInterfaceState.subject, case .businessLinkSetup = customChatContents.kind {
+                    apply = true
+                }
+                var scheduled = false
+                if case .scheduledMessages = presentationInterfaceState.subject {
+                    scheduled = true
+                }
+                if let image = self.composerSendControlImage(interfaceState: presentationInterfaceState, apply: apply, scheduled: scheduled) {
+                    sendLayoutSize.width = max(40.0, image.size.width)
+                }
+            }
+            sendActionButtonsSize = self.sendActionButtons.updateLayout(size: sendLayoutSize, isMediaInputExpanded: isMediaInputExpanded, showTitle: showTitle, currentMessageEffectId: presentationInterfaceState.interfaceState.sendMessageEffect, transition: transition, interfaceState: presentationInterfaceState)
             mediaActionButtonsSize = self.mediaActionButtons.updateLayout(size: CGSize(width: 40.0, height: 40.0), isMediaInputExpanded: isMediaInputExpanded, showTitle: false, currentMessageEffectId: presentationInterfaceState.interfaceState.sendMessageEffect, transition: transition, interfaceState: presentationInterfaceState)
         }
         
@@ -3845,8 +3873,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             width: textInputContainerBackgroundFrame.width,
             height: max(0.0, textInputContainerBackgroundFrame.height - accessoryPanelHeight - (accessoryPanelHeight > 0.0 ? 4.0 : 0.0))
         )
-        // Rounded rect on the strip (cap 16), not a full-height stadium capsule.
-        let fieldCornerRadius = min(16.0, floor(max(minimalInputHeight, fieldBackgroundFrame.height) * 0.5))
+        // Classic: shallow outlined rectangle (~5 pt). Agent layout keeps a rounder field.
+        let fieldCornerRadius = isAgentLayout ? min(16.0, floor(max(minimalInputHeight, fieldBackgroundFrame.height) * 0.5)) : classicFieldCornerRadius
         self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: fieldCornerRadius, isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isVisible: false, transition: textInputContainerBackgroundTransition)
         self.isTextInputGlassInteractive = false
 
@@ -4281,7 +4309,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateBounds(node: self.mediaActionButtons, bounds: CGRect(origin: CGPoint(), size: mediaActionButtonsFrame.size))
         self.updateAlwaysAI(peerId: interfaceState.chatLocation.peerId)
         if let dictation = self.dictationStorage {
-            dictation.updateLayout(fieldFrame: textInputContainerBackgroundFrame, cornerRadius: min(16.0, floor(minimalInputHeight * 0.5)), micFrame: mediaActionButtonsFrame, accessoryFrame: dictationAccessoryFrame, transition: transition)
+            dictation.updateLayout(fieldFrame: textInputContainerBackgroundFrame, cornerRadius: isAgentLayout ? min(16.0, floor(minimalInputHeight * 0.5)) : classicFieldCornerRadius, micFrame: mediaActionButtonsFrame, accessoryFrame: dictationAccessoryFrame, transition: transition)
         }
         if let (rect, containerSize) = self.absoluteRect {
             self.mediaActionButtons.updateAbsoluteRect(CGRect(x: rect.origin.x + mediaActionButtonsFrame.origin.x, y: rect.origin.y + mediaActionButtonsFrame.origin.y, width: mediaActionButtonsFrame.width, height: mediaActionButtonsFrame.height), within: containerSize, transition: transition)
@@ -5842,6 +5870,36 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         return self.chatInputTextNodeShouldReturn(modifierFlags: [])
     }
     
+    private func composerSendControlImage(interfaceState: ChatPresentationInterfaceState, apply: Bool, scheduled: Bool) -> UIImage? {
+        if self.isAgentLayout {
+            if apply {
+                if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
+                    return self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme), interfaceState: interfaceState)
+                }
+                return PresentationResourcesChat.chatInputPanelApplyButtonImage(interfaceState.theme)
+            }
+            if scheduled {
+                if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
+                    return self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelScheduleIconImage(interfaceState.theme), interfaceState: interfaceState)
+                }
+                return PresentationResourcesChat.chatInputPanelScheduleButtonImage(interfaceState.theme)
+            }
+            if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
+                return self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme), interfaceState: interfaceState)
+            }
+            return PresentationResourcesChat.chatInputPanelSendButtonImage(interfaceState.theme)
+        }
+        // Classic docked bar: Send/Done as an accent label, schedule as a flat clock — never a filled disc.
+        let accent = interfaceState.theme.chat.inputPanel.actionControlFillColor
+        if apply {
+            return classicComposerActionLabelImage(title: interfaceState.strings.Common_Done, color: accent)
+        }
+        if scheduled {
+            return classicComposerScheduleIconImage(theme: interfaceState.theme)
+        }
+        return classicComposerActionLabelImage(title: interfaceState.strings.MediaPicker_Send, color: accent)
+    }
+    
     private func applyUpdateSendButtonIcon() {
         if let interfaceState = self.presentationInterfaceState {
             var sendButtonHasApplyIcon = interfaceState.interfaceState.editMessage != nil
@@ -5858,15 +5916,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             
             if sendButtonHasApplyIcon != self.sendActionButtons.sendButtonHasApplyIcon {
                 self.sendActionButtons.sendButtonHasApplyIcon = sendButtonHasApplyIcon
-                if self.sendActionButtons.sendButtonHasApplyIcon {
-                    self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
-                } else {
-                    if case .scheduledMessages = interfaceState.subject {
-                        self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelScheduleIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
-                    } else {
-                        self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
-                    }
+                var isScheduledMessages = false
+                if case .scheduledMessages = interfaceState.subject {
+                    isScheduledMessages = true
                 }
+                self.sendActionButtons.sendButton.setImage(self.composerSendControlImage(interfaceState: interfaceState, apply: self.sendActionButtons.sendButtonHasApplyIcon, scheduled: isScheduledMessages), for: [])
             }
         }
     }
