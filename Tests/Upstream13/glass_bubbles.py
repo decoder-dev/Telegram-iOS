@@ -52,6 +52,10 @@ class GlassSurfaces(unittest.TestCase):
     def test_composer_uses_classic_solid_field_not_glass(self):
         # Flat classic Telegram iOS 12 composer on an opaque docked strip: no glass field/attach/menu/mic,
         # no left Ai+attach stack, ~5pt outlined rectangle, flat Send label on the bar (not a disc).
+        # Chat nav also classic: opaque bar + classicBackgroundColor so Back/avatar Liquid Glass capsules stay off.
+        chat_controller = read('submodules/TelegramUI/Sources/ChatController.swift')
+        self.assertIn('makeClassicChatNavigationBarTheme', chat_controller)
+        self.assertIn('classicBackgroundColor: bar.opaqueBackgroundColor', chat_controller)
         chat_node = read('submodules/TelegramUI/Sources/ChatControllerNode.swift')
         self.assertIn('enableBlur: false', chat_node)
         self.assertIn('panelBackgroundColor.withAlphaComponent(1.0)', chat_node)
