@@ -175,7 +175,7 @@ func makeLiquidPresentationTheme(_ theme: PresentationTheme, updateWallpaper: Bo
                 fileTitleColor: .white,
                 fileDescriptionColor: .white,
                 fileDurationColor: .white,
-                polls: outgoing.polls.withUpdated(radioButton: .white, radioProgress: .white, bar: .white, barIconForeground: palette.outgoing)
+                polls: outgoing.polls.withUpdated(radioButton: .white, radioProgress: .white, bar: .white, barIconForeground: palette.outgoing, barPositive: .white, barNegative: .white)
             ),
             outgoingCheckColor: .white
         ),

@@ -10,7 +10,8 @@ end = source.index('\n}', begin) + 2
 theme_source = (root / 'submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift').read_text(encoding='utf-8')
 policy_begin = theme_source.index('func shouldPreserveBaseDefaults(')
 policy_end = theme_source.index('\n}', policy_begin) + 2
-assert 'makeLiquidPresentationTheme(' not in theme_source, 'Liquid theme must remain disabled'
+assert 'return makeLiquidPresentationTheme(theme)' in theme_source, 'Startup must use the Liquid defaults'
+assert 'preserveDefaults ? makeLiquidPresentationTheme(customizedTheme, updateWallpaper: false) : customizedTheme' in theme_source, 'Keep explicit colors and wallpapers'
 fixture = '''import Foundation
 public struct PresentationChatBubbleSettings {
     var mainRadius: Int32
