@@ -53,6 +53,7 @@ swift_library(
         ":StoryPeerListBundle",
     ],
     deps = [
+        "//submodules/ActivityIndicator:ActivityIndicator",
         "//submodules/Display",
         "//submodules/MetalEngine",
         "//submodules/ComponentFlow",

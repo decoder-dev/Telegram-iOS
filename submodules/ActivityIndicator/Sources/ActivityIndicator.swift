@@ -28,6 +28,10 @@ private func convertIndicatorColor(_ color: UIColor) -> UIColor {
 }
 
 public enum ActivityIndicatorType: Equatable {
+    public static func chatListStatus(_ color: UIColor) -> ActivityIndicatorType {
+        return .custom(color, 22.0, 1.5, true)
+    }
+
     case navigationAccent(UIColor)
     case custom(UIColor, CGFloat, CGFloat, Bool)
     

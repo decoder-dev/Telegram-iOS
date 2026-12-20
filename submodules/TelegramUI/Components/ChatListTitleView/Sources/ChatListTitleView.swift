@@ -243,7 +243,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
     
     /// Keep the chat-list network status on the themed ring across iOS versions and theme changes.
     private static func networkActivityIndicatorType(theme: PresentationTheme) -> ActivityIndicatorType {
-        return .custom(theme.rootController.navigationBar.buttonColor, 22.0, 1.5, true)
+        return .chatListStatus(theme.rootController.navigationBar.buttonColor)
     }
 
     public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer) {
@@ -363,7 +363,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         self.validLayout = size
         
         let lockLeadingWidth: CGFloat = 6.0 + 12.0
-        let activityIndicatorSpacing: CGFloat = 4.0
+        let activityIndicatorSpacing: CGFloat = 6.0
         let statusSpacing: CGFloat = 2.0
         let statusSize = CGSize(width: 22.0, height: 22.0)
         // The status is hidden while the title shows activity.
@@ -431,7 +431,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
             transition.updateFrame(view: lockSnapshotView, frame: lockFrame)
         }
         
-        let activityIndicatorFrame = CGRect(origin: CGPoint(x: titleFrame.minX - indicatorSize.width - activityIndicatorSpacing, y: titleFrame.minY - 1.0), size: indicatorSize)
+        let activityIndicatorFrame = CGRect(origin: CGPoint(x: titleFrame.minX - indicatorSize.width - activityIndicatorSpacing, y: floorToScreenPixels(titleFrame.midY - indicatorSize.height * 0.5)), size: indicatorSize)
         transition.updateFrame(node: self.activityIndicator, frame: activityIndicatorFrame)
         
         if let peerStatus = self.title.peerStatus {

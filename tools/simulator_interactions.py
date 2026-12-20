@@ -478,6 +478,19 @@ def without_vpn_settings(sim):
         raise AssertionError("The automatic connection switch must be above the manual proxy controls")
 
 
+def extras_navigation(sim):
+    previous_bottom = 0
+    for title in ("Appearance", "Chat List and Folders", "Tab Bar", "Profile and Effects", "Account Order"):
+        row = frame(sim.wait(title, has_label(title, prefix=True)))
+        if row[1] < previous_bottom - 1 or row[3] < 44:
+            raise AssertionError(f"Invalid settings row for {title}: {row} after {previous_bottom}")
+        previous_bottom = row[1] + row[3]
+    sim.tap("Tab Bar preferences", has_label("Tab Bar", prefix=True))
+    sim.wait("Calls Tab preference", has_label("Calls Tab", prefix=True))
+    go_back(sim)
+    sim.wait("returned to the extras menu", has_label("Chat List and Folders", prefix=True))
+
+
 def settings_and_saved_messages(sim):
     sim.wait("Devices in the Settings group", has_label("Devices"))
     sim.tap("Saved Messages in Settings", has_label("Saved Messages"))
@@ -929,6 +942,7 @@ SIGNED_IN_TESTS = (
     (search, "chats"),
     (archived_peer_search, "chats"),
     (saved_chats_and_links, "saved-chats"),
+    (extras_navigation, "extras"),
     (settings_and_saved_messages, "settings"),
     (without_vpn_settings, "url:tg://settings/data/proxy"),
     (chat_profile_and_back, "chats"),

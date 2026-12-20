@@ -690,7 +690,7 @@ private enum ForkExtrasSection: Int32 {
     case developer
     case archive
     case backgroundConnection
-    // The Extras hub (scene 37): the header card, then "Sections", then "Interface" (which is `hub`'s second half).
+    // Extras groups use separate section identifiers for interface, privacy and communication.
     case hubCard
     case hubLook
     case hubCommunication
@@ -977,20 +977,14 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
     /// The list diff merges sorted lists, so `<` has to agree with the display order or rows that appear and
     /// disappear (the regex filter rows) get inserted next to stale copies and are drawn twice.
     private static let positionOverrides: [Int32: Double] = [
-        // The Extras hub (scene 37): card, Sections (Ninja ... Network), Interface (Chat list ... Appearance), footer.
-        1996: -2.0,    // The header card.
-        1997: -1.0,    // "Sections".
-        1995: 2.5,     // Security follows Privacy on the Extras hub.
-        1998: 5.2,     // "Interface" follows Network.
-        3: 5.3,        // Chat list and folders opens Interface.
-        2100: 5.5,     // Account order.
+        // Only the display order changes. Existing links keep their stable ids.
+        1996: -17.0,
+        1998: -16.0, 1540: -15.0, 3: -14.0, 7: -13.0, 23: -12.0, 2100: -11.0,
+        1997: -10.0, 2: -9.0, 1: -8.0, 1995: -7.0,
+        1999: -6.0, 4: -5.0, 0: -4.0, 8: -3.0, 5: -2.0,
         2109: 137.0,   // The Network page's connection card opens the page.
         2103: 144.3,
         2104: 144.5,
-        7: 5.4,        // Tab bar follows Chat list and folders.
-        8: 4.3,        // Calls and audio follows Messages and composer.
-        23: 4.6,       // Profile and effects follows Calls and audio.
-        1540: 5.6,     // Appearance closes Interface on the Extras hub.
         // 146 now belongs to Network; its original stable order is appropriate there.
         147: 133.3,     // Show 18+ Content, after Hide Blocked Messages
         148: 133.6,

@@ -1547,10 +1547,6 @@ public final class StoryPeerListComponent: Component {
             
             var titleIndicatorSize: CGSize?
             if collapsedState.activityFraction != 0.0 {
-                let collapsedItemMinX = collapsedContentOrigin - collapsedItemWidth * 0.5
-                let collapsedItemMaxX = collapsedContentOrigin + CGFloat(collapseEndIndex - collapseStartIndex) * collapsedItemDistance * (1.0 - collapsedState.activityFraction) * (1.0 - collapsedState.sideAlphaFraction) + collapsedItemWidth * 0.5
-                let collapsedContentWidth = max(collapsedItemWidth, collapsedItemMaxX - collapsedItemMinX)
-                
                 let titleIndicatorView: ComponentView<Empty>
                 if let current = self.titleIndicatorView {
                     titleIndicatorView = current
@@ -1561,10 +1557,10 @@ public final class StoryPeerListComponent: Component {
                 let titleIndicatorSizeValue = titleIndicatorView.update(
                     transition: .immediate,
                     component: AnyComponent(TitleActivityIndicatorComponent(
-                        color: component.theme.rootController.navigationBar.accentTextColor
+                        color: component.theme.rootController.navigationBar.buttonColor
                     )),
                     environment: {},
-                    containerSize: CGSize(width: collapsedContentWidth - 2.0, height: collapsedItemWidth - 2.0)
+                    containerSize: CGSize(width: collapsedItemWidth, height: collapsedItemWidth)
                 )
                 titleIndicatorSize = titleIndicatorSizeValue
             } else if let titleIndicatorView = self.titleIndicatorView {
@@ -1573,7 +1569,7 @@ public final class StoryPeerListComponent: Component {
             }
             
             if let titleIndicatorSize, let titleIndicatorView = self.titleIndicatorView?.view {
-                let titleIndicatorFrame = CGRect(origin: CGPoint(x: titleContentOffset - titleIndicatorSize.width - 9.0, y: collapsedItemOffsetY + 14.0 + floor((56.0 - titleIndicatorSize.height) * 0.5)), size: titleIndicatorSize)
+                let titleIndicatorFrame = CGRect(origin: CGPoint(x: titleContentOffset - titleIndicatorSize.width - 6.0, y: collapsedItemOffsetY + 14.0 + floor((56.0 - titleIndicatorSize.height) * 0.5)), size: titleIndicatorSize)
                 if titleIndicatorView.superview == nil {
                     self.addSubview(titleIndicatorView)
                 }
