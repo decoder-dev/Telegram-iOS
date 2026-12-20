@@ -1381,7 +1381,7 @@ public struct ForkExtrasSettings: Codable, Equatable {
 private func encodePeerKeyedDictionary<Value: Encodable>(_ dictionary: [Int64: Value], into container: inout KeyedEncodingContainer<StringCodingKey>, idsKey: StringCodingKey, valuesKey: StringCodingKey) throws {
     let ids = dictionary.keys.sorted()
     try container.encode(ids, forKey: idsKey)
-    try container.encode(ids.map { dictionary[$0]! }, forKey: valuesKey)
+    try container.encode(ids.compactMap { dictionary[$0] }, forKey: valuesKey)
 }
 
 private func decodePeerKeyedDictionary<Value: Decodable>(_ container: KeyedDecodingContainer<StringCodingKey>, _ type: Value.Type, idsKey: StringCodingKey, valuesKey: StringCodingKey) -> [Int64: Value] {

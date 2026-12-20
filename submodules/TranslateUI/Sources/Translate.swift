@@ -425,7 +425,7 @@ private struct TranslationViewImpl: View {
                 
                 task.completion(resultMap)
             } catch let e {
-                print("Translation error: \(e)")
+                Logger.shared.log("Translate", "Translation error: \(e)")
                 task.completion(nil)
             }
             
@@ -582,7 +582,7 @@ func alternativeTranslateText(text: String, fromLang: String?, toLang: String) -
             
             task = URLSession.shared.dataTask(with: request) { data, response, error in
                 if let error = error {
-                    print("Translation failed: \(error.localizedDescription)")
+                    Logger.shared.log("Translate", "Translation failed: \(error.localizedDescription)")
                     subscriber.putError(.generic)
                     return
                 }
@@ -593,7 +593,7 @@ func alternativeTranslateText(text: String, fromLang: String?, toLang: String) -
                 }
                 
                 if httpResponse.statusCode != 200 {
-                    print("Translation failed with status code: \(httpResponse.statusCode)")
+                    Logger.shared.log("Translate", "Translation failed with status code: \(httpResponse.statusCode)")
                     let isRateLimit = httpResponse.statusCode == 429
                     subscriber.putError(isRateLimit ? .limitExceeded : .generic)
                     return
@@ -632,7 +632,7 @@ func alternativeTranslateText(text: String, fromLang: String?, toLang: String) -
                     subscriber.putNext((result, []))
                     subscriber.putCompletion()
                 } catch {
-                    print("JSON parsing error: \(error)")
+                    Logger.shared.log("Translate", "JSON parsing error: \(error)")
                     subscriber.putError(.generic)
                 }
             }

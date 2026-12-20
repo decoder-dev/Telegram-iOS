@@ -63,6 +63,15 @@ class GlassSurfaces(unittest.TestCase):
         self.assertNotIn('classicFieldCornerRadius', panel)
         self.assertNotIn('classicComposerActionLabelImage', panel)
         self.assertIn('usesSendButtonGlass(interfaceState:', panel)
+        # Send and mic share the slot at maxX + 6, outside the field capsule. Parenting send inside
+        # the field glass while it is laid out there clips it on iOS 26 and misses hits.
+        self.assertIn('textInputContainerBackgroundFrame.maxX + 6.0', panel)
+        self.assertIn('self.glassBackgroundContainer.contentView.addSubview(self.sendActionButtons.view)', panel)
+        self.assertNotIn('self.textInputContainerBackgroundView.contentView.addSubview(self.sendActionButtons.view)', panel)
+        self.assertIn('let sendActionButtonsParent: UIView = actionButtonsInsideField ? self.textInputContainerBackgroundView.contentView : self.glassBackgroundContainer.contentView', panel)
+        self.assertNotIn('let sendActionButtonsInField = isAgentLayout || !self.sendActionButtons.usesSendButtonGlass', panel)
+        self.assertIn('chatInputPanelScheduleButtonImage', panel)
+        self.assertIn('chatInputPanelScheduleIconImage', panel)
         for control in ['attachmentButtonBackground', 'textInputContainerBackgroundView', 'menuButtonBackgroundView']:
             updates = [line for line in panel.splitlines() if f'self.{control}.update(' in line]
             self.assertTrue(updates, control)

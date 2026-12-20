@@ -1230,10 +1230,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         self.glassBackgroundContainer.contentView.addSubview(self.startButton.view)
           
-        // The send button is in the field's glass (at its trailing end), so that it goes with the glass as that gives
-        // under a finger (a drag on a voice draft's trim handles, a tap in the text); the layout moves bubble-free
-        // mode's live glass one out of it.
-        self.textInputContainerBackgroundView.contentView.addSubview(self.sendActionButtons.view)
+        // Mic and send share the slot outside the field capsule. Parent both on the panel glass so hit-testing
+        // and iOS 26 UIGlassEffect clipping stay aligned with those frames.
+        self.glassBackgroundContainer.contentView.addSubview(self.sendActionButtons.view)
         self.glassBackgroundContainer.contentView.addSubview(self.mediaActionButtons.view)
         self.textInputContainerBackgroundView.contentView.addSubview(self.counterTextNode.view)
         
@@ -2775,16 +2774,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     if self.sendActionButtons.sendButtonHasApplyIcon {
                         self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
                     } else {
-                        if isScheduledMessages {
-                            if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
-                                // The glass is the button's disc: the clock alone, as the send glyph.
-                                self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelScheduleIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
-                            } else {
-                                self.sendActionButtons.sendButton.setImage(PresentationResourcesChat.chatInputPanelScheduleButtonImage(interfaceState.theme), for: [])
-                            }
-                        } else {
-                            self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
-                        }
+                        self.sendActionButtons.sendButton.setImage(self.sendButtonIdleImage(interfaceState: interfaceState, isScheduledMessages: isScheduledMessages), for: [])
                     }
                 }
             }
@@ -4221,26 +4211,22 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if self.extendedSearchLayout || hasSlowmodeButton {
             mediaActionButtonsFrame.origin.x = width + 8.0
         }
-        // In the agent layout the mic and send buttons sit inside the input container, so they go on its glass and
-        // follow it when it is pressed and stretches. Their frames stay in the panel's space and are offset into it.
-        let mediaActionButtonsParent: UIView = isAgentLayout ? self.textInputContainerBackgroundView.contentView : self.glassBackgroundContainer.contentView
-        let mediaActionButtonsOffset: CGPoint = isAgentLayout ? textInputContainerBackgroundFrame.origin : CGPoint()
+        // Agent layout can place mic/send inside the field capsule; every other layout parks them at
+        // textInputContainerBackgroundFrame.maxX + 6. Parent and offset must match those frames, or hit-testing
+        // fails and iOS 26 glass clips the disc.
+        let actionButtonsInsideField = isAgentLayout && mediaActionButtonsFrame.maxX <= textInputContainerBackgroundFrame.maxX + 0.5
+        let mediaActionButtonsParent: UIView = actionButtonsInsideField ? self.textInputContainerBackgroundView.contentView : self.glassBackgroundContainer.contentView
+        let mediaActionButtonsOffset: CGPoint = actionButtonsInsideField ? textInputContainerBackgroundFrame.origin : CGPoint()
         var mediaActionButtonsTransition = transition
         if self.mediaActionButtons.view.superview !== mediaActionButtonsParent {
             mediaActionButtonsParent.addSubview(self.mediaActionButtons.view)
             mediaActionButtonsTransition = .immediate
         }
-        // The send button sits inside the input container in every layout (at its trailing end), on its glass, so that
-        // it goes with the glass as that gives under a finger (a drag on a voice draft's trim handles, a tap in the
-        // text). Except where it is live glass of its own (bubble-free mode, outside the agent layout): live glass in a
-        // glass's content renders nothing, so that one stays on the panel's glass, as it was.
-        let sendActionButtonsInField = isAgentLayout || !self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState)
-        let sendActionButtonsParent: UIView = sendActionButtonsInField ? self.textInputContainerBackgroundView.contentView : self.glassBackgroundContainer.contentView
-        let sendActionButtonsOffset: CGPoint = sendActionButtonsInField ? textInputContainerBackgroundFrame.origin : CGPoint()
+        let sendActionButtonsParent: UIView = actionButtonsInsideField ? self.textInputContainerBackgroundView.contentView : self.glassBackgroundContainer.contentView
+        let sendActionButtonsOffset: CGPoint = actionButtonsInsideField ? textInputContainerBackgroundFrame.origin : CGPoint()
         var sendActionButtonsTransition = transition
         if self.sendActionButtons.view.superview !== sendActionButtonsParent {
-            if !sendActionButtonsInField && self.mediaActionButtons.view.superview === sendActionButtonsParent {
-                // On the panel's glass where it always was: under the mic and what the panel puts over both.
+            if self.mediaActionButtons.view.superview === sendActionButtonsParent {
                 sendActionButtonsParent.insertSubview(self.sendActionButtons.view, belowSubview: self.mediaActionButtons.view)
             } else {
                 sendActionButtonsParent.addSubview(self.sendActionButtons.view)
@@ -4436,7 +4422,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     }
                 }
                 aiButton.button.addTarget(self, action: #selector(self.aiButtonPressed), for: .touchUpInside)
-                aiButton.button.addSubview(aiButton.icon)
                 aiButton.icon.image = UIImage(bundleImageName: "Chat/Input/Text/InputAIIcon")?.withRenderingMode(.alwaysTemplate)
                 self.attachmentButtonBackground.contentView.addSubview(aiButton.icon)
                 self.attachmentButtonBackground.contentView.addSubview(aiButton.button)
@@ -5869,6 +5854,19 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         return self.chatInputTextNodeShouldReturn(modifierFlags: [])
     }
     
+    private func sendButtonIdleImage(interfaceState: ChatPresentationInterfaceState, isScheduledMessages: Bool) -> UIImage? {
+        if isScheduledMessages {
+            if self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState) {
+                // The glass is the button's disc: the clock alone, as the send glyph.
+                return self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelScheduleIconImage(interfaceState.theme), interfaceState: interfaceState)
+            } else {
+                return PresentationResourcesChat.chatInputPanelScheduleButtonImage(interfaceState.theme)
+            }
+        } else {
+            return self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme), interfaceState: interfaceState)
+        }
+    }
+
     private func applyUpdateSendButtonIcon() {
         if let interfaceState = self.presentationInterfaceState {
             var sendButtonHasApplyIcon = interfaceState.interfaceState.editMessage != nil
@@ -5888,11 +5886,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 if self.sendActionButtons.sendButtonHasApplyIcon {
                     self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
                 } else {
+                    var isScheduledMessages = false
                     if case .scheduledMessages = interfaceState.subject {
-                        self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelScheduleIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
-                    } else {
-                        self.sendActionButtons.sendButton.setImage(self.sendActionButtons.sendButtonGlassIcon(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme), interfaceState: interfaceState), for: [])
+                        isScheduledMessages = true
                     }
+                    self.sendActionButtons.sendButton.setImage(self.sendButtonIdleImage(interfaceState: interfaceState, isScheduledMessages: isScheduledMessages), for: [])
                 }
             }
         }
