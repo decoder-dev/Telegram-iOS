@@ -78,7 +78,7 @@ final class ProfileMusicHandler {
             return nil
         }
         let list = self.listState.map { state -> (files: [TelegramMediaFile], isLoading: Bool) in
-            return (state.files, state.dataState == .loading)
+            return (state.files, state.awaitingFirstPage)
         }
         return peerInfoProfileMusic(list: list, fullUserMusic: self.fullUserMusic)
     }

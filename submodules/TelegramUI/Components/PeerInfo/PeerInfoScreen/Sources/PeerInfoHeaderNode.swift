@@ -255,7 +255,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             return nil
         }
         let list = screenData.savedMusicState.map { state -> (files: [TelegramMediaFile], isLoading: Bool) in
-            return (state.files, state.dataState == .loading)
+            return (state.files, state.awaitingFirstPage)
         }
         return peerInfoProfileMusic(list: list, fullUserMusic: (screenData.cachedData as? CachedUserData)?.savedMusic)
     }

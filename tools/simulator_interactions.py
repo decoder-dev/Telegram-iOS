@@ -79,6 +79,20 @@ class Simulator:
                     raise
                 time.sleep(0.7)
 
+    def ensure_ready(self, appearance):
+        # A keychain reset or a CoreSimulator service restart can leave the
+        # disposable phone shut down. Never retry a partially delivered gesture.
+        self.simctl("bootstatus", "-b", timeout=150)
+        if appearance != self.appearance:
+            self.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
+        self.appearance = appearance
+
+    def reset_test_keychain(self, appearance):
+        self.stop()
+        self.simctl("keychain", "reset")
+        self.appearance = None
+        self.ensure_ready(appearance)
+
     def stop(self):
         try:
             self.simctl("terminate", self.bundle_id, check=False, timeout=15)
@@ -540,7 +554,16 @@ def automatic_ai_composer(sim):
     editor = has_id("chat.ai-editor")
     fix = has_label("Fix")
     enable = has_label("Always use in this chat", prefix=True)
-    disable = has_label("Turn off automatic AI editing")
+    def always_use(value):
+        return lambda node: enable(node) and str(node.get("AXValue")).lower() in (("1", "on") if value else ("0", "off"))
+
+    def change_style(enabled):
+        row = sim.wait("automatic editing switch before toggling", always_use(not enabled))
+        x, y, width, height = frame(row)
+        # The accessible row includes the title. Only the trailing switch handles taps.
+        sim.tap_at(x + width - 38, y + height / 2)
+        sim.wait("automatic editing switch reflects the new setting", always_use(enabled))
+
     send = has_label("Send")
     attachment = sim.wait("chat attachment control", ATTACHMENT)
     x, y, width, height = frame(attachment)
@@ -550,9 +573,7 @@ def automatic_ai_composer(sim):
     sim.type_append(INPUT, first_draft)
     sim.tap("AI Editor", editor)
     sim.tap("Fix grammar", fix)
-    sim.tap("Always use in this chat", enable)
-    sim.tap("Confirm automatic AI editing", has_label("Enable"))
-    sim.wait("Saved style can be removed", disable)
+    change_style(True)
     sim.snapshot(f"{sim.appearance}-automatic-ai-style-enabled")
     sim.tap("Apply edited draft", has_label("Apply"))
     sim.wait("AI output was applied to the composer", lambda node: INPUT(node) and node.get("AXValue") == "Edited: " + first_draft)
@@ -585,12 +606,22 @@ def automatic_ai_composer(sim):
 
     type_draft("AI editing disabled." + detail)
     sim.tap("Reopen AI Editor", editor)
-    sim.tap("Turn off automatic AI editing", disable)
-    sim.wait("saved AI settings removed", disable, absent=True)
+    change_style(False)
     sim.tap("Close the editor without applying", has_label("Close"))
     sim.tap("Send with automatic editing disabled", send, bottom=True)
     sim.wait("message after disabling auto AI", message("AI editing disabled"))
     sim.wait("no AI output after disabling", message("Edited: AI editing disabled"), absent=True)
+
+
+def tap_composer_toggle(sim, description, predicate):
+    # AX publishes the final frame before the keyboard finishes its slide.
+    # Wait for the button to settle, then tap once at its live position.
+    first = frame(sim.wait(description, predicate, bottom=True))
+    time.sleep(0.55)
+    current = frame(sim.wait(description, predicate, bottom=True))
+    if abs(current[1] - first[1]) > 1:
+        time.sleep(0.4)
+    sim.tap(description, predicate, bottom=True)
 
 
 def sticker_panel_reply(sim):
@@ -608,17 +639,17 @@ def sticker_panel_reply(sim):
                  and frame(node)[1] >= 0 and frame(node)[1] + frame(node)[3] <= boundary + 6)
 
     open_chat(sim)
-    sim.tap("open stickers from the composer", stickers, bottom=True)
+    tap_composer_toggle(sim, "open stickers from the composer", stickers)
     sim.wait("keyboard toggle while stickers are showing", keyboard, bottom=True)
     sim.wait("compact sticker pack thumbnails", lambda node: visible_pack(node) and frame(node)[3] <= 30)
     wait_for_message_above("visible attachment control", ATTACHMENT)
-    sim.tap("return to the text keyboard", keyboard, bottom=True)
+    tap_composer_toggle(sim, "return to the text keyboard", keyboard)
 
     x, y, width, height = frame(sim.wait("incoming message after switching back", fixture_message))
     sim.hold_at(x + width - 28, y + height * 0.62)
     sim.tap("Reply in the message actions menu", has_label("Reply"))
     sim.wait("reply is in the composer", ACCESSORY_CLOSE)
-    sim.tap("open stickers while replying", stickers, bottom=True)
+    tap_composer_toggle(sim, "open stickers while replying", stickers)
     _, toggle_y, _, toggle_height = frame(sim.wait("keyboard toggle while replying", keyboard, bottom=True))
     wait_for_message_above("reply strip above the sticker panel", ACCESSORY_CLOSE)
 
@@ -637,11 +668,12 @@ def sticker_panel_reply(sim):
     sim.wait("keyboard toggle after browsing packs", keyboard, bottom=True)
     wait_for_message_above("reply strip after browsing packs", ACCESSORY_CLOSE)
     sim.wait("pack row returns to its compact height", lambda node: visible_pack(node) and frame(node)[3] <= 30)
-    sim.tap("return to text input with the reply active", keyboard, bottom=True)
+    tap_composer_toggle(sim, "return to text input with the reply active", keyboard)
     sim.wait("reply stays active after the keyboard switch", ACCESSORY_CLOSE)
+    sim.wait("keyboard restored before closing the reply", has_label("q"))
     sim.tap("close the reply", ACCESSORY_CLOSE)
     sim.wait("reply closed", ACCESSORY_CLOSE, absent=True)
-    sim.tap("reopen stickers after closing the reply", stickers, bottom=True)
+    tap_composer_toggle(sim, "reopen stickers after closing the reply", stickers)
     sim.wait("compact sticker packs after closing the reply", visible_pack)
 
 
@@ -819,17 +851,17 @@ def keyboard_sticker_switch(sim):
     sim.wait("native composer with the seeded draft", editor)
     sim.wait("keyboard is visible before switching panels", has_label("q"))
     stickers = has_label("Stickers")
-    sim.tap("open stickers from the focused composer", stickers, bottom=True)
+    tap_composer_toggle(sim, "open stickers from the focused composer", stickers)
     keyboard = has_label("Keyboard")
     sim.wait("keyboard toggle while stickers are open", keyboard, bottom=True)
     sim.wait("draft remains visible while stickers are open", editor)
-    sim.tap("restore the system keyboard", keyboard, bottom=True)
+    tap_composer_toggle(sim, "restore the system keyboard", keyboard)
     sim.wait("system keyboard returns after switching panels", has_label("q"))
     sim.wait("draft remains visible after the keyboard returns", editor)
     for _ in range(2):
-        sim.tap("switch to sticker panel again", stickers, bottom=True)
+        tap_composer_toggle(sim, "switch to sticker panel again", stickers)
         sim.wait("toggle for returning to keyboard", keyboard, bottom=True)
-        sim.tap("restore keyboard again", keyboard, bottom=True)
+        tap_composer_toggle(sim, "restore keyboard again", keyboard)
         key = sim.wait("visible first keyboard row", has_label("q"))
         field = sim.wait("unchanged draft after repeated switches", editor)
         if frame(field)[1] + frame(field)[3] > frame(key)[1]:
@@ -987,6 +1019,11 @@ def run_test(sim, test, appearance, screen=None):
     except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
         failure = str(error)
 
+    if failure and "current state: Shutdown" in failure:
+        # There is no screen to capture. Preserve the original failure.
+        print(f"FAIL {failure} {name}", flush=True)
+        return {"scenario": name, "passed": False, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
+
     # Finalize the video before asking CoreSimulator for a still from the same display.
     try:
         sim.snapshot(name)
@@ -1041,12 +1078,15 @@ def main():
         if signed_in_tests:
             for appearance in appearances:
                 if disposable and appearance != appearances[0]:
-                    sim.stop()
-                    sim.simctl("keychain", "reset")
-                sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
+                    sim.reset_test_keychain(appearance)
+                else:
+                    sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
+                    sim.appearance = appearance
                 if any(test not in (news_feed, tab_bar_scroll, archive_gestures) for test, _ in signed_in_tests):
                     sim.seed()
                 for test, screen in signed_in_tests:
+                    if disposable:
+                        sim.ensure_ready(appearance)
                     if test is news_feed:
                         sim.seed(news=True)
                     elif test in (tab_bar_scroll, archive_gestures):
@@ -1055,8 +1095,7 @@ def main():
                         # This workflow boots a disposable simulator. The offline fixture keeps the same
                         # account ID across themes, so reset its simulator keychain before first-time setup.
                         if disposable:
-                            sim.stop()
-                            sim.simctl("keychain", "reset")
+                            sim.reset_test_keychain(appearance)
                         sim.seed()
                     elif test in (composer, automatic_ai_composer, sticker_panel_reply, composer_paste):
                         # These scenarios depend on the absence of a saved draft.

@@ -50,8 +50,16 @@ final class UnauthorizedApplicationContext {
     init(apiId: Int32, apiHash: String, sharedContext: SharedAccountContextImpl, account: UnauthorizedAccount, otherAccountPhoneNumbers: ((String, AccountRecordId, Bool)?, [(String, AccountRecordId, Bool)])) {
         self.sharedContext = sharedContext
         self.account = account
-        let presentationData = sharedContext.currentPresentationData.with { $0 }
-        
+        var presentationData = sharedContext.currentPresentationData.with { $0 }
+        #if targetEnvironment(simulator)
+        // Before login the authorized screen runner cannot apply an explicit QA theme.
+        let arguments = CommandLine.arguments
+        if arguments.contains("--ui-test"), let index = arguments.firstIndex(of: "--ui-test-theme"),
+           arguments.indices.contains(index + 1), arguments[index + 1] == "night" {
+            presentationData = presentationData.withUpdated(theme: makeDefaultPresentationTheme(reference: .night, serviceBackgroundColor: nil))
+        }
+        #endif
+
         var authorizationCompleted: (() -> Void)?
         
         self.rootController = AuthorizationSequenceController(sharedContext: sharedContext, account: account, otherAccountPhoneNumbers: otherAccountPhoneNumbers, presentationData: presentationData, openUrl: sharedContext.applicationBindings.openUrl, apiId: apiId, apiHash: apiHash, authorizationCompleted: {

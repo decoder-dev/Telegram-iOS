@@ -201,6 +201,7 @@ public protocol NavigationBar: ASDisplayNode, NavigationBarTransitionSource {
     var trailingButtonsInset: CGFloat { get set }
     
     var additionalContentNode: SparseNode { get }
+    var exposesAdditionalContentToAccessibility: Bool { get set }
     
     var secondaryContentHeight: CGFloat { get set }
     

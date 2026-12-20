@@ -3438,6 +3438,10 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
             self.updateSelectedButtonFrame(layout: layout, size: selectedSize)
             
             let isSelectionButtonVisible = count > 0 && self.controllerNode.currentDisplayMode == .all
+            // The navigation bar enumerates its own controls. Include the real
+            // button so VoiceOver activation follows the normal selection action.
+            self.navigationBar?.additionalContentNode.accessibilityElements = isSelectionButtonVisible ? [self.selectedButtonNode.selectionAccessibilityButton] : nil
+            self.navigationBar?.exposesAdditionalContentToAccessibility = isSelectionButtonVisible
             let wasSelectionButtonVisible = self.selectedButtonNode.alpha > 0.0
             transition.updateAlpha(node: self.selectedButtonNode, alpha: isSelectionButtonVisible ? 1.0 : 0.0)
             ContainedViewLayoutTransition.immediate.updateTransformScale(node: self.selectedButtonNode, scale: 1.0)
@@ -5139,6 +5143,7 @@ private class SelectedButtonNode: ASDisplayNode {
     private let icon = ASImageNode()
     private let label = ImmediateAnimatedCountLabelNode()
     private let button = HighlightTrackingButton()
+    var selectionAccessibilityButton: UIView { self.button }
     private let strings: PresentationStrings
     
     private let glass: Bool

@@ -1,12 +1,30 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from tools.simulator_interactions import Simulator, gallery_photo, select_gallery_photo
 
 
 class SimulatorInputTests(unittest.TestCase):
+    def test_reset_boots_before_applying_dark_appearance(self):
+        sim = Simulator("device", "bundle", "axe", Path("."))
+        sim.simctl = Mock()
+        sim.reset_test_keychain("dark")
+        self.assertEqual(sim.simctl.call_args_list, [
+            call("terminate", "bundle", check=False, timeout=15),
+            call("keychain", "reset"),
+            call("bootstatus", "-b", timeout=150),
+            call("ui", "appearance", "dark"),
+        ])
+
+    def test_boot_failure_prevents_followup_input(self):
+        sim = Simulator("device", "bundle", "axe", Path("."))
+        sim.simctl = Mock(side_effect=RuntimeError("device unavailable"))
+        with self.assertRaisesRegex(RuntimeError, "device unavailable"):
+            sim.ensure_ready("dark")
+        sim.simctl.assert_called_once_with("bootstatus", "-b", timeout=150)
+
     def test_gallery_toggle_in_both_grids(self):
         for node, size, point in [
             ({"AXLabel": "Photo"}, 130, (117.5, 374.5)),

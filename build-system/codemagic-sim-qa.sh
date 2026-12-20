@@ -156,7 +156,7 @@ wait "$VIDEO_PID" || true
 trap - EXIT
 
 xcrun simctl ui "$UDID" appearance dark
-launch_and_wait 12 --ui-test --ui-test-keep-data
+launch_and_wait 12 --ui-test --ui-test-keep-data --ui-test-theme night
 xcrun simctl io "$UDID" screenshot "$QA_OUT/welcome-dark.png"
 test -s "$QA_OUT/welcome-light.png"
 test -s "$QA_OUT/welcome-dark.png"

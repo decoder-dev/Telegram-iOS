@@ -213,6 +213,9 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     transaction.updatePeerCachedData(peerIds: [maria.id], update: { _, current in
         return (current as? CachedUserData ?? CachedUserData()).withUpdatedSavedMusic(profileTrack)
     })
+    #if targetEnvironment(simulator)
+    test_cacheProfileTrack(transaction: transaction, peerId: maria.id, file: profileTrack)
+    #endif
     transaction.replaceContactPeerIds([maria.id, victor.id, alexey.id])
 
     let now = Int32(Date().timeIntervalSince1970)

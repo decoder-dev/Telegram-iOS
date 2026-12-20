@@ -188,6 +188,11 @@ func _internal_setAiComposeChatStyle(account: Account, peerId: PeerId, style: Ai
         guard let (inputPeer, previous) = data else {
             return .fail(.generic)
         }
+        #if targetEnvironment(simulator)
+        if test_usesOfflineAIComposer(account: account) {
+            return .complete()
+        }
+        #endif
         var flags: Int32 = 0
         if style != nil {
             flags |= 1 << 0

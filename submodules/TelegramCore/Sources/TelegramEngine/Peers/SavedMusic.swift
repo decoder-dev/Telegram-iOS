@@ -253,6 +253,14 @@ private func entryId(peerId: EnginePeer.Id) -> ItemCacheEntryId {
     return ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.cachedProfileSavedMusic, key: cacheKey)
 }
 
+#if targetEnvironment(simulator)
+func test_cacheProfileTrack(transaction: Transaction, peerId: PeerId, file: TelegramMediaFile) {
+    if let entry = CodableEntry(CachedProfileSavedMusic(files: [file], count: 1)) {
+        transaction.putItemCacheEntry(id: entryId(peerId: peerId), entry: entry)
+    }
+}
+#endif
+
 public final class ProfileSavedMusicContext {
     public struct State: Equatable {
         public enum DataState: Equatable {
@@ -263,6 +271,12 @@ public final class ProfileSavedMusicContext {
         public var files: [TelegramMediaFile]
         public var count: Int32?
         public var dataState: DataState
+
+        // A failed first page allows retry but does not confirm an empty list.
+        // A real empty result has count == 0 and must suppress the old track.
+        public var awaitingFirstPage: Bool {
+            return self.count == nil || self.dataState == .loading
+        }
     }
     
     private let queue: Queue = .mainQueue()
