@@ -23,9 +23,6 @@ public enum ArchiveUnlockResult {
 private func migrateAndResolvePasswordProtected(context: AccountContext, settings: ChatArchiveSettings) -> Bool {
     let peerId = context.account.peerId
     let protected = archiveIsPasswordProtected(peerId: peerId, settings: settings)
-    // The state that decides whether the Archive asks for a password. Logged because a password that "stops working"
-    // after a reinstall is almost always one of these three sources disagreeing (the Keychain is tied to the signing identity).
-    Logger.shared.log("ArchiveLock", "protected=\(protected) keychainHash=\(ArchivePasswordKeychain.hasPassword(peerId: peerId)) mirror=\(settings.isPasswordConfigured) legacyHash=\(settings.legacyLockPasswordHash != nil) biometrics=\(settings.useBiometrics) unlocked=\(ArchiveLockSession.shared.isUnlocked)")
     // Only fill a missing backup: a differing one may be the newer password (the Keychain can hold a stale one from another install).
     // The exception is a backup still holding a pre-PBKDF2 SHA-256 hash once the Keychain has been
     // upgraded: that copy sits in the app-group database (included in device backups) and cracks
@@ -816,7 +813,6 @@ private func presentArchivePasswordAlert(
                 return
             }
             let matched = ArchivePasswordKeychain.matchesPassword(trimmed, peerId: peerId)
-            Logger.shared.log("ArchiveLock", "unlock attempt peer=\(peerId) matched=\(matched) failures=\(ArchivePasswordKeychain.failureCount(peerId: peerId)) cooldown=\(ArchivePasswordKeychain.remainingCooldown(peerId: peerId)) screen=full")
             if matched {
                 ArchivePasswordKeychain.clearFailureState(peerId: peerId)
                 finished = true
@@ -880,7 +876,6 @@ private func presentArchivePasswordAlert(
             let trimmed = (alert.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if verifyPassword {
                 let matched = ArchivePasswordKeychain.matchesPassword(trimmed, peerId: peerId)
-                Logger.shared.log("ArchiveLock", "unlock attempt peer=\(peerId) matched=\(matched) failures=\(ArchivePasswordKeychain.failureCount(peerId: peerId)) cooldown=\(ArchivePasswordKeychain.remainingCooldown(peerId: peerId))")
                 if matched {
                     ArchivePasswordKeychain.clearFailureState(peerId: peerId)
                     wrappedOnSuccess()

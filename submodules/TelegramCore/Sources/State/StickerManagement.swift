@@ -245,22 +245,20 @@ func updatedFeaturedStickerPacks(network: Network, postbox: Postbox, category: F
         
         return signal
         |> mapToSignal { result -> Signal<Void, NoError> in
+            guard case let .content(content) = result else {
+                return .single(())
+            }
             return postbox.transaction { transaction -> Void in
-                switch result {
-                case .notModified:
-                    break
-                case let .content(content):
-                    transaction.replaceOrderedItemListItems(collectionId: category.itemListNamespace, items: content.packs.compactMap { item -> OrderedItemListEntry? in
-                        if let entry = CodableEntry(item) {
-                            return OrderedItemListEntry(id: FeaturedStickerPackItemId(item.info.id.id).rawValue, contents: entry)
-                        } else {
-                            return nil
-                        }
-                    })
-                    
-                    if let entry = CodableEntry(FeaturedStickersConfiguration(isPremium: content.isPremium)) {
-                        transaction.putItemCacheEntry(id: ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.featuredStickersConfiguration, key: ValueBoxKey(length: 0)), entry: entry)
+                transaction.replaceOrderedItemListItems(collectionId: category.itemListNamespace, items: content.packs.compactMap { item -> OrderedItemListEntry? in
+                    if let entry = CodableEntry(item) {
+                        return OrderedItemListEntry(id: FeaturedStickerPackItemId(item.info.id.id).rawValue, contents: entry)
+                    } else {
+                        return nil
                     }
+                })
+
+                if let entry = CodableEntry(FeaturedStickersConfiguration(isPremium: content.isPremium)) {
+                    transaction.putItemCacheEntry(id: ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.featuredStickersConfiguration, key: ValueBoxKey(length: 0)), entry: entry)
                 }
             }
         }

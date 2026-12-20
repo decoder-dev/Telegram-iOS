@@ -1112,7 +1112,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         // answer that; a number that returns to its floor between screens can. 251 opens in a day,
         // 68 of them context-menu previews that are built and thrown away, is plenty of chances.
         let liveCount = ChatControllerNode.liveInstanceCount.modify { $0 + 1 }
-        Logger.shared.log("Chat", "opened \(chatLocation) subject=\(subject.map({ String(describing: $0) }) ?? "none") mode=\(chatPresentationInterfaceState.mode) live=\(liveCount)")
+        Logger.shared.log("Chat", "opened live=\(liveCount)")
         ForkLaunchBreadcrumbs.mark(.chatOpened)
 
         getContentAreaInScreenSpaceImpl = { [weak self] in
@@ -1385,7 +1385,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     deinit {
         let liveCount = ChatControllerNode.liveInstanceCount.modify { $0 - 1 }
-        Logger.shared.log("Chat", "closed \(self.chatLocation) live=\(liveCount)")
+        Logger.shared.log("Chat", "closed live=\(liveCount)")
 
         self.automaticAIStyleDisposable?.dispose()
         self.automaticAISendRequest?.dispose()

@@ -22,7 +22,7 @@ extension UpdateInterpreter {
         var polls = channelRecovery.isPollRequested(peerId)
         if !polls {
             if let channelPts = channelPts, let channelState = state.channelStates[peerId], channelState.pts >= channelPts {
-                Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) skip updateChannelTooLong by pts")
+                Logger.shared.log("State", "channel \(peerId) skip updateChannelTooLong by pts")
             } else {
                 channelRecovery.requestPoll(peerId, ptsHint: channelPts)
                 polls = true
@@ -59,13 +59,13 @@ extension UpdateInterpreter {
         let peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
         if let previousState = updatedState.channelStates[peerId] {
             if previousState.pts >= pts {
-                Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) skip old delete update")
+                Logger.shared.log("State", "channel \(peerId) skip old delete update")
             } else if previousState.pts + ptsCount == pts {
                 updatedState.deleteMessages(messages.map({ MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: $0) }))
                 updatedState.updateChannelState(peerId, pts: pts)
             } else {
                 if channelRecovery.markGap(peerId) {
-                    Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) delete pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
+                    Logger.shared.log("State", "channel \(peerId) delete pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
                 }
             }
         } else {
@@ -83,7 +83,7 @@ extension UpdateInterpreter {
             let peerId = messageId.peerId
             if let previousState = updatedState.channelStates[peerId] {
                 if previousState.pts >= pts {
-                    Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) skip old edit update")
+                    Logger.shared.log("State", "channel \(peerId) skip old edit update")
                 } else if previousState.pts + ptsCount == pts {
                     if let preCachedResources = apiMessage.preCachedResources {
                         for (resource, data) in preCachedResources {
@@ -101,7 +101,7 @@ extension UpdateInterpreter {
                     updatedState.updateChannelState(peerId, pts: pts)
                 } else {
                     if channelRecovery.markGap(peerId) {
-                        Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) edit message pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
+                        Logger.shared.log("State", "channel \(peerId) edit message pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
                     }
                 }
             } else {
@@ -133,7 +133,7 @@ extension UpdateInterpreter {
                 updatedState.updateChannelState(peerId, pts: pts)
             } else {
                 if channelRecovery.requestPoll(peerId, ptsHint: nil) {
-                    Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) updateWebPage pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
+                    Logger.shared.log("State", "channel \(peerId) updateWebPage pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
                 }
             }
         } else {
@@ -150,13 +150,7 @@ extension UpdateInterpreter {
         if let message = StoreMessage(apiMessage: apiMessage, accountPeerId: accountPeerId, peerIsForum: peerIsForum) {
             if let previousState = updatedState.channelStates[message.id.peerId] {
                 if previousState.pts >= pts {
-                    let messageText: String
-                    if Logger.shared.redactSensitiveData {
-                        messageText = "[[redacted]]"
-                    } else {
-                        messageText = message.text
-                    }
-                Logger.shared.log("State", "channel \(message.id.peerId) (\((updatedState.peers[message.id.peerId] as? TelegramChannel)?.title ?? "nil")) skip old message \(message.id) (\(messageText))")
+                    return // Already applied. Never record message bodies in diagnostics.
                 } else if previousState.pts + ptsCount == pts {
                     if let preCachedResources = apiMessage.preCachedResources {
                         for (resource, data) in preCachedResources {
@@ -177,12 +171,12 @@ extension UpdateInterpreter {
                     }
                 } else {
                     if channelRecovery.markGap(message.id.peerId) {
-                        Logger.shared.log("State", "channel \(message.id.peerId) (\((updatedState.peers[message.id.peerId] as? TelegramChannel)?.title ?? "nil")) message pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
+                        Logger.shared.log("State", "channel \(message.id.peerId) message pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
                     }
                 }
             } else {
                 if channelRecovery.noteUnknownChannelState(message.id.peerId) {
-                    Logger.shared.log("State", "channel \(message.id.peerId) (\((updatedState.peers[message.id.peerId] as? TelegramChannel)?.title ?? "nil")) state unknown")
+                    Logger.shared.log("State", "channel \(message.id.peerId) state unknown")
                 }
             }
         }
@@ -193,7 +187,7 @@ extension UpdateInterpreter {
         let peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
         if let previousState = updatedState.channelStates[peerId] {
             if previousState.pts >= pts {
-                Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) skip old pinned messages update")
+                Logger.shared.log("State", "channel \(peerId) skip old pinned messages update")
             } else if previousState.pts + ptsCount == pts {
                 let channelPeerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
                 updatedState.updateMessagesPinned(ids: messages.map { id in
@@ -202,7 +196,7 @@ extension UpdateInterpreter {
                 updatedState.updateChannelState(peerId, pts: pts)
             } else {
                 if channelRecovery.markGap(peerId) {
-                    Logger.shared.log("State", "channel \(peerId) (\((updatedState.peers[peerId] as? TelegramChannel)?.title ?? "nil")) pinned messages pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
+                    Logger.shared.log("State", "channel \(peerId) pinned messages pts hole \(previousState.pts) + \(ptsCount) != \(pts)")
                 }
             }
         } else {

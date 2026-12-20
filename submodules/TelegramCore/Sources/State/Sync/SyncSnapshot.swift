@@ -501,7 +501,7 @@ func initialStateWithPeerIds(_ transaction: Transaction, peerIds: Set<PeerId>, l
                 if shouldUseStoredPeerChatInfoForPeerWithoutValidInclusion(transaction: transaction, peerId: peerId, peer: peer) {
                     if let notificationSettings = transaction.getPeerNotificationSettings(id: peerId) {
                         peerChatInfos[peerId] = PeerChatInfo(notificationSettings: notificationSettings)
-                        Logger.shared.log("State", "Peer \(peerId) (\(peer.debugDisplayTitle) has no stored inclusion, using synthesized one")
+                        Logger.shared.log("State", "Peer \(peerId) has no stored inclusion, using synthesized one")
                     } else {
                         Logger.shared.log("State", "Peer \(peerId) has no valid inclusion")
                     }

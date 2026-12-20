@@ -124,6 +124,25 @@ class Backup(unittest.TestCase):
         self.assertIn('forkExtrasPresentNativeController(activity, context: context)', source)
 
 
+class DiagnosticPrivacy(unittest.TestCase):
+    def test_skip_duplicate_without_message_or_channel_in_logs(self):
+        source = read("submodules/TelegramCore/Sources/State/Sync/UpdateInterpreter+Channels.swift")
+        duplicate = source.split("mutating func applyNewChannelMessage", 1)[1].split("} else if previousState.pts", 1)[0]
+        self.assertNotIn("Logger.shared.log", duplicate)
+        self.assertNotIn("?.title", source)
+        self.assertNotIn("peer.debugDisplayTitle", read("submodules/TelegramCore/Sources/State/Sync/SyncSnapshot.swift"))
+
+    def test_chat_lifecycle_does_not_dump_subject_or_lock_details(self):
+        chat = read("submodules/TelegramUI/Sources/ChatControllerNode.swift")
+        for action in ("opened", "closed"):
+            self.assertIn('Logger.shared.log("Chat", "' + action + r' live=\(liveCount)")', chat)
+        lock = read("submodules/ChatListUI/Sources/ArchiveLockHelpers.swift")
+        for line in lock.splitlines():
+            if 'Logger.shared.log("ArchiveLock"' in line:
+                self.assertNotIn("ArchivePasswordKeychain.", line)
+                self.assertNotIn(r"\(peerId)", line)
+
+
 class Updates(unittest.TestCase):
     def test_build_number_comes_from_the_tag_and_cfbundleversion(self):
         source = read(UPDATES)
