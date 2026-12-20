@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+UDID="${1:?Missing disposable simulator}"
+BUNDLE_ID="${2:?Missing app identifier}"
+QA_OUT="${3:?Missing output directory}"
+AXE_DIR="$(mktemp -d)"
+AXE_ARCHIVE=AXe-macOS-v2.2.0-universal.tar.gz
+curl -fsSL --retry 4 --retry-all-errors "https://github.com/cameroncooke/AXe/releases/download/v2.2.0/$AXE_ARCHIVE" -o "$AXE_DIR/$AXE_ARCHIVE"
+(
+  cd "$AXE_DIR"
+  echo "456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922  $AXE_ARCHIVE" | shasum -a 256 -c
+  tar -xzf "$AXE_ARCHIVE"
+)
+xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
+xcrun simctl privacy "$UDID" grant contacts "$BUNDLE_ID"
+xcrun simctl addmedia "$UDID" "$QA_OUT/welcome-light.png"
+BANANA_QA_CREATED_UDID="$UDID" python3 tools/simulator_interactions.py \
+  --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
+  --output "$QA_OUT/interactions" --appearance both

@@ -269,7 +269,12 @@ ls "$QA_OUT/screens" | wc -l | tee "$QA_OUT/screen-count.txt"
 test "$(find "$QA_OUT/screens" -name '*.png' | wc -l | tr -d ' ')" -ge 20
 
 APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')"
-BUILD_NUMBER="${BUILD_NUMBER:-0}"
+BUILD_NUMBER="${PROJECT_BUILD_NUMBER:-${BUILD_NUMBER:-0}}"
+git rev-parse HEAD > "$QA_OUT/commit.txt"
+# Preserve the full evidence bundle even if a touch test fails.
+interaction_status=0
+bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$QA_OUT" || interaction_status=$?
+echo "$interaction_status" > "$QA_OUT/interaction-status.txt"
 ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-sim-qa.zip"
 (
   cd "$QA_OUT"
@@ -277,3 +282,4 @@ ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-sim-qa.zip"
 )
 shasum -a 256 "artifacts/$ZIP_NAME" | tee "artifacts/$ZIP_NAME.sha256"
 echo "Wrote artifacts/$ZIP_NAME"
+exit "$interaction_status"

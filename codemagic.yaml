@@ -5,6 +5,14 @@ workflows:
     max_build_duration: 120
     environment:
       xcode: "26.6"
+      vars:
+        CM_CLONE_DEPTH: "1"
+    pre_clone_scripts:
+      - name: Harden git HTTPS fetch
+        script: |
+          git config --global http.postBuffer 524288000
+          git config --global http.version HTTP/1.1
+          git config --global core.compression 0
     cache:
       cache_paths:
         - $HOME/banana-bazel-actions
@@ -49,3 +57,4 @@ workflows:
       - qa-artifacts/navigation/**
       - qa-artifacts/simulator-build.log
       - qa-artifacts/environment.txt
+      - qa-artifacts/interactions/results.json

@@ -82,7 +82,9 @@ with open(path, "w") as f:
     f.write("\n")
 PY
 APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')"
-BUILD_NUMBER="$(($(cat build_number_offset) + BUILD_NUMBER))"
+# The last published GitHub build was 4715. Codemagic's workflow counter starts at 1.
+: "${PROJECT_BUILD_NUMBER:?Missing Codemagic project build index}"
+BUILD_NUMBER="$((4715 + PROJECT_BUILD_NUMBER))"
 IPA_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-codemagic.ipa"
 set -euo pipefail
 mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE" artifacts build/artifacts

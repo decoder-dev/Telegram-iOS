@@ -1012,6 +1012,7 @@ def main():
         "both": ("light", "dark"),
         "brand": ("cream", "graphite", "halloween"),
     }.get(args.appearance, (args.appearance,))
+    disposable = os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("BANANA_QA_CREATED_UDID") == args.udid
     signed_in_tests = SIGNED_IN_TESTS
     run_phone_entry = "light" in appearances
     if args.scenarios:
@@ -1039,7 +1040,7 @@ def main():
             record_result(run_test(sim, phone_entry, "light"))
         if signed_in_tests:
             for appearance in appearances:
-                if os.environ.get("GITHUB_ACTIONS") == "true" and appearance != appearances[0]:
+                if disposable and appearance != appearances[0]:
                     sim.stop()
                     sim.simctl("keychain", "reset")
                 sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
@@ -1053,7 +1054,7 @@ def main():
                     elif test is individual_chat_lock:
                         # This workflow boots a disposable simulator. The offline fixture keeps the same
                         # account ID across themes, so reset its simulator keychain before first-time setup.
-                        if os.environ.get("GITHUB_ACTIONS") == "true":
+                        if disposable:
                             sim.stop()
                             sim.simctl("keychain", "reset")
                         sim.seed()
