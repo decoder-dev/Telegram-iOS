@@ -688,14 +688,34 @@ def attachment_picker(sim):
     sim.wait("file picker source", file_source)
 
 
+def gallery_photo(node):
+    # MediaGrid exposes one VoiceOver button per photo, while the legacy
+    # picker exposes the checkmark itself. Exclude the small toolbar icons.
+    _, _, width, height = frame(node)
+    return has_id("attachments.select-item")(node) or (
+        has_label("Photo")(node) and min(width, height) >= 44 and abs(width - height) <= 2
+    )
+
+
+def select_gallery_photo(sim):
+    candidate = sim.wait("photo selection control or photo access prompt",
+                         lambda node: gallery_photo(node) or ALLOW_PHOTOS(node))
+    if ALLOW_PHOTOS(candidate):
+        grant_photo_access(sim)
+    photo = sim.wait("selectable gallery photo", gallery_photo)
+    x, y, width, height = frame(photo)
+    if has_id("attachments.select-item")(photo):
+        sim.tap_at(x + width / 2, y + height / 2)
+    else:
+        # MediaPickerGridCellLayer.checkFrame is 29pt square with a 3pt inset.
+        # A center tap opens the preview instead of selecting the photo.
+        sim.tap_at(x + width - 17.5, y + 17.5)
+
+
 def gallery_selection(sim):
     open_chat(sim)
     sim.tap("show the attachment gallery", ATTACHMENT)
-    photo = has_id("attachments.select-item")
-    candidate = sim.wait("photo selection control or photo access prompt", lambda node: photo(node) or ALLOW_PHOTOS(node))
-    if ALLOW_PHOTOS(candidate):
-        grant_photo_access(sim)
-    sim.tap("select the fixture photo", photo)
+    select_gallery_photo(sim)
     counter = has_id("attachments.selected")
     count_button = frame(sim.wait("gallery counter reads one selected photo",
                                   lambda node: counter(node) and has_label("1 Selected")(node)))

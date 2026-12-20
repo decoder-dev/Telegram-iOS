@@ -5,6 +5,7 @@ import TelegramCore
 import AccountContext
 import ChatListUI
 import ChatInterfaceState
+import ChatPresentationInterfaceState
 import SettingsUI
 import TelegramUIPreferences
 import WebUI
@@ -225,12 +226,18 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                             }
                             return
                         case "reply", "reply-roundtrip":
-                            let _ = (chat.chatDisplayNode.historyNode.topVisibleMessageRange.get()
-                            |> map { $0?.upperBound.id }
-                            |> filter { $0 != nil }
-                            |> take(1)
-                            |> deliverOnMainQueue).startStandalone(next: { [weak chat] messageId in
-                                guard let chat, let messageId else {
+                            // The history can appear before the peer is loaded. Reply would then
+                            // open the destination chooser instead of the in-chat composer.
+                            let _ = (combineLatest(
+                                chat.chatDisplayNode.historyNode.topVisibleMessageRange.get(),
+                                chat.presentationInterfaceStatePromise.get()
+                            )
+                            |> deliverOnMainQueue
+                            |> filter { range, state in
+                                return range != nil && canSendMessagesToChat(state)
+                            }
+                            |> take(1)).startStandalone(next: { [weak chat] range, _ in
+                                guard let chat, let messageId = range?.upperBound.id else {
                                     return
                                 }
                                 chat.interfaceInteraction?.setupReplyMessage(messageId, nil, { [weak chat] _, completed in

@@ -1424,7 +1424,8 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
         let cell = self.visibleCell(at: index)
         if let cell, cell.decorations.check != nil, let frame = gridView.frameForItem(at: index) {
             let localPoint = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
-            let checkFrame = MediaPickerGridCellLayer.checkFrame(in: CGRect(origin: CGPoint(), size: frame.size)).insetBy(dx: -8.0, dy: -8.0)
+            // Keep the 29 pt checkmark, but make the whole 44 pt corner tappable.
+            let checkFrame = CGRect(x: max(0.0, frame.width - 44.0), y: 0.0, width: min(44.0, frame.width), height: min(44.0, frame.height))
             if checkFrame.contains(localPoint), let item = self.selectableItem(at: index) {
                 let isSelected = self.selectionNumbers[item.uniqueIdentifier] != nil
                 let _ = self.interaction.toggleSelection(item, !isSelected, false)

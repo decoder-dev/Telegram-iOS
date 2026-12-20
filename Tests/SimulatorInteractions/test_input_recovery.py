@@ -1,12 +1,26 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from tools.simulator_interactions import Simulator
+from tools.simulator_interactions import Simulator, gallery_photo, select_gallery_photo
 
 
 class SimulatorInputTests(unittest.TestCase):
+    def test_gallery_toggle_in_both_grids(self):
+        for node, size, point in [
+            ({"AXLabel": "Photo"}, 130, (117.5, 374.5)),
+            ({"AXUniqueId": "attachments.select-item"}, 29, (19.5, 371.5)),
+        ]:
+            node["frame"] = dict(x=5, y=357, width=size, height=size)
+            self.assertTrue(gallery_photo(node))
+            sim = Mock()
+            sim.wait.return_value = node
+            select_gallery_photo(sim)
+            sim.tap_at.assert_called_once_with(*point)
+        self.assertFalse(gallery_photo({"AXLabel": "Photo", "frame": dict(width=30, height=30)}))
+        self.assertFalse(gallery_photo({"AXLabel": "Video", "frame": dict(width=130, height=130)}))
+
     def test_clears_quarantine_and_retries_once(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             quarantine = Path(temporary_directory) / "axe.sock.quarantine.json"
