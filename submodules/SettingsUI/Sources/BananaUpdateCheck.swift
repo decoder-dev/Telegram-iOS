@@ -14,7 +14,7 @@ public struct BananaRelease: Equatable {
     public let isPrerelease: Bool
     public let notes: String
     public let pageUrl: String
-    /// The .ipa's line in the release's SHA256SUMS.txt, so the download can be checked; nil when there is none.
+    /// The .ipa's line in the release checksum file, so the download can be checked; nil when there is none.
     public let ipaSha256: String?
 }
 
@@ -56,8 +56,8 @@ private func bananaFetch(_ url: URL, accept: String?) -> Signal<Data?, NoError> 
         if let accept {
             request.setValue(accept, forHTTPHeaderField: "Accept")
         }
-        let task = bananaUpdateSession.dataTask(with: request, completionHandler: { data, response, _ in
-            if let response = response as? HTTPURLResponse, response.statusCode == 200 {
+        let task = bananaUpdateSession.dataTask(with: request, completionHandler: { data, response, error in
+            if error == nil, let response = response as? HTTPURLResponse, response.statusCode == 200 {
                 subscriber.putNext(data)
             } else {
                 subscriber.putNext(nil)
@@ -71,13 +71,28 @@ private func bananaFetch(_ url: URL, accept: String?) -> Signal<Data?, NoError> 
     }
 }
 
-/// The hash on the .ipa's line of a SHA256SUMS.txt (`sha256sum` output: "<hash>  <file name>").
-private func bananaIpaSha256(sums: String) -> String? {
-    for line in sums.split(whereSeparator: { $0.isNewline }) {
-        let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-        if parts.count >= 2, parts[0].count == 64, parts[parts.count - 1].lowercased().hasSuffix(".ipa") {
-            return String(parts[0]).lowercased()
+/// GitHub Actions publishes a manifest, Codemagic a per-IPA checksum.
+private func bananaChecksumAsset(assets: [[String: Any]]) -> (url: URL, ipa: String)? {
+    let names = assets.compactMap { $0["name"] as? String }.filter { $0.lowercased().hasSuffix(".ipa") }
+    guard names.count == 1, let ipa = names.first else { return nil }
+    for name in ["SHA256SUMS.txt", String(ipa.dropLast(4)) + ".sha256", ipa + ".sha256"] {
+        if let asset = assets.first(where: { $0["name"] as? String == name }),
+           let link = asset["browser_download_url"] as? String, let url = URL(string: link) {
+            return (url, ipa)
         }
+    }
+    return nil
+}
+
+private func bananaIpaSha256(sums: String, ipa: String) -> String? {
+    for line in sums.split(whereSeparator: { $0.isNewline }) {
+        let parts = line.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+        guard parts.count == 2, parts[0].utf8.count == 64,
+              parts[0].allSatisfy({ $0.isASCII && $0.isHexDigit }) else { continue }
+        var file = parts[1].drop(while: { $0.isWhitespace })
+        if file.hasPrefix("*") { file = file.dropFirst() }
+        if file.hasPrefix("./") { file = file.dropFirst(2) }
+        if file == ipa { return parts[0].lowercased() }
     }
     return nil
 }
@@ -120,12 +135,12 @@ public func bananaCheckForUpdates(includePrereleases: Bool) -> Signal<BananaUpda
             )
         }
         let assets = newest.release["assets"] as? [[String: Any]] ?? []
-        guard let sumsAsset = assets.first(where: { $0["name"] as? String == "SHA256SUMS.txt" }), let sumsUrl = (sumsAsset["browser_download_url"] as? String).flatMap(URL.init(string:)) else {
+        guard let checksum = bananaChecksumAsset(assets: assets) else {
             return .single(.available(makeRelease(nil)))
         }
-        return bananaFetch(sumsUrl, accept: nil)
+        return bananaFetch(checksum.url, accept: nil)
         |> map { sums -> BananaUpdateCheckResult in
-            let sha256 = sums.flatMap { String(data: $0, encoding: .utf8) }.flatMap(bananaIpaSha256(sums:))
+            let sha256 = sums.flatMap { String(data: $0, encoding: .utf8) }.flatMap { bananaIpaSha256(sums: $0, ipa: checksum.ipa) }
             return .available(makeRelease(sha256))
         }
     }

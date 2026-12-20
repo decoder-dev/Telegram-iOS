@@ -3,6 +3,9 @@ on Connection Check and Enhanced Power Saving. Source-text checks; the Swift is 
 import pathlib
 import plistlib
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -136,6 +139,31 @@ class Updates(unittest.TestCase):
         self.assertIn('TAG="v${APP_VERSION}-${BUILD_NUMBER}-pre"', workflow)
         self.assertIn('--buildNumber="$BUILD_NUMBER"', workflow)
         self.assertIn('sha256sum "$IPA_NAME" > SHA256SUMS.txt', workflow)
+
+    @unittest.skipUnless(shutil.which("swiftc"), "Swift toolchain required")
+    def test_release_checksum_formats(self):
+        code = read(UPDATES)
+        helpers = code[code.index("private func bananaChecksumAsset"):code.index("/// The newest published release")]
+        program = r"""
+let ipa = "BananaGram-13.1.2-4715-sideload.ipa"
+let digest = "d0ba5f160c54500cfc1a637bbd8d195461a78d34b0e105f8bdb5c5f9a8085717"
+for name in ["BananaGram-13.1.2-4715-sideload.sha256", ipa + ".sha256", "SHA256SUMS.txt"] {
+    let assets = [["name": ipa], ["name": name, "browser_download_url": "https://example.com/" + name]]
+    precondition(bananaChecksumAsset(assets: assets)?.url.lastPathComponent == name)
+    precondition(bananaChecksumAsset(assets: assets + [["name": "other.ipa"]]) == nil)
+}
+for prefix in ["  ./", "  ", " *"] {
+    precondition(bananaIpaSha256(sums: digest.uppercased() + prefix + ipa + "\r\n", ipa: ipa) == digest)
+}
+precondition(bananaIpaSha256(sums: digest + "  other.ipa", ipa: ipa) == nil)
+precondition(bananaIpaSha256(sums: String(repeating: "z", count: 64) + "  " + ipa, ipa: ipa) == nil)
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "main.swift"
+            path.write_text("import Foundation\n" + helpers + program, encoding="utf8")
+            binary = path.with_suffix(".exe")
+            subprocess.run(["swiftc", str(path), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
 
     def test_tag_parsing(self):
         def build(tag):
