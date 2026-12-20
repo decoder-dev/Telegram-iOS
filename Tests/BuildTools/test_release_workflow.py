@@ -1,4 +1,8 @@
+import io
 import pathlib
+import plistlib
+import runpy
+import zipfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -16,6 +20,23 @@ def job(name):
 class ReleaseWorkflow(unittest.TestCase):
     """31 Oct audit, C-8: the job that builds third-party code (submodules, downloaded archives) must not be able to
     write releases, a release is published only for a commit on main, and it carries its checksum."""
+
+    def test_ipa_version_matches_release(self):
+        check = runpy.run_path(str(ROOT / "build-system/check_ipa_version.py"))["check_version"]
+        ipa = io.BytesIO()
+        with zipfile.ZipFile(ipa, "w") as archive:
+            archive.writestr("Payload/App.app/PlugIns/Share.appex/Info.plist", b"ignored")
+            archive.writestr("Payload/App.app/Info.plist", plistlib.dumps({
+                "CFBundleShortVersionString": "13.1.3", "CFBundleVersion": "4717"
+            }, fmt=plistlib.FMT_BINARY))
+        check(ipa, "13.1.3", "4717")
+        for version, build in [("13.1.2", "4717"), ("13.1.3", "4716")]:
+            with self.assertRaises(ValueError):
+                check(ipa, version, build)
+        with zipfile.ZipFile(ipa, "a") as archive:
+            archive.writestr("Payload/Second.app/Info.plist", b"ambiguous")
+        with self.assertRaises(ValueError):
+            check(ipa, "13.1.3", "4717")
 
     def test_only_publish_writes(self):
         self.assertIn('\npermissions:\n  contents: read\n', WORKFLOW)

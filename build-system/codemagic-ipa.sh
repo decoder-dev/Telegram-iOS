@@ -126,4 +126,5 @@ with zipfile.ZipFile(ipa) as z:
     z.getinfo(root + '_CodeSignature/CodeResources')
 shutil.copyfile(ipa, Path('artifacts') / sys.argv[1])
 PY
-shasum -a 256 "artifacts/$IPA_NAME" > "artifacts/$IPA_NAME.sha256"
+python3 build-system/check_ipa_version.py "artifacts/$IPA_NAME" "$APP_VERSION" "$BUILD_NUMBER"
+(cd artifacts && shasum -a 256 "$IPA_NAME" > "$IPA_NAME.sha256")

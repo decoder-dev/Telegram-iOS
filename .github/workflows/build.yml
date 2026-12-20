@@ -435,6 +435,8 @@ jobs:
           cp -f "$SRC" "artifacts/${IPA_NAME}"
           ls -lh "artifacts/${IPA_NAME}"
 
+          python3 build-system/check_ipa_version.py "artifacts/$IPA_NAME" "$APP_VERSION" "$BUILD_NUMBER"
+
           # Sanity: fake-signed IPA should contain provisioning + code signature.
           python3 - <<'PY'
           import os, sys, zipfile
