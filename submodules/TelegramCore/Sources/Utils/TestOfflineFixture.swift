@@ -170,6 +170,7 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     let maria = fixtureUser(1001, "Мария", "Козлова", profileColor: .violet, photo: profilePhoto)
     let victor = fixtureUser(1002, "Виктор", "Кравцов")
     let alexey = fixtureUser(1003, "Алексей", "Морозов")
+    let archivedUser = fixtureUser(1004, "Robin", "Park").withUpdatedUsername("tripfixture")
     let team = fixtureChannel(2001, "Команда BananaGram")
     let design = fixtureChannel(2003, "Дизайн-сообщество")
     let trip = fixtureChannel(2004, "Заметки о поездке")
@@ -184,14 +185,14 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     } else {
         scrollPeers = []
     }
-    let fixturePeers: [Peer] = [me, maria, victor, alexey, team, design, trip]
+    let fixturePeers: [Peer] = [me, maria, victor, alexey, team, design, trip, archivedUser]
     updatePeersCustom(transaction: transaction, peers: fixturePeers + scrollPeers.map { $0 as Peer }, update: { _, updated in updated })
     // What a server would have filled in on first open: the users' cached data, and the three people as contacts, so a
     // private chat opens as one with a contact instead of waiting for data no server will send. A user's chat (Saved
     // Messages included) shows its history only once the business intro is known (`isPossibleIntroLoaded` in
     // ChatHistoryViewForLocation), and `CachedUserData()` leaves it `.unknown`: known-and-absent opens the chat. Empty
     // status settings are a contact's, with no report panel.
-    let userIds: Set<PeerId> = [me.id, maria.id, victor.id, alexey.id]
+    let userIds: Set<PeerId> = [me.id, maria.id, victor.id, alexey.id, archivedUser.id]
     transaction.updatePeerCachedData(peerIds: userIds, update: { _, current in
         let data = (current as? CachedUserData) ?? CachedUserData()
         return data.withUpdatedBusinessIntro(nil).withUpdatedPeerStatusSettings(PeerStatusSettings())
@@ -253,6 +254,7 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
         ])
     ]
     var chats = baseChats
+    chats.append((archivedUser as Peer, true, 0, [(8 * day, false, "Offline search fixture")]))
     for (index, peer) in scrollPeers.enumerated() {
         let ageInDays = Int32(index) + 7
         let message: FixtureMessage = (ageInDays * day, false, "Archive gesture fixture")

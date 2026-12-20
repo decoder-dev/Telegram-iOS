@@ -47,7 +47,7 @@ public struct RecentlySearchedPeer: Equatable {
     }
 }
 
-public func _internal_recentlySearchedPeers(postbox: Postbox) -> Signal<[RecentlySearchedPeer], NoError> {
+public func _internal_recentlySearchedPeers(postbox: Postbox, includeArchived: Bool = false) -> Signal<[RecentlySearchedPeer], NoError> {
     return postbox.combinedView(keys: [.orderedItemList(id: Namespaces.OrderedItemList.RecentlySearchedPeerIds)])
     |> mapToSignal { view -> Signal<[RecentlySearchedPeer], NoError> in
         var peerIds: [PeerId] = []
@@ -77,8 +77,7 @@ public func _internal_recentlySearchedPeers(postbox: Postbox) -> Signal<[Recentl
             var migratedPeerIds: [EnginePeer.Id: EnginePeer.Id] = [:]
             for peerId in peerIds {
                 if let peerView = view.views[.peer(peerId: peerId, components: .all)] as? PeerView {
-                    // Hide archived chats from recently-searched strip.
-                    if peerView.groupId == Namespaces.PeerGroup.archive {
+                    if !includeArchived && peerView.groupId == Namespaces.PeerGroup.archive {
                         continue
                     }
                     var presence: TelegramUserPresence?

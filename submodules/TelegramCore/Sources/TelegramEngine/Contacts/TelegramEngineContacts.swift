@@ -56,12 +56,12 @@ public extension TelegramEngine {
             return _internal_acceptAndShareContact(account: self.account, peerId: peerId)
         }
 
-        public func searchRemotePeers(query: String, scope: TelegramSearchPeersScope = .everywhere) -> Signal<([FoundPeer], [FoundPeer]), NoError> {
-            return _internal_searchPeers(accountPeerId: self.account.peerId, postbox: self.account.postbox, network: self.account.network, query: query, scope: scope)
+        public func searchRemotePeers(query: String, scope: TelegramSearchPeersScope = .everywhere, includeArchived: Bool = false) -> Signal<([FoundPeer], [FoundPeer]), NoError> {
+            return _internal_searchPeers(accountPeerId: self.account.peerId, postbox: self.account.postbox, network: self.account.network, query: query, scope: scope, includeArchived: includeArchived)
         }
 
-        public func searchLocalPeers(query: String, scope: TelegramSearchPeersScope = .everywhere, predicate: ChatListFilterPredicate? = nil) -> Signal<[EngineRenderedPeer], NoError> {
-            return self.account.postbox.searchPeers(query: query, predicate: predicate)
+        public func searchLocalPeers(query: String, scope: TelegramSearchPeersScope = .everywhere, predicate: ChatListFilterPredicate? = nil, includeArchived: Bool = false) -> Signal<[EngineRenderedPeer], NoError> {
+            return self.account.postbox.searchPeers(query: query, predicate: predicate, includeArchived: includeArchived)
             |> map { peers in
                 switch scope {
                 case .everywhere:

@@ -668,8 +668,8 @@ public extension TelegramEngine {
             return _internal_clearRecentlySearchedPeers(postbox: self.account.postbox)
         }
 
-        public func recentlySearchedPeers() -> Signal<[RecentlySearchedPeer], NoError> {
-            return _internal_recentlySearchedPeers(postbox: self.account.postbox)
+        public func recentlySearchedPeers(includeArchived: Bool = false) -> Signal<[RecentlySearchedPeer], NoError> {
+            return _internal_recentlySearchedPeers(postbox: self.account.postbox, includeArchived: includeArchived)
         }
 
         public func removePeerChat(peerId: PeerId, reportChatSpam: Bool, deleteGloballyIfPossible: Bool = false) -> Signal<Void, NoError> {
@@ -732,8 +732,8 @@ public extension TelegramEngine {
             return _internal_addChannelMembers(account: self.account, peerId: peerId, memberIds: memberIds)
         }
 
-        public func recentPeers() -> Signal<RecentPeers, NoError> {
-            return _internal_recentPeers(accountPeerId: self.account.peerId, postbox: self.account.postbox)
+        public func recentPeers(includeArchived: Bool = false) -> Signal<RecentPeers, NoError> {
+            return _internal_recentPeers(accountPeerId: self.account.peerId, postbox: self.account.postbox, includeArchived: includeArchived)
         }
 
         public func managedUpdatedRecentPeers() -> Signal<Void, NoError> {

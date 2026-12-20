@@ -108,6 +108,17 @@ for path in [
     assert "archiveSearchShouldHide(transaction: transaction," in text, path
     assert "archiveNotificationShouldRedact(transaction: transaction," not in text, path + " must not hide chats of an open Archive"
 share = read("submodules/TelegramUI/Components/ShareScreen/Sources/ShareScreenState.swift")
+# Search may see archived candidates only on paths that enforce per-account lock state.
+search_pane = read("submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift")
+for method in ("searchLocalPeers", "searchRemotePeers", "recentlySearchedPeers", "recentPeers"):
+    assert re.search(r"\." + method + r"\([^;]{0,150}?includeArchived: true\s*\)", search_pane), method
+assert 'local.filter { !archiveSearchShouldHide' in search_pane
+assert 'global.filter { !archiveSearchShouldHide' in search_pane
+assert 'groupId: groupId == .root ? nil : groupId._asGroup()' in search_pane
+for path in ("Peers/SearchPeers", "Peers/RecentlySearchedPeerIds", "Peers/RecentPeers", "Contacts/TelegramEngineContacts"):
+    assert "includeArchived: Bool = false" in read("submodules/TelegramCore/Sources/TelegramEngine/" + path + ".swift")
+assert "if !includeArchived {" in read("submodules/Postbox/Sources/Postbox.swift")
+
 assert share.count("archiveSearchFilteredPeers(context: context, peers:") == 2, "Both share search paths must filter locked chats"
 assert "peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }" in helpers, "The shared filter must use the open-archive policy"
 assert "archiveNotificationShouldRedact(transaction: transaction, peerId: peerId)" in service, "Notifications keep the strict check"

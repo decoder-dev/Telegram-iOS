@@ -1685,7 +1685,8 @@ final class GlobalPeerSearchContext {
                 self.queryContexts[searchKey] = queryContext
                 queryContext.disposable.set((engine.contacts.searchRemotePeers(
                     query: query,
-                    scope: scope
+                    scope: scope,
+                    includeArchived: true
                 )
                 |> delay(0.4, queue: Queue.mainQueue())
                 |> deliverOn(self.queue)).start(next: { [weak queryContext] value in
@@ -2101,7 +2102,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
         }
 
         if enableRecentlySearched {
-            fixedRecentlySearchedPeers = context.engine.peers.recentlySearchedPeers()
+            fixedRecentlySearchedPeers = context.engine.peers.recentlySearchedPeers(includeArchived: true)
             |> mapToSignal { peers -> Signal<[RecentlySearchedPeer], NoError> in
                 return context.account.postbox.transaction { transaction -> [RecentlySearchedPeer] in
                     return peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.peer.peerId) }
@@ -2466,7 +2467,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         }
                     }
                 } else {
-                    let fixedOrRemovedRecentlySearchedPeers = context.engine.peers.recentlySearchedPeers()
+                    let fixedOrRemovedRecentlySearchedPeers = context.engine.peers.recentlySearchedPeers(includeArchived: true)
                     |> mapToSignal { peers -> Signal<[RecentlySearchedPeer], NoError> in
                         return context.account.postbox.transaction { transaction -> [RecentlySearchedPeer] in
                             return peers.filter { !archiveSearchShouldHide(transaction: transaction, peerId: $0.peer.peerId) }
@@ -2520,7 +2521,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     }
 
                     let updatedLocalPeers = predicate |> mapToSignal { predicate in
-                        return context.engine.contacts.searchLocalPeers(query: query.lowercased(), predicate: predicate)
+                        return context.engine.contacts.searchLocalPeers(query: query.lowercased(), predicate: predicate, includeArchived: true)
                     }
                     |> mapToSignal { peers -> Signal<[EngineRenderedPeer], NoError> in
                         return context.engine.data.subscribe(
@@ -2628,7 +2629,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 }
             } else if let query = query, key == .channels {
                 foundLocalPeers = combineLatest(
-                    context.engine.contacts.searchLocalPeers(query: query.lowercased(), scope: .channels),
+                    context.engine.contacts.searchLocalPeers(query: query.lowercased(), scope: .channels, includeArchived: true),
                     context.engine.peers.recommendedChannelPeerIds(peerId: nil)
                 )
                 |> mapToSignal { local, recommended -> Signal<(peers: [EngineRenderedPeer], unread: [EnginePeer.Id: (Int32, Bool)], recentlySearchedPeerIds: Set<EnginePeer.Id>), NoError> in
@@ -2908,7 +2909,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     allSearchLocations = [.peer(peerId: peerId, fromId: nil, tags: tagMask, reactions: nil, threadId: nil, minDate: options.date?.0, maxDate: options.date?.1)]
                 } else {
                     if case let .chatList(groupId) = location {
-                        allSearchLocations = [.general(scope: searchScope, groupId: groupId._asGroup(), tags: tagMask, minDate: options.date?.0, maxDate: options.date?.1, folderId: options.folder?.0, communityId: communityId)]
+                        allSearchLocations = [.general(scope: searchScope, groupId: groupId == .root && options.folder == nil ? nil : groupId._asGroup(), tags: tagMask, minDate: options.date?.0, maxDate: options.date?.1, folderId: options.folder?.0, communityId: communityId)]
                     } else {
                         allSearchLocations = [.general(scope: searchScope, groupId: nil, tags: tagMask, minDate: options.date?.0, maxDate: options.date?.1, folderId: options.folder?.0, communityId: communityId)]
                     }
@@ -2919,7 +2920,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 } else if case let .forum(peerId) = location {
                     allSearchLocations = [.peer(peerId: peerId, fromId: nil, tags: tagMask, reactions: nil, threadId: nil, minDate: nil, maxDate: nil), .general(scope: .everywhere, groupId: nil, tags: tagMask, minDate: nil, maxDate: nil, folderId: nil, communityId: communityId)]
                 } else if case let .chatList(groupId) = location {
-                    allSearchLocations = [.general(scope: searchScope, groupId: groupId._asGroup(), tags: tagMask, minDate: nil, maxDate: nil, folderId: nil, communityId: communityId)]
+                    allSearchLocations = [.general(scope: searchScope, groupId: groupId == .root ? nil : groupId._asGroup(), tags: tagMask, minDate: nil, maxDate: nil, folderId: nil, communityId: communityId)]
                 } else {
                     allSearchLocations = [.general(scope: searchScope, groupId: nil, tags: tagMask, minDate: nil, maxDate: nil, folderId: nil, communityId: communityId)]
                 }
@@ -4334,13 +4335,13 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
         } else if case .apps = key {
             hasRecentPeers = .single(false)
         } else {
-            hasRecentPeers = context.engine.peers.recentPeers()
-            |> map { value -> Bool in
-                switch value {
-                case let .peers(peers):
-                    return !peers.isEmpty
-                case .disabled:
-                    return false
+            hasRecentPeers = context.engine.peers.recentPeers(includeArchived: true)
+            |> mapToSignal { value -> Signal<Bool, NoError> in
+                guard case let .peers(peers) = value, !peers.isEmpty else {
+                    return .single(false)
+                }
+                return context.account.postbox.transaction { transaction in
+                    return peers.contains { !$0.isDeleted && !archiveSearchShouldHide(transaction: transaction, peerId: $0.id) }
                 }
             }
             |> distinctUntilChanged

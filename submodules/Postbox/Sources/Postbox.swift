@@ -1668,9 +1668,9 @@ public final class Transaction {
         self.postbox?.reindexUnreadCounters(currentTransaction: self)
     }
     
-    public func searchPeers(query: String, predicate: ChatListFilterPredicate?) -> [RenderedPeer] {
+    public func searchPeers(query: String, predicate: ChatListFilterPredicate?, includeArchived: Bool = false) -> [RenderedPeer] {
         assert(!self.disposed)
-        return self.postbox?.searchPeers(transaction: self, query: query, predicate: predicate) ?? []
+        return self.postbox?.searchPeers(transaction: self, query: query, predicate: predicate, includeArchived: includeArchived) ?? []
     }
 
     public func clearTimestampBasedAttribute(id: MessageId, tag: UInt16) {
@@ -4818,13 +4818,13 @@ final class PostboxImpl {
         } |> switchToLatest
     }
     
-    public func searchPeers(query: String, predicate: ChatListFilterPredicate?) -> Signal<[RenderedPeer], NoError> {
+    public func searchPeers(query: String, predicate: ChatListFilterPredicate?, includeArchived: Bool = false) -> Signal<[RenderedPeer], NoError> {
         return self.transaction { transaction -> Signal<[RenderedPeer], NoError> in
-            return .single(transaction.searchPeers(query: query, predicate: predicate))
+            return .single(transaction.searchPeers(query: query, predicate: predicate, includeArchived: includeArchived))
         } |> switchToLatest
     }
     
-    fileprivate func searchPeers(transaction: Transaction, query: String, predicate: ChatListFilterPredicate?) -> [RenderedPeer] {
+    fileprivate func searchPeers(transaction: Transaction, query: String, predicate: ChatListFilterPredicate?, includeArchived: Bool = false) -> [RenderedPeer] {
         var peerIds = Set<PeerId>()
         var chatPeers: [RenderedPeer] = []
         
@@ -4865,13 +4865,15 @@ final class PostboxImpl {
             contactPeerIds = contactPeerIds.filter(filterImpl)
         }
         
-        // Always hide archived chats from peer search (folders / frequent / search consistency).
-        let notArchived: (PeerId) -> Bool = { peerId in
-            return self.chatListIndexTable.get(peerId: peerId).inclusion.groupId?.rawValue != 1
+        // Only callers that apply the account's archive lock policy may opt in.
+        if !includeArchived {
+            let notArchived: (PeerId) -> Bool = { peerId in
+                return self.chatListIndexTable.get(peerId: peerId).inclusion.groupId?.rawValue != 1
+            }
+            chatPeerIds = chatPeerIds.filter(notArchived)
+            contactPeerIds = contactPeerIds.filter(notArchived)
         }
-        chatPeerIds = chatPeerIds.filter(notArchived)
-        contactPeerIds = contactPeerIds.filter(notArchived)
-        
+
         for peerId in chatPeerIds {
             if let peer = self.peerTable.get(peerId) {
                 var peers = SimpleDictionary<PeerId, Peer>()
@@ -6118,12 +6120,12 @@ public class Postbox {
         }
     }
 
-    public func searchPeers(query: String, predicate: ChatListFilterPredicate? = nil) -> Signal<[RenderedPeer], NoError> {
+    public func searchPeers(query: String, predicate: ChatListFilterPredicate? = nil, includeArchived: Bool = false) -> Signal<[RenderedPeer], NoError> {
         return Signal { subscriber in
             let disposable = MetaDisposable()
 
             self.impl.with { impl in
-                disposable.set(impl.searchPeers(query: query, predicate: predicate).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion))
+                disposable.set(impl.searchPeers(query: query, predicate: predicate, includeArchived: includeArchived).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion))
             }
 
             return disposable

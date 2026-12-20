@@ -294,6 +294,23 @@ def tabs_and_archive(sim):
     sim.wait("main chat list after archive", MARIA)
 
 
+def archived_peer_search(sim):
+    # A non-contact with only an archived conversation. No server is available
+    # to rescue the search if the local index wrongly drops archived users.
+    sim.tap("open global search", SEARCH_OPEN)
+    sim.tap("focus search", SEARCH_FIELD)
+    result = has_label("Robin Park", prefix=True)
+    for query in ("Robin", "@tripfixture"):
+        sim.type_append(SEARCH_FIELD, query)
+        sim.wait("unlocked archived user for " + query, result)
+        if query == "Robin":
+            sim.tap("clear archived name", has_id("search.clear"))
+            sim.wait("previous archived result removed", result, absent=True)
+    sim.tap("open archived chat from username search", result)
+    sim.wait("archived conversation opened", lambda node: TITLE(node) and has_text("Robin Park")(node))
+    sim.wait("archived history available", has_text("Offline search fixture"))
+
+
 def search(sim):
     sim.tap("search at the top of the chat list", SEARCH_OPEN)
     field = sim.wait("active search field", SEARCH_FIELD)
@@ -893,6 +910,7 @@ SIGNED_IN_TESTS = (
     (tabs_and_archive, "chats"),
     (chat_list_overscroll, "chats"),
     (search, "chats"),
+    (archived_peer_search, "chats"),
     (saved_chats_and_links, "saved-chats"),
     (settings_and_saved_messages, "settings"),
     (without_vpn_settings, "url:tg://settings/data/proxy"),

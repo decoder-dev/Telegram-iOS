@@ -17,7 +17,7 @@ func cachedRecentAppsEntryId() -> ItemCacheEntryId {
     return ItemCacheEntryId(collectionId: 102, key: CachedRecentPeers.cacheKey())
 }
 
-public func _internal_recentPeers(accountPeerId: EnginePeer.Id, postbox: Postbox) -> Signal<RecentPeers, NoError> {
+public func _internal_recentPeers(accountPeerId: EnginePeer.Id, postbox: Postbox, includeArchived: Bool = false) -> Signal<RecentPeers, NoError> {
     let key = PostboxViewKey.cachedItem(cachedRecentPeersEntryId())
     return postbox.combinedView(keys: [key])
     |> mapToSignal { views -> Signal<RecentPeers, NoError> in
@@ -28,8 +28,7 @@ public func _internal_recentPeers(accountPeerId: EnginePeer.Id, postbox: Postbox
                         if id == accountPeerId {
                             return false
                         }
-                        // Hide archived chats from frequent / top peers.
-                        return transaction.getPeerChatListInclusion(id).groupId != Namespaces.PeerGroup.archive
+                        return includeArchived || transaction.getPeerChatListInclusion(id).groupId != Namespaces.PeerGroup.archive
                     }
                 }
                 |> mapToSignal { filteredIds -> Signal<RecentPeers, NoError> in
