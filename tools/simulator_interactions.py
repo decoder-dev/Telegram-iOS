@@ -169,7 +169,16 @@ class Simulator:
         current = self.wait("text insertion", lambda node: input_field(node)
                             and (node.get("AXValue") or "") != before, timeout=12).get("AXValue") or ""
         if current != expected and current.startswith(before) and expected.startswith(current):
-            self.input("type", expected[len(current):])
+            # A successful AXe call can still be draining keyboard events.
+            # Never duplicate the suffix while the accessibility value advances.
+            try:
+                self.wait("remaining keystrokes", lambda node: input_field(node)
+                          and node.get("AXValue") == expected, timeout=3)
+                return
+            except AssertionError:
+                observed = self.wait("settled input field", input_field).get("AXValue") or ""
+                if observed == current:
+                    self.input("type", expected[len(current):])
         self.wait("complete typed text", lambda node: input_field(node) and node.get("AXValue") == expected)
 
     def hold_at(self, x, y):
@@ -319,14 +328,10 @@ def direct_sticker_playback(sim):
 
 
 def change_phone_payment_required(sim):
-    # iOS presents the fee prompt as a system alert. AXe exposes the underlying
-    # app window on some simulator runtimes, so confirm the screen is still the
-    # phone-entry flow, preserve a screenshot, and tap the alert's Cancel action.
-    sim.wait("phone verification explanation", has_text("We will send an SMS with a confirmation code"))
+    sim.wait("SMS fee warning", has_label("SMS Fee"))
+    sim.wait("session preserved explanation", has_text("Your current number and session are still active"))
     sim.simctl("io", "screenshot", str(sim.output / "sms-fee-alert.png"))
-    root = next(descendants(sim.screen()))
-    width, height = frame(root)[2:4]
-    sim.tap_at(width / 2, height * 0.435)
+    sim.tap("cancel paid verification", has_label("Cancel"))
     sim.wait("existing account still shows its chats", MARIA)
 
 
@@ -442,7 +447,9 @@ def without_vpn_settings(sim):
 def settings_and_saved_messages(sim):
     sim.wait("Devices in the Settings group", has_label("Devices"))
     sim.tap("Saved Messages in Settings", has_label("Saved Messages"))
-    sim.wait("Saved Messages opens from Settings", lambda node: INPUT(node) or has_label("Links")(node))
+    sim.wait("Saved Messages opens from Settings", lambda node: (
+        has_id("chat.title")(node) and has_label("Saved Messages")(node)
+    ) or has_label("Links")(node))
     go_back(sim)
     sim.wait("Settings group after returning", has_label("Devices"))
 
@@ -485,7 +492,7 @@ def composer(sim):
 def automatic_ai_composer(sim):
     editor = has_id("chat.ai-editor")
     fix = has_label("Fix")
-    enable = has_label("Always use in this chat")
+    enable = has_label("Always use in this chat", prefix=True)
     disable = has_label("Turn off automatic AI editing")
     send = has_label("Send")
     attachment = sim.wait("chat attachment control", ATTACHMENT)
@@ -997,7 +1004,7 @@ def main():
                             sim.stop()
                             sim.simctl("keychain", "reset")
                         sim.seed()
-                    elif test in (sticker_panel_reply, composer_paste):
+                    elif test in (composer, automatic_ai_composer, sticker_panel_reply, composer_paste):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
                     record_result(run_test(sim, test, appearance, screen))

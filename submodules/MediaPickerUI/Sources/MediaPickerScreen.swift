@@ -5196,6 +5196,8 @@ private class SelectedButtonNode: ASDisplayNode {
             self.containerView.addSubview(self.button)
         }
         
+        self.button.isAccessibilityElement = true
+        self.button.accessibilityTraits = .button
         self.button.accessibilityIdentifier = "attachments.selected"
         self.button.addTarget(self, action: #selector(self.tapped), for: .touchUpInside)
     }

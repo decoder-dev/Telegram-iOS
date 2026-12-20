@@ -47,12 +47,21 @@ class SimulatorInputTests(unittest.TestCase):
 
     def test_continues_from_a_verified_partial_text_prefix(self):
         simulator = Simulator("device", "bundle", "axe", Path("."))
-        observations = ({"AXValue": "start "}, {"AXValue": "start Reply "}, {"AXValue": "start Reply draft"})
+        observations = ({"AXValue": "start "}, {"AXValue": "start Reply "},
+                        AssertionError("remaining keystrokes"), {"AXValue": "start Reply "},
+                        {"AXValue": "start Reply draft"})
         with patch.object(simulator, "wait", side_effect=observations), patch.object(simulator, "input") as send:
             simulator.type_append(lambda node: True, "Reply draft")
         self.assertEqual([invocation.args for invocation in send.call_args_list], [
             ("type", "Reply draft"), ("type", "draft"),
         ])
+
+    def test_delayed_keyboard_events_do_not_duplicate_a_suffix(self):
+        simulator = Simulator("device", "bundle", "axe", Path("."))
+        observations = ({"AXValue": ""}, {"AXValue": "Sec"}, {"AXValue": "Second line"})
+        with patch.object(simulator, "wait", side_effect=observations), patch.object(simulator, "input") as send:
+            simulator.type_append(lambda node: True, "Second line")
+        send.assert_called_once_with("type", "Second line")
 
     def test_does_not_repeat_text_when_the_observed_input_is_not_a_prefix(self):
         simulator = Simulator("device", "bundle", "axe", Path("."))
