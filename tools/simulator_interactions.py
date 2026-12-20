@@ -352,6 +352,21 @@ def change_phone_payment_required(sim):
     sim.wait("existing account still shows its chats", MARIA)
 
 
+def tab_bar_scroll(sim):
+    chats = has_label("Chats")
+    _, top, _, height = frame(sim.wait("Chats tab", chats, bottom=True))
+    def drag(start, end):
+        sim.input("swipe", "--start-x", "180", "--start-y", str(start),
+                  "--end-x", "180", "--end-y", str(end), "--duration", "0.55")
+    drag(570, 180)
+    sim.wait("compact tab with a 44pt target",
+             lambda node: chats(node) and frame(node)[1] >= top - 8 and 44 <= frame(node)[3] < height)
+    time.sleep(0.6)
+    drag(200, 590)
+    sim.wait("full tab restored on reverse scroll",
+             lambda node: chats(node) and abs(frame(node)[1] - top) <= 1 and frame(node)[3] == height)
+
+
 def archive_gestures(sim):
     archive = has_label("Archived Chats", prefix=True)
     victor = has_label("Виктор Кравцов", prefix=True)
@@ -425,6 +440,8 @@ def profile_music_and_avatar(sim):
         identifier = "PeerInfo.ProfileMusic.Expanded" if expanded else "PeerInfo.ProfileMusic"
         variant = has_id(identifier)
         music_frame = frame(sim.wait(f"music in {identifier}", lambda node: music(node) and variant(node), timeout=85))
+        if music_frame[3] < 44:
+            raise AssertionError(f"Music control is too short in {identifier}: {music_frame}")
         call_frame = frame(sim.wait("profile call button", call))
         if call_frame[1] + call_frame[3] > music_frame[1] + 1:
             raise AssertionError(f"Profile actions overlap music in {identifier}: {call_frame} and {music_frame}")
@@ -934,6 +951,7 @@ SIGNED_IN_TESTS = (
     (mini_app_navigation, "chat:user:1001:mini-app"),
     (local_channel_news, "local-news"),
     (news_feed, "chats"),
+    (tab_bar_scroll, "chats"),
     (archive_gestures, "chats"),
     (offline_dictation_prompt, "chat:user:1001:keyboard"),
     (individual_chat_lock, "chats"),
@@ -1007,13 +1025,16 @@ def main():
             record_result(run_test(sim, phone_entry, "light"))
         if signed_in_tests:
             for appearance in appearances:
+                if os.environ.get("GITHUB_ACTIONS") == "true" and appearance != appearances[0]:
+                    sim.stop()
+                    sim.simctl("keychain", "reset")
                 sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
-                if any(test not in (news_feed, archive_gestures) for test, _ in signed_in_tests):
+                if any(test not in (news_feed, tab_bar_scroll, archive_gestures) for test, _ in signed_in_tests):
                     sim.seed()
                 for test, screen in signed_in_tests:
                     if test is news_feed:
                         sim.seed(news=True)
-                    elif test is archive_gestures:
+                    elif test in (tab_bar_scroll, archive_gestures):
                         sim.seed(archive_gestures=True)
                     elif test is individual_chat_lock:
                         # This workflow boots a disposable simulator. The offline fixture keeps the same

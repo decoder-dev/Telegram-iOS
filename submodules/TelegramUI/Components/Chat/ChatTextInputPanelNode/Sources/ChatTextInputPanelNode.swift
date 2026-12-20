@@ -3639,7 +3639,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let textInputWidth = baseWidth - textFieldInsets.left - textFieldInsets.right
         let textInputHeight = panelHeight - textFieldInsets.top - textFieldInsets.bottom
-        let accessoryPanelWidth = max(0.0, baseWidth - 16.0)
+        // Reply, edit and forward share the field surface. The side buttons
+        // live outside it, so their lanes must not be used for accessory text.
+        let accessoryPanelWidth = max(0.0, textInputWidth)
         
         if let accessoryPanel {
             var accessoryPanelTransition = ComponentTransition(transition)
@@ -3805,7 +3807,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let textInputContainerBackgroundFrame = CGRect(x: hideOffset.x + leftInset + textFieldInsets.left, y: hideOffset.y + textFieldInsets.top, width: textInputWidth, height: contentHeight)
         let textInputFrame = textInputContainerBackgroundFrame
         
-        let accessoryPanelFrame = CGRect(x: hideOffset.x + leftInset + 8.0, y: textInputContainerBackgroundFrame.minY, width: accessoryPanelWidth, height: accessoryPanelHeight)
+        let accessoryPanelFrame = CGRect(x: textInputContainerBackgroundFrame.minX, y: textInputContainerBackgroundFrame.minY, width: accessoryPanelWidth, height: accessoryPanelHeight)
         transition.updateFrame(view: self.accessoryPanelContainer, frame: accessoryPanelFrame)
         transition.updateFrame(view: self.textInputContainerBackgroundView, frame: textInputContainerBackgroundFrame)
         

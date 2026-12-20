@@ -216,7 +216,7 @@ private enum ForkExtrasLocalizedString {
             "ForkExtras.ImportMessageSavingDone": "Imported {count} new records.",
             "ForkExtras.ImportMessageSavingFailed": "Could not import this file.",
             "ForkExtras.HubFooter": "All BananaGram features are here.",
-            "ForkExtras.HubNinja": "Ninja",
+            "ForkExtras.HubNinja": "History and Filters",
             "ForkExtras.HubNinjaLabel": "Deleted messages, filters, protected media",
             "ForkExtras.HubGhost": "Ghost",
             "ForkExtras.HubGhostLabel": "Reading, online status, typing",
@@ -367,7 +367,7 @@ private enum ForkExtrasLocalizedString {
             "ForkExtras.ImportMessageSavingDone": "Добавлено новых записей: {count}.",
             "ForkExtras.ImportMessageSavingFailed": "Не удалось импортировать файл.",
             "ForkExtras.HubFooter": "Все функции BananaGram собраны здесь.",
-            "ForkExtras.HubNinja": "Ниндзя",
+            "ForkExtras.HubNinja": "История и фильтры",
             "ForkExtras.HubNinjaLabel": "Удалённые, фильтры, защищённые медиа",
             "ForkExtras.HubGhost": "Невидимка",
             "ForkExtras.HubGhostLabel": "Прочтение, статус в сети, набор",
@@ -693,6 +693,7 @@ private enum ForkExtrasSection: Int32 {
     // The Extras hub (scene 37): the header card, then "Sections", then "Interface" (which is `hub`'s second half).
     case hubCard
     case hubLook
+    case hubCommunication
     // The Network page's connection card (scene 40).
     case connectionStatus
     // Message Saving opens with the link to Deleted Messages, a block of its own.
@@ -835,6 +836,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
     case hubCard
     case hubSectionsHeader
     case hubLookHeader
+    case hubCommunicationHeader
     /// Network page (scene 40): how the app connects right now. `detail` is the proxy's kind and host, never a secret.
     case connectionStatus(title: String, detail: String, viaProxy: Bool)
     case ghostModeMaster(Bool)
@@ -887,9 +889,11 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             }
         case .audioHeader, .musicPolicy: return ForkExtrasSection.audio.rawValue
         case .designHeader, .designFooter, .brandTheme: return 100
-        case .hubSectionsHeader, .hubNinja, .hubGhost, .hubPrivacy, .hubMessages, .hubMedia, .hubProfile, .hubNetwork:
+        case .hubCommunicationHeader, .hubNinja, .hubMessages, .hubMedia, .hubNetwork:
+            return ForkExtrasSection.hubCommunication.rawValue
+        case .hubSectionsHeader, .hubGhost, .hubPrivacy:
             return ForkExtrasSection.hub.rawValue
-        case .hubLookHeader, .hubAppearance, .hubChatList, .hubTabBar:
+        case .hubLookHeader, .hubAppearance, .hubChatList, .hubTabBar, .hubProfile:
             return ForkExtrasSection.hubLook.rawValue
         case .hubCard:
             return ForkExtrasSection.hubCard.rawValue
@@ -947,6 +951,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         case .connectionStatus: return 2109
         case .hubSectionsHeader: return 1997
         case .hubLookHeader: return 1998
+        case .hubCommunicationHeader: return 1999
         case .ghostModeMaster: return 9
         case .ghostReadOnInteract: return 16
         case .ghostScheduleMessages: return 20
@@ -1148,7 +1153,9 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
                 arguments.openDestination(.proxy)
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case .hubSectionsHeader:
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: ForkPresentationLanguage.prefersRussianStrings ? "РАЗДЕЛЫ" : "SECTIONS", sectionId: self.section)
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: ForkPresentationLanguage.prefersRussianStrings ? "КОНФИДЕНЦИАЛЬНОСТЬ" : "PRIVACY", sectionId: self.section)
+        case .hubCommunicationHeader:
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: ForkPresentationLanguage.prefersRussianStrings ? "ОБЩЕНИЕ" : "COMMUNICATION", sectionId: self.section)
         case .hubLookHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: ForkPresentationLanguage.prefersRussianStrings ? "ИНТЕРФЕЙС" : "INTERFACE", sectionId: self.section)
         case .hubNetwork:
@@ -1384,24 +1391,23 @@ private func forkIntChoiceLabel(_ options: [(String, Int32)], _ value: Int32) ->
 private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetchPublicMtProxy: Bool, showCallsTab: Bool, mediaInputSettings: MediaInputSettings, focus: ForkExtrasControllerFocus, accountPeerId: Int64? = nil, accountRecordId: Int64? = nil, connectionSummary: (viaProxy: Bool, detail: String)? = nil) -> [ForkExtrasEntry] {
     let category = focus.resolvedCategory
     if category == .top {
-        // Scene 37: the header card, the feature sections, then the ones that change the interface.
+        // Keep existing item identifiers so search results and shared links still work.
         return [
-            .hubSectionsHeader,
-            .hubNinja,
-            .hubGhost,
-            .hubPrivacy,
-            // Security: switches against the ways accounts are stolen (BananaSecurityController).
-            .destination(1995, BananaSecurityStrings.title, .security),
-            .hubMessages,
-            .hubMedia,
-            .hubProfile,
-            .hubNetwork,
             .hubLookHeader,
+            .hubAppearance,
             .hubChatList,
             .hubTabBar,
+            .hubProfile,
             .destination(2100, ForkPresentationLanguage.prefersRussianStrings ? "Порядок аккаунтов" : "Account Order", .accountOrder),
-            .hubAppearance,
-            .settingFooter(6, .hubLook, ForkExtrasLocalizedString.hubFooter),
+            .hubSectionsHeader,
+            .hubPrivacy,
+            .hubGhost,
+            .destination(1995, BananaSecurityStrings.title, .security),
+            .hubCommunicationHeader,
+            .hubMessages,
+            .hubNinja,
+            .hubMedia,
+            .hubNetwork,
             .destination(2380, ForkPresentationLanguage.prefersRussianStrings ? "О BananaGram" : "About BananaGram", .about),
         ]
     }

@@ -293,6 +293,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     var searchDisplayController: SearchDisplayController?
     
     private var _interaction: PeerInfoInteraction?
+    private var profileDetailsExpanded = false
     var interaction: PeerInfoInteraction {
         return self._interaction!
     }
@@ -5815,7 +5816,11 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             
             // A source message without a reaction is a group message whose sender was tapped (PeerInfoControllerMode.group).
             let sourceGroupId = self.reactionSourceMessageId == nil ? self.sourceMessageId?.peerId : nil
-            let items = self.isSettings ? settingsItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, isExpanded: self.headerNode.isAvatarExpanded) : infoItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, reactionSourceMessageId: self.reactionSourceMessageId, canDeleteReaction: self.canDeleteReaction, callMessages: self.callMessages, chatLocation: self.chatLocation, isOpenedFromChat: self.isOpenedFromChat, isMyProfile: self.isMyProfile, sourceGroupId: sourceGroupId)
+            let items = self.isSettings ? settingsItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, isExpanded: self.headerNode.isAvatarExpanded) : infoItems(data: self.data, context: self.context, presentationData: self.presentationData, interaction: self.interaction, reactionSourceMessageId: self.reactionSourceMessageId, canDeleteReaction: self.canDeleteReaction, callMessages: self.callMessages, chatLocation: self.chatLocation, isOpenedFromChat: self.isOpenedFromChat, isMyProfile: self.isMyProfile, sourceGroupId: sourceGroupId, detailsExpanded: self.profileDetailsExpanded, toggleDetails: { [weak self] in
+                guard let self else { return }
+                self.profileDetailsExpanded.toggle()
+                self.requestLayout(animated: !UIAccessibility.isReduceMotionEnabled)
+            })
             
             contentHeight += headerHeight
             if !((self.isSettings || self.isMyProfile) && self.state.isEditing) {

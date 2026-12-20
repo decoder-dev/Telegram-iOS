@@ -270,6 +270,11 @@ open class TabBarControllerImpl: ViewController, TabBarController {
         return self.tabBarControllerNode.sidePlacement(for: layout)?.frame
     }
     
+    public func setCompactForScrolling(_ compact: Bool, from controller: ViewController) {
+        guard self.currentController === controller, self.isNodeLoaded else { return }
+        self.tabBarControllerNode.setCompactForScrolling(compact)
+    }
+
     public func updateIsTabBarEnabled(_ value: Bool, transition: ContainedViewLayoutTransition) {
         self.tabBarControllerNode.updateIsTabBarEnabled(value, transition: transition)
     }

@@ -2583,6 +2583,23 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         self.updateNavigationScrolling(navigationHeight: containerLayout.navigationBarHeight, transition: self.tempNavigationScrollingTransition ?? .immediate)
         
+        if isPrimary, let controller = self.controller, let bar = controller.parent as? TabBarController {
+            let nearTop: Bool
+            switch offset {
+            case let .known(value): nearTop = value < 96.0
+            case .none: nearTop = true
+            case .unknown: nearTop = false
+            }
+            if nearTop || self.searchDisplayController != nil {
+                bar.setCompactForScrolling(false, from: controller)
+            } else if listView.isDragging {
+                let velocity = listView.scroller.panGestureRecognizer.velocity(in: listView.view)
+                if abs(velocity.y) > max(120.0, abs(velocity.x)) {
+                    bar.setCompactForScrolling(velocity.y < 0.0, from: controller)
+                }
+            }
+        }
+
         if listView.isDragging {
             var overscrollSelectedId: EnginePeer.Id?
             var overscrollHiddenChatItemsAllowed = false

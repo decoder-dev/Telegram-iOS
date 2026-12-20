@@ -740,7 +740,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         } else {
             currentWalletBalance = nil
         }
-        let musicHeight: CGFloat = hasBackground || self.isAvatarExpanded ? 24.0 : 16.0
+        // Reserve the complete target in both cover states so expanding the avatar
+        // doesn't move the controls relative to the music row.
+        let musicFontSize = max(13.0, floor(presentationData.listsFontSize.baseDisplaySize * 14.0 / 17.0))
+        let musicHeight: CGFloat = max(44.0, ceil(musicFontSize * 1.4) + 16.0)
         let bottomInset: CGFloat = currentSavedMusic != nil ? musicHeight : 0.0
         let balanceInset: CGFloat = currentWalletBalance != nil ? 32.0 : 0.0
         
@@ -2871,7 +2874,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             // The row sits directly on the cover. The shared mask below the actions only colors their buttons.
             let isOverlay = self.isAvatarExpanded || hasBackground
             let musicPrimaryColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemAccentColor
-            let musicSecondaryColor: UIColor = isOverlay ? UIColor(white: 0.9, alpha: 1.0) : presentationData.theme.list.itemSecondaryTextColor
+            let musicSecondaryColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemSecondaryTextColor
             let musicBandWidth = max(0.0, backgroundFrame.width - stripLeft - stripRight)
             var artist = presentationData.strings.MediaPlayer_UnknownArtist
             var track: String?
@@ -2898,7 +2901,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
 
             let musicString = NSMutableAttributedString()
             // Keep music inside the profile band, including when a side strip is visible.
-            let musicFontSize = floor(listFontSize * 12.0 / 17.0)
             musicString.append(NSAttributedString(string: track ?? "", font: Font.semibold(musicFontSize), textColor: musicPrimaryColor))
             let artistSeparatorIndex = musicString.length
             musicString.append(NSAttributedString(string: " \(artist)", font: Font.regular(musicFontSize), textColor: musicSecondaryColor))
@@ -2933,8 +2935,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 environment: {},
                 containerSize: CGSize(width: musicBandWidth, height: musicHeight)
             )
-            let musicFrame = CGRect(origin: CGPoint(x: stripLeft, y: (apparentBackgroundHeight - backgroundHeight) + backgroundHeight - musicHeight - (hasBackground || self.isAvatarExpanded ? 0.0 : 4.0) + 1.0 - UIScreenPixel), size: musicSize)
+            let musicFrame = CGRect(origin: CGPoint(x: stripLeft, y: apparentBackgroundHeight - musicHeight), size: musicSize)
             if let musicView = music.view {
+                let opaque = UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled
+                musicView.backgroundColor = isOverlay ? UIColor(white: 0.0, alpha: opaque ? 1.0 : 0.6) : .clear
                 musicView.isAccessibilityElement = true
                 musicView.accessibilityLabel = musicString.string
                 musicView.accessibilityIdentifier = self.isAvatarExpanded ? "PeerInfo.ProfileMusic.Expanded" : "PeerInfo.ProfileMusic"

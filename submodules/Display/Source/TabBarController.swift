@@ -27,6 +27,7 @@ public protocol TabBarController: ViewController {
     /// first or last folder) does so only then: otherwise nothing would take them.
     var takesSwipesBetweenTabs: Bool { get }
     
+    func setCompactForScrolling(_ compact: Bool, from controller: ViewController)
     func updateIsTabBarEnabled(_ value: Bool, transition: ContainedViewLayoutTransition)
     func updateIsTabBarHidden(_ value: Bool, transition: ContainedViewLayoutTransition)
     func updateLayout(transition: ContainedViewLayoutTransition)

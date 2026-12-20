@@ -99,6 +99,7 @@ final class TabBarControllerNode: ASDisplayNode {
         }
         
         let previousNode = self.currentController?.displayNode
+        self.setCompactForScrolling(false)
         self.currentController = controller
         if let currentControllerNode = self.currentController?.displayNode {
             if !(isInPlace && currentControllerNode.supernode === self) {
@@ -224,6 +225,35 @@ final class TabBarControllerNode: ASDisplayNode {
         transition.updateAlpha(node: self.disabledOverlayNode, alpha: value ? 0.0 : 1.0)
     }
     
+    private var compactForScrolling = false
+
+    func setCompactForScrolling(_ compact: Bool) {
+        guard compact != self.compactForScrolling, let result = self.layoutResult, let view = self.tabBarView.view else { return }
+        let params = result.params
+        let next = compact && !self.tabBarHidden && params.toolbar == nil
+            && params.layout.metrics.widthClass == .compact && params.layout.size.height > params.layout.size.width
+            && params.currentControllerSearchState?.isActive != true
+            && !UIAccessibility.isVoiceOverRunning && !UIAccessibility.isReduceMotionEnabled
+            && !self.view.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        guard self.compactForScrolling != next else { return }
+        self.compactForScrolling = next
+        // Preserve the list's content inset while the labels disappear. A moving
+        // bottom inset would also move the last row under the user's finger.
+        let oldFrame = view.frame
+        let snapshot = UIAccessibility.isReduceMotionEnabled ? nil : view.snapshotView(afterScreenUpdates: false)
+        let _ = self.updateImpl(params: params, transition: .immediate)
+        if let snapshot, oldFrame != view.frame {
+            snapshot.frame = oldFrame
+            snapshot.isUserInteractionEnabled = false
+            snapshot.accessibilityElementsHidden = true
+            self.view.insertSubview(snapshot, aboveSubview: view)
+            snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.16, removeOnCompletion: false, completion: { [weak snapshot] _ in
+                snapshot?.removeFromSuperview()
+            })
+            view.layer.animateAlpha(from: 0.0, to: view.alpha, duration: 0.16)
+        }
+    }
+
     var tabBarHidden = false {
         didSet {
             if self.tabBarHidden != oldValue {
@@ -266,7 +296,10 @@ final class TabBarControllerNode: ASDisplayNode {
         panelsBottomInset = tabBarFloatingBottomInset(bottomInset: panelsBottomInset)
 
         let sidePlacement = self.sidePlacement(for: params.layout)
-        let isCompact = tabBarIsCompact(layout: params.layout, sidePlacement: sidePlacement)
+        if sidePlacement != nil || params.toolbar != nil || params.currentControllerSearchState?.isActive == true || self.tabBarHidden || params.layout.size.width >= params.layout.size.height {
+            self.compactForScrolling = false
+        }
+        let isCompact = self.compactForScrolling || tabBarIsCompact(layout: params.layout, sidePlacement: sidePlacement)
         // Where iOS 27 would switch its tab bar to the wide variant (a vertically compact phone, the bar at least
         // 568pt wide), the bar keeps its own horizontal layout; elsewhere a horizontal bar takes iOS 27's portrait one.
         let isWide = params.layout.size.width > params.layout.size.height && params.layout.size.width >= 568.0
@@ -286,7 +319,7 @@ final class TabBarControllerNode: ASDisplayNode {
 
         let tabBarBottomInset: CGFloat
         let tabBarSideInset: CGFloat
-        if isSystemLayout {
+        if isSystemLayout || self.compactForScrolling {
             // iOS 27 floats the bar at least 21pt above the bottom edge and from the sides (`minimumPlatterInsets`),
             // and higher by as much as the safe area reaches past the home affordance's 21pt allowance in a 34pt
             // portrait inset.
@@ -325,7 +358,7 @@ final class TabBarControllerNode: ASDisplayNode {
         var tabBarTransition = ComponentTransition(transition)
         if self.isChangingSelectedIndex {
             self.isChangingSelectedIndex = false
-            tabBarTransition = .spring(duration: 0.4)
+            tabBarTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .spring(duration: 0.4)
         }
         if self.tabBarView.view == nil {
             tabBarTransition = .immediate
@@ -389,7 +422,7 @@ final class TabBarControllerNode: ASDisplayNode {
                 selectedId: selectedId,
                 outerInsets: UIEdgeInsets(top: 0.0, left: tabBarSideInset, bottom: tabBarBottomInset, right: tabBarSideInset),
                 axis: sidePlacement == nil ? .horizontal : .vertical,
-                isCompact: tabBarIsCompact(layout: params.layout, sidePlacement: sidePlacement),
+                isCompact: isCompact,
                 layout: params.tabBarLayout,
                 usesClassicAppearance: false
             )),

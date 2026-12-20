@@ -1075,6 +1075,11 @@ public final class TabBarComponent: Component {
                 let item = component.items[index]
                 
                 var itemFrame = itemsLayout.itemFrames[index]
+                if component.isCompact && component.axis == .horizontal && itemFrame.height < 44.0 {
+                    // The compact bar has a 4 pt inset. Use half of it on either
+                    // side without moving the icon or changing the bar height.
+                    itemFrame = itemFrame.insetBy(dx: 0.0, dy: (itemFrame.height - 44.0) / 2.0)
+                }
                 if integratedSearch && searchOnLeft {
                     itemFrame.origin.x += barHeight
                 }

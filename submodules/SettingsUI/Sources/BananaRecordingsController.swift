@@ -57,14 +57,17 @@ public func bananaRecordingsController(context: AccountContext) -> ViewControlle
                 let alert = UIAlertController(title: russian ? "Удалить запись с устройства?" : "Delete recording from this device?", message: title, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: strings.Common_Cancel, style: .cancel))
                 alert.addAction(UIAlertAction(title: strings.Common_Delete, style: .destructive, handler: { _ in
-                    do {
-                        try FileManager.default.removeItem(at: url)
-                    } catch {
-                        let failure = UIAlertController(title: russian ? "Не удалось удалить запись" : "Could not delete recording", message: nil, preferredStyle: .alert)
-                        failure.addAction(UIAlertAction(title: strings.Common_OK, style: .default))
-                        bindings.presentNativeController(failure)
+                    DispatchQueue.global(qos: .utility).async {
+                        let removed = (try? FileManager.default.removeItem(at: url)) != nil
+                        DispatchQueue.main.async {
+                            if !removed {
+                                let failure = UIAlertController(title: russian ? "Не удалось удалить запись" : "Could not delete recording", message: nil, preferredStyle: .alert)
+                                failure.addAction(UIAlertAction(title: strings.Common_OK, style: .default))
+                                bindings.presentNativeController(failure)
+                            }
+                            refresh.set(generation.modify { $0 + 1 })
+                        }
                     }
-                    refresh.set(generation.modify { $0 + 1 })
                 }))
                 bindings.presentNativeController(alert)
             })
@@ -77,7 +80,15 @@ public func bananaRecordingsController(context: AccountContext) -> ViewControlle
     |> deliverOn(Queue.concurrentDefaultQueue())
     |> map { _ -> [RecordingRow] in
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .creationDateKey]
-        let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)) ?? []
+        let urls: [URL]
+        do {
+            urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+        } catch CocoaError.fileReadNoSuchFile {
+            urls = []
+        } catch {
+            let title = russian ? "Не удалось открыть папку записей. Попробуйте открыть раздел ещё раз." : "Could not load recordings. Try reopening this screen."
+            return [RecordingRow(url: nil, date: .distantFuture, title: title, detail: "")]
+        }
         var entries: [RecordingRow] = []
         for url in urls {
             guard url.lastPathComponent.hasPrefix("Call-"), ["mp4", "m4a"].contains(url.pathExtension),
@@ -86,6 +97,10 @@ public func bananaRecordingsController(context: AccountContext) -> ViewControlle
             let title = DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .medium)
             let detail = url.pathExtension.uppercased() + " · " + ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
             entries.append(RecordingRow(url: url, date: date, title: title, detail: detail))
+        }
+        if entries.isEmpty {
+            let title = russian ? "Пока нет записей. Здесь появятся видеозвонки, которые вы запишете на этом устройстве." : "No recordings yet. Video calls you record on this device will appear here."
+            return [RecordingRow(url: nil, date: .distantFuture, title: title, detail: "")]
         }
         let info = russian ? "Записи этого аккаунта хранятся на устройстве. Перед выходом из аккаунта сохраните нужные файлы." : "Recordings are stored on this device for this account. Export any files you want to keep before logging out."
         return [RecordingRow(url: nil, date: .distantFuture, title: info, detail: "")] + entries.sorted()

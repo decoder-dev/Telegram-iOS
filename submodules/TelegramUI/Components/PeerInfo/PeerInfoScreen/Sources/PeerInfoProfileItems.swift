@@ -52,6 +52,7 @@ enum InfoSection: Int, CaseIterable {
     case balances
     case permissions
     case peerInfoTrailing
+    case technicalDetails
     case peerSettings
     case peerMembers
     case channelMonoforum
@@ -69,7 +70,9 @@ func infoItems(
     chatLocation: ChatLocation,
     isOpenedFromChat: Bool,
     isMyProfile: Bool,
-    sourceGroupId: EnginePeer.Id? = nil
+    sourceGroupId: EnginePeer.Id? = nil,
+    detailsExpanded: Bool,
+    toggleDetails: @escaping () -> Void
 ) -> [(AnyHashable, [PeerInfoScreenItem])] {
     guard let data = data else {
         return []
@@ -1021,10 +1024,9 @@ func infoItems(
 
     let forkExtras = context.sharedContext.immediateForkExtrasSettings
     let hideDiagnostics = ForkExtrasHotFlags.streamerMode || forkExtras.streamerMode
-    if forkExtras.showProfileId && !hideDiagnostics {
-        // Extras ▸ Profile ▸ Bot API id format: -<id> for basic groups and -100<id> for channels and supergroups.
-        let idText = data.peer.flatMap { forkProfileIdText(peerId: $0.id, botApiFormat: forkExtras.profileIdBotApiFormat) } ?? "0"
-        items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_profile_id"), label: "id", text: idText, textColor: .primary, action: { sourceNode, _ in
+    var details: [PeerInfoScreenItem] = []
+    if forkExtras.showProfileId && !hideDiagnostics, let idText = data.peer.map({ forkProfileIdText(peerId: $0.id, botApiFormat: forkExtras.profileIdBotApiFormat) }) {
+        details.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_profile_id"), label: "id", text: idText, textColor: .primary, action: { sourceNode, _ in
             interaction.openPeerInfoContextMenu(.genericCopy(idText), sourceNode, nil)
         }, longTapAction: { sourceNode in
             interaction.openPeerInfoContextMenu(.genericCopy(idText), sourceNode, nil)
@@ -1035,11 +1037,11 @@ func infoItems(
     if forkExtras.showMutualContact && !hideDiagnostics, case let .user(user)? = data.peer, user.id != context.account.peerId, user.botInfo == nil {
         let russian = ForkPresentationLanguage.prefersRussianStrings
         let mutualText = user.flags.contains(.mutualContact) ? (russian ? "да" : "yes") : (russian ? "нет" : "no")
-        items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_mutual_contact"), label: russian ? "взаимный контакт" : "mutual contact", text: mutualText, textColor: .primary, action: nil, longTapAction: nil))
+        details.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_mutual_contact"), label: russian ? "взаимный контакт" : "mutual contact", text: mutualText, textColor: .primary, action: nil, longTapAction: nil))
     }
     if forkExtras.showDC && !hideDiagnostics, let smallProfileImage = data.peer?.smallProfileImage, let cloudResource = smallProfileImage.resource as? CloudPeerPhotoSizeMediaResource {
         let dcText = "\(cloudResource.datacenterId)"
-        items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_dc"), label: "dc", text: dcText, textColor: .primary, action: { sourceNode, _ in
+        details.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_dc"), label: "dc", text: dcText, textColor: .primary, action: { sourceNode, _ in
             interaction.openPeerInfoContextMenu(.genericCopy(dcText), sourceNode, nil)
         }, longTapAction: { sourceNode in
             interaction.openPeerInfoContextMenu(.genericCopy(dcText), sourceNode, nil)
@@ -1050,7 +1052,7 @@ func infoItems(
     // supplied for this peer (PeerStatusSettings.registrationDate) — no third-party lookup
     // service, so this row simply doesn't appear for peers the server didn't annotate.
     if forkExtras.showDC && !hideDiagnostics, let cachedUserData = data.cachedData as? CachedUserData, let registrationDate = cachedUserData.peerStatusSettings?.registrationDate {
-        items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_reg_date"), label: ForkPresentationLanguage.prefersRussianStrings ? "регистрация" : "registered", text: registrationDate, textColor: .primary, action: { sourceNode, _ in
+        details.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_reg_date"), label: ForkPresentationLanguage.prefersRussianStrings ? "регистрация" : "registered", text: registrationDate, textColor: .primary, action: { sourceNode, _ in
             interaction.openPeerInfoContextMenu(.genericCopy(registrationDate), sourceNode, nil)
         }, longTapAction: { sourceNode in
             interaction.openPeerInfoContextMenu(.genericCopy(registrationDate), sourceNode, nil)
@@ -1062,11 +1064,25 @@ func infoItems(
     if forkExtras.estimateRegistrationDate && !hideDiagnostics, case let .user(user)? = data.peer, !(forkExtras.showDC && serverRegistrationDate != nil), let estimate = ForkRegDateEstimate.estimate(userId: user.id.id._internalGetInt64Value()) {
         let russian = ForkPresentationLanguage.prefersRussianStrings
         let estimateText = serverRegistrationDate ?? ForkRegDateEstimate.text(estimate, russian: russian)
-        items[.peerInfoTrailing]!.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_reg_date_estimate"), label: russian ? "регистрация" : "registered", text: estimateText, textColor: .primary, action: { sourceNode, _ in
+        details.append(PeerInfoScreenLabeledValueItem(id: AnyHashable("fork_reg_date_estimate"), label: russian ? "регистрация" : "registered", text: estimateText, textColor: .primary, action: { sourceNode, _ in
             interaction.openPeerInfoContextMenu(.genericCopy(estimateText), sourceNode, nil)
         }, longTapAction: { sourceNode in
             interaction.openPeerInfoContextMenu(.genericCopy(estimateText), sourceNode, nil)
         }))
+    }
+    if !details.isEmpty {
+        let russian = ForkPresentationLanguage.prefersRussianStrings
+        let action = detailsExpanded ? (russian ? "Скрыть" : "Hide") : (russian ? "Показать" : "Show")
+        items[.technicalDetails] = [PeerInfoScreenDisclosureItem(
+            id: AnyHashable("fork_details"),
+            label: .text(action),
+            text: russian ? "Сведения о профиле" : "Profile Details",
+            hasArrow: false,
+            action: toggleDetails
+        )]
+        if detailsExpanded {
+            items[.technicalDetails]?.append(contentsOf: details)
+        }
     }
     // Extras ▸ Profile ▸ chat creation date. The peer's `creationDate` is the server's `date`: for a channel or
     // supergroup the account belongs to, that is when it joined; otherwise when the chat was created.
