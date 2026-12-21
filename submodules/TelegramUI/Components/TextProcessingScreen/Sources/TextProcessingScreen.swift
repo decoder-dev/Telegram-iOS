@@ -1505,7 +1505,10 @@ final class TextProcessingContentComponent: Component {
                                     }
                                     self.setAlwaysUse(!self.isAlwaysUseOn)
                                 })),
-                                action: nil
+                                action: { [weak self] _ in
+                                    guard let self else { return }
+                                    self.setAlwaysUse(!self.isAlwaysUseOn)
+                                }
                             )))
                         ]
                     )),

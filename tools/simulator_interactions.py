@@ -558,10 +558,10 @@ def automatic_ai_composer(sim):
         return lambda node: enable(node) and str(node.get("AXValue")).lower() in (("1", "on") if value else ("0", "off"))
 
     def change_style(enabled):
-        row = sim.wait("automatic editing switch before toggling", always_use(not enabled))
-        x, y, width, height = frame(row)
-        # The accessible row includes the title. Only the trailing switch handles taps.
-        sim.tap_at(x + width - 38, y + height / 2)
+        sim.wait("automatic editing switch before toggling", always_use(not enabled))
+        # The section slides up when the result arrives. Tap the settled row.
+        time.sleep(0.8)
+        sim.tap("toggle automatic editing", always_use(not enabled))
         sim.wait("automatic editing switch reflects the new setting", always_use(enabled))
 
     send = has_label("Send")
@@ -611,6 +611,23 @@ def automatic_ai_composer(sim):
     sim.tap("Send with automatic editing disabled", send, bottom=True)
     sim.wait("message after disabling auto AI", message("AI editing disabled"))
     sim.wait("no AI output after disabling", message("Edited: AI editing disabled"), absent=True)
+
+
+def visible_keyboard_key(node, screen_height):
+    # iOS retains offscreen keys in the accessibility tree during dismissal.
+    _, y, _, height = frame(node)
+    return (node.get("AXLabel") or "").lower() == "q" and 0 < y < y + height <= screen_height
+
+
+def wait_for_keyboard(sim, description):
+    def key_in_window(node):
+        return visible_keyboard_key(node, screen_height)
+    tree = sim.screen()
+    screen_height = max((frame(n)[3] for n in descendants(tree)
+                         if n.get("type") == "Application"), default=0)
+    if not screen_height:
+        raise AssertionError("Missing application bounds for keyboard check")
+    return sim.wait(description, key_in_window)
 
 
 def tap_composer_toggle(sim, description, predicate):
@@ -670,7 +687,7 @@ def sticker_panel_reply(sim):
     sim.wait("pack row returns to its compact height", lambda node: visible_pack(node) and frame(node)[3] <= 30)
     tap_composer_toggle(sim, "return to text input with the reply active", keyboard)
     sim.wait("reply stays active after the keyboard switch", ACCESSORY_CLOSE)
-    sim.wait("keyboard restored before closing the reply", has_label("q"))
+    wait_for_keyboard(sim, "keyboard restored before closing the reply")
     sim.tap("close the reply", ACCESSORY_CLOSE)
     sim.wait("reply closed", ACCESSORY_CLOSE, absent=True)
     tap_composer_toggle(sim, "reopen stickers after closing the reply", stickers)
@@ -849,20 +866,20 @@ def long_message_menu_with_keyboard(sim):
 def keyboard_sticker_switch(sim):
     editor = lambda node: INPUT(node) and has_text("A short draft")(node)
     sim.wait("native composer with the seeded draft", editor)
-    sim.wait("keyboard is visible before switching panels", has_label("q"))
+    wait_for_keyboard(sim, "keyboard is visible before switching panels")
     stickers = has_label("Stickers")
     tap_composer_toggle(sim, "open stickers from the focused composer", stickers)
     keyboard = has_label("Keyboard")
     sim.wait("keyboard toggle while stickers are open", keyboard, bottom=True)
     sim.wait("draft remains visible while stickers are open", editor)
     tap_composer_toggle(sim, "restore the system keyboard", keyboard)
-    sim.wait("system keyboard returns after switching panels", has_label("q"))
+    wait_for_keyboard(sim, "system keyboard returns after switching panels")
     sim.wait("draft remains visible after the keyboard returns", editor)
     for _ in range(2):
         tap_composer_toggle(sim, "switch to sticker panel again", stickers)
         sim.wait("toggle for returning to keyboard", keyboard, bottom=True)
         tap_composer_toggle(sim, "restore keyboard again", keyboard)
-        key = sim.wait("visible first keyboard row", has_label("q"))
+        key = wait_for_keyboard(sim, "visible first keyboard row")
         field = sim.wait("unchanged draft after repeated switches", editor)
         if frame(field)[1] + frame(field)[3] > frame(key)[1]:
             raise AssertionError("Draft overlaps the first row of keys")
@@ -969,6 +986,9 @@ def individual_chat_lock(sim):
 
 
 SIGNED_IN_TESTS = (
+    # Exercise the software keyboard before AXe injects any hardware typing.
+    (keyboard_sticker_switch, "chat:user:1001:keyboard"),
+    (sticker_panel_reply, "chats"),
     (tabs_and_archive, "chats"),
     (chat_list_overscroll, "chats"),
     (search, "chats"),
@@ -985,12 +1005,10 @@ SIGNED_IN_TESTS = (
     (file_sheet, "chat:user:1001:file-actions"),
     (composer, "chats"),
     (automatic_ai_composer, "chat:user:1001:ai-composer"),
-    (sticker_panel_reply, "chats"),
     (direct_sticker_playback, "direct-sticker-playback"),
     (change_phone_payment_required, "change-phone-payment-required"),
     (composer_paste, "chats"),
     (long_message_menu_with_keyboard, "chat:user:1001:keyboard"),
-    (keyboard_sticker_switch, "chat:user:1001:keyboard"),
     (gallery_selection, "chats"),
     (attachment_picker, "chats"),
     (chat_folders, "chats-folders"),
@@ -1019,7 +1037,7 @@ def run_test(sim, test, appearance, screen=None):
     except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
         failure = str(error)
 
-    if failure and "current state: Shutdown" in failure:
+    if failure and ("current state: Shutdown" in failure or "is not booted" in failure):
         # There is no screen to capture. Preserve the original failure.
         print(f"FAIL {failure} {name}", flush=True)
         return {"scenario": name, "passed": False, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
@@ -1078,6 +1096,10 @@ def main():
         if signed_in_tests:
             for appearance in appearances:
                 if disposable and appearance != appearances[0]:
+                    # AXe typing can leave a hardware keyboard attached across launches.
+                    sim.stop()
+                    sim.simctl("shutdown", check=False)
+                    sim.ensure_ready(appearance)
                     sim.reset_test_keychain(appearance)
                 else:
                     sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
@@ -1100,7 +1122,17 @@ def main():
                     elif test in (composer, automatic_ai_composer, sticker_panel_reply, composer_paste):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
-                    record_result(run_test(sim, test, appearance, screen))
+                    result = run_test(sim, test, appearance, screen)
+                    if (disposable and test is individual_chat_lock and not result["passed"]
+                            and any(s in result["failure"] for s in ("current state: Shutdown", "is not booted"))):
+                        # Only retry the full offline scenario after resetting its credentials and fixture.
+                        record_result_path = args.output / f"{appearance}-lock-interruption.json"
+                        record_result_path.write_text(json.dumps(result), encoding="utf-8")
+                        sim.ensure_ready(appearance)
+                        sim.reset_test_keychain(appearance)
+                        sim.seed()
+                        result = run_test(sim, test, appearance, screen)
+                    record_result(result)
     finally:
         sim.stop()
     passed = sum(result["passed"] for result in results)

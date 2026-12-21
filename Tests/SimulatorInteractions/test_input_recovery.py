@@ -3,10 +3,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from tools.simulator_interactions import Simulator, gallery_photo, select_gallery_photo
+from tools.simulator_interactions import Simulator, gallery_photo, select_gallery_photo, visible_keyboard_key
 
 
 class SimulatorInputTests(unittest.TestCase):
+    def test_keyboard_geometry_and_shift(self):
+        for label, y, visible in [("q", 600, True), ("Q", 600, True), ("Q", 959, False),
+                                  ("q", 850, False), ("w", 610, False)]:
+            with self.subTest(label=label, y=y):
+                self.assertEqual(visible_keyboard_key(
+                    {"AXLabel": label, "frame": {"y": y, "height": 54}}, 874), visible)
+
     def test_reset_boots_before_applying_dark_appearance(self):
         sim = Simulator("device", "bundle", "axe", Path("."))
         sim.simctl = Mock()

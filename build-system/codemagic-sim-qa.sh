@@ -272,8 +272,10 @@ APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["
 BUILD_NUMBER="${PROJECT_BUILD_NUMBER:-${BUILD_NUMBER:-0}}"
 git rev-parse HEAD > "$QA_OUT/commit.txt"
 # Preserve the full evidence bundle even if a touch test fails.
+df -h "$QA_OUT" > "$QA_OUT/disk-before.txt"
 interaction_status=0
 bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$QA_OUT" || interaction_status=$?
+df -h "$QA_OUT" > "$QA_OUT/disk-after.txt"
 echo "$interaction_status" > "$QA_OUT/interaction-status.txt"
 ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-sim-qa.zip"
 (
