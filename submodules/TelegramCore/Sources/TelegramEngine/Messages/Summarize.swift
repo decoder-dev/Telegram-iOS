@@ -19,7 +19,7 @@ func _internal_summarizeMessage(account: Account, messageId: EngineMessage.Id, t
     |> castError(SummarizeError.self)
     |> mapToSignal { inputPeer -> Signal<Never, SummarizeError> in
         guard let inputPeer else {
-            return .never()
+            return .fail(.invalidMessageId)
         }
                 
         var flags: Int32 = 0
@@ -27,7 +27,7 @@ func _internal_summarizeMessage(account: Account, messageId: EngineMessage.Id, t
             flags |= (1 << 0)
         }
         
-        return account.network.request(Api.functions.messages.summarizeText(flags: flags, peer: inputPeer, id: messageId.id, toLang: translateToLang, tone: nil))
+        return account.network.request(Api.functions.messages.summarizeText(flags: flags, peer: inputPeer, id: messageId.id, toLang: translateToLang, tone: nil), automaticFloodWait: false)
         |> map(Optional.init)
         |> mapError { error -> SummarizeError in
             if error.errorDescription.hasPrefix("FLOOD_WAIT") {
@@ -42,6 +42,7 @@ func _internal_summarizeMessage(account: Account, messageId: EngineMessage.Id, t
                 return .generic
             }
         }
+        |> timeout(30.0, queue: .mainQueue(), alternate: .fail(.generic))
         |> mapToSignal { result -> Signal<Void, SummarizeError> in
             return account.postbox.transaction { transaction in
                 switch result {

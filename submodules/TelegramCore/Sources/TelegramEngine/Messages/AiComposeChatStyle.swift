@@ -197,7 +197,7 @@ func _internal_setAiComposeChatStyle(account: Account, peerId: PeerId, style: Ai
         if style != nil {
             flags |= 1 << 0
         }
-        return account.network.request(Api.functions.aicompose.setChatStyle(flags: flags, peer: inputPeer, style: style?.apiStyle))
+        return account.network.request(Api.functions.aicompose.setChatStyle(flags: flags, peer: inputPeer, style: style?.apiStyle), automaticFloodWait: false)
         |> mapError { error -> SetAiComposeChatStyleError in
             if error.errorDescription == "AICOMPOSE_TONE_INVALID" {
                 return .toneInvalid
@@ -206,6 +206,7 @@ func _internal_setAiComposeChatStyle(account: Account, peerId: PeerId, style: Ai
             }
             return .generic
         }
+        |> timeout(20.0, queue: .mainQueue(), alternate: .fail(.generic))
         |> `catch` { error -> Signal<Api.Bool, SetAiComposeChatStyleError> in
             return account.postbox.transaction { transaction -> Void in
                 // Only this request's own value goes back: a newer one (another set, or the server's) stays.

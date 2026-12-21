@@ -309,6 +309,7 @@ extension ChatTextInputPanelDictation {
         // Without a style, the "voice" tone cleans up a transcript: filler words and repeats go, punctuation is fixed.
         let signal = context.engine.messages.composeMessageWithAI(text: plainText, entities: entities, changeStyle: style ?? .standard("voice"))
         enhance.processingDisposable.set((signal
+        |> timeout(25.0, queue: .mainQueue(), alternate: .fail(.generic))
         |> deliverOnMainQueue).startStrict(next: { [weak self, weak enhance] text, entities in
             guard let self, let enhance, self.enhance === enhance else {
                 return

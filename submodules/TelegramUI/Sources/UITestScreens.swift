@@ -30,6 +30,22 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
     let screen = arguments[index + 1]
     let context = applicationContext.context
     let rootController = applicationContext.rootController
+    #if targetEnvironment(simulator)
+    if arguments.contains("--ui-test-playback"), let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+        let isMusic = screen == "chat:user:1001:profile"
+        let _ = (context.sharedContext.mediaManager.globalMediaPlayerState
+        |> filter { value in
+            guard let (_, playback, type) = value, case let .state(state) = playback,
+                  type == (isMusic ? .music : .voice), case .playing = state.status.status else {
+                return false
+            }
+            return state.status.soundEnabled && state.status.timestamp >= 0.5 && abs(state.status.duration - 8.0) < 0.5
+        }
+        |> take(1)).startStandalone(next: { _ in
+            try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-playback.done"), options: .atomic)
+        })
+    }
+    #endif
     if let languageIndex = arguments.firstIndex(of: "--ui-test-language"), languageIndex + 1 < arguments.count {
         ForkPresentationLanguage.uiTestLanguageCode = arguments[languageIndex + 1]
     }

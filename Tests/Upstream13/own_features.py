@@ -1080,7 +1080,7 @@ print("Account-scoped ghost exceptions: isolation/persistence/revocation/overrid
     def test_profile_action_buttons_keep_their_rounded_shape_without_a_glass_rim(self):
         button = read('submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderButtonNode.swift')
         # Use the same classic radius for the mask and the context-menu source.
-        self.assertIn('let cornerRadius = min(14.0, backgroundFrame.height * 0.5, backgroundFrame.width * 0.5)', button)
+        self.assertIn('let cornerRadius = min(21.0, backgroundFrame.height * 0.5, backgroundFrame.width * 0.5)', button)
         self.assertIn('updateCornerRadius(layer: self.backgroundView.layer, cornerRadius: cornerRadius)', button)
         self.assertIn('UIBezierPath(roundedRect: backgroundFrame, cornerRadius: cornerRadius)', button)
         self.assertNotIn('glassEdgeView', button)

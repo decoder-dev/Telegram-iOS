@@ -2950,7 +2950,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 } else {
                     musicView.backgroundColor = presentationData.theme.list.itemBlocksBackgroundColor
                 }
-                musicView.layer.cornerRadius = min(14.0, musicHeight * 0.5)
+                musicView.layer.cornerRadius = min(21.0, musicHeight * 0.5)
+                if #available(iOS 13.0, *) {
+                    musicView.layer.cornerCurve = .continuous
+                }
                 musicView.clipsToBounds = true
                 musicView.isAccessibilityElement = true
                 musicView.accessibilityLabel = musicString.string

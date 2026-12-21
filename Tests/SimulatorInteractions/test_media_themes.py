@@ -51,3 +51,30 @@ class MediaAndThemes(unittest.TestCase):
         self.assertIn("if self.ownsVoicePlayback", tap)
         self.assertNotIn("infoBackgroundNode.alpha", tap)
         self.assertIn("openMessage", tap)
+
+    def test_profile_defaults_respect_explicit_choices(self):
+        settings = source("submodules/TelegramCore/Sources/GhostSettings.swift")
+        for key in ("GhostProfileV2", "GhostProfileCover"):
+            getter = settings.split(f'object(forKey: "{key}") == nil', 1)[1].split("set {", 1)[0]
+            self.assertIn("return true", getter)
+            self.assertIn(f'bool(forKey: "{key}")', getter)
+
+    def test_playback_assets_and_scenarios(self):
+        from tools import simulator_interactions as qa
+        tests = {test.__name__ for test, _ in qa.SIGNED_IN_TESTS}
+        for filename, scenario in (("profile.m4a", "profile_music_playback"), ("round.mp4", "round_video_playback")):
+            self.assertIn(scenario, tests)
+            media = Path(__file__).with_name(filename).read_bytes()
+            self.assertIn(b"ftyp", media[:32])
+            self.assertIn(b"mp4a", media)
+            if filename.endswith("mp4"):
+                self.assertIn(b"avc1", media)
+        probe = source("submodules/TelegramUI/Sources/UITestScreens.swift")
+        self.assertIn("state.status.soundEnabled && state.status.timestamp >= 0.5", probe)
+
+    def test_failed_summary_releases_pending_message(self):
+        summary = source("submodules/TelegramCore/Sources/TelegramEngine/Messages/Summarize.swift")
+        self.assertNotIn("return .never()", summary)
+        bubble = source("submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift")
+        failure = bubble.split("engine.messages.summarizeMessage(", 1)[1].split("private func updateVisibility", 1)[0]
+        self.assertLess(failure.index("summarizedMessageIds.remove"), failure.index("case .limitExceededPremium"))

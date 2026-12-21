@@ -183,6 +183,7 @@ extension ChatTextInputPanelDictation {
             }
         }
         aiSend.disposable.set((request
+        |> timeout(25.0, queue: .mainQueue(), alternate: .fail(.generic))
         |> deliverOnMainQueue).startStrict(next: { [weak self, weak aiSend] text, entities in
             guard let self, let aiSend, self.aiSend === aiSend else {
                 return

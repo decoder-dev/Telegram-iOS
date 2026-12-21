@@ -9125,10 +9125,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             }
             if requestSummary {
                 let _ = (item.context.engine.messages.summarizeMessage(messageId: item.message.id, translateToLang: translateToLanguage)
-                |> deliverOnMainQueue).start(error: { error in
+                |> deliverOnMainQueue).start(error: { [weak self] error in
+                    guard item.controllerInteraction.summarizedMessageIds.remove(item.message.id) != nil else { return }
+                    let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+                    guard let self, self.item?.message.id == item.message.id else { return }
                     if case .limitExceededPremium = error, let parentController = item.controllerInteraction.navigationController()?.topViewController as? ViewController {
-                        item.controllerInteraction.summarizedMessageIds.remove(item.message.id)
-                        let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
                         let controller = premiumAlertController(
                             context: item.context,
                             parentController: parentController,
@@ -9136,6 +9137,15 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                             text: item.presentationData.strings.Conversation_Summary_Limit_Text
                         )
                         parentController.present(controller, in: .window(.root))
+                    } else {
+                        let strings = item.presentationData.strings
+                        let message: String
+                        if case .limitExceeded = error {
+                            message = strings.Login_CodeFloodError
+                        } else {
+                            message = strings.Login_UnknownError
+                        }
+                        item.controllerInteraction.displayMessageTooltip(item.message.id, message, false, self, nil)
                     }
                 })
             }

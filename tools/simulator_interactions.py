@@ -117,9 +117,14 @@ class Simulator:
                 raise RuntimeError(f"{marker.name} did not confirm {expected}")
             time.sleep(1)
 
-    def seed(self, *, news=False, archive_gestures=False):
+    def seed(self, *, news=False, archive_gestures=False, media=False):
         marker = self.marker("ui-test-login.done")
         arguments = ["--ui-test-fixture"]
+        if media:
+            arguments.append("--ui-test-media")
+            fixtures = Path(__file__).resolve().parents[1] / "Tests" / "SimulatorInteractions"
+            for name in ("profile.m4a", "round.mp4"):
+                (marker.parent / name).write_bytes((fixtures / name).read_bytes())
         if news:
             arguments.append("--ui-test-seed-news")
         if archive_gestures:
@@ -459,6 +464,24 @@ def profile_music_and_avatar(sim):
         call_frame = frame(sim.wait("profile call button", call))
         if call_frame[1] + call_frame[3] > music_frame[1] + 1:
             raise AssertionError(f"Profile actions overlap music in {identifier}: {call_frame} and {music_frame}")
+
+
+def profile_music_playback(sim):
+    screen = "chat:user:1001:profile"
+    sim.launch_screen(screen, sim.appearance, "--ui-test-playback")
+    marker = sim.marker("ui-test-playback.done")
+    sim.tap("play the synthetic profile track", has_label("Simulator Profile Track QA Artist"))
+    sim.wait_for_marker(marker, screen, 20)
+
+
+def round_video_playback(sim):
+    screen = "chat:user:1003"
+    sim.launch_screen(screen, sim.appearance, "--ui-test-playback")
+    marker = sim.marker("ui-test-playback.done")
+    x, y, width, height = frame(sim.wait("incoming round video", lambda node:
+        (node.get("AXUniqueId") or "").startswith("message.") and frame(node)[3] > 100))
+    sim.tap_at(x + min(width / 2, height / 2 + 12), y + height / 2)
+    sim.wait_for_marker(marker, screen, 20)
 
 
 def saved_chats_and_links(sim):
@@ -1015,6 +1038,8 @@ SIGNED_IN_TESTS = (
     (without_vpn_settings, "url:tg://settings/data/proxy"),
     (chat_profile_and_back, "chats"),
     (profile_music_and_avatar, None),
+    (profile_music_playback, None),
+    (round_video_playback, None),
     (chat_list_edit, "chats"),
     (message_actions, "chats"),
     (reply_and_cancel, "chats"),
@@ -1130,7 +1155,9 @@ def main():
                 for test, screen in signed_in_tests:
                     if disposable:
                         sim.ensure_ready(appearance)
-                    if test is news_feed:
+                    if test in (profile_music_playback, round_video_playback):
+                        sim.seed(media=True)
+                    elif test is news_feed:
                         sim.seed(news=True)
                     elif test in (tab_bar_scroll, archive_gestures):
                         sim.seed(archive_gestures=True)

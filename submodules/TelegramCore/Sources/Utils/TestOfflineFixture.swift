@@ -197,17 +197,40 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
         let data = (current as? CachedUserData) ?? CachedUserData()
         return data.withUpdatedBusinessIntro(nil).withUpdatedPeerStatusSettings(PeerStatusSettings())
     })
-    // Metadata only: the offline profile fixture exercises the music row without downloading a track.
+    // Playback scenarios provide local, synthetic media in the disposable simulator only.
+    var trackResource: TelegramMediaResource = EmptyMediaResource()
+    var trackSize: Int64?
+    var roundVideo: TelegramMediaFile?
+    #if targetEnvironment(simulator)
+    if CommandLine.arguments.contains("--ui-test-media"), let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+        if let bytes = try? Data(contentsOf: documents.appendingPathComponent("profile.m4a")) {
+            trackResource = LocalFileMediaResource(fileId: 777300)
+            trackSize = Int64(bytes.count)
+            mediaBox.storeResourceData(trackResource.id, data: bytes, synchronous: true)
+        }
+        if let bytes = try? Data(contentsOf: documents.appendingPathComponent("round.mp4")) {
+            let resource = LocalFileMediaResource(fileId: 777302)
+            mediaBox.storeResourceData(resource.id, data: bytes, synchronous: true)
+            roundVideo = TelegramMediaFile(
+                fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 777302),
+                partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil,
+                mimeType: "video/mp4", size: Int64(bytes.count),
+                attributes: [.FileName(fileName: "round.mp4"), .Video(duration: 8.0, size: PixelDimensions(width: 128, height: 128), flags: [.instantRoundVideo], preloadSize: nil, coverTime: nil, videoCodec: nil)],
+                alternativeRepresentations: []
+            )
+        }
+    }
+    #endif
     let profileTrack = TelegramMediaFile(
         fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 777300),
         partialReference: nil,
-        resource: EmptyMediaResource(),
+        resource: trackResource,
         previewRepresentations: [],
         videoThumbnails: [],
         immediateThumbnailData: nil,
-        mimeType: "audio/mpeg",
-        size: nil,
-        attributes: [.Audio(isVoice: false, duration: 60, title: "Simulator Profile Track", performer: "QA Artist", waveform: nil)],
+        mimeType: "audio/mp4",
+        size: trackSize,
+        attributes: [.FileName(fileName: "profile.m4a"), .Audio(isVoice: false, duration: 8, title: "Simulator Profile Track", performer: "QA Artist", waveform: nil)],
         alternativeRepresentations: []
     )
     transaction.updatePeerCachedData(peerIds: [maria.id], update: { _, current in
@@ -296,9 +319,10 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
             if !message.outgoing {
                 flags.insert(.Incoming)
             }
-            let tags: MessageTags = peerId == victor.id && index == 0 ? .pinned : []
+            let video = peerId == alexey.id && index == 0 ? roundVideo : nil
+            let tags: MessageTags = video != nil ? .voiceOrInstantVideo : (peerId == victor.id && index == 0 ? .pinned : [])
             let attributes: [MessageAttribute] = peerId == maria.id && index == 0 ? [EditedMessageAttribute(date: now - 60, isHidden: false)] : []
-            storeMessages.append(StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: now - message.ago, flags: flags, tags: tags, globalTags: [], localTags: [], forwardInfo: nil, authorId: authorId, text: message.text, attributes: attributes, media: []))
+            storeMessages.append(StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: now - message.ago, flags: flags, tags: tags, globalTags: [], localTags: [], forwardInfo: nil, authorId: authorId, text: video == nil ? message.text : "", attributes: attributes, media: video.map { [$0] } ?? []))
             if tags.contains(.pinned) {
                 transaction.updatePeerCachedData(peerIds: [peerId], update: { _, current in
                     return (current as? CachedUserData ?? CachedUserData()).withUpdatedPinnedMessageId(id)

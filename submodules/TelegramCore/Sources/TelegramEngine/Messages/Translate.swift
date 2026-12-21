@@ -97,7 +97,7 @@ func _internal_composeMessageWithAI(account: Account, text: String, entities: [M
     
     let apiText: Api.TextWithEntities = .textWithEntities(.init(text: text, entities: apiEntitiesFromMessageTextEntities(entities, associatedPeers: SimpleDictionary())))
 
-    return account.network.request(Api.functions.messages.composeMessageWithAI(flags: flags, text: apiText, translateToLang: translateToLang, tone: changeTone))
+    return account.network.request(Api.functions.messages.composeMessageWithAI(flags: flags, text: apiText, translateToLang: translateToLang, tone: changeTone), automaticFloodWait: false)
     |> mapError { error -> TranslationError in
         if error.errorDescription.hasPrefix("FLOOD_WAIT") {
             return .limitExceeded
@@ -150,7 +150,7 @@ func _internal_composeRichMessageWithAI(account: Account, instantPage: InstantPa
         inputRichMessage = RichTextMessageAttribute(instantPage: instantPage, fullInstantPage: nil).apiInputRichMessage(users: [])
     }
 
-    return account.network.request(Api.functions.messages.composeRichMessageWithAI(flags: flags, text: inputRichMessage, translateToLang: translateToLang, tone: changeTone))
+    return account.network.request(Api.functions.messages.composeRichMessageWithAI(flags: flags, text: inputRichMessage, translateToLang: translateToLang, tone: changeTone), automaticFloodWait: false)
     |> mapError { error -> TranslationError in
         if error.errorDescription.hasPrefix("FLOOD_WAIT") {
             return .limitExceeded
@@ -912,7 +912,7 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
     case let .generate(prompt):
         flags = 0
         flags |= (1 << 2)
-        return account.network.request(Api.functions.messages.composeRichMessageWithAI(flags: flags, text: nil, translateToLang: nil, tone: .inputAiComposeToneSingleUse(Api.InputAiComposeTone.Cons_inputAiComposeToneSingleUse(customPrompt: prompt))))
+        return account.network.request(Api.functions.messages.composeRichMessageWithAI(flags: flags, text: nil, translateToLang: nil, tone: .inputAiComposeToneSingleUse(Api.InputAiComposeTone.Cons_inputAiComposeToneSingleUse(customPrompt: prompt))), automaticFloodWait: false)
         |> `catch` { error -> Signal<Api.messages.ComposedRichMessageWithAI, TelegramAIComposeMessageError> in
             if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
                 return .fail(.nonPremiumFlood)
@@ -959,7 +959,7 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
             inputText = .textWithEntities(Api.TextWithEntities.Cons_textWithEntities(text: "", entities: []))
         }
         
-        return account.network.request(Api.functions.messages.composeMessageWithAI(flags: flags, text: inputText, translateToLang: translateToLang, tone: changeTone))
+        return account.network.request(Api.functions.messages.composeMessageWithAI(flags: flags, text: inputText, translateToLang: translateToLang, tone: changeTone), automaticFloodWait: false)
         |> `catch` { error -> Signal<Api.messages.ComposedMessageWithAI, TelegramAIComposeMessageError> in
             if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
                 return .fail(.nonPremiumFlood)
@@ -1001,7 +1001,7 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
         flags |= (1 << 4)
         // No `users`: this page is rewritten and handed back, not sent; the send that follows lists them.
         let inputText = RichTextMessageAttribute(instantPage: instantPage, fullInstantPage: nil).apiInputRichMessage(users: [])
-        return account.network.request(Api.functions.messages.composeRichMessageWithAI(flags: flags, text: inputText, translateToLang: translateToLang, tone: changeTone))
+        return account.network.request(Api.functions.messages.composeRichMessageWithAI(flags: flags, text: inputText, translateToLang: translateToLang, tone: changeTone), automaticFloodWait: false)
         |> `catch` { error -> Signal<Api.messages.ComposedRichMessageWithAI, TelegramAIComposeMessageError> in
             if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
                 return .fail(.nonPremiumFlood)

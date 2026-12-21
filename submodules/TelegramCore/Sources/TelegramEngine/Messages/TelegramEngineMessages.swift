@@ -2455,7 +2455,18 @@ public extension TelegramEngine {
         }
         
         public func composeAIMessageStyles() -> Signal<[TelegramComposeAIMessageMode.CloudStyle], NoError> {
-            return _internal_cachedCloudAITextStyles(postbox: self.account.postbox)
+            let account = self.account
+            return _internal_cachedCloudAITextStyles(postbox: account.postbox)
+            |> mapToSignal { cached -> Signal<CachedCloudAITextStyles?, NoError> in
+                if let cached, !cached.items.isEmpty { return .single(cached) }
+                #if targetEnvironment(simulator)
+                if CommandLine.arguments.contains("--ui-test") { return .single(cached) }
+                #endif
+                // A cold account may open the editor before background synchronization finishes.
+                return synchronizeCloudAITextStylesOnce(postbox: account.postbox, network: account.network, sendsHash: false)
+                |> mapToSignal { _ in _internal_cachedCloudAITextStyles(postbox: account.postbox) }
+                |> timeout(2.0, queue: .mainQueue(), alternate: .single(cached))
+            }
             |> map { value in
                 // The "voice" tone cleans up a dictated transcript. It is applied implicitly and is not a style to pick.
                 return (value?.items ?? []).filter { $0.reference != .standard("voice") }

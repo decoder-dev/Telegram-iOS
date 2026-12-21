@@ -232,6 +232,14 @@ final class TextProcessingTranslateContentComponent: Component {
         private var isUpdating: Bool = false
         
         private var processDisposable: Disposable?
+        private var requestFailed = false
+        private let retryButton = UIButton(type: .system)
+
+        @objc private func retryProcessing() {
+            guard self.requestFailed, self.component?.externalState.isProcessing == false else { return }
+            self.refreshResult()
+            self.state?.updated(transition: .immediate)
+        }
         
         override init(frame: CGRect) {
             self.separatorLayer = SimpleLayer()
@@ -242,6 +250,11 @@ final class TextProcessingTranslateContentComponent: Component {
             super.init(frame: frame)
             
             self.layer.addSublayer(self.separatorLayer)
+            self.retryButton.accessibilityIdentifier = "TextProcessing.Retry"
+            self.retryButton.titleLabel?.numberOfLines = 0
+            self.retryButton.contentEdgeInsets = UIEdgeInsets(top: 8.0, left: 12.0, bottom: 8.0, right: 12.0)
+            self.retryButton.titleLabel?.textAlignment = .center
+            self.retryButton.addTarget(self, action: #selector(self.retryProcessing), for: .touchUpInside)
         }
         
         required init?(coder: NSCoder) {
@@ -258,6 +271,7 @@ final class TextProcessingTranslateContentComponent: Component {
             }
             
             if reset {
+                self.requestFailed = false
                 self.processDisposable?.dispose()
                 self.processDisposable = nil
                 if let result = component.externalState.result {
@@ -266,6 +280,7 @@ final class TextProcessingTranslateContentComponent: Component {
             }
             
             if let result = component.externalState.result, (result.text == nil || force), self.processDisposable == nil {
+                self.requestFailed = false
                 let mappedMode: TelegramComposeAIMessageMode?
                 
                 switch component.mode {
@@ -284,11 +299,13 @@ final class TextProcessingTranslateContentComponent: Component {
                             }
                             return false
                         }, delayIncrement: 1.0, maxDelay: 1.0, maxRetries: 2, onQueue: .mainQueue())
+                        |> timeout(45.0, queue: .mainQueue(), alternate: .fail(.generic))
                         |> deliverOnMainQueue).startStrict(next: { [weak self] instantPage in
                             guard let self, let component = self.component else {
                                 return
                             }
                             component.externalState.isProcessing = false
+                            self.requestFailed = instantPage == nil
                             if let instantPage {
                                 component.externalState.result = (result.language, .rich(instantPage: instantPage), [])
                             }
@@ -299,6 +316,7 @@ final class TextProcessingTranslateContentComponent: Component {
                             guard let self, let component = self.component else {
                                 return
                             }
+                            self.requestFailed = true
                             component.externalState.isProcessing = false
                             if !self.isUpdating {
                                 self.state?.updated(transition: .spring(duration: 0.4))
@@ -353,7 +371,9 @@ final class TextProcessingTranslateContentComponent: Component {
                     if case .translate = component.mode, case let .plain(text, entities) = component.inputText, !component.externalState.emojify, component.externalState.style == .neutral {
                         processSignal = forkTranslationSignal(context: component.context, telegram: processSignal, text: text, entities: entities, toLang: result.language)
                     }
-                    self.processDisposable = (processSignal |> deliverOnMainQueue).startStrict(next: { [weak self] processedText in
+                    self.processDisposable = (processSignal
+                    |> timeout(30.0, queue: .mainQueue(), alternate: .fail(.generic))
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] processedText in
                         guard let self, let component = self.component else {
                             return
                         }
@@ -369,6 +389,8 @@ final class TextProcessingTranslateContentComponent: Component {
                         component.externalState.isProcessing = false
                         if case .nonPremiumFlood = error {
                             component.externalState.nonPremiumFloodTriggered = true
+                        } else {
+                            self.requestFailed = true
                         }
                         if !self.isUpdating {
                             self.state?.updated(transition: .spring(duration: 0.4))
@@ -385,6 +407,7 @@ final class TextProcessingTranslateContentComponent: Component {
         }
         
         func refreshResult() {
+            guard self.component?.externalState.isProcessing == false else { return }
             if let processDisposable = self.processDisposable {
                 self.processDisposable = nil
                 processDisposable.dispose()
@@ -473,13 +496,16 @@ final class TextProcessingTranslateContentComponent: Component {
                 if isCompose {
                     if let previousComponent {
                         if previousComponent.appliedPrompt != appliedPrompt {
+                            // An earlier failed or completed request must not block a new prompt.
+                            self.processDisposable?.dispose()
+                            self.processDisposable = nil
                             beginGenerating = true
                         }
                     } else {
                         beginGenerating = true
                     }
                     if beginGenerating {
-                        self.beginTranslationIfNecessary(reset: false, force: false)
+                        self.beginTranslationIfNecessary(reset: false, force: true)
                     }
                 }
             }
@@ -974,6 +1000,23 @@ final class TextProcessingTranslateContentComponent: Component {
                 }
                 transition.setFrame(view: targetTextView, frame: targetTextFrame)
                 transition.setAlpha(view: targetTextView, alpha: displayTargetText ? targetTextAlpha : 0.0)
+            }
+
+            if self.requestFailed && !component.externalState.isProcessing {
+                self.retryButton.setTitle(component.strings.Login_UnknownError + " " + component.strings.Wallet_Retry, for: .normal)
+                self.retryButton.tintColor = component.theme.list.itemAccentColor
+                self.retryButton.backgroundColor = component.theme.list.itemAccentColor.withAlphaComponent(0.09)
+                self.retryButton.layer.cornerRadius = 18.0
+                if #available(iOS 13.0, *) {
+                    self.retryButton.layer.cornerCurve = .continuous
+                }
+                let width = max(1.0, availableSize.width - sideInset * 2.0)
+                let height = max(44.0, (self.retryButton.titleLabel?.sizeThatFits(CGSize(width: max(1.0, width - 24.0), height: .greatestFiniteMagnitude)).height ?? 0.0) + 16.0)
+                self.addSubview(self.retryButton)
+                self.retryButton.frame = CGRect(x: sideInset, y: contentHeight, width: width, height: height)
+                contentHeight += height
+            } else {
+                self.retryButton.removeFromSuperview()
             }
 
             if displayTargetText {
