@@ -251,8 +251,14 @@ final class TextProcessingTranslateContentComponent: Component {
             
             self.layer.addSublayer(self.separatorLayer)
             self.retryButton.accessibilityIdentifier = "TextProcessing.Retry"
+            if #available(iOS 15.0, *) {
+                var configuration = UIButton.Configuration.plain()
+                configuration.contentInsets = NSDirectionalEdgeInsets(top: 8.0, leading: 12.0, bottom: 8.0, trailing: 12.0)
+                configuration.titleAlignment = .center
+                configuration.titleLineBreakMode = .byWordWrapping
+                self.retryButton.configuration = configuration
+            }
             self.retryButton.titleLabel?.numberOfLines = 0
-            self.retryButton.contentEdgeInsets = UIEdgeInsets(top: 8.0, left: 12.0, bottom: 8.0, right: 12.0)
             self.retryButton.titleLabel?.textAlignment = .center
             self.retryButton.addTarget(self, action: #selector(self.retryProcessing), for: .touchUpInside)
         }
@@ -1011,7 +1017,7 @@ final class TextProcessingTranslateContentComponent: Component {
                     self.retryButton.layer.cornerCurve = .continuous
                 }
                 let width = max(1.0, availableSize.width - sideInset * 2.0)
-                let height = max(44.0, (self.retryButton.titleLabel?.sizeThatFits(CGSize(width: max(1.0, width - 24.0), height: .greatestFiniteMagnitude)).height ?? 0.0) + 16.0)
+                let height = max(44.0, ceil(self.retryButton.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height))
                 self.addSubview(self.retryButton)
                 self.retryButton.frame = CGRect(x: sideInset, y: contentHeight, width: width, height: height)
                 contentHeight += height
