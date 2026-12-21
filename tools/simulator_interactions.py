@@ -687,7 +687,10 @@ def sticker_panel_reply(sim):
     sim.wait("pack row returns to its compact height", lambda node: visible_pack(node) and frame(node)[3] <= 30)
     tap_composer_toggle(sim, "return to text input with the reply active", keyboard)
     sim.wait("reply stays active after the keyboard switch", ACCESSORY_CLOSE)
-    wait_for_keyboard(sim, "keyboard restored before closing the reply")
+    key = wait_for_keyboard(sim, "keyboard restored before closing the reply")
+    reply = sim.wait("reply still present after keyboard settles", ACCESSORY_CLOSE)
+    if frame(reply)[1] + frame(reply)[3] > frame(key)[1]:
+        raise AssertionError("Keyboard covers the reply close button")
     sim.tap("close the reply", ACCESSORY_CLOSE)
     sim.wait("reply closed", ACCESSORY_CLOSE, absent=True)
     tap_composer_toggle(sim, "reopen stickers after closing the reply", stickers)
@@ -863,8 +866,12 @@ def long_message_menu_with_keyboard(sim):
     sim.wait("Select remains reachable in the tall message menu", has_label("Select"))
 
 
+def seeded_composer_draft(node):
+    return INPUT(node) and node.get("AXValue") == "A short draft\nA second line for the composer."
+
+
 def keyboard_sticker_switch(sim):
-    editor = lambda node: INPUT(node) and has_text("A short draft")(node)
+    editor = seeded_composer_draft
     sim.wait("native composer with the seeded draft", editor)
     wait_for_keyboard(sim, "keyboard is visible before switching panels")
     stickers = has_label("Stickers")
@@ -878,6 +885,7 @@ def keyboard_sticker_switch(sim):
     for _ in range(2):
         tap_composer_toggle(sim, "switch to sticker panel again", stickers)
         sim.wait("toggle for returning to keyboard", keyboard, bottom=True)
+        sim.wait("both lines preserved in sticker mode", editor)
         tap_composer_toggle(sim, "restore keyboard again", keyboard)
         key = wait_for_keyboard(sim, "visible first keyboard row")
         field = sim.wait("unchanged draft after repeated switches", editor)
@@ -970,6 +978,14 @@ def individual_chat_lock(sim):
     hold_chat()
     sim.tap("lock the individual chat", has_label("Lock Chat"))
     sim.wait("prompt to create the shared password", set_title)
+    sim.tap("cancel before creating a password", has_label("Cancel"))
+    sim.wait("setup dismissed", set_title, absent=True)
+    sim.wait("preview intact after cancellation", lambda n: MARIA(n) and preview(n))
+    open_chat(sim)
+    go_back(sim)
+    hold_chat()
+    sim.tap("retry locking after cancellation", has_label("Lock Chat"))
+    sim.wait("password setup is available again", set_title)
     enter_password("Continue")
     sim.wait("confirm new chat password", has_label("Confirm Password"))
     enter_password("Done")
@@ -1093,6 +1109,11 @@ def main():
         if run_phone_entry:
             sim.simctl("ui", "appearance", "light")
             record_result(run_test(sim, phone_entry, "light"))
+            if disposable and signed_in_tests:
+                # Phone entry injects hardware keys before the first software-keyboard scenario.
+                sim.stop()
+                sim.simctl("shutdown", check=False)
+                sim.ensure_ready("light")
         if signed_in_tests:
             for appearance in appearances:
                 if disposable and appearance != appearances[0]:

@@ -3,10 +3,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from tools.simulator_interactions import Simulator, gallery_photo, select_gallery_photo, visible_keyboard_key
+from tools.simulator_interactions import Simulator, gallery_photo, select_gallery_photo, visible_keyboard_key, seeded_composer_draft
 
 
 class SimulatorInputTests(unittest.TestCase):
+    def test_draft_requires_both_lines_in_the_composer(self):
+        value = "A short draft\nA second line for the composer."
+        self.assertTrue(seeded_composer_draft({"AXUniqueId": "chat.input", "AXValue": value}))
+        for text in (value.splitlines()[0], value.replace("\n", " "), value + value):
+            self.assertFalse(seeded_composer_draft({"AXUniqueId": "chat.input", "AXValue": text}))
+        self.assertFalse(seeded_composer_draft({"AXUniqueId": "message.1", "AXValue": value}))
+
     def test_keyboard_geometry_and_shift(self):
         for label, y, visible in [("q", 600, True), ("Q", 600, True), ("Q", 959, False),
                                   ("q", 850, False), ("w", 610, False)]:
