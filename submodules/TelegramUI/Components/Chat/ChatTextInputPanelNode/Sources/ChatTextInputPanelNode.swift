@@ -429,6 +429,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private let hapticFeedback = HapticFeedback()
     
     public var isAIEnabled: Bool = false
+    public var confirmOriginalAfterAIError: ((@escaping () -> Void) -> Void)?
     public var automaticStyleUpdated: ((AiComposeChatStyle?) -> Void)?
     public var isSendingRewrittenText: Bool {
         return self.dictationStorage?.isSendingRewritten == true

@@ -532,6 +532,12 @@ private final class AudioPlayerRendererContext {
                 return
             }
             
+            // Every early return during graph setup must release the partial graph.
+            defer {
+                if self.audioGraph == nil {
+                    DisposeAUGraph(audioGraph)
+                }
+            }
             var converterNode: AUNode = 0
             var converterDescription = AudioComponentDescription()
             converterDescription.componentType = kAudioUnitType_FormatConverter

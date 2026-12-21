@@ -626,7 +626,12 @@ public final class MediaManagerImpl: NSObject, MediaManager {
                                     control = .seek(timestamp)
                                 }
                                 voiceMediaPlayer.control(control)
-                                voiceMediaPlayer.control(.playback(.play))
+                                switch control {
+                                case .playback(.play):
+                                    break
+                                default:
+                                    voiceMediaPlayer.control(.playback(.play))
+                                }
                             }
                         } else {
                             strongSelf.voiceMediaPlayer?.stop()
@@ -657,11 +662,17 @@ public final class MediaManagerImpl: NSObject, MediaManager {
                                 } else if let timestamp = storedState?.timestamp {
                                     control = .seek(timestamp)
                                 }
+                                // A seek needs a follow-up action. Direct play and pause already carry it.
                                 strongSelf.musicMediaPlayer?.control(control)
-                                if case .playback(.pause) = initialControl {
-                                    strongSelf.musicMediaPlayer?.control(.playback(.pause))
-                                } else {
-                                    strongSelf.musicMediaPlayer?.control(.playback(.play))
+                                switch control {
+                                case .playback(.play), .playback(.pause):
+                                    break
+                                default:
+                                    if case .playback(.pause) = initialControl {
+                                        strongSelf.musicMediaPlayer?.control(.playback(.pause))
+                                    } else {
+                                        strongSelf.musicMediaPlayer?.control(.playback(.play))
+                                    }
                                 }
                             }
                         } else {

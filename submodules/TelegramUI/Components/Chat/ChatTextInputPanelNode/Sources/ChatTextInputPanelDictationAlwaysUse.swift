@@ -122,7 +122,7 @@ extension ChatTextInputPanelDictation {
             // Already on its way: it goes once rewritten.
             return true
         }
-        guard let panel = self.panel, let context = panel.context, let interfaceState = panel.presentationInterfaceState, self.rewritesOnSend(interfaceState: interfaceState), let mode = self.alwaysAISettings?.mode, let fieldFrame = self.lastFieldFrame else {
+        guard let panel = self.panel, let context = panel.context, let interfaceState = panel.presentationInterfaceState, self.rewritesOnSend(interfaceState: interfaceState), let style = self.alwaysAISettings?.chatStyle, let fieldFrame = self.lastFieldFrame else {
             return false
         }
         let state = panel.inputTextState
@@ -163,7 +163,7 @@ extension ChatTextInputPanelDictation {
         self.startSendRewriteLight(plainText: plainText)
 
         let entities = generateChatInputTextEntities(state.inputText)
-        let request = context.engine.messages.composeAIMessage(text: .plain(text: plainText, entities: entities), mode: mode)
+        let request = context.engine.messages.composeAIMessage(text: .plain(text: plainText, entities: entities), chatStyle: style)
         |> mapError { error -> RewriteError in
             switch error {
             case .nonPremiumFlood:
@@ -305,6 +305,28 @@ extension ChatTextInputPanelDictation {
             return
         }
         self.cancelAISend()
+        if case .generic = error, let confirm = panel.confirmOriginalAfterAIError {
+            self.haptic.error()
+            guard let state = panel.presentationInterfaceState, panel.inputTextState.content.plainText == aiSend.originalPlainText else { return }
+            let draft = panel.inputTextState.content
+            let peerId = state.chatLocation.peerId
+            let reply = state.interfaceState.replyMessageSubject
+            let forwards = state.interfaceState.forwardMessageIds
+            let effect = state.interfaceState.sendMessageEffect
+            confirm { [weak self, weak panel] in
+                guard let self, let panel, self.panel === panel, self.aiSend == nil,
+                      panel.view.window != nil, UIApplication.shared.applicationState == .active,
+                      panel.inputTextState.content == draft, let current = panel.presentationInterfaceState,
+                      current.chatLocation.peerId == peerId, current.interfaceState.replyMessageSubject == reply,
+                      current.interfaceState.forwardMessageIds == forwards, current.interfaceState.sendMessageEffect == effect,
+                      current.interfaceState.editMessage == nil, current.interfaceState.mediaDraftState == nil,
+                      current.interfaceState.postSuggestionState == nil else { return }
+                self.isSendingRewritten = true
+                defer { self.isSendingRewritten = false }
+                panel.sendButtonPressed()
+            }
+            return
+        }
         self.aiSendBypassPlainText = aiSend.originalPlainText
 
         let text: String

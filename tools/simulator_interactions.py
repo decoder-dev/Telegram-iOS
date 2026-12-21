@@ -100,7 +100,12 @@ class Simulator:
             print(f"Simulator cleanup timed out: {error}", flush=True)
 
     def launch(self, *args):
-        self.run(["xcrun", "simctl", "launch", "--terminate-running-process", self.udid, self.bundle_id,
+        diagnostics = []
+        if "--ui-test-playback" in args:
+            kind = "profile-music" if "chat:user:1001:profile" in args else "round-video"
+            stderr = self.output.resolve() / f"{self.appearance}-{kind}.stderr.log"
+            diagnostics = [f"--stderr={stderr}"]
+        self.run(["xcrun", "simctl", "launch", "--terminate-running-process", *diagnostics, self.udid, self.bundle_id,
                   "--ui-test", *args, "--ui-test-skip-permission-prompts"])
 
     def marker(self, name):
@@ -1099,7 +1104,8 @@ SIGNED_IN_TESTS = (
 
 def simulator_stopped(failure):
     return bool(failure and any(token in failure.lower() for token in (
-        "current state: shutdown", "is not booted", "current state: shutting down", "| shutdown |"
+        "current state: shutdown", "is not booted", "current state: shutting down", "| shutdown |",
+        "mach port invalid, device disconnected"
     )))
 
 

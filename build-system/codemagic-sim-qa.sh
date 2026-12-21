@@ -313,8 +313,19 @@ test "$(find "$QA_OUT/screens" -name '*.png' | wc -l | tr -d ' ')" -ge 20
 # Preserve the full evidence bundle even if a touch test fails.
 df -h "$QA_OUT" > "$QA_OUT/disk-before.txt"
 qa_stage=interactions
+touch "$QA_OUT/interactions-started"
 interaction_status=0
 bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$QA_OUT" || interaction_status=$?
+# Collect only crash reports for the app tested on this disposable machine.
+reports="$HOME/Library/Logs/DiagnosticReports"
+if [ -d "$reports" ]; then
+  executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist" 2>/dev/null || true)
+  if [ -n "$executable" ]; then
+    mkdir -p "$QA_OUT/crashes"
+    find "$reports" -maxdepth 1 -type f -newer "$QA_OUT/interactions-started" \
+      \( -name "$executable-*.ips" -o -name "$executable*.crash" \) -exec cp {} "$QA_OUT/crashes/" \; || true
+  fi
+fi
 df -h "$QA_OUT" > "$QA_OUT/disk-after.txt"
 echo "$interaction_status" > "$QA_OUT/interaction-status.txt"
 exit "$interaction_status"

@@ -1271,6 +1271,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         } else if let peerId = self.chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
             self.textInputPanelNode?.isAIEnabled = true
         }
+        self.textInputPanelNode?.confirmOriginalAfterAIError = { [weak self] confirm in
+            guard let self, let controller = self.controller, self.view.window != nil else { return }
+            let strings = controller.presentationData.strings
+            controller.present(textAlertController(context: self.context, title: strings.TextProcessing_TitleEdit, text: strings.TextProcessing_AutomaticStyleSendError, actions: [
+                TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
+                TextAlertAction(type: .defaultAction, title: strings.TextProcessing_AutomaticStyleSendOriginal, action: confirm)
+            ]), in: .window(.root))
+        }
         self.textInputPanelNode?.automaticStyleUpdated = { [weak self] style in
             guard let self, self.automaticAIStyle != style else {
                 return

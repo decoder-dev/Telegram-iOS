@@ -24,6 +24,15 @@ class MediaAndThemes(unittest.TestCase):
         self.assertIn("photo.isEmpty ? nil : .personal(id)", fixture)
         self.assertRegex(fixture, r"fixtureUser\(1001, .*photo: profilePhoto\)")
 
+    def test_send_animation_uses_saved_style_and_confirms_original(self):
+        panel = source("submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelDictationAlwaysUse.swift")
+        self.assertIn("entities: entities), chatStyle: style)", panel)
+        failure = panel.split("private func failAISend", 1)[1].split("self.aiSendBypassPlainText", 1)[0]
+        self.assertIn("panel.confirmOriginalAfterAIError", failure)
+        self.assertLess(failure.index("panel.inputTextState.content == draft"), failure.index("panel.sendButtonPressed()"))
+        self.assertIn("current.chatLocation.peerId == peerId", failure)
+        self.assertIn("defer { self.isSendingRewritten = false }", failure)
+
     def test_simulator_palettes(self):
         script = source("build-system/codemagic-sim-qa.sh")
         ui = source("submodules/TelegramUI/Sources/UITestScreens.swift")
