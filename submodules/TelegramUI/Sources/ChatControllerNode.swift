@@ -5619,7 +5619,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     func applyAIComposeResult(_ text: ComposedRichMessage, activateInput: Bool) {
         let state = chatTextInputState(fromComposedRichMessage: text)
         self.lastAIComposedContent = state.content
-        self.textInputPanelNode?.skipAutomaticRewriteOnce(forText: state.content.plainText)
+        self.textInputPanelNode?.skipAlwaysAIRewrite(forText: state.content.plainText)
         let previousContent = self.textInputPanelNode?.inputTextState.content
         if let interfaceInteraction = self.interfaceInteraction {
             interfaceInteraction.updateTextInputStateAndMode { _, inputMode in

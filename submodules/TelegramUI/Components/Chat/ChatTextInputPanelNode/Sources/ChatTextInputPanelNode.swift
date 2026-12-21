@@ -434,10 +434,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         return self.dictationStorage?.isSendingRewritten == true
     }
 
-    public func skipAutomaticRewriteOnce(forText text: String) {
-        self.dictation.skipAlwaysAIRewrite(forText: text)
-    }
-
     /// A control floating over the panel (the dictation's Enhance control), in the panel: the chat lines its own
     /// floating buttons up with it.
     public var floatingControlFrame: CGRect? {
