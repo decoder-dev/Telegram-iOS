@@ -119,11 +119,11 @@ final class LiquidThemeTests: XCTestCase {
         let halloween = try self.theme(.bananaGramHalloween)
         XCTAssertEqual(cream.list.itemPrimaryTextColor.rgb, 0x3A3430)
         XCTAssertEqual(graphite.list.itemPrimaryTextColor.rgb, 0xEFEBE0)
-        XCTAssertEqual(halloween.list.itemPrimaryTextColor.rgb, 0xF8F0E8)
+        XCTAssertEqual(halloween.list.itemPrimaryTextColor.rgb, 0xF4FAF9)
     }
 
     func testNavigationPreservesSeparateControlTitleAndBadgeRoles() throws {
-        for reference: PresentationBuiltinThemeReference in [.dayClassic, .day, .night, .bananaGramCream, .bananaGramGraphite, .bananaGramHalloween] {
+        for reference: PresentationBuiltinThemeReference in [.dayClassic, .day, .night, .bananaGramCream, .bananaGramGraphite, .bananaGramSnow, .bananaGramHalloween] {
             let theme = try self.theme(reference)
             let colors = theme.rootController.navigationBar
             let navigation = NavigationBarTheme(rootControllerTheme: theme)

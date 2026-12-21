@@ -839,49 +839,15 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
                 let nativeCategory = nativeAudioSessionCategory(configuration.category)
                 
                 managedAudioSessionLog("ManagedAudioSession setting category for \(type) (native: \(nativeCategory)) activateNow: \(activateNow)")
-                var options: AVAudioSession.CategoryOptions = []
-                switch type {
-                case let .play(mixWithOthers):
-                    if mixWithOthers {
-                        options.insert(.mixWithOthers)
-                    }
-                case .ambient:
-                    options.insert(.mixWithOthers)
-                case .playWithPossiblePortOverride, .playWithPossiblePortOverrideAndMixWithOthers:
-                    if case .playAndRecord = nativeCategory {
-                        options.insert(.allowBluetoothA2DP)
-                    }
-                    if type == .playWithPossiblePortOverrideAndMixWithOthers {
-                        options.insert(.mixWithOthers)
-                    }
-                case .voiceCall, .videoCall:
-                    // "Force built-in microphone": without HFP no Bluetooth device can be the input, while A2DP still
-                    // lets a Bluetooth headset play the audio.
-                    if !ManagedAudioSessionImpl.forceBuiltInMic {
-                        #if canImport(AlarmKit) //Xcode 26
-                        options.insert(.allowBluetoothHFP)
-                        #else
-                        options.insert(.allowBluetooth)
-                        #endif
-                    }
+                var options = nativeAudioSessionCategoryOptions(configuration.options)
+                // Keep the upstream playback category. Only a user-selected recording override needs a different input.
+                if Self.forceBuiltInMic && !type.isPlay {
+                    #if canImport(AlarmKit)
+                    options.remove(.allowBluetoothHFP)
+                    #else
+                    options.remove(.allowBluetooth)
+                    #endif
                     options.insert(.allowBluetoothA2DP)
-                    options.insert(.mixWithOthers)
-                case let .record(_, video, mixWithOthers):
-                    if !ManagedAudioSessionImpl.forceBuiltInMic {
-                        #if canImport(AlarmKit) //Xcode 26
-                        options.insert(.allowBluetoothHFP)
-                        #else
-                        options.insert(.allowBluetooth)
-                        #endif
-                    } else {
-                        options.insert(.allowBluetoothA2DP)
-                    }
-                    if video {
-                        options.insert(.allowBluetoothA2DP)
-                    }
-                    if mixWithOthers {
-                        options.insert(.mixWithOthers)
-                    }
                 }
                 managedAudioSessionLog("ManagedAudioSession setting category and options")
                 let mode = nativeAudioSessionMode(configuration.mode)
@@ -1001,6 +967,10 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
     }
     
     private func setupOutputMode(_ outputMode: AudioSessionOutputMode, type: ManagedAudioSessionType) throws {
+        if type.isPlay {
+            try applyAudioSessionOutputMode(outputMode, type: type, isHeadsetPluggedIn: self.isHeadsetPluggedInValue)
+            return
+        }
         managedAudioSessionLog("ManagedAudioSession setup \(outputMode) for \(type)")
         managedAudioSessionLog("ManagedAudioSession input before setupOutputMode: \(audioInputStateDescription()) headset=\(self.isHeadsetPluggedInValue) options=\(AVAudioSession.sharedInstance().categoryOptions.rawValue)")
         defer {

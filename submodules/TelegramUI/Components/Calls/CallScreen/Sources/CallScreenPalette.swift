@@ -80,8 +80,8 @@ public struct CallScreenPalette: Equatable {
     )
     
     public static let bananaGramHalloween = CallScreenPalette(
-        connecting: [0x392448, 0x251A35, 0x543326, 0x1A1425],
-        active: [0x543326, 0x3A2946, 0x354234, 0x251A35],
+        connecting: [0x003640, 0x0D2332, 0x115445, 0x061219],
+        active: [0x075849, 0x0C483D, 0x0C6651, 0x052C38],
         weakSignal: [0x763C2B, 0x633246, 0x4E2945, 0x563528]
     )
 
@@ -129,7 +129,7 @@ public struct CallScreenPalette: Equatable {
             self = .bananaGramCream
         case .bananaGramGraphite:
             self = .bananaGramGraphite
-        case .bananaGramHalloween:
+        case .bananaGramSnow, .bananaGramHalloween:
             self = .bananaGramHalloween
         case .day, .dayClassic, .night, .nightAccent, .neutral, .neutralNight:
             let accent = theme.list.itemAccentColor

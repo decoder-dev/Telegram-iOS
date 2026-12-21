@@ -3256,8 +3256,12 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 return
             }
             let peerId = self.peerId
-            guard let initialFileId = listState.files.first?.fileId else { return }
-            var initialId = Int32(clamping: initialFileId.id % Int64(Int32.max))
+            var initialId: Int32
+            if let initialFileId = listState.files.first?.fileId {
+                initialId = Int32(clamping: initialFileId.id % Int64(Int32.max))
+            } else {
+                initialId = 0
+            }
 
             let canReorder = peerId == self.context.account.peerId
             var playlistLocation: PeerMessagesPlaylistLocation = .savedMusic(context: savedMusicContext, at: initialId, canReorder: canReorder)

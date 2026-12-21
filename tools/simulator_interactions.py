@@ -1178,12 +1178,28 @@ def main():
                 if test not in keyboard_tests:
                     continue
                 sim.stop()
-                sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
-                sim.appearance = appearance
+                if disposable:
+                    sim.ensure_ready(appearance)
+                else:
+                    sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
+                    sim.appearance = appearance
                 sim.seed()
-                record_result(run_test(sim, test, appearance, screen))
+                result = run_test(sim, test, appearance, screen)
+                if disposable and simulator_stopped(result.get("failure")):
+                    name = result["scenario"]
+                    (args.output / f"{name}-interruption.json").write_text(json.dumps(result), encoding="utf-8")
+                    movie = args.output / f"{name}.mp4"
+                    if movie.exists():
+                        movie.rename(movie.with_suffix(".interrupted"))
+                    sim.appearance = None
+                    sim.ensure_ready(appearance)
+                    sim.seed()
+                    result = run_test(sim, test, appearance, screen)
+                record_result(result)
         signed_in_tests = tuple(pair for pair in signed_in_tests if pair[0] not in keyboard_tests)
         if run_phone_entry:
+            if disposable:
+                sim.ensure_ready("light")
             sim.simctl("ui", "appearance", "light")
             record_result(run_test(sim, phone_entry, "light"))
         if signed_in_tests:

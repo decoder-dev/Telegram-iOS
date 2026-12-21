@@ -1568,8 +1568,10 @@ public extension PresentationThemeReference {
                         return .custom("BananaGram Cream")
                     case .bananaGramGraphite:
                         return .custom("BananaGram Graphite")
+                    case .bananaGramSnow:
+                        return .custom("New Year Light")
                     case .bananaGramHalloween:
-                        return .custom("BananaGram Halloween")
+                        return .custom("New Year Dark")
                 }
             case let .cloud(info):
                 return .custom(info.theme.title)

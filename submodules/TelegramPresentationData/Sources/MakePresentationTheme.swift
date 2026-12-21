@@ -60,40 +60,42 @@ func makeBasePresentationTheme(reference: PresentationBuiltinThemeReference, ext
             theme = makeBananaGramTheme(dark: false)
         case .bananaGramGraphite:
             theme = makeBananaGramTheme(dark: true)
+        case .bananaGramSnow:
+            theme = makeBananaGramTheme(dark: false, snow: true)
         case .bananaGramHalloween:
             theme = makeBananaGramTheme(dark: true, halloween: true)
     }
     return theme
 }
 
-/// BananaGram's two branded themes, built on the stock Day / Night themes so every screen the stock themes cover stays
+/// BananaGram's branded themes, built on the stock Day / Night themes so every screen the stock themes cover stays
 /// covered. Cream is a warm paper surface with a dark-gold accent; Graphite is a warm charcoal surface with a banana-yellow
 /// accent. Accent foregrounds are chosen for contrast (white on dark gold, near-black on yellow), and the chat screen
 /// (bubbles, input bar, scroll-down button, wallpaper) uses the same palette as the lists so the app reads as one theme.
-private func makeBananaGramTheme(dark: Bool, halloween: Bool = false) -> PresentationTheme {
-    let background = UIColor(rgb: halloween ? 0x14111D : dark ? 0x1D1C1A : 0xF6F0E3)
-    let surface = UIColor(rgb: halloween ? 0x1E1929 : dark ? 0x272522 : 0xFFFAF2)
-    let raisedSurface = UIColor(rgb: halloween ? 0x2A2338 : dark ? 0x312F2B : 0xFFFDF8)
-    let foreground = UIColor(rgb: halloween ? 0xF8F0E8 : dark ? 0xEFEBE0 : 0x3A3430)
-    let secondary = UIColor(rgb: halloween ? 0xC0B2CB : dark ? 0xB5B0A4 : 0x6A655D)
-    let accent = UIColor(rgb: halloween ? 0xFFB45E : dark ? 0xEBD58F : 0x8A5F1E)
+private func makeBananaGramTheme(dark: Bool, halloween: Bool = false, snow: Bool = false) -> PresentationTheme {
+    let background = UIColor(rgb: halloween ? 0x05090B : snow ? 0xF0F6F6 : dark ? 0x1D1C1A : 0xF6F0E3)
+    let surface = UIColor(rgb: halloween ? 0x101819 : snow ? 0xFFFFFF : dark ? 0x272522 : 0xFFFAF2)
+    let raisedSurface = UIColor(rgb: halloween ? 0x1A2729 : snow ? 0xFAFDFE : dark ? 0x312F2B : 0xFFFDF8)
+    let foreground = UIColor(rgb: halloween ? 0xF4FAF9 : snow ? 0x10272B : dark ? 0xEFEBE0 : 0x3A3430)
+    let secondary = UIColor(rgb: halloween ? 0xB8CECF : snow ? 0x435A60 : dark ? 0xB5B0A4 : 0x6A655D)
+    let accent = UIColor(rgb: halloween ? 0xFFDA83 : snow ? 0x00624F : dark ? 0xEBD58F : 0x8A5F1E)
     // Text and glyphs drawn on an accent fill: white on dark gold, near-black on banana yellow.
-    let onAccent = UIColor(rgb: halloween ? 0x24150D : dark ? 0x1B1A16 : 0xFFFFFF)
-    let separator = UIColor(rgb: halloween ? 0x3A3049 : dark ? 0x3A3733 : 0xE6DDCC)
-    let title = halloween ? "BananaGram Halloween" : dark ? "BananaGram Graphite" : "BananaGram Cream"
+    let onAccent = UIColor(rgb: halloween ? 0x132121 : snow ? 0xFFFFFF : dark ? 0x1B1A16 : 0xFFFFFF)
+    let separator = UIColor(rgb: halloween ? 0x2C3D40 : snow ? 0xD1E0E1 : dark ? 0x3A3733 : 0xE6DDCC)
+    let title = halloween ? "New Year Dark" : snow ? "New Year Light" : dark ? "BananaGram Graphite" : "BananaGram Cream"
     
     // Outgoing bubbles: banana yellow with dark-gold details by day, deep olive gold with white text by night. The day
     // bubble used to be cream (0xFCF2DC to 0xF8EBCB) on a cream wallpaper (0xFAF1DC to 0xF0E2C2): about 1:1, so one's own
     // messages read as bare text on the wallpaper (QA run 30, colour difference dE about 1). Luminance cannot separate them
     // (secondary text needs the bubble light), so hue does: a banana yellow about dE 20 from every wallpaper colour, plus a
     // thin dark-gold edge below. Text 9.6:1, secondary 4.5:1, time, checks and links 6.7:1.
-    let outgoingBubbleColors: [UInt32] = halloween ? [0x543326, 0x432A25] : dark ? [0x5E5236, 0x4A4029] : [0xFAE6A0, 0xF8E39C]
-    let outgoingAccent: UIColor? = dark ? nil : UIColor(rgb: 0x6A4510)
+    let outgoingBubbleColors: [UInt32] = halloween ? [0x13463D, 0x103934] : snow ? [0xC0F0DE, 0xACE7D3] : dark ? [0x5E5236, 0x4A4029] : [0xFAE6A0, 0xF8E39C]
+    let outgoingAccent: UIColor? = dark ? nil : UIColor(rgb: snow ? 0x004A39 : 0x6A4510)
     // Branded pattern wallpaper. Negative intensity draws the colours through the pattern on a dark base.
     let wallpaper = defaultBuiltinWallpaper(
-        data: halloween ? .halloween : .default,
-        colors: halloween ? [0x21182E, 0x181420, 0x34213A, 0x17131F] : dark ? [0x5E5232, 0x34312B, 0x75653A, 0x2A2824] : [0xFAF1DC, 0xF4E7C9, 0xFCF6E8, 0xF0E2C2],
-        intensity: halloween ? -22 : dark ? -42 : 32
+        data: (halloween || snow) ? .halloween : .default,
+        colors: halloween ? [0x06151B, 0x062C27, 0x0D222D, 0x030708] : snow ? [0xEDF8FF, 0xD8EEEA, 0xFDFDF7, 0xDCEEF6] : dark ? [0x5E5232, 0x34312B, 0x75653A, 0x2A2824] : [0xFAF1DC, 0xF4E7C9, 0xFCF6E8, 0xF0E2C2],
+        intensity: halloween ? -22 : snow ? 17 : dark ? -42 : 32
     )
     
     let base = dark
@@ -103,31 +105,31 @@ private func makeBananaGramTheme(dark: Bool, halloween: Bool = false) -> Present
     
     // Pressed rows, the faint chevrons and disabled text, and the field boxes: the stock Day / Night values are neutral greys
     // that sit coldly on the warm surfaces, so they are replaced rather than inherited.
-    let highlighted = UIColor(rgb: halloween ? 0x352B44 : dark ? 0x36332E : 0xF1E8D6)
-    let disclosure = UIColor(rgb: halloween ? 0x9784A6 : dark ? 0x77726A : 0xBDB5A5)
-    let disabled = UIColor(rgb: halloween ? 0x9784A6 : dark ? 0x77726A : 0xA39C8E)
+    let highlighted = UIColor(rgb: halloween ? 0x213739 : snow ? 0xDFEEEE : dark ? 0x36332E : 0xF1E8D6)
+    let disclosure = UIColor(rgb: halloween ? 0x95AEAF : snow ? 0x5E7778 : dark ? 0x77726A : 0xBDB5A5)
+    let disabled = UIColor(rgb: halloween ? 0x95AEAF : snow ? 0x5E7778 : dark ? 0x77726A : 0xA39C8E)
     let selectedRow = surface.mixedWith(accent, alpha: dark ? 0.16 : 0.12)
     let fieldFill = dark ? raisedSurface : UIColor(rgb: 0xFFFFFF)
     // Keep ordinary controls in the brand palette; destructive/success colours remain semantic.
-    let switchTrack = UIColor(rgb: halloween ? 0x867993 : dark ? 0x857D73 : 0x938574)
+    let switchTrack = UIColor(rgb: halloween ? 0x758D8F : snow ? 0x708987 : dark ? 0x857D73 : 0x938574)
     let switchColors = theme.list.itemSwitchColors.withUpdated(frameColor: switchTrack, handleColor: onAccent, contentColor: accent)
     let disclosureActions = theme.list.itemDisclosureActions.withUpdated(
         neutral1: PresentationThemeFillForeground(fillColor: accent, foregroundColor: onAccent),
         accent: PresentationThemeFillForeground(fillColor: accent, foregroundColor: onAccent)
     )
     // Both archive gradients are light in Cream, so a dark glyph stays legible across the whole fill.
-    let archiveForeground = UIColor(rgb: halloween ? 0x24150D : dark ? 0x1B1A16 : 0x292D32)
+    let archiveForeground = UIColor(rgb: halloween ? 0x132121 : snow ? 0xFFFFFF : dark ? 0x1B1A16 : 0x292D32)
     let list = theme.list.withUpdated(blocksBackgroundColor: background, modalBlocksBackgroundColor: background, plainBackgroundColor: surface, modalPlainBackgroundColor: surface, itemPrimaryTextColor: foreground, itemSecondaryTextColor: secondary, itemDisabledTextColor: disabled, itemAccentColor: accent, itemPlaceholderTextColor: secondary.withAlphaComponent(0.8), itemBlocksBackgroundColor: surface, itemModalBlocksBackgroundColor: surface, itemHighlightedBackgroundColor: highlighted, itemBlocksSeparatorColor: separator, itemPlainSeparatorColor: separator, disclosureArrowColor: disclosure, sectionHeaderTextColor: secondary, freeTextColor: secondary, itemSwitchColors: switchColors, itemDisclosureActions: disclosureActions, itemCheckColors: theme.list.itemCheckColors.withUpdated(fillColor: accent, foregroundColor: onAccent), controlSecondaryColor: disclosure, freeInputField: theme.list.freeInputField.withUpdated(backgroundColor: fieldFill, strokeColor: separator, placeholderColor: secondary, primaryColor: foreground, controlColor: secondary), freePlainInputField: theme.list.freePlainInputField.withUpdated(backgroundColor: fieldFill, strokeColor: separator, placeholderColor: secondary, primaryColor: foreground, controlColor: secondary), itemInputField: theme.list.itemInputField.withUpdated(backgroundColor: surface, strokeColor: surface, placeholderColor: secondary, primaryColor: foreground, controlColor: secondary))
-    let searchBar = UIColor(rgb: halloween ? 0x292136 : dark ? 0x302E2A : 0xF0E9DB)
+    let searchBar = UIColor(rgb: halloween ? 0x192728 : snow ? 0xE6F0EF : dark ? 0x302E2A : 0xF0E9DB)
     let root = theme.rootController.withUpdated(
         tabBar: theme.rootController.tabBar.withUpdated(backgroundColor: surface, separatorColor: separator, iconColor: secondary, selectedIconColor: accent, textColor: secondary, selectedTextColor: accent, badgeBackgroundColor: accent, badgeStrokeColor: accent, badgeTextColor: onAccent),
         navigationBar: theme.rootController.navigationBar.withUpdated(buttonColor: accent, disabledButtonColor: disabled, primaryTextColor: foreground, secondaryTextColor: secondary, controlColor: secondary, accentTextColor: accent, blurredBackgroundColor: surface.withAlphaComponent(0.95), opaqueBackgroundColor: surface, separatorColor: separator, badgeBackgroundColor: accent, badgeStrokeColor: accent, badgeTextColor: onAccent, segmentedBackgroundColor: searchBar, segmentedForegroundColor: raisedSurface, segmentedTextColor: foreground, segmentedDividerColor: separator),
         navigationSearchBar: theme.rootController.navigationSearchBar.withUpdated(backgroundColor: surface, accentColor: accent, inputFillColor: background, inputTextColor: foreground, inputPlaceholderTextColor: secondary, inputIconColor: secondary, separatorColor: separator)
     )
     // Pinned rows are only a breath apart from ordinary ones: a visible two-tone list reads as a mistake, not a hierarchy.
-    let pinnedRow = UIColor(rgb: halloween ? 0x221C2D : dark ? 0x2B2926 : 0xFBF6EA)
-    let inactiveBadgeBackground = UIColor(rgb: halloween ? 0x584664 : dark ? 0x5A564E : 0x756F62)
-    let chats = theme.chatList.withUpdated(backgroundColor: surface, itemSeparatorColor: separator, itemBackgroundColor: surface, pinnedItemBackgroundColor: pinnedRow, itemHighlightedBackgroundColor: highlighted, pinnedItemHighlightedBackgroundColor: highlighted, itemSelectedBackgroundColor: selectedRow, titleColor: foreground, dateTextColor: secondary, authorNameColor: foreground, messageTextColor: secondary, messageHighlightedTextColor: foreground, checkmarkColor: accent, muteIconColor: secondary, unreadBadgeActiveBackgroundColor: accent, unreadBadgeActiveTextColor: onAccent, unreadBadgeInactiveBackgroundColor: inactiveBadgeBackground, unreadBadgeInactiveTextColor: dark ? foreground : onAccent, reactionBadgeActiveBackgroundColor: accent, pinnedBadgeColor: disclosure, pinnedSearchBarColor: searchBar, regularSearchBarColor: searchBar, sectionHeaderFillColor: background, sectionHeaderTextColor: secondary, pinnedArchiveAvatarColor: PresentationThemeArchiveAvatarColors(backgroundColors: PresentationThemeGradientColors(topColor: UIColor(rgb: halloween ? 0xFFC070 : dark ? 0xF4D66F : 0xE9B949), bottomColor: UIColor(rgb: halloween ? 0xF59A48 : dark ? 0xD9B34A : 0xC08A1E)), foregroundColor: archiveForeground), unpinnedArchiveAvatarColor: PresentationThemeArchiveAvatarColors(backgroundColors: PresentationThemeGradientColors(topColor: UIColor(rgb: halloween ? 0x584664 : dark ? 0x5A564E : 0xC9C3B5), bottomColor: UIColor(rgb: halloween ? 0x43354F : dark ? 0x4A4740 : 0xB3AC9C)), foregroundColor: dark ? foreground : archiveForeground), storyUnseenColors: PresentationThemeGradientColors(topColor: UIColor(rgb: halloween ? 0xFFB45E : dark ? 0xF9E08A : 0xEDBE50), bottomColor: UIColor(rgb: halloween ? 0xBD89D5 : dark ? 0xE0B84A : 0xC48A18)), storySeenColors: PresentationThemeGradientColors(topColor: UIColor(rgb: halloween ? 0x51415F : dark ? 0x4F4B44 : 0xCFC9BA), bottomColor: UIColor(rgb: halloween ? 0x51415F : dark ? 0x4F4B44 : 0xCFC9BA)))
+    let pinnedRow = UIColor(rgb: halloween ? 0x122427 : snow ? 0xEFF8F6 : dark ? 0x2B2926 : 0xFBF6EA)
+    let inactiveBadgeBackground = UIColor(rgb: halloween ? 0x395252 : snow ? 0x506868 : dark ? 0x5A564E : 0x756F62)
+    let chats = theme.chatList.withUpdated(backgroundColor: surface, itemSeparatorColor: separator, itemBackgroundColor: surface, pinnedItemBackgroundColor: pinnedRow, itemHighlightedBackgroundColor: highlighted, pinnedItemHighlightedBackgroundColor: highlighted, itemSelectedBackgroundColor: selectedRow, titleColor: foreground, dateTextColor: secondary, authorNameColor: foreground, messageTextColor: secondary, messageHighlightedTextColor: foreground, checkmarkColor: accent, muteIconColor: secondary, unreadBadgeActiveBackgroundColor: accent, unreadBadgeActiveTextColor: onAccent, unreadBadgeInactiveBackgroundColor: inactiveBadgeBackground, unreadBadgeInactiveTextColor: dark ? foreground : onAccent, reactionBadgeActiveBackgroundColor: accent, pinnedBadgeColor: disclosure, pinnedSearchBarColor: searchBar, regularSearchBarColor: searchBar, sectionHeaderFillColor: background, sectionHeaderTextColor: secondary, pinnedArchiveAvatarColor: PresentationThemeArchiveAvatarColors(backgroundColors: PresentationThemeGradientColors(topColor: UIColor(rgb: halloween ? 0xFFDF96 : snow ? 0x00715C : dark ? 0xF4D66F : 0xE9B949), bottomColor: UIColor(rgb: halloween ? 0xEFB85B : snow ? 0x005344 : dark ? 0xD9B34A : 0xC08A1E)), foregroundColor: archiveForeground), unpinnedArchiveAvatarColor: PresentationThemeArchiveAvatarColors(backgroundColors: PresentationThemeGradientColors(topColor: UIColor(rgb: halloween ? 0x395252 : snow ? 0x506868 : dark ? 0x5A564E : 0xC9C3B5), bottomColor: UIColor(rgb: halloween ? 0x31494C : snow ? 0x647575 : dark ? 0x4A4740 : 0xB3AC9C)), foregroundColor: dark ? foreground : archiveForeground), storyUnseenColors: PresentationThemeGradientColors(topColor: UIColor(rgb: halloween ? 0xFFDA83 : snow ? 0x00624F : dark ? 0xF9E08A : 0xEDBE50), bottomColor: UIColor(rgb: halloween ? 0xFF7E79 : snow ? 0xC02C40 : dark ? 0xE0B84A : 0xC48A18)), storySeenColors: PresentationThemeGradientColors(topColor: UIColor(rgb: halloween ? 0x456165 : snow ? 0xA3B5B7 : dark ? 0x4F4B44 : 0xCFC9BA), bottomColor: UIColor(rgb: halloween ? 0x456165 : snow ? 0xA3B5B7 : dark ? 0x4F4B44 : 0xCFC9BA)))
     
     // Chat screen: incoming bubbles on the raised surface, the input bar on the list surface, the send button in the accent.
     let incoming = theme.chat.message.incoming
@@ -202,7 +204,7 @@ private func makeBananaGramTheme(dark: Bool, halloween: Bool = false) -> Present
         )
     )
     // The passcode screen is a full-bleed gradient with white keys: gold for Cream, charcoal for Graphite.
-    let passcode = theme.passcode.withUpdated(backgroundColors: PresentationThemeGradientColors(topColor: UIColor(rgb: halloween ? 0x392448 : dark ? 0x57524A : 0xA7761C), bottomColor: UIColor(rgb: halloween ? 0x1A1425 : dark ? 0x2A2824 : 0x7A5200)))
+    let passcode = theme.passcode.withUpdated(backgroundColors: PresentationThemeGradientColors(topColor: UIColor(rgb: halloween ? 0x074A45 : snow ? 0x006554 : dark ? 0x57524A : 0xA7761C), bottomColor: UIColor(rgb: halloween ? 0x051219 : snow ? 0x003640 : dark ? 0x2A2824 : 0x7A5200)))
     
     let chart = theme.chart.withUpdated(
         labelsColor: secondary,
@@ -216,7 +218,7 @@ private func makeBananaGramTheme(dark: Bool, halloween: Bool = false) -> Present
         rangeViewMarkerColor: secondary
     )
     let intro = theme.intro.withUpdated(startButtonColor: accent, dotColor: secondary.withAlphaComponent(0.35))
-    return PresentationTheme(name: .custom(title), index: PresentationThemeReference.builtin(halloween ? .bananaGramHalloween : dark ? .bananaGramGraphite : .bananaGramCream).index, referenceTheme: theme.referenceTheme, overallDarkAppearance: dark, intro: intro, passcode: passcode, rootController: root, list: list, chatList: chats, chat: chat, actionSheet: actionSheet, contextMenu: contextMenu, inAppNotification: inAppNotification, chart: chart)
+    return PresentationTheme(name: .custom(title), index: PresentationThemeReference.builtin(halloween ? .bananaGramHalloween : snow ? .bananaGramSnow : dark ? .bananaGramGraphite : .bananaGramCream).index, referenceTheme: theme.referenceTheme, overallDarkAppearance: dark, intro: intro, passcode: passcode, rootController: root, list: list, chatList: chats, chat: chat, actionSheet: actionSheet, contextMenu: contextMenu, inAppNotification: inAppNotification, chart: chart)
 }
 
 public func customizePresentationTheme(_ theme: PresentationTheme, editing: Bool, title: String? = nil, accentColor: UIColor?, outgoingAccentColor: UIColor?, backgroundColors: [UInt32], bubbleColors: [UInt32], animateBubbleColors: Bool?, wallpaper: TelegramWallpaper? = nil, baseColor: PresentationThemeBaseColor? = nil) -> PresentationTheme {
@@ -224,7 +226,7 @@ public func customizePresentationTheme(_ theme: PresentationTheme, editing: Bool
         return theme
     }
     switch theme.referenceTheme {
-        case .day, .dayClassic, .neutral, .bananaGramCream:
+        case .day, .dayClassic, .neutral, .bananaGramCream, .bananaGramSnow:
             return customizeDefaultDayTheme(theme: theme, editing: editing, title: title, accentColor: accentColor, outgoingAccentColor: outgoingAccentColor, backgroundColors: backgroundColors, bubbleColors: bubbleColors, animateBubbleColors: animateBubbleColors ?? false, wallpaper: wallpaper, serviceBackgroundColor: nil)
         case .night, .neutralNight, .bananaGramGraphite, .bananaGramHalloween:
             return customizeDefaultDarkPresentationTheme(theme: theme, editing: editing, title: title, accentColor: accentColor, backgroundColors: backgroundColors, bubbleColors: bubbleColors, animateBubbleColors: animateBubbleColors ?? false, wallpaper: wallpaper, baseColor: baseColor)
@@ -352,7 +354,9 @@ public extension PresentationTheme {
     /// keep their `referenceTheme`, so code that switches on it sees plain Day or Night and, with the yellow accent, an
     /// unknown custom theme. The theme's index is the only thing that identifies it.
     var bananaGramReference: PresentationBuiltinThemeReference? {
-        if self.index == PresentationThemeReference.builtin(.bananaGramCream).index {
+        if self.index == PresentationThemeReference.builtin(.bananaGramSnow).index {
+            return .bananaGramSnow
+        } else if self.index == PresentationThemeReference.builtin(.bananaGramCream).index {
             return .bananaGramCream
         } else if self.index == PresentationThemeReference.builtin(.bananaGramGraphite).index {
             return .bananaGramGraphite

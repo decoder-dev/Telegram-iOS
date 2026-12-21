@@ -1057,8 +1057,10 @@ public func themeDisplayName(strings: PresentationStrings, reference: Presentati
             name = "BananaGram Cream"
         case .bananaGramGraphite:
             name = "BananaGram Graphite"
+        case .bananaGramSnow:
+            name = "New Year Light"
         case .bananaGramHalloween:
-            name = "BananaGram Halloween"
+            name = "New Year Dark"
         }
     case let .local(theme):
         name = theme.title

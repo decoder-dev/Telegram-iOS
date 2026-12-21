@@ -158,10 +158,15 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
         switch self {
         case let .themeButton(_, reference, _, _):
             switch reference {
-            case .builtin(.day), .builtin(.dayClassic): return -5
-            case .builtin(.night): return -4
-            case .builtin(.bananaGramCream): return -3
-            case .builtin(.bananaGramGraphite): return -2
+            case .builtin(.dayClassic): return -10
+            case .builtin(.day): return -9
+            case .builtin(.night): return -8
+            case .builtin(.nightAccent): return -7
+            case .builtin(.neutral): return -6
+            case .builtin(.neutralNight): return -5
+            case .builtin(.bananaGramCream): return -4
+            case .builtin(.bananaGramGraphite): return -3
+            case .builtin(.bananaGramSnow): return -2
             case .builtin(.bananaGramHalloween): return -1
             default: return 0
             }
@@ -427,15 +432,21 @@ private func themeSettingsControllerEntries(
         profileColor = nil
     }
     
+    let russianThemeNames = strings.baseLanguageCode.hasPrefix("ru")
     let themeButtons: [(PresentationBuiltinThemeReference, String)] = [
-        (.day, "Classic White"),
-        (.night, "Classic Black"),
+        (.dayClassic, russianThemeNames ? "Классика" : "Classic"),
+        (.day, russianThemeNames ? "Белая" : "Classic White"),
+        (.night, russianThemeNames ? "Чёрная" : "Classic Black"),
+        (.nightAccent, russianThemeNames ? "Цветная" : "Tinted"),
+        (.neutral, russianThemeNames ? "Нейтральная светлая" : "Neutral Light"),
+        (.neutralNight, russianThemeNames ? "Нейтральная тёмная" : "Neutral Dark"),
         (.bananaGramCream, "BananaGram Cream"),
         (.bananaGramGraphite, "BananaGram Graphite"),
-        (.bananaGramHalloween, "BananaGram Halloween")
+        (.bananaGramSnow, russianThemeNames ? "Новый год · Светлая" : "New Year Light"),
+        (.bananaGramHalloween, russianThemeNames ? "Новый год · Тёмная" : "New Year Dark")
     ]
     for (builtin, title) in themeButtons {
-        let isSelected = themeReference == .builtin(builtin) || (builtin == .day && themeReference == .builtin(.dayClassic))
+        let isSelected = themeReference == .builtin(builtin)
         entries.append(.themeButton(presentationData.theme, .builtin(builtin), title, isSelected))
     }
     

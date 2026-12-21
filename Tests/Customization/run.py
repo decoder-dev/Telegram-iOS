@@ -25,7 +25,7 @@ public struct PresentationChatBubbleCorners {
     var hasTails: Bool
 }
 enum PresentationBuiltinThemeReference: CaseIterable {
-    case dayClassic, day, night, nightAccent, neutral, neutralNight, bananaGramCream, bananaGramGraphite, bananaGramHalloween
+    case dayClassic, day, night, nightAccent, neutral, neutralNight, bananaGramCream, bananaGramGraphite, bananaGramHalloween, bananaGramSnow
 }
 '''
 tests = '''

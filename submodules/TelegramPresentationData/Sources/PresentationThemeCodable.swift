@@ -2049,6 +2049,8 @@ extension PresentationBuiltinThemeReference: @retroactive Codable {
                     self = .bananaGramCream
                 case "bananagramgraphite":
                     self = .bananaGramGraphite
+                case "bananagramsnow":
+                    self = .bananaGramSnow
                 case "bananagramhalloween":
                     self = .bananaGramHalloween
                 default:
@@ -2074,6 +2076,8 @@ extension PresentationBuiltinThemeReference: @retroactive Codable {
                 try container.encode("bananagramcream")
             case .bananaGramGraphite:
                 try container.encode("bananagramgraphite")
+            case .bananaGramSnow:
+                try container.encode("bananagramsnow")
             case .bananaGramHalloween:
                 try container.encode("bananagramhalloween")
         }

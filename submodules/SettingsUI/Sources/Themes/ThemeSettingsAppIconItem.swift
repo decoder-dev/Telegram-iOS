@@ -406,7 +406,7 @@ class ThemeSettingsAppIconItemNode: ListViewItemNode, ItemListItemNode {
                             case "PremiumBlack": name = "Noir"
                             case "PremiumTurbo": name = "Volt"
                             case "PremiumNight": name = "Midnight"
-                            case "HalloweenIcon": name = "Halloween"
+                            case "HalloweenIcon": name = item.strings.baseLanguageCode.hasPrefix("ru") ? "Новый год" : "New Year"
                             case "PremiumRose": name = "Rose"
                             case "PremiumEmerald": name = "Emerald"
                             case "PremiumSunset": name = "Sunset"

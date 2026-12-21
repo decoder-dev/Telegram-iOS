@@ -73,6 +73,7 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         case "neutralNight": builtin = .neutralNight
         case "cream": builtin = .bananaGramCream
         case "graphite": builtin = .bananaGramGraphite
+        case "snow": builtin = .bananaGramSnow
         case "halloween": builtin = .bananaGramHalloween
         default: builtin = nil
         }

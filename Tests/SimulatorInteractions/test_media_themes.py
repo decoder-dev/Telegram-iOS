@@ -14,7 +14,12 @@ class MediaAndThemes(unittest.TestCase):
         script = source("build-system/codemagic-sim-qa.sh")
         ui = source("submodules/TelegramUI/Sources/UITestScreens.swift")
         themes = re.search(r"for theme in ([^;]+); do", script)[1].split()
-        self.assertEqual(len(set(themes)), 9)
+        self.assertEqual(len(set(themes)), 10)
+        selector = source("submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift")
+        rows = selector.split("let themeButtons:", 1)[1].split("for (builtin, title)", 1)[0]
+        choices = re.findall(r'\(\.(\w+), ', rows)
+        self.assertEqual(len(choices), len(set(themes)))
+        self.assertEqual(set(choices), {re.search(f'case "{key}": builtin = \\.(\\w+)', ui)[1] for key in themes})
         for theme in themes:
             self.assertIn(f'case "{theme}": builtin =', ui)
         self.assertIn("trigger: .explicitNone", ui)
@@ -31,7 +36,7 @@ class MediaAndThemes(unittest.TestCase):
             return re.findall(r"0x([0-9A-Fa-f]{6})", line)
 
         for name in ("surface", "switchTrack"):
-            self.assertEqual(len(colors(name)), 3)
+            self.assertEqual(len(colors(name)), 4)
         for pair in zip(colors("surface"), colors("switchTrack")):
             low, high = sorted(map(luminance, pair))
             self.assertGreaterEqual((high + .05) / (low + .05), 3, pair)
@@ -45,11 +50,13 @@ class MediaAndThemes(unittest.TestCase):
         manager = source("submodules/AccountContext/Sources/MediaManager.swift")
         self.assertIn("UInt32(bitPattern: messageId)", manager)
 
-    def test_round_video_tap_uses_player_status(self):
+    def test_round_video_tap_matches_upstream_fetch_and_toggle(self):
         video = source("submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Sources/ChatMessageInteractiveInstantVideoNode.swift")
         tap = video.split("private func activateVideoPlayback()", 1)[1].split("override", 1)[0]
-        self.assertIn("if self.ownsVoicePlayback", tap)
-        self.assertNotIn("infoBackgroundNode.alpha", tap)
+        self.assertIn("if self.infoBackgroundNode.alpha.isZero", tap)
+        self.assertIn("case .Remote = fetchStatus", tap)
+        self.assertIn("fetchControl(.fetch)", tap)
+        self.assertEqual(tap.count(".togglePlayPause"), 1)
         self.assertIn("openMessage", tap)
 
     def test_profile_defaults_respect_explicit_choices(self):

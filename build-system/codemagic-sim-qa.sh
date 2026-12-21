@@ -291,14 +291,14 @@ for target in chats saved chat:user:1001 settings extras banana-security; do
   capture dark night "$target"
 done
 # Match the system appearance to each built-in palette, including native controls.
-for theme in day dayModern neutral cream night nightAccent neutralNight graphite halloween; do
+for theme in day dayModern neutral cream snow night nightAccent neutralNight graphite halloween; do
   appearance="$theme"
   case "$theme" in
     day) appearance=light ;;
     night) appearance=dark ;;
   esac
   case "$theme" in
-    day|dayModern|neutral|cream) system=light ;;
+    day|dayModern|neutral|cream|snow) system=light ;;
     *) system=dark ;;
   esac
   xcrun simctl ui "$UDID" appearance "$system"

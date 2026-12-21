@@ -16,4 +16,4 @@ xcrun simctl privacy "$UDID" grant contacts "$BUNDLE_ID"
 xcrun simctl addmedia "$UDID" "$QA_OUT/welcome-light.png"
 BANANA_QA_CREATED_UDID="$UDID" python3 tools/simulator_interactions.py \
   --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
-  --output "$QA_OUT/interactions" --appearance both
+  --output "$QA_OUT/interactions" --appearance both 2>&1 | tee "$QA_OUT/interactions.log"

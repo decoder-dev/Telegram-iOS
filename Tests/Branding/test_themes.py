@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 def legacy_palette_source():
     source = (ROOT/'submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift').read_text(encoding='utf-8')
     # The old two-mode assertions still validate the actual Cream / Graphite branches.
-    return re.sub(r'(?:messages(?: && dark)?|halloween) \? (?:0x[0-9A-F]+|\[[^\]]+\]|UIColor.white) : ', '', source)
+    return re.sub(r'(?:messages(?: && dark)?|halloween|snow) \? (?:0x[0-9A-F]+|\[[^\]]+\]|UIColor.white) : ', '', source)
 
 
 def luminance(rgb):

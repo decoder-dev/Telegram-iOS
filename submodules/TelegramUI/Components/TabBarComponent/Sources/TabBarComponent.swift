@@ -392,17 +392,24 @@ private final class TabBarBadgeView: UIView {
     }
 
     /// The badge's size for `text`.
-    func update(text: String, backgroundColor: UIColor, foregroundColor: UIColor, font: UIFont) -> CGSize {
+    func update(text: String, backgroundColor: UIColor, foregroundColor: UIColor, font: UIFont, maxWidth: CGFloat) -> CGSize {
         self.label.text = text
+        self.label.accessibilityLabel = text
+        self.label.font = font
+        self.label.textAlignment = .center
+        self.label.adjustsFontSizeToFitWidth = true
+        self.label.minimumScaleFactor = 0.8
+        if text.count > 3 && text.allSatisfy({ $0.isNumber }) && self.label.sizeThatFits(CGSize(width: 1000, height: 1000)).width + 8 > maxWidth {
+            self.label.text = "999+"
+        }
         // UIKit's systemRed, resolved for light and dark.
         self.backgroundColor = backgroundColor
         self.label.textColor = foregroundColor
-        self.label.font = font
 
         let labelSize = self.label.sizeThatFits(CGSize(width: 1000.0, height: 1000.0))
-        let labelWidth = ceilToScreenPixels(labelSize.width)
+        let labelWidth = min(max(0.0, maxWidth - 8.0), ceilToScreenPixels(labelSize.width))
         let labelHeight = ceilToScreenPixels(labelSize.height)
-        let size = CGSize(width: max(labelHeight + 2.0 * 2.0, labelWidth + 4.0 * 2.0), height: labelHeight + 2.0 * 2.0)
+        let size = CGSize(width: min(maxWidth, max(labelHeight + 4.0, labelWidth + 8.0)), height: labelHeight + 4.0)
         self.label.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - labelWidth) * 0.5), y: 2.0), size: CGSize(width: labelWidth, height: labelHeight))
         self.layer.cornerRadius = size.height * 0.5
         return size
@@ -1733,7 +1740,8 @@ private final class ItemComponent: Component {
                     text: badgeText,
                     backgroundColor: component.theme.rootController.tabBar.badgeBackgroundColor,
                     foregroundColor: component.theme.rootController.tabBar.badgeTextColor,
-                    font: Font.regular(floor(component.contentFontSize * 13.0 / 17.0))
+                    font: Font.regular(min(16.0, floor(component.contentFontSize * 13.0 / 17.0))),
+                    maxWidth: max(0.0, availableSize.width - 2.0)
                 )
                 let badgeX = max(0.0, min(iconMaxX - 5.0, availableSize.width - badgeSize.width - 1.0))
                 let badgeFrame = CGRect(origin: CGPoint(x: badgeX, y: max(1.0, 2.0 + badgeOffsetY)), size: badgeSize)

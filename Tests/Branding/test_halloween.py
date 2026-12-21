@@ -28,6 +28,18 @@ class HalloweenTests(unittest.TestCase):
         self.assertGreaterEqual(ratio(colors['onAccent'], colors['accent']), 4.5)
         self.assertGreaterEqual(ratio(colors['foreground'], colors['inactiveBadgeBackground']), 4.5)
 
+    def test_new_year_light_contrast(self):
+        source = (ROOT/'submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift').read_text(encoding='utf-8')
+        colors = {key: int(value, 16) for key, value in re.findall(r'let (\w+) = UIColor\(rgb: halloween \? 0x\w+ : snow \? (0x[0-9A-F]+)', source)}
+        for text in ('foreground', 'secondary', 'accent'):
+            for fill in ('background', 'surface', 'raisedSurface', 'searchBar', 'highlighted', 'pinnedRow'):
+                self.assertGreaterEqual(ratio(colors[text], colors[fill]), 4.5, (text, fill))
+        for fill in ('accent', 'inactiveBadgeBackground'):
+            self.assertGreaterEqual(ratio(colors['onAccent'], colors[fill]), 4.5)
+        bubbles = re.search(r'outgoingBubbleColors: .*?snow \? \[([^]]+)\]', source)[1]
+        for fill in re.findall(r'0x[0-9A-F]+', bubbles):
+            self.assertGreaterEqual(ratio(colors['foreground'], int(fill, 16)), 4.5)
+
     def test_offline_wallpaper_is_the_checked_in_vector_master(self):
         svg = (ROOT/'assets/branding/HalloweenWallpaper.svg').read_bytes()
         packed = (ROOT/'submodules/TelegramUI/Resources/bananagram-halloween-v1.tgv').read_bytes()
