@@ -10,6 +10,20 @@ def source(path):
 
 
 class MediaAndThemes(unittest.TestCase):
+    def test_wakeup_manager_only_releases_paused_background_audio(self):
+        manager = source("submodules/TelegramUI/Sources/SharedWakeupManager.swift")
+        policy = manager.split("self.managedPausedInBackgroundPlayer =", 1)[1].split("mediaManager.audioSession.dropAll()", 1)[0]
+        self.assertIn("mapToSignal", policy)
+        self.assertIn("if !inForeground, let accountAndActive = accountAndActive, !accountAndActive.1", policy)
+        self.assertIn("delay(0.5, queue: .mainQueue())", policy)
+        self.assertIn("return .complete()", policy)
+        self.assertEqual(manager.count("mediaManager.audioSession.dropAll()"), 1)
+
+    def test_ai_fixture_peer_survives_postbox_round_trip(self):
+        fixture = source("submodules/TelegramCore/Sources/Utils/TestOfflineFixture.swift")
+        self.assertIn("photo.isEmpty ? nil : .personal(id)", fixture)
+        self.assertRegex(fixture, r"fixtureUser\(1001, .*photo: profilePhoto\)")
+
     def test_simulator_palettes(self):
         script = source("build-system/codemagic-sim-qa.sh")
         ui = source("submodules/TelegramUI/Sources/UITestScreens.swift")

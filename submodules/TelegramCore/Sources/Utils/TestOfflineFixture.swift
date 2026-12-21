@@ -137,8 +137,9 @@ public func test_showOfflineFixtureBirthday(account: Account) {
 }
 
 private func fixtureUser(_ id: Int64, _ firstName: String, _ lastName: String?, phone: String? = nil, profileColor: PeerNameColor? = nil, photo: [TelegramMediaImageRepresentation] = []) -> TelegramUser {
-    // A synthetic hash lets the offline gallery construct an avatar reference for the fixture photo.
-    let accessHash: TelegramPeerAccessHash? = photo.isEmpty ? nil : .personal(0)
+    // Postbox decodes zero as a missing hash. Keep the synthetic photo peer usable
+    // by apiInputPeer after relaunch (offline AI style persistence and avatar gallery).
+    let accessHash: TelegramPeerAccessHash? = photo.isEmpty ? nil : .personal(id)
     return TelegramUser(id: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(id)), accessHash: accessHash, firstName: firstName, lastName: lastName, username: nil, phone: phone, photo: photo, botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: profileColor, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
 }
 

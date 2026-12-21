@@ -927,7 +927,9 @@ def seeded_composer_draft(node):
 
 def keyboard_sticker_switch(sim):
     editor = seeded_composer_draft
-    sim.wait("native composer with the seeded draft", editor)
+    # The first AXe read after boot can consume an entire 30 s subprocess timeout.
+    # Allow a second complete read before any gesture, without relaxing draft checks.
+    sim.wait("native composer with the seeded draft", editor, timeout=75)
     wait_for_keyboard(sim, "keyboard is visible before switching panels")
     stickers = has_label("Stickers")
     tap_composer_toggle(sim, "open stickers from the focused composer", stickers)

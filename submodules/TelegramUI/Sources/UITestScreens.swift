@@ -232,7 +232,16 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                         }
                         switch variant {
                         case "mini-app":
-                            Queue.mainQueue().after(1.0) {
+                            // The navigation callback can run before the chat joins the window.
+                            func presentWhenVisible(_ attemptsLeft: Int) {
+                                guard chat.isViewLoaded, chat.view.window != nil else {
+                                    if attemptsLeft > 0 {
+                                        Queue.mainQueue().after(0.25) {
+                                            presentWhenVisible(attemptsLeft - 1)
+                                        }
+                                    }
+                                    return
+                                }
                                 let colors = BotAppSettings(placeholderData: nil, backgroundColor: 0xf0f0f3, backgroundDarkColor: 0x242426, headerColor: 0xeff4fa, headerDarkColor: 0x242426)
                                 let params = WebAppParameters(
                                     source: .attachMenu, peerId: peerId, botId: peerId, botName: "QA Mini App",
@@ -248,6 +257,9 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                                 UserDefaults.standard.set(Array(knownMiniApps), forKey: warningKey)
                                 let miniApp = standaloneWebAppController(context: context, params: params, threadId: nil, openUrl: { _, _, _, completion in completion() })
                                 chat.present(miniApp, in: .window(.root))
+                            }
+                            Queue.mainQueue().after(1.0) {
+                                presentWhenVisible(40)
                             }
                             return
                         case "file-actions":
