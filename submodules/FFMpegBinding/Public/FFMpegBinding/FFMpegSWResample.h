@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface FFMpegSWResample : NSObject
 
 - (instancetype)initWithSourceChannelCount:(NSInteger)sourceChannelCount sourceSampleRate:(NSInteger)sourceSampleRate sourceSampleFormat:(enum FFMpegAVSampleFormat)sourceSampleFormat destinationChannelCount:(NSInteger)destinationChannelCount destinationSampleRate:(NSInteger)destinationSampleRate destinationSampleFormat:(enum FFMpegAVSampleFormat)destinationSampleFormat;
+- (void)reset;
 - (NSData * _Nullable)resample:(FFMpegAVFrame *)frame;
 
 @end

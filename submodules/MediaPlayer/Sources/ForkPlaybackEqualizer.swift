@@ -43,10 +43,12 @@ final class ForkPlaybackEqualizer {
 
     /// Realtime-safe: interleaved Int16, in place.
     func process(samples: UnsafeMutableRawPointer, byteCount: Int, channels: Int, sampleRate: UInt32) {
-        let frames = byteCount / (2 * channels)
-        if frames <= 0 {
+        guard sampleRate > 0, channels > 0, channels <= byteCount / 2,
+              byteCount.isMultiple(of: 2 * channels),
+              UInt(bitPattern: samples).isMultiple(of: UInt(MemoryLayout<Int16>.alignment)) else {
             return
         }
+        let frames = byteCount / (2 * channels)
         ForkAudioEqualizerProcessInt16(self.instance, samples.assumingMemoryBound(to: Int16.self), frames, channels, sampleRate)
     }
 
@@ -61,7 +63,10 @@ final class ForkPlaybackEqualizer {
             return
         }
         let channels = Int(asbd.mChannelsPerFrame)
-        guard channels > 0, asbd.mSampleRate > 0.0, let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else {
+        guard channels > 0, Int(asbd.mBytesPerFrame) == 2 * channels,
+              (asbd.mFormatFlags & kAudioFormatFlagIsBigEndian) == 0,
+              let sampleRate = UInt32(exactly: asbd.mSampleRate), sampleRate > 0,
+              let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else {
             return
         }
         var lengthAtOffset = 0
@@ -70,6 +75,6 @@ final class ForkPlaybackEqualizer {
         guard CMBlockBufferGetDataPointer(blockBuffer, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset, totalLengthOut: &totalLength, dataPointerOut: &dataPointer) == kCMBlockBufferNoErr, let dataPointer, lengthAtOffset == totalLength else {
             return
         }
-        self.process(samples: UnsafeMutableRawPointer(dataPointer), byteCount: totalLength, channels: channels, sampleRate: UInt32(asbd.mSampleRate))
+        self.process(samples: UnsafeMutableRawPointer(dataPointer), byteCount: totalLength, channels: channels, sampleRate: sampleRate)
     }
 }

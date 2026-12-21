@@ -46,9 +46,8 @@ extension ChatTextInputPanelDictation {
             self.isAlwaysAIHintRequested = false
         }
         self.alwaysAISettings = settings
-        if settings?.mode == nil {
-            self.cancelAISend()
-        } else {
+        self.cancelAISend()
+        if settings?.mode != nil {
             // The first rewrite should not wait for the light's shaders.
             prewarmChatInputDictationGlow()
         }
@@ -58,13 +57,15 @@ extension ChatTextInputPanelDictation {
     /// Whether a send here is rewritten first: the chat has parameters that change the text, and the composer holds a
     /// new text message (not an edit, a voice draft or rich content the AI request cannot carry).
     private func rewritesOnSend(interfaceState: ChatPresentationInterfaceState) -> Bool {
-        guard let panel = self.panel, panel.isAIEnabled, self.alwaysAISettings?.mode != nil, let richTextInputNode = panel.richTextInputNode else {
+        guard let panel = self.panel, panel.isAIEnabled, !ForkAIFeaturesSettings.hidden,
+              let peerId = interfaceState.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat,
+              self.alwaysAISettings?.mode != nil, let richTextInputNode = panel.richTextInputNode else {
             return false
         }
         if richTextInputNode.usesNativeRichTextEngine {
             return false
         }
-        if interfaceState.interfaceState.editMessage != nil || interfaceState.interfaceState.mediaDraftState != nil {
+        if interfaceState.interfaceState.editMessage != nil || interfaceState.interfaceState.mediaDraftState != nil || interfaceState.interfaceState.postSuggestionState != nil {
             return false
         }
         return true
@@ -143,7 +144,7 @@ extension ChatTextInputPanelDictation {
             self.stopTyping()
             self.dismissEnhance()
         }
-        let aiSend = AISend(originalPlainText: plainText)
+        let aiSend = AISend(original: state.content, state: interfaceState)
         self.aiSend = aiSend
         self.isRewritingToSend = true
         let _ = self.makeGlowIfNeeded(fieldFrame: fieldFrame, cornerRadius: self.lastCornerRadius, theme: interfaceState.theme)
@@ -193,7 +194,6 @@ extension ChatTextInputPanelDictation {
                 return
             }
             self.showRewrittenText(ChatTextInputState(inputText: chatInputStateStringWithAppliedEntities(text, entities: entities)), aiSend: aiSend)
-            self.haptic.success()
         }, error: { [weak self, weak aiSend] error in
             guard let self, let aiSend, self.aiSend === aiSend else {
                 return
@@ -203,12 +203,24 @@ extension ChatTextInputPanelDictation {
         return true
     }
 
+    // Check the complete draft and delivery context both on response and after
+    // the reveal. The user can edit the text, reply or sender during either wait.
+    private func canDeliver(_ request: AISend, draft: ChatInputContent) -> Bool {
+        guard let panel = self.panel, panel.view.window != nil, UIApplication.shared.applicationState == .active,
+              let state = panel.presentationInterfaceState, request.matchesDestination(state),
+              self.rewritesOnSend(interfaceState: state) else {
+            return false
+        }
+        return panel.inputTextState.content == draft
+    }
+
     /// The answer to a rewrite on send. The new text goes into the field in one go, so that the chat lays out once and
     /// the field changes height once (it does not shrink before the send), and its words come in over it while the
     /// sheens go on through the glass: nothing stops before the message goes.
     private func showRewrittenText(_ state: ChatTextInputState, aiSend: AISend) {
-        guard let panel = self.panel, let richTextInputNode = panel.richTextInputNode, let interfaceInteraction = panel.interfaceInteraction else {
-            self.failAISend(aiSend, error: .generic)
+        guard self.canDeliver(aiSend, draft: aiSend.original), let panel = self.panel,
+              let richTextInputNode = panel.richTextInputNode, let interfaceInteraction = panel.interfaceInteraction else {
+            self.cancelAISend()
             return
         }
         self.dissolveFieldText()
@@ -217,16 +229,22 @@ extension ChatTextInputPanelDictation {
         interfaceInteraction.updateTextInputStateAndMode { _, inputMode in
             return (state, inputMode)
         }
-        let plainText = panel.inputTextState.content.plainText
+        let applied = panel.inputTextState.content
+        guard applied.plainText == state.content.plainText else {
+            self.cancelAISend()
+            return
+        }
+        self.haptic.success()
+        let plainText = applied.plainText
         self.textEffect.textView = richTextInputNode.glyphHostTextView
         self.textEffect.playQuickReveal(text: plainText, location: 0, duration: ChatTextInputPanelDictation.sendRevealDuration)
-        self.sendRewritten(aiSend, plainText: plainText)
+        self.sendRewritten(aiSend, draft: applied)
     }
 
     /// The new text is coming in: the message goes with the plane a moment before its last word has come into focus,
     /// as the chat takes that moment to start moving the bubble, and the light goes out gently meanwhile, by the time
     /// the bubble is on its way. Nothing stands still in between.
-    private func sendRewritten(_ aiSend: AISend, plainText: String) {
+    private func sendRewritten(_ aiSend: AISend, draft: ChatInputContent) {
         let now = CACurrentMediaTime()
         let sendTime = max(now, self.textEffect.settleTime - ChatTextInputPanelDictation.sendAheadOfSettle)
         let fadeEndTime = sendTime + ChatTextInputPanelDictation.sendLightFadeTail
@@ -239,18 +257,18 @@ extension ChatTextInputPanelDictation {
             self.sendFlight?.fadeOutLight(duration: fadeDuration)
         }
         Queue.mainQueue().after(sendTime - now) { [weak self] in
-            guard let self, let panel = self.panel, self.aiSend === aiSend else {
+            guard let self, self.aiSend === aiSend else {
                 return
             }
-            guard panel.inputTextState.content.plainText == plainText else {
-                self.cancelAISend()
-                return
-            }
-            self.aiSend = nil
             let send: () -> Void = { [weak self] in
-                guard let self, let panel = self.panel else {
+                guard let self, self.aiSend === aiSend else {
                     return
                 }
+                guard self.canDeliver(aiSend, draft: draft), let panel = self.panel else {
+                    self.cancelAISend()
+                    return
+                }
+                self.aiSend = nil
                 self.textEffect.clear()
                 // The send lays the field out for what is left in it.
                 self.textFieldHeightFloor = nil
@@ -301,33 +319,29 @@ extension ChatTextInputPanelDictation {
 
     /// The rewrite failed: nothing goes, the text stays as the user wrote it, and send now sends it as it is.
     private func failAISend(_ aiSend: AISend, error: RewriteError) {
-        guard self.aiSend === aiSend, let panel = self.panel, let strings = panel.presentationInterfaceState?.strings else {
+        guard self.aiSend === aiSend else {
             return
         }
         self.cancelAISend()
+        guard self.canDeliver(aiSend, draft: aiSend.original), let panel = self.panel,
+              let strings = panel.presentationInterfaceState?.strings else {
+            return
+        }
         if case .generic = error, let confirm = panel.confirmOriginalAfterAIError {
             self.haptic.error()
-            guard let state = panel.presentationInterfaceState, panel.inputTextState.content.plainText == aiSend.originalPlainText else { return }
-            let draft = panel.inputTextState.content
-            let peerId = state.chatLocation.peerId
-            let reply = state.interfaceState.replyMessageSubject
-            let forwards = state.interfaceState.forwardMessageIds
-            let effect = state.interfaceState.sendMessageEffect
+            let settings = self.alwaysAISettings
             confirm { [weak self, weak panel] in
                 guard let self, let panel, self.panel === panel, self.aiSend == nil,
-                      panel.view.window != nil, UIApplication.shared.applicationState == .active,
-                      panel.inputTextState.content == draft, let current = panel.presentationInterfaceState,
-                      current.chatLocation.peerId == peerId, current.interfaceState.replyMessageSubject == reply,
-                      current.interfaceState.forwardMessageIds == forwards, current.interfaceState.sendMessageEffect == effect,
-                      current.interfaceState.editMessage == nil, current.interfaceState.mediaDraftState == nil,
-                      current.interfaceState.postSuggestionState == nil else { return }
+                      self.alwaysAISettings == settings, self.canDeliver(aiSend, draft: aiSend.original) else {
+                    return
+                }
                 self.isSendingRewritten = true
                 defer { self.isSendingRewritten = false }
                 panel.sendButtonPressed()
             }
             return
         }
-        self.aiSendBypassPlainText = aiSend.originalPlainText
+        self.aiSendBypassPlainText = aiSend.original.plainText
 
         let text: String
         switch error {

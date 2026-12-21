@@ -37,7 +37,7 @@ public final class MediaPlayerAudioFeatureTap {
     /// `restart`: the stream starts here whatever came before (the renderer's held audio at a new start of listening).
     func feed(_ data: Data, sampleIndex: Int64, restart: Bool = false) {
         self.queue.async { [weak self] in
-            guard let self, self.isActive else {
+            guard let self, self.isActive, !data.isEmpty, data.count.isMultiple(of: PendingAudioSamples.bytesPerFrame) else {
                 return
             }
             if self.extractor == nil {
@@ -50,13 +50,19 @@ public final class MediaPlayerAudioFeatureTap {
             // 22 samples. The stream goes on by the samples fed; only a jump over 20 ms (a seek) starts it over (the live
             // beat review's M1: a 4-sample bound restarted every frame, and nothing came out).
             let start: Int64
-            if !restart, let next = self.nextSampleIndex, abs(next - sampleIndex) <= 882 {
+            let delta = self.nextSampleIndex?.subtractingReportingOverflow(sampleIndex)
+            if !restart, let next = self.nextSampleIndex, let delta, !delta.overflow, delta.partialValue.magnitude <= 882 {
                 start = next
             } else {
                 start = sampleIndex
                 extractor.reset(at: Double(sampleIndex) / MediaPlayerAudioFeatureTap.sampleRate)
             }
-            self.nextSampleIndex = start + Int64(data.count / 4)
+            let end = start.addingReportingOverflow(Int64(data.count / PendingAudioSamples.bytesPerFrame))
+            guard !end.overflow else {
+                self.nextSampleIndex = nil
+                return
+            }
+            self.nextSampleIndex = end.partialValue
             let frames = data.withUnsafeBytes { raw -> [AudioFeatureFrame] in
                 return extractor.append(int16: raw.bindMemory(to: Int16.self), channels: 2)
             }

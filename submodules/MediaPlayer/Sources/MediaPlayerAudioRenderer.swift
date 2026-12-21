@@ -25,8 +25,6 @@ private final class AudioPlayerRendererBufferContext {
     var updatedRate: () -> Void
     var updatedLevel: (Float) -> Void
     var notifiedLowWater = false
-    var overflowData = Data()
-    var overflowDataMaxChannelSampleIndex: Int64 = 0
     var renderTimestampTick: Int64 = 0
     /// Fork (Ghostgram): this renderer's playback equalizer; nil for service sounds (`ForkPlaybackEqualizer`).
     var forkEqualizer: ForkPlaybackEqualizer?
@@ -216,9 +214,15 @@ private func rendererInputProc(refCon: UnsafeMutableRawPointer, ioActionFlags: U
     return noErr
 }
 
-private struct RequestingFramesContext {
+private final class RequestingFramesContext {
     let queue: DispatchQueue
     let takeFrame: () -> MediaTrackFrameResult
+    var takingFrame = false
+
+    init(queue: DispatchQueue, takeFrame: @escaping () -> MediaTrackFrameResult) {
+        self.queue = queue
+        self.takeFrame = takeFrame
+    }
 }
 
 private final class AudioPlayerRendererContext {
@@ -252,12 +256,14 @@ private final class AudioPlayerRendererContext {
     let bufferContext: Atomic<AudioPlayerRendererBufferContext>
     
     var requestingFramesContext: RequestingFramesContext?
+    private var pendingSamples: PendingAudioSamples?
     
     let audioSessionDisposable = MetaDisposable()
     var audioSessionControl: ManagedAudioSessionControl?
     /// The session deactivated this renderer temporarily (a recording that mixes with others joined), and it
     /// kept its graph running on purpose. The next activation must not restart that graph.
     private var keptRenderingThroughTemporaryDeactivation = false
+    private var pendingGraphRetry: UUID?
     let playAndRecord: Bool
     var soundMuted: Bool
     var ambient: Bool
@@ -409,12 +415,13 @@ private final class AudioPlayerRendererContext {
     fileprivate func flushBuffers(at timestamp: CMTime, completion: () -> Void) {
         assert(audioPlayerRendererQueue.isCurrent())
         
+        self.endRequestingFrames()
+        self.pendingSamples = nil
+        self.audioFeatureTapPrimedActivation = -1
         self.bufferContext.with { context in
             context.buffer.clear()
             context.bufferMaxChannelSampleIndex = 0
             context.notifiedLowWater = false
-            context.overflowData = Data()
-            context.overflowDataMaxChannelSampleIndex = 0
             CMTimebaseSetTime(context.timebase, time: timestamp)
             
             switch context.state {
@@ -440,6 +447,7 @@ private final class AudioPlayerRendererContext {
     fileprivate func stop() {
         assert(audioPlayerRendererQueue.isCurrent())
         
+        self.pendingGraphRetry = nil
         if !self.paused {
             self.paused = true
             self.setRate(0.0)
@@ -469,7 +477,7 @@ private final class AudioPlayerRendererContext {
                                 control.setOutputMode(strongSelf.forceAudioToSpeaker ? .speakerIfNoHeadphones : .system)
                                 control.activate({ _ in
                                     audioPlayerRendererQueue.async {
-                                        if let strongSelf = self, !strongSelf.paused {
+                                        if let strongSelf = self, !strongSelf.paused, strongSelf.audioSessionControl === control {
                                             strongSelf.audioSessionAcquired()
                                         }
                                     }
@@ -482,6 +490,7 @@ private final class AudioPlayerRendererContext {
                         audioPlayerRendererQueue.async {
                             if let strongSelf = self {
                                 strongSelf.audioSessionControl = nil
+                                strongSelf.pendingGraphRetry = nil
                                 strongSelf.keptRenderingThroughTemporaryDeactivation = temporary
                                 if !temporary {
                                     strongSelf.audioPaused()
@@ -687,9 +696,9 @@ private final class AudioPlayerRendererContext {
         }
     }
     
-    private func audioSessionAcquired() {
+    private func audioSessionAcquired(retrying: Bool = false) {
         assert(audioPlayerRendererQueue.isCurrent())
-        
+        self.pendingGraphRetry = nil
         self.startAudioUnit()
         
         let keptRenderingThroughTemporaryDeactivation = self.keptRenderingThroughTemporaryDeactivation
@@ -717,12 +726,31 @@ private final class AudioPlayerRendererContext {
                 }
             }
             
-            guard AUGraphStart(audioGraph) == noErr else {
-                self.closeAudioUnit()
+            let status = AUGraphStart(audioGraph)
+            if status == noErr {
+                print("\(CFAbsoluteTimeGetCurrent()) MediaPlayerAudioRenderer start audio unit: \((CFAbsoluteTimeGetCurrent() - startTime) * 1000.0) ms")
                 return
             }
-            
-            print("\(CFAbsoluteTimeGetCurrent()) MediaPlayerAudioRenderer start audio unit: \((CFAbsoluteTimeGetCurrent() - startTime) * 1000.0) ms")
+            Logger.shared.log("AudioPlayerRenderer", "AUGraphStart error \(status)")
+            self.closeAudioUnit()
+        } else {
+            Logger.shared.log("AudioPlayerRenderer", "Audio graph setup failed")
+        }
+
+        // A route change may briefly leave the output unavailable. Retry once
+        // on the same activation, then let the UI offer playback again.
+        if retrying {
+            self.stop()
+            self.audioPaused()
+        } else {
+            let token = UUID()
+            self.pendingGraphRetry = token
+            audioPlayerRendererQueue.after(0.3) { [weak self] in
+                guard let self, !self.paused, self.pendingGraphRetry == token else {
+                    return
+                }
+                self.audioSessionAcquired(retrying: true)
+            }
         }
     }
     
@@ -732,10 +760,7 @@ private final class AudioPlayerRendererContext {
         if let audioGraph = self.audioGraph {
             var status = noErr
             
-            self.bufferContext.with { context in
-                context.buffer.clear()
-            }
-            
+            // A graph restart reuses the decoder. Only a seek discards its queued PCM.
             status = AUGraphStop(audioGraph)
             if status != noErr {
                 Logger.shared.log("AudioPlayerRenderer", "AUGraphStop error \(status)")
@@ -766,145 +791,104 @@ private final class AudioPlayerRendererContext {
     
     func checkBuffer() {
         assert(audioPlayerRendererQueue.isCurrent())
-        
-        while true {
-            let bytesToRequest = self.bufferContext.with { context -> Int in
-                let availableBytes = context.buffer.availableBytes
-                if availableBytes <= context.lowWaterSize {
-                    return context.buffer.size - availableBytes
-                } else {
-                    return 0
-                }
-            }
-            
-            if bytesToRequest == 0 {
-                self.bufferContext.with { context in
-                    context.notifiedLowWater = false
-                }
-                break
-            }
-            
-            let overflowTakenLength = self.bufferContext.with { context -> Int in
-                let takeLength = min(context.overflowData.count, bytesToRequest)
-                if takeLength != 0 {
-                    if takeLength == context.overflowData.count {
-                        let data = context.overflowData
-                        context.overflowData = Data()
-                        self.enqueueSamples(data, sampleIndex: context.overflowDataMaxChannelSampleIndex - Int64(data.count / (2 * 2)))
-                    } else {
-                        let data = context.overflowData.subdata(in: 0 ..< takeLength)
-                        self.enqueueSamples(data, sampleIndex: context.overflowDataMaxChannelSampleIndex - Int64(context.overflowData.count / (2 * 2)))
-                        context.overflowData.replaceSubrange(0 ..< takeLength, with: Data())
-                    }
-                }
-                return takeLength
-            }
-            
-            if overflowTakenLength != 0 {
-                continue
-            }
-            
-            if let requestingFramesContext = self.requestingFramesContext {
-                requestingFramesContext.queue.async { [weak self] in
-                    let takenFrame = requestingFramesContext.takeFrame()
-                    audioPlayerRendererQueue.async {
-                        guard let strongSelf = self else {
-                            return
-                        }
-                        switch takenFrame {
-                            case let .frame(frame):
-                                if let dataBuffer = CMSampleBufferGetDataBuffer(frame.sampleBuffer) {
-                                    let dataLength = CMBlockBufferGetDataLength(dataBuffer)
-                                    let takeLength = min(dataLength, bytesToRequest)
-                                    
-                                    let pts = CMSampleBufferGetPresentationTimeStamp(frame.sampleBuffer)
-                                    let bufferSampleIndex = CMTimeConvertScale(pts, timescale: 44100, method: .roundAwayFromZero).value
 
-                                    // A new start of listening first gets the audio already held and not yet heard (the
-                                    // ring buffer from its tail, then the overflow): without it the analysis waited for
-                                    // the buffer's lead to drain, about 2.5 s on returning to the profile (the live beat
-                                    // review's I1).
-                                    if let tap = strongSelf.audioFeatureTap, tap.isActive, tap.activation != strongSelf.audioFeatureTapPrimedActivation {
-                                        strongSelf.audioFeatureTapPrimedActivation = tap.activation
-                                        // Only the span and its index under the lock the render callback takes; the copy
-                                        // after it: this queue is the only writer, so the span is not overwritten meanwhile
-                                        // (the real-time thread never waits for the copy). The overflow is always drained
-                                        // before a frame is taken.
-                                        var span: (bytes: UnsafeRawPointer?, count: Int) = (nil, 0)
-                                        var tailIndex: Int64 = 0
-                                        strongSelf.bufferContext.with { context in
-                                            span = context.buffer.tailSpan()
-                                            tailIndex = context.bufferMaxChannelSampleIndex - Int64(span.count / (2 * 2))
-                                        }
-                                        if let bytes = span.bytes, span.count > 0 {
-                                            tap.feed(Data(bytes: bytes, count: span.count), sampleIndex: tailIndex, restart: true)
-                                        }
-                                    }
-                                    // The whole frame, once (its overflow is enqueued later), while someone analyses it.
-                                    if let tap = strongSelf.audioFeatureTap, tap.isActive, dataLength > 0 {
-                                        let tapBytes = malloc(dataLength)!
-                                        CMBlockBufferCopyDataBytes(dataBuffer, atOffset: 0, dataLength: dataLength, destination: tapBytes)
-                                        tap.feed(Data(bytesNoCopy: tapBytes.assumingMemoryBound(to: UInt8.self), count: dataLength, deallocator: .free), sampleIndex: bufferSampleIndex)
-                                    }
-                                    
-                                    let bytes = malloc(takeLength)!
-                                    CMBlockBufferCopyDataBytes(dataBuffer, atOffset: 0, dataLength: takeLength, destination: bytes)
-                                    strongSelf.enqueueSamples(Data(bytesNoCopy: bytes.assumingMemoryBound(to: UInt8.self), count: takeLength, deallocator: .free), sampleIndex: bufferSampleIndex)
-                                    
-                                    if takeLength < dataLength {
-                                        strongSelf.bufferContext.with { context in
-                                            let copyOffset = context.overflowData.count
-                                            context.overflowData.count += dataLength - takeLength
-                                            context.overflowData.withUnsafeMutableBytes { buffer -> Void in
-                                                guard let bytes = buffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                                                    return
-                                                }
-                                                CMBlockBufferCopyDataBytes(dataBuffer, atOffset: takeLength, dataLength: dataLength - takeLength, destination: bytes.advanced(by: copyOffset))
-                                            }
-                                        }
-                                    }
-                                    
-                                    strongSelf.checkBuffer()
-                                } else {
-                                    assertionFailure()
-                                }
-                            case .restoreState:
-                                assertionFailure()
-                                strongSelf.checkBuffer()
-                                break
-                            case .skipFrame:
-                                strongSelf.checkBuffer()
-                                break
-                            case .noFrames, .finished:
-                                strongSelf.requestingFramesContext = nil
-                        }
+        guard let request = self.requestingFramesContext, !request.takingFrame else {
+            return
+        }
+
+        // The reader may signal low water while a frame is being decoded. Drain it
+        // and rearm the notification under the same lock, without re-entering it.
+        var writeFailed = false
+        let needsFrame = self.bufferContext.with { context -> Bool in
+            if var samples = self.pendingSamples {
+                let capacity = context.buffer.size - context.buffer.availableBytes
+                if capacity >= PendingAudioSamples.bytesPerFrame {
+                    guard samples.drain(capacity: capacity, write: { context.buffer.enqueue($0, count: $1) }) else {
+                        writeFailed = true
+                        return false
                     }
-                }
-            } else {
-                self.bufferContext.with { context in
-                    context.notifiedLowWater = false
+                    context.bufferMaxChannelSampleIndex = samples.nextSampleIndex
+                    self.pendingSamples = samples.isEmpty ? nil : samples
                 }
             }
-            
-            break
+            if context.buffer.availableBytes > context.lowWaterSize || self.pendingSamples != nil {
+                context.notifiedLowWater = false
+                return false
+            }
+            return true
         }
-    }
-    
-    private func enqueueSamples(_ data: Data, sampleIndex: Int64) {
-        assert(audioPlayerRendererQueue.isCurrent())
-        
-        self.bufferContext.with { context in
-            let bytesToCopy = min(context.buffer.size - context.buffer.availableBytes, data.count)
-            data.withUnsafeBytes { buffer -> Void in
-                guard let bytes = buffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+        if writeFailed {
+            Logger.shared.log("AudioPlayerRenderer", "Failed to enqueue decoded PCM")
+            self.endRequestingFrames()
+            self.stop()
+            self.audioPaused()
+            return
+        }
+        guard needsFrame else {
+            return
+        }
+
+        request.takingFrame = true
+        request.queue.async { [weak self] in
+            let result = request.takeFrame()
+            audioPlayerRendererQueue.async {
+                guard let self, self.requestingFramesContext === request else {
                     return
                 }
-                let _ = context.buffer.enqueue(UnsafeRawPointer(bytes), count: bytesToCopy)
-                context.bufferMaxChannelSampleIndex = sampleIndex + Int64(data.count / (2 * 2))
+                request.takingFrame = false
+                switch result {
+                case let .frame(frame):
+                    self.prepareSamples(frame.sampleBuffer)
+                case .restoreState, .skipFrame:
+                    break
+                case .noFrames, .finished:
+                    self.endRequestingFrames()
+                    return
+                }
+                self.checkBuffer()
             }
         }
     }
-    
+
+    private func prepareSamples(_ buffer: CMSampleBuffer) {
+        guard let block = CMSampleBufferGetDataBuffer(buffer) else {
+            return
+        }
+        let length = CMBlockBufferGetDataLength(block)
+        let pts = CMTimeConvertScale(CMSampleBufferGetPresentationTimeStamp(buffer), timescale: 44100, method: .roundAwayFromZero)
+        guard pts.isNumeric, length > 0, length.isMultiple(of: PendingAudioSamples.bytesPerFrame),
+              pts.value >= Int64.min + Int64(self.bufferSizeInSeconds * 44100) else {
+            return
+        }
+        var data = Data(count: length)
+        let copied = data.withUnsafeMutableBytes { bytes -> Bool in
+            guard let base = bytes.baseAddress else {
+                return false
+            }
+            return CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: base) == kCMBlockBufferNoErr
+        }
+        guard copied, let samples = PendingAudioSamples(data: data, sampleIndex: pts.value) else {
+            return
+        }
+        self.pendingSamples = samples
+
+        guard let tap = self.audioFeatureTap, tap.isActive else {
+            return
+        }
+        if tap.activation != self.audioFeatureTapPrimedActivation {
+            self.audioFeatureTapPrimedActivation = tap.activation
+            // The sole writer is this queue. Copy the held audio outside the render lock.
+            let (span, tailIndex) = self.bufferContext.with { context in
+                let span = context.buffer.tailSpan()
+                return (span, context.bufferMaxChannelSampleIndex - Int64(span.count / PendingAudioSamples.bytesPerFrame))
+            }
+            if let bytes = span.bytes, span.count > 0 {
+                tap.feed(Data(bytes: bytes, count: span.count), sampleIndex: tailIndex, restart: true)
+            }
+        }
+        tap.feed(data, sampleIndex: pts.value)
+    }
+
     fileprivate func beginRequestingFrames(queue: DispatchQueue, takeFrame: @escaping () -> MediaTrackFrameResult) {
         assert(audioPlayerRendererQueue.isCurrent())
         

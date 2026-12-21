@@ -96,4 +96,15 @@ final class MediaPlayerAudioFeatureTapTests: XCTestCase {
         }, count: 50)
         XCTAssertTrue(frames.contains(where: { abs($0.time - 10.0) < 1e-6 }), "no frame at the seek's place")
     }
+
+    func testExtremeTimestampJumpDoesNotStopFollowingAudio() {
+        let tap = MediaPlayerAudioFeatureTap()
+        let frames = self.collect(tap, feed: {
+            tap.feed(self.pcm(samples: 8), sampleIndex: Int64.min)
+            tap.feed(self.pcm(samples: 8), sampleIndex: Int64.max)
+            tap.feed(Data(count: 3), sampleIndex: 0)
+            tap.feed(self.pcm(samples: 8192), sampleIndex: 0)
+        }, count: 1)
+        XCTAssertFalse(frames.isEmpty)
+    }
 }

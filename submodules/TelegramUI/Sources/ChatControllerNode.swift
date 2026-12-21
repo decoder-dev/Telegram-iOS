@@ -5441,8 +5441,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.automaticAIProgress = progress
             controller.present(progress, in: .window(.root))
         }
+        let location = self.chatLocation
+        let sender = self.chatPresentationInterfaceState.currentSendAsPeerId
         let stillSendingSameDraft: () -> Bool = { [weak self, weak panel] in
-            guard let self, let panel, self.inputPanelNode === panel, panel.inputTextState.content == content,
+            guard let self, let panel, panel.isAIEnabled, self.inputPanelNode === panel, panel.inputTextState.content == content,
+                  self.chatLocation == location, self.automaticAIStylePeerId != nil,
+                  self.chatPresentationInterfaceState.currentSendAsPeerId == sender,
                   self.view.window != nil, UIApplication.shared.applicationState == .active,
                   self.automaticAIStyle == style, !ForkAIFeaturesSettings.hidden else {
                 return false
@@ -5454,8 +5458,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 && current.editMessage == nil && current.mediaDraftState == nil && current.postSuggestionState == nil
         }
         let entities = generateTextEntities(text.string, enabledTypes: .all, currentEntities: generateChatInputTextEntities(text, maxAnimatedEmojisInText: 0))
-        let fail: () -> Void = { [weak self, weak controller] in
-            guard let self, let controller else {
+        let fail: () -> Void = { [weak self, weak controller, weak request] in
+            guard let self, let controller, let request, self.automaticAISendRequest === request else {
                 return
             }
             self.cancelAutomaticAISend()
@@ -5466,7 +5470,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             controller.present(textAlertController(context: self.context, title: strings.TextProcessing_TitleEdit, text: strings.TextProcessing_AutomaticStyleSendError, actions: [
                 TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
                 TextAlertAction(type: .defaultAction, title: strings.TextProcessing_AutomaticStyleSendOriginal, action: { [weak self] in
-                    guard let self, stillSendingSameDraft() else {
+                    guard let self, self.automaticAISendRequest == nil, stillSendingSameDraft() else {
                         return
                     }
                     self.lastAIComposedContent = content
@@ -5476,8 +5480,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
         request.set((self.context.engine.messages.composeAIMessage(text: .plain(text: text.string, entities: entities), chatStyle: style)
         |> timeout(12.0, queue: .mainQueue(), alternate: .fail(.generic))
-        |> deliverOnMainQueue).start(next: { [weak self] result in
-            guard let self else {
+        |> deliverOnMainQueue).start(next: { [weak self, weak request] result in
+            guard let self, let request, self.automaticAISendRequest === request else {
                 return
             }
             guard stillSendingSameDraft() else {
@@ -5490,6 +5494,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
             self.cancelAutomaticAISend()
             self.applyAIComposeResult(result.text, activateInput: false)
+            guard self.textInputPanelNode?.inputTextState.content.plainText == rewritten else {
+                return
+            }
             send()
         }, error: { _ in
             fail()

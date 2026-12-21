@@ -16,7 +16,6 @@
     int _currentSourceChannelCount;
 
     SwrContext *_context;
-    NSUInteger _ratio;
     void *_buffer;
     int _bufferSize;
 }
@@ -48,12 +47,14 @@
     }
 }
 
+- (void)reset {
+    swr_free(&_context);
+    _currentSourceChannelCount = -1;
+}
+
 - (void)resetContextForChannelCount:(int)channelCount {
-    if (_context) {
-        swr_free(&_context);
-        _context = NULL;
-    }
-    
+    [self reset];
+
     #if LIBAVFORMAT_VERSION_MAJOR >= 59
     AVChannelLayout channelLayoutIn;
     av_channel_layout_default(&channelLayoutIn, channelCount);
@@ -61,7 +62,7 @@
     AVChannelLayout channelLayoutOut;
     av_channel_layout_default(&channelLayoutOut, _destinationChannelCount);
     
-    if (swr_alloc_set_opts2(
+    int result = swr_alloc_set_opts2(
         &_context,
         &channelLayoutOut,
         (enum AVSampleFormat)_destinationSampleFormat,
@@ -71,7 +72,10 @@
         (int)_sourceSampleRate,
         0,
         NULL
-    ) != 0) {
+    );
+    av_channel_layout_uninit(&channelLayoutIn);
+    av_channel_layout_uninit(&channelLayoutOut);
+    if (result < 0) {
         return;
     }
     #else
@@ -88,22 +92,33 @@
                                   NULL);
     #pragma clang diagnostic pop
     #endif
-    _currentSourceChannelCount = channelCount;
-    _ratio = MAX(1, _destinationSampleRate / MAX(_sourceSampleRate, 1)) * MAX(1, _destinationChannelCount / channelCount) * 2;
-    if (_context) {
-        swr_init(_context);
+    if (!_context || swr_init(_context) < 0) {
+        [self reset];
+        return;
     }
+    _currentSourceChannelCount = channelCount;
 }
 
 - (NSData * _Nullable)resample:(FFMpegAVFrame *)frame {
     AVFrame *frameImpl = (AVFrame *)[frame impl];
+    if (!frameImpl || !frameImpl->extended_data || frameImpl->nb_samples <= 0 ||
+        frameImpl->nb_samples > 8 * 1024 * 1024 || _destinationChannelCount <= 0 ||
+        _destinationSampleRate <= 0 || _destinationSampleFormat != FFMPEG_AV_SAMPLE_FMT_S16) {
+        return nil;
+    }
 
 #if LIBAVFORMAT_VERSION_MAJOR >= 59
     int numChannels = frameImpl->ch_layout.nb_channels;
 #else
     int numChannels = frameImpl->channels;
 #endif
-    if (numChannels != _currentSourceChannelCount) {
+    int rate = frameImpl->sample_rate > 0 ? frameImpl->sample_rate : _sourceSampleRate;
+    if (numChannels <= 0 || rate <= 0 || frameImpl->format < 0 || frameImpl->format >= AV_SAMPLE_FMT_NB) {
+        return nil;
+    }
+    if (numChannels != _currentSourceChannelCount || rate != _sourceSampleRate || frameImpl->format != (int)_sourceSampleFormat) {
+        _sourceSampleRate = rate;
+        _sourceSampleFormat = (enum FFMpegAVSampleFormat)frameImpl->format;
         [self resetContextForChannelCount:numChannels];
     }
 
@@ -111,7 +126,8 @@
         return nil;
     }
 
-    int64_t outSamples = (int64_t)frameImpl->nb_samples * (int64_t)_ratio;
+    // Let the active resampler account for fractional rates and buffered samples.
+    int outSamples = swr_get_out_samples(_context, frameImpl->nb_samples);
     // Cap at 8M samples per frame: ~10× larger than any legitimate codec
     // frame × resample ratio, bounds the per-frame buffer to ~32 MB (s16 stereo),
     // and rejects pathological inputs (e.g. 1 Hz source with a 65 KB FLAC block).
@@ -148,7 +164,11 @@
         return nil;
     }
     
-    return [[NSData alloc] initWithBytes:_buffer length:numFrames * _destinationChannelCount * 2];
+    size_t length = (size_t)numFrames * _destinationChannelCount * sizeof(int16_t);
+    if (length > (size_t)bufSize) {
+        return nil;
+    }
+    return [[NSData alloc] initWithBytes:_buffer length:length];
 }
 
 @end

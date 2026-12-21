@@ -435,7 +435,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                     },
                     deactivate: { [weak self] _ in
                         return Signal { subscriber in
-                            guard let self else {
+                            guard let self, self.audioSessionGeneration == audioSessionGeneration else {
                                 subscriber.putCompletion()
                                 return EmptyDisposable
                             }
@@ -470,6 +470,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             }
         } else {
             if let audioSessionDisposable = self.audioSessionDisposable {
+                self.audioSessionGeneration += 1
                 self.audioSessionDisposable = nil
                 audioSessionDisposable.dispose()
             }
@@ -483,6 +484,9 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                 audioRenderer.isMuted = self.isMuted
                 self.audioRenderer = audioRenderer
                 self.renderSynchronizer.addRenderer(audioRenderer)
+                // A muted preview may already be playing on the video clock.
+                // Apply the current rate once when the audio clock takes over.
+                self.needsRateReapply = true
                 self.loadedPartsMediaData.with { loadedPartsMediaData in
                     loadedPartsMediaData.audioBufferTimingState = nil
                 }
@@ -958,20 +962,18 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
 
     public func continueWithOverridingAmbientMode(isAmbient: Bool) {
         if self.isAmbientMode != isAmbient {
+            let timestamp = self.pendingSeekTimestamp ?? self.currentTime
+            let hadQueuedAudio = self.audioRenderer != nil
             self.isAmbientMode = isAmbient
-            
+            self.audioSessionGeneration += 1
             self.hasAudioSession = false
-            self.updateInternalState()
-            self.audioSessionDisposable?.dispose()
+            let previous = self.audioSessionDisposable
             self.audioSessionDisposable = nil
-            
-            let currentTimestamp: CMTime
-            if let pendingSeekTimestamp = self.pendingSeekTimestamp {
-                currentTimestamp = CMTimeMakeWithSeconds(pendingSeekTimestamp, preferredTimescale: 44000)
-            } else {
-                currentTimestamp = self.renderSynchronizer.currentTime()
-            }
-            self.seek(timestamp: currentTimestamp.seconds, play: nil)
+            previous?.dispose()
+            self.removeAudioRenderer()
+            // Refill the replacement renderer from the playhead, not from the
+            // end of the buffers already handed to the previous renderer.
+            self.seek(timestamp: timestamp, play: nil, notify: false, force: hadQueuedAudio)
         }
     }
 
@@ -1237,6 +1239,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             self.audioIsRequestingMediaData = true
             let loadedPartsMediaData = self.loadedPartsMediaData
             let audioTarget = audioRenderer
+            let seekId = self.seekId
             audioTarget.stopRequestingMediaData()
             audioTarget.requestMediaDataWhenReady(on: self.dataQueue.queue, using: { [weak self] in
                 if let loadedPartsMediaData = loadedPartsMediaData.unsafeGet() {
@@ -1245,7 +1248,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                         audioTarget.stopRequestingMediaData()
                         let didEnqueue = bufferFillResult.didEnqueue
                         Queue.mainQueue().async {
-                            guard let self else {
+                            guard let self, self.audioRenderer === audioTarget, self.seekId == seekId else {
                                 return
                             }
                             self.audioIsRequestingMediaData = false

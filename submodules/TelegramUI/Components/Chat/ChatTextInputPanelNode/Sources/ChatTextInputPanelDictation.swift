@@ -190,12 +190,30 @@ final class ChatTextInputPanelDictation {
 
     /// A message being rewritten on send: the request, then the new text coming in, then it goes.
     final class AISend {
-        /// What the user wrote, sent as it is when the rewrite fails and they tap send again.
-        let originalPlainText: String
+        let original: ChatInputContent
+        let matchesDestination: (ChatPresentationInterfaceState) -> Bool
         let disposable = MetaDisposable()
 
-        init(originalPlainText: String) {
-            self.originalPlainText = originalPlainText
+        init(original: ChatInputContent, state: ChatPresentationInterfaceState) {
+            self.original = original
+            let account = state.accountPeerId
+            let location = state.chatLocation
+            let sender = state.currentSendAsPeerId
+            let subject = state.subject
+            let reply = state.interfaceState.replyMessageSubject
+            let forwards = state.interfaceState.forwardMessageIds
+            let options = state.interfaceState.forwardOptionsState
+            let effect = state.interfaceState.sendMessageEffect
+            self.matchesDestination = { current in
+                return current.accountPeerId == account && current.chatLocation == location
+                    && current.currentSendAsPeerId == sender && current.subject == subject
+                    && current.interfaceState.replyMessageSubject == reply
+                    && current.interfaceState.forwardMessageIds == forwards
+                    && current.interfaceState.forwardOptionsState == options
+                    && current.interfaceState.sendMessageEffect == effect
+                    && current.interfaceState.editMessage == nil && current.interfaceState.mediaDraftState == nil
+                    && current.interfaceState.postSuggestionState == nil
+            }
         }
 
         deinit {

@@ -29,9 +29,24 @@ class MediaAndThemes(unittest.TestCase):
         self.assertIn("entities: entities), chatStyle: style)", panel)
         failure = panel.split("private func failAISend", 1)[1].split("self.aiSendBypassPlainText", 1)[0]
         self.assertIn("panel.confirmOriginalAfterAIError", failure)
-        self.assertLess(failure.index("panel.inputTextState.content == draft"), failure.index("panel.sendButtonPressed()"))
-        self.assertIn("current.chatLocation.peerId == peerId", failure)
+        self.assertLess(failure.index("self.canDeliver(aiSend, draft: aiSend.original) else"), failure.index("panel.sendButtonPressed()"))
+        self.assertIn("self.alwaysAISettings == settings", failure)
         self.assertIn("defer { self.isSendingRewritten = false }", failure)
+
+    def test_ai_send_checks_destination_and_draft_before_reveal_and_send(self):
+        folder = "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/"
+        request = source(folder + "ChatTextInputPanelDictation.swift").split("final class AISend", 1)[1].split("enum RewriteError", 1)[0]
+        for field in ("accountPeerId", "chatLocation", "currentSendAsPeerId", "subject",
+                      "interfaceState.replyMessageSubject", "interfaceState.forwardMessageIds",
+                      "interfaceState.forwardOptionsState", "interfaceState.sendMessageEffect"):
+            self.assertIn("current." + field + " == ", request)
+        panel = source(folder + "ChatTextInputPanelDictationAlwaysUse.swift")
+        validation = panel.split("private func canDeliver", 1)[1].split("private func showRewrittenText", 1)[0]
+        for condition in ("panel.view.window != nil", "request.matchesDestination(state)", "panel.inputTextState.content == draft"):
+            self.assertIn(condition, validation)
+        reveal, send = panel.split("private func showRewrittenText", 1)[1].split("private func sendRewritten", 1)
+        self.assertLess(reveal.index("canDeliver(aiSend, draft: aiSend.original)"), reveal.index("updateTextInputStateAndMode"))
+        self.assertLess(send.index("canDeliver(aiSend, draft: draft)"), send.index("panel.sendButtonPressed()"))
 
     def test_simulator_palettes(self):
         script = source("build-system/codemagic-sim-qa.sh")

@@ -11,7 +11,7 @@ final class FFMpegAudioFrameDecoder: MediaTrackFrameDecoder {
     private var resetDecoderOnNextFrame = true
     
     private let channelCount: Int
-    private let formatDescription: CMAudioFormatDescription
+    private let formatDescription: CMAudioFormatDescription?
     
     private var delayedFrames: [MediaTrackFrame] = []
     
@@ -46,7 +46,7 @@ final class FFMpegAudioFrameDecoder: MediaTrackFrameDecoder {
         var formatDescription: CMAudioFormatDescription?
         CMAudioFormatDescriptionCreate(allocator: nil, asbd: &outputDescription, layoutSize: MemoryLayout<AudioChannelLayout>.size, layout: &channelLayout, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &formatDescription)
         
-        self.formatDescription = formatDescription!
+        self.formatDescription = formatDescription
     }
     
     func decodeRaw(frame: MediaTrackDecodableFrame) -> Data? {
@@ -141,16 +141,18 @@ final class FFMpegAudioFrameDecoder: MediaTrackFrameDecoder {
     }
     
     private func convertAudioFrame(_ frame: FFMpegAVFrame) -> MediaTrackFrame? {
-        guard let data = self.swrContext.resample(frame) else {
+        guard let formatDescription = self.formatDescription, self.channelCount > 0,
+              let data = self.swrContext.resample(frame), !data.isEmpty, data.count.isMultiple(of: 2 * self.channelCount) else {
             return nil
         }
         
         var blockBuffer: CMBlockBuffer?
         
-        let bytes = malloc(data.count)!
+        guard let bytes = malloc(data.count) else { return nil }
         data.copyBytes(to: bytes.assumingMemoryBound(to: UInt8.self), count: data.count)
         let status = CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: bytes, blockLength: data.count, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: data.count, flags: 0, blockBufferOut: &blockBuffer)
-        if status != noErr {
+        guard status == noErr, let blockBuffer else {
+            free(bytes)
             return nil
         }
         
@@ -158,18 +160,20 @@ final class FFMpegAudioFrameDecoder: MediaTrackFrameDecoder {
         
         let pts = CMTime(value: frame.pts, timescale: self.timescale)
         
-        guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: blockBuffer!, formatDescription: self.formatDescription, sampleCount: data.count / (2 * self.channelCount), presentationTimeStamp: pts, packetDescriptions: nil, sampleBufferOut: &sampleBuffer) == noErr else {
+        guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: blockBuffer, formatDescription: formatDescription, sampleCount: data.count / (2 * self.channelCount), presentationTimeStamp: pts, packetDescriptions: nil, sampleBufferOut: &sampleBuffer) == noErr, let sampleBuffer else {
             return nil
         }
         
         let resetDecoder = self.resetDecoderOnNextFrame
         self.resetDecoderOnNextFrame = false
         
-        return MediaTrackFrame(type: .audio, sampleBuffer: sampleBuffer!, resetDecoder: resetDecoder, decoded: true)
+        return MediaTrackFrame(type: .audio, sampleBuffer: sampleBuffer, resetDecoder: resetDecoder, decoded: true)
     }
     
     func reset() {
         self.codecContext.flushBuffers()
+        self.swrContext.reset()
+        self.delayedFrames.removeAll(keepingCapacity: true)
         self.resetDecoderOnNextFrame = true
     }
     
