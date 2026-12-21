@@ -225,6 +225,7 @@ final class TabBarControllerNode: ASDisplayNode {
         transition.updateAlpha(node: self.disabledOverlayNode, alpha: value ? 0.0 : 1.0)
     }
     
+    private weak var outgoingBarSnapshot: UIView?
     private var compactForScrolling = false
 
     func setCompactForScrolling(_ compact: Bool) {
@@ -239,10 +240,12 @@ final class TabBarControllerNode: ASDisplayNode {
         self.compactForScrolling = next
         // Preserve the list's content inset while the labels disappear. A moving
         // bottom inset would also move the last row under the user's finger.
+        self.outgoingBarSnapshot?.removeFromSuperview()
         let oldFrame = view.frame
         let snapshot = UIAccessibility.isReduceMotionEnabled ? nil : view.snapshotView(afterScreenUpdates: false)
         let _ = self.updateImpl(params: params, transition: .immediate)
         if let snapshot, oldFrame != view.frame {
+            self.outgoingBarSnapshot = snapshot
             snapshot.frame = oldFrame
             snapshot.isUserInteractionEnabled = false
             snapshot.accessibilityElementsHidden = true
@@ -250,6 +253,9 @@ final class TabBarControllerNode: ASDisplayNode {
             snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.16, removeOnCompletion: false, completion: { [weak snapshot] _ in
                 snapshot?.removeFromSuperview()
             })
+            let scale: CGFloat = next ? 1.06 : 0.94
+            view.layer.animateScale(from: scale, to: 1.0, duration: 0.2)
+            snapshot.layer.animateScale(from: 1.0, to: 1.0 / scale, duration: 0.16)
             view.layer.animateAlpha(from: 0.0, to: view.alpha, duration: 0.16)
         }
     }

@@ -33,8 +33,19 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
     #if targetEnvironment(simulator)
     if arguments.contains("--ui-test-playback"), let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
         let isMusic = screen == "chat:user:1001:profile"
+        let diagnosticURL = documents.appendingPathComponent("ui-test-player.log")
+        try? Data().write(to: diagnosticURL)
         let _ = (context.sharedContext.mediaManager.globalMediaPlayerState
+        |> deliverOnMainQueue
         |> filter { value in
+            var line = "idle"
+            if let (_, playback, type) = value {
+                line = "\(type) loading"
+                if case let .state(state) = playback {
+                    line = "\(type) \(state.status.status) \(state.status.timestamp)/\(state.status.duration) sound=\(state.status.soundEnabled)"
+                }
+            }
+            try? Data(line.utf8).write(to: diagnosticURL, options: .atomic)
             guard let (_, playback, type) = value, case let .state(state) = playback,
                   type == (isMusic ? .music : .voice), case .playing = state.status.status else {
                 return false

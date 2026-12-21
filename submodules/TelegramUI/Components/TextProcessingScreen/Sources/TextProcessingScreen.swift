@@ -480,6 +480,7 @@ final class TextProcessingContentComponent: Component {
         }
         
         private func setAlwaysUse(_ isOn: Bool) {
+            guard self.isAlwaysUseOn != isOn else { return }
             self.isAlwaysUseOn = isOn
             if isOn {
                 let settings = self.currentAlwaysUseSettings()
@@ -1499,11 +1500,8 @@ final class TextProcessingContentComponent: Component {
                                 theme: theme,
                                 style: .glass,
                                 title: AnyComponent(VStack(alwaysUseTitleItems, alignment: .left, spacing: 2.0)),
-                                accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.isAlwaysUseOn, action: { [weak self] _ in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.setAlwaysUse(!self.isAlwaysUseOn)
+                                accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.isAlwaysUseOn, action: { [weak self] value in
+                                    self?.setAlwaysUse(value)
                                 })),
                                 action: { [weak self] _ in
                                     guard let self else { return }

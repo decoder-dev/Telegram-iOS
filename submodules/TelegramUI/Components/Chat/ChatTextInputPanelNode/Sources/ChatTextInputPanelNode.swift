@@ -429,6 +429,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private let hapticFeedback = HapticFeedback()
     
     public var isAIEnabled: Bool = false
+    public var automaticStyleUpdated: ((AiComposeChatStyle?) -> Void)?
+    public var isSendingRewrittenText: Bool {
+        return self.dictationStorage?.isSendingRewritten == true
+    }
+
+    public func skipAutomaticRewriteOnce(forText text: String) {
+        self.dictation.skipAlwaysAIRewrite(forText: text)
+    }
 
     /// A control floating over the panel (the dictation's Enhance control), in the panel: the chat lines its own
     /// floating buttons up with it.
@@ -2051,6 +2059,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.alwaysAIPeerId = peerId
         guard let peerId, let context = self.context else {
             self.alwaysAIDisposable.set(nil)
+            self.automaticStyleUpdated?(nil)
             self.dictationStorage?.alwaysAISettingsUpdated(nil, isInitial: true)
             return
         }
@@ -2059,14 +2068,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.alwaysAIDisposable.set((context.engine.data.subscribe(
             TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: peerId)
         )
-        |> map { style -> TextProcessingAlwaysUseSettings? in
-            return style.flatMap(TextProcessingAlwaysUseSettings.init(chatStyle:))
-        }
         |> distinctUntilChanged
-        |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
-            guard let self else {
+        |> deliverOnMainQueue).startStrict(next: { [weak self] style in
+            guard let self, self.alwaysAIPeerId == peerId else {
                 return
             }
+            self.automaticStyleUpdated?(style)
+            let settings = style.flatMap(TextProcessingAlwaysUseSettings.init(chatStyle:))
             if settings != nil || self.dictationStorage != nil {
                 self.dictation.alwaysAISettingsUpdated(settings, isInitial: isInitial)
             }

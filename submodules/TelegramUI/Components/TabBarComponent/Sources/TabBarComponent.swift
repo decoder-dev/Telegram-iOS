@@ -1735,7 +1735,8 @@ private final class ItemComponent: Component {
                     foregroundColor: component.theme.rootController.tabBar.badgeTextColor,
                     font: Font.regular(floor(component.contentFontSize * 13.0 / 17.0))
                 )
-                let badgeFrame = CGRect(origin: CGPoint(x: iconMaxX - badgeSize.width - 1.0, y: 5.0 + badgeOffsetY), size: badgeSize)
+                let badgeX = max(0.0, min(iconMaxX - 5.0, availableSize.width - badgeSize.width - 1.0))
+                let badgeFrame = CGRect(origin: CGPoint(x: badgeX, y: max(1.0, 2.0 + badgeOffsetY)), size: badgeSize)
                 do {
                     let badgeView = badge
                     if badgeView.superview == nil {

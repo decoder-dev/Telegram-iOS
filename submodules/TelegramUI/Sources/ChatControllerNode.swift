@@ -1271,17 +1271,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         } else if let peerId = self.chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
             self.textInputPanelNode?.isAIEnabled = true
         }
-        if let peerId = self.automaticAIStylePeerId {
-            self.automaticAIStyleDisposable = (self.context.engine.data.subscribe(
-                TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: peerId)
-            )
-            |> deliverOnMainQueue).start(next: { [weak self] style in
-                guard let self, self.automaticAIStyle != style else {
-                    return
-                }
-                self.automaticAIStyle = style
-                self.cancelAutomaticAISend()
-            })
+        self.textInputPanelNode?.automaticStyleUpdated = { [weak self] style in
+            guard let self, self.automaticAIStyle != style else {
+                return
+            }
+            self.automaticAIStyle = style
+            self.cancelAutomaticAISend()
         }
         self.textInputPanelNode?.textInputAccessoryPanel = textInputAccessoryPanel
         self.textInputPanelNode?.textInputContextPanel = textInputContextPanel
@@ -1387,7 +1382,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         let liveCount = ChatControllerNode.liveInstanceCount.modify { $0 - 1 }
         Logger.shared.log("Chat", "closed live=\(liveCount)")
 
-        self.automaticAIStyleDisposable?.dispose()
         self.automaticAISendRequest?.dispose()
         self.companionSettingsDisposable?.dispose()
         self.interactiveEmojisDisposable?.dispose()
@@ -5380,7 +5374,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
 
     var offlineDictation: OfflineChatDictation?
     private var automaticAIStyle: AiComposeChatStyle?
-    private var automaticAIStyleDisposable: Disposable?
     private var automaticAISendRequest: MetaDisposable?
     private var automaticAIProgress: ViewController?
     private var lastAIComposedContent: ChatInputContent?
@@ -5401,7 +5394,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     }
 
     private func rewriteBeforeSending(_ state: ChatInterfaceState, panel: ChatTextInputPanelNode, send: @escaping () -> Void) -> Bool {
-        guard !ForkAIFeaturesSettings.hidden, panel.isAIEnabled,
+        #if targetEnvironment(simulator)
+        if CommandLine.arguments.contains("--ui-test-ai-composer"), let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let flags = [panel.isAIEnabled, self.automaticAIStyle != nil, self.automaticAIStylePeerId != nil, panel.isSendingRewrittenText, self.lastAIComposedContent == state.composeInputState.content, state.composeInputState.content.isEntityExpressible()]
+            try? Data(String(describing: flags).utf8).write(to: dir.appendingPathComponent("ui-test-ai.log"), options: .atomic)
+        }
+        #endif
+        guard !ForkAIFeaturesSettings.hidden, panel.isAIEnabled, !panel.isSendingRewrittenText,
               let style = self.automaticAIStyle, self.automaticAIStylePeerId != nil,
               state.editMessage == nil, state.mediaDraftState == nil, state.postSuggestionState == nil,
               state.forwardMessageIds?.isEmpty != false,
@@ -5620,6 +5619,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     func applyAIComposeResult(_ text: ComposedRichMessage, activateInput: Bool) {
         let state = chatTextInputState(fromComposedRichMessage: text)
         self.lastAIComposedContent = state.content
+        self.textInputPanelNode?.skipAutomaticRewriteOnce(forText: state.content.plainText)
         let previousContent = self.textInputPanelNode?.inputTextState.content
         if let interfaceInteraction = self.interfaceInteraction {
             interfaceInteraction.updateTextInputStateAndMode { _, inputMode in
@@ -6683,6 +6683,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     }
     
     func prepareSwitchToChatLocation(chatLocation: ChatLocation, historyNode: ChatHistoryListNodeImpl, animationDirection: ChatControllerAnimateInnerChatSwitchDirection?) {
+        if self.chatLocation.peerId != chatLocation.peerId {
+            self.cancelAutomaticAISend()
+            self.automaticAIStyle = nil
+            self.lastAIComposedContent = nil
+        }
         self.chatLocation = chatLocation
         if historyNode === self.historyNode {
             historyNode.updateChatLocation(chatLocation: chatLocation)

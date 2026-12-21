@@ -3128,6 +3128,11 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
         
+        // The visible track sits above the decoration and expanded avatar hit regions.
+        if self.state?.isEditing != true, self.regularContentNode.alpha > 0.01, let musicView = self.music?.view,
+           musicView.superview != nil, let track = musicView.hitTest(self.view.convert(point, to: musicView), with: event) {
+            return track
+        }
         if let result = self.buttonsContainerNode.view.hitTest(self.view.convert(point, to: self.buttonsContainerNode.view), with: event) {
             return result
         }
@@ -3140,9 +3145,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             return result
         }
 
-        if let musicView = self.music?.view, let result = musicView.hitTest(self.view.convert(point, to: musicView), with: event) {
-            return result
-        }
+
         
         if result == self.view || result == self.regularContentNode.view || result == self.editingContentNode.view {
             return nil

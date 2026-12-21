@@ -474,12 +474,24 @@ def profile_music_and_avatar(sim):
             raise AssertionError(f"Profile actions overlap music in {identifier}: {call_frame} and {music_frame}")
 
 
+def check_playback(sim, marker, screen, name):
+    try:
+        sim.wait_for_marker(marker, screen, 20)
+    finally:
+        log = marker.with_name("ui-test-player.log")
+        if log.exists():
+            (sim.output / f"{sim.appearance}-{name}.playback.log").write_bytes(log.read_bytes())
+
+
 def profile_music_playback(sim):
     screen = "chat:user:1001:profile"
     sim.launch_screen(screen, sim.appearance, "--ui-test-playback")
     marker = sim.marker("ui-test-playback.done")
-    sim.tap("play the synthetic profile track", has_label("Simulator Profile Track QA Artist"))
-    sim.wait_for_marker(marker, screen, 20)
+    track = has_label("Simulator Profile Track QA Artist")
+    sim.wait("profile track before avatar expansion settles", track)
+    time.sleep(1.0)
+    sim.tap("play the synthetic profile track", track)
+    check_playback(sim, marker, screen, "profile-music")
 
 
 def round_video_playback(sim):
@@ -489,7 +501,7 @@ def round_video_playback(sim):
     x, y, width, height = frame(sim.wait("incoming round video", lambda node:
         (node.get("AXUniqueId") or "").startswith("message.") and frame(node)[3] > 100))
     sim.tap_at(x + min(width / 2, height / 2 + 12), y + height / 2)
-    sim.wait_for_marker(marker, screen, 20)
+    check_playback(sim, marker, screen, "round-video")
 
 
 def saved_chats_and_links(sim):
@@ -622,7 +634,13 @@ def automatic_ai_composer(sim):
 
     type_draft("AI automatic draft")
     sim.tap("Send new draft", send, bottom=True)
-    sim.wait("automatically edited message", message("Edited: AI automatic draft"))
+    try:
+        sim.wait("automatically edited message", message("Edited: AI automatic draft"))
+    finally:
+        data = Path(sim.simctl("get_app_container", sim.bundle_id, "data"))
+        flags = data / "Documents" / "ui-test-ai.log"
+        if flags.exists():
+            (sim.output / f"{sim.appearance}-automatic-ai.log").write_bytes(flags.read_bytes())
     type_draft("AI offline failure")
     sim.tap("Send with offline AI", send, bottom=True)
     original = has_label("Send Original")
@@ -1201,6 +1219,16 @@ def main():
                         sim.simctl("shutdown", check=False)
                         sim.ensure_ready(appearance)
                         sim.seed(news=True)
+                        result = run_test(sim, test, appearance, screen)
+                    if (disposable and test is automatic_ai_composer and not result["passed"]
+                            and any(s in result["failure"] for s in ("current state: Shutdown", "is not booted"))):
+                        (args.output / f"{appearance}-ai-interruption.json").write_text(json.dumps(result), encoding="utf-8")
+                        movie = args.output / f"{appearance}-automatic-ai-composer.mp4"
+                        if movie.exists():
+                            movie.rename(movie.with_suffix(".interrupted"))
+                        sim.appearance = None
+                        sim.ensure_ready(appearance)
+                        sim.seed()
                         result = run_test(sim, test, appearance, screen)
                     if (disposable and test is individual_chat_lock and not result["passed"]
                             and any(s in result["failure"] for s in ("current state: Shutdown", "is not booted"))):

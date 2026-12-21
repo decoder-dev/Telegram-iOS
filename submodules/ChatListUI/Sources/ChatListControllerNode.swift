@@ -2569,6 +2569,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.inlineStackContainerNode?.currentItemNode.clearHighlightAnimated(true)
     }
     
+    private var tabBarDragAnchor: CGFloat?
     private var contentOffsetSyncLockedIn: Bool = false
     
     func willScrollToTop() {
@@ -2591,12 +2592,21 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             case .unknown: nearTop = false
             }
             if nearTop || self.searchDisplayController != nil {
+                self.tabBarDragAnchor = nil
                 bar.setCompactForScrolling(false, from: controller)
             } else if listView.isDragging {
-                let velocity = listView.scroller.panGestureRecognizer.velocity(in: listView.view)
-                if abs(velocity.y) > max(120.0, abs(velocity.x)) {
-                    bar.setCompactForScrolling(velocity.y < 0.0, from: controller)
+                let pan = listView.scroller.panGestureRecognizer
+                let velocity = pan.velocity(in: listView.view)
+                let y = pan.translation(in: listView.view).y
+                let anchor = self.tabBarDragAnchor ?? y
+                self.tabBarDragAnchor = anchor
+                let delta = y - anchor
+                if abs(delta) >= 24.0, delta * velocity.y > 0.0, abs(velocity.y) > max(120.0, abs(velocity.x)) {
+                    self.tabBarDragAnchor = y
+                    bar.setCompactForScrolling(delta < 0.0, from: controller)
                 }
+            } else {
+                self.tabBarDragAnchor = nil
             }
         }
 
@@ -2731,6 +2741,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
     
     private func contentScrollingEnded(listView: ListView, isPrimary: Bool) -> Bool {
+        if isPrimary {
+            self.tabBarDragAnchor = nil
+        }
         if !isPrimary || self.inlineStackContainerNode == nil {
         } else {
             return false
