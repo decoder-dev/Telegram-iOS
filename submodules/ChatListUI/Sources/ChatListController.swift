@@ -7266,12 +7266,21 @@ private final class ChatListLocationContext {
         let appearanceState = combineLatest(peerStatus, accountPeer, appearanceChanges, hiddenTabBar)
         
         let networkState: Signal<AccountNetworkState, NoError>
-        #if DEBUG && false
-        networkState = .single(AccountNetworkState.connecting(proxy: nil)) |> then(.single(AccountNetworkState.updating(proxy: nil)) |> delay(2.0, queue: .mainQueue())) |> then(.single(AccountNetworkState.online(proxy: nil)) |> delay(2.0, queue: .mainQueue())) |> then(.complete() |> delay(2.0, queue: .mainQueue())) |> restart
-        #elseif DEBUG && false
-        networkState = .single(AccountNetworkState.connecting(proxy: nil))
+        #if targetEnvironment(simulator)
+        let realNetworkState: Signal<AccountNetworkState, NoError>
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--ui-test"), arguments.contains("chats-sync") {
+            realNetworkState = Signal<AccountNetworkState, NoError>.single(.connecting(proxy: nil))
+            |> then(.single(.updating(proxy: nil)) |> delay(2.0, queue: .mainQueue()))
+            |> then(.single(.online(proxy: nil)) |> delay(2.0, queue: .mainQueue()))
+            |> then(.complete() |> delay(2.0, queue: .mainQueue()))
+            |> restart
+        } else {
+            realNetworkState = context.account.networkState
+        }
         #else
         let realNetworkState = context.account.networkState
+        #endif
         networkState = Signal { subscriber in
             let currentValue = Atomic<AccountNetworkState?>(value: nil)
             let disposable = (realNetworkState
@@ -7300,7 +7309,6 @@ private final class ChatListLocationContext {
                 disposable.dispose()
             }
         }
-        #endif
         
         switch location {
         case .chatList:

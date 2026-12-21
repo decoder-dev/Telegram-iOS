@@ -21,7 +21,7 @@ public final class TitleActivityIndicatorComponent: Component {
     }
     
     public final class View: UIView {
-        private let indicator = ActivityIndicator(type: .chatListStatus(.clear), speed: .slow)
+        private let indicator = ActivityIndicator(type: .chatListStatus(.clear), speed: .regular)
 
         public override init(frame: CGRect) {
             super.init(frame: frame)

@@ -277,7 +277,7 @@ for appearance in light dark; do
   theme=day
   if [ "$appearance" = dark ]; then theme=night; fi
   xcrun simctl ui "$UDID" appearance "$appearance"
-  for target in chat:user:1001:roundtrip chat:user:1002:keyboard chat:user:1002:reply \
+  for target in chats-sync chat:user:1001:roundtrip chat:user:1002:keyboard chat:user:1002:reply \
       saved-chats:roundtrip search chat:user:1001:profile extras:appearance; do
     capture "$appearance" "$theme" "$target" "" video
   done

@@ -261,7 +261,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         self.titleNode.isOpaque = false
         self.titleNode.isUserInteractionEnabled = false
         
-        self.activityIndicator = ActivityIndicator(type: Self.networkActivityIndicatorType(theme: theme), speed: .slow)
+        self.activityIndicator = ActivityIndicator(type: Self.networkActivityIndicatorType(theme: theme), speed: .regular)
         let activityIndicatorSize = self.activityIndicator.measure(CGSize(width: 100.0, height: 100.0))
         self.activityIndicator.frame = CGRect(origin: CGPoint(), size: activityIndicatorSize)
         

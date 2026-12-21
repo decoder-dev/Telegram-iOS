@@ -765,7 +765,7 @@ public final class StoryPeerListComponent: Component {
                 return
             }
             let titleIconSpacing: CGFloat = 4.0
-            let titleIndicatorSpacing: CGFloat = 8.0
+            let titleIndicatorSpacing: CGFloat = 6.0
             
             var realTitleContentWidth: CGFloat = 0.0
             
@@ -1012,7 +1012,8 @@ public final class StoryPeerListComponent: Component {
             if collapsedItemCount > 0 {
                 targetCollapsedContentWidth = 1.0 * collapsedItemWidth + (collapsedItemDistance) * max(0.0, collapsedItemCount - 1.0)
             }
-            let activityCollapsedContentWidth: CGFloat = 16.0 + titleIndicatorSpacing
+            // Central content already includes titleContentSpacing.
+            let activityCollapsedContentWidth = 22.0 + titleIndicatorSpacing - titleContentSpacing
             let collapsedContentWidth = activityCollapsedContentWidth * collapsedState.activityFraction + targetCollapsedContentWidth * (1.0 - collapsedState.activityFraction)
             
             let collapseEndIndex = collapseStartIndex + max(0, Int(collapsedItemCount) - 1)
@@ -1569,7 +1570,7 @@ public final class StoryPeerListComponent: Component {
             }
             
             if let titleIndicatorSize, let titleIndicatorView = self.titleIndicatorView?.view {
-                let titleIndicatorFrame = CGRect(origin: CGPoint(x: titleContentOffset - titleIndicatorSize.width - 6.0, y: collapsedItemOffsetY + 14.0 + floor((56.0 - titleIndicatorSize.height) * 0.5)), size: titleIndicatorSize)
+                let titleIndicatorFrame = CGRect(origin: CGPoint(x: titleContentOffset - titleIndicatorSize.width - titleIndicatorSpacing, y: collapsedItemOffsetY + 14.0 + floor((56.0 - titleIndicatorSize.height) * 0.5)), size: titleIndicatorSize)
                 if titleIndicatorView.superview == nil {
                     self.addSubview(titleIndicatorView)
                 }
@@ -1790,6 +1791,8 @@ public final class StoryPeerListComponent: Component {
                 let duration: Double
                 if let durationValue = animationHint?.duration {
                     duration = durationValue
+                } else if component.titleHasActivity && previousComponent.titleHasActivity && component.title != previousComponent.title && component.unlocked == previousComponent.unlocked {
+                    duration = 0.16
                 } else if component.unlocked {
                     duration = 0.35
                 } else {
@@ -1810,7 +1813,7 @@ public final class StoryPeerListComponent: Component {
                         let previousImageView = UIImageView(image: previousImage)
                         previousImageView.layer.anchorPoint = self.titleView.layer.anchorPoint
                         self.disappearingTitleViews.append(TitleAnimationState(
-                            duration: duration,
+                            duration: duration * UIView.animationDurationFactor(),
                             startTime: timestamp,
                             fromFraction: fromFraction,
                             toFraction: 0.0,
