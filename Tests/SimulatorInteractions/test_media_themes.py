@@ -78,3 +78,27 @@ class MediaAndThemes(unittest.TestCase):
         bubble = source("submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift")
         failure = bubble.split("engine.messages.summarizeMessage(", 1)[1].split("private func updateVisibility", 1)[0]
         self.assertLess(failure.index("summarizedMessageIds.remove"), failure.index("case .limitExceededPremium"))
+
+    def test_ai_actions_are_bound_before_touch(self):
+        screen = source("submodules/TelegramUI/Components/TextProcessingScreen/Sources/TextProcessingScreen.swift")
+        update = screen.split("func update(component: ActionButtonsComponent,", 1)[1]
+        for action in ("component.action?()", "component.sendAction?()", "component.longPressSendAction?("):
+            self.assertLess(update.index("self.component = component"), update.index(action))
+
+    def test_keyboard_runs_on_both_appearances_before_typing(self):
+        import tempfile
+        from unittest.mock import patch
+        from tools import simulator_interactions as qa
+
+        events = []
+        def run(sim, test, appearance, screen=None):
+            events.append((test.__name__, appearance))
+            return {"passed": True}
+
+        with tempfile.TemporaryDirectory() as output, patch.object(qa, "Simulator"), patch.object(qa, "run_test", run), patch("builtins.print"):
+            with patch("sys.argv", ["qa", "--udid", "mock", "--bundle-id", "app", "--axe", "axe", "--output", output]):
+                self.assertEqual(qa.main(), 0)
+        self.assertEqual(len(set(events)), 2 * len(qa.SIGNED_IN_TESTS) + 1)
+        for appearance in ("light", "dark"):
+            for test in ("keyboard_sticker_switch", "sticker_panel_reply", "long_message_menu_with_keyboard"):
+                self.assertLess(events.index((test, appearance)), events.index(("phone_entry", "light")))

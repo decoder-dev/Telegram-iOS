@@ -208,7 +208,15 @@ class Simulator:
                    "--end-y", str(round(y)), "--duration", "0.35")
 
     def snapshot(self, name):
-        self.simctl("io", "screenshot", str(self.output / f"{name}.png"))
+        target = self.output / f"{name}.png"
+        for attempt in range(2):
+            try:
+                self.simctl("io", "screenshot", str(target))
+                break
+            except subprocess.TimeoutExpired:
+                if attempt:
+                    raise
+                time.sleep(2)
         try:
             tree = self.screen()
         except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
@@ -768,6 +776,7 @@ def news_feed(sim):
     sim.wait("recommended post is visible again", recommended_post)
 
     sim.tap("return to Chats", has_label("Chats"), bottom=True)
+    sim.wait("chat list restored before reopening News", MARIA)
     sim.tap("reopen the preloaded News tab", news_tab, bottom=True)
     sim.wait("recommended post stays available after reopening News", recommended_post)
 
@@ -856,6 +865,7 @@ def gallery_selection(sim):
 
 def long_message_menu_with_keyboard(sim):
     sim.wait("focused editor with the seeded draft", lambda node: INPUT(node) and has_text("A short draft")(node))
+    wait_for_keyboard(sim, "keyboard visible before opening message actions")
     def edited_message():
         return frame(sim.wait("outgoing edited fixture message",
                               lambda node: (node.get("AXUniqueId") or "").startswith("message.") and
@@ -1130,15 +1140,24 @@ def main():
         results.append(result)
         (args.output / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    expected = len(appearances) * len(signed_in_tests) + int(run_phone_entry)
     try:
+        # A simulated USB key can hide the software keyboard across launches and reboots.
+        # Finish both appearances before even the first phone-number keystroke.
+        keyboard_tests = (keyboard_sticker_switch, sticker_panel_reply, long_message_menu_with_keyboard)
+        for appearance in appearances:
+            for test, screen in signed_in_tests:
+                if test not in keyboard_tests:
+                    continue
+                sim.stop()
+                sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
+                sim.appearance = appearance
+                sim.seed()
+                record_result(run_test(sim, test, appearance, screen))
+        signed_in_tests = tuple(pair for pair in signed_in_tests if pair[0] not in keyboard_tests)
         if run_phone_entry:
             sim.simctl("ui", "appearance", "light")
             record_result(run_test(sim, phone_entry, "light"))
-            if disposable and signed_in_tests:
-                # Phone entry injects hardware keys before the first software-keyboard scenario.
-                sim.stop()
-                sim.simctl("shutdown", check=False)
-                sim.ensure_ready("light")
         if signed_in_tests:
             for appearance in appearances:
                 if disposable and appearance != appearances[0]:
@@ -1167,10 +1186,22 @@ def main():
                         if disposable:
                             sim.reset_test_keychain(appearance)
                         sim.seed()
-                    elif test in (composer, automatic_ai_composer, sticker_panel_reply, composer_paste):
+                    elif test in (composer, automatic_ai_composer, composer_paste):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
                     result = run_test(sim, test, appearance, screen)
+                    if (disposable and test is news_feed and not result["passed"]
+                            and any(token in result["failure"] for token in ("describe-ui", "timed out", ".mp4 is empty"))):
+                        # Repeat only the isolated local feed, never individual taps or sends.
+                        (args.output / f"{appearance}-news-interruption.json").write_text(json.dumps(result), encoding="utf-8")
+                        movie = args.output / f"{appearance}-news-feed.mp4"
+                        if movie.exists() and movie.stat().st_size:
+                            movie.rename(movie.with_suffix(".first.mp4"))
+                        sim.stop()
+                        sim.simctl("shutdown", check=False)
+                        sim.ensure_ready(appearance)
+                        sim.seed(news=True)
+                        result = run_test(sim, test, appearance, screen)
                     if (disposable and test is individual_chat_lock and not result["passed"]
                             and any(s in result["failure"] for s in ("current state: Shutdown", "is not booted"))):
                         # Only retry the full offline scenario after resetting its credentials and fixture.
@@ -1185,7 +1216,6 @@ def main():
         sim.stop()
     passed = sum(result["passed"] for result in results)
     print(f"{passed}/{len(results)} simulator interaction scenarios passed")
-    expected = len(appearances) * len(signed_in_tests) + int(run_phone_entry)
     return 0 if len(results) == expected and passed == expected else 1
 
 

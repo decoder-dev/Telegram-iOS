@@ -110,6 +110,8 @@ PICK="$(echo "$RUNTIMES" | jq -r '
 test -n "$PICK"
 RUNTIME="${PICK%% *}"
 DEVICE_TYPE="${PICK##* }"
+# On this disposable macOS builder, keep text input tests on the software keyboard.
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 echo "Runtime: $RUNTIME"
 echo "Device type: $DEVICE_TYPE"
 for attempt in 1 2; do

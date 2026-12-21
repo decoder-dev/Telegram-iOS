@@ -3061,6 +3061,8 @@ private final class ActionButtonsComponent: Component {
         }
         
         func update(component: ActionButtonsComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            // Both buttons resolve their actions from the current editor configuration.
+            self.component = component
             self.state = state
             
             let spacing: CGFloat = 10.0
