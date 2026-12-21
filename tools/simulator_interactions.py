@@ -478,6 +478,10 @@ def check_playback(sim, marker, screen, name):
     try:
         sim.wait_for_marker(marker, screen, 20)
     finally:
+        trace = marker.with_name("ui-test-player-events.log")
+        if trace.exists():
+            (sim.output / f"{sim.appearance}-{name}.events.log").write_bytes(trace.read_bytes())
+            trace.unlink()
         log = marker.with_name("ui-test-player.log")
         if log.exists():
             (sim.output / f"{sim.appearance}-{name}.playback.log").write_bytes(log.read_bytes())
@@ -1091,6 +1095,12 @@ SIGNED_IN_TESTS = (
 )
 
 
+def simulator_stopped(failure):
+    return bool(failure and any(token in failure.lower() for token in (
+        "current state: shutdown", "is not booted", "current state: shutting down", "| shutdown |"
+    )))
+
+
 def run_test(sim, test, appearance, screen=None):
     sim.appearance = appearance
     name = f"{appearance}-{test.__name__.replace('_', '-')}"
@@ -1106,7 +1116,7 @@ def run_test(sim, test, appearance, screen=None):
     except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
         failure = str(error)
 
-    if failure and ("current state: Shutdown" in failure or "is not booted" in failure):
+    if simulator_stopped(failure):
         # There is no screen to capture. Preserve the original failure.
         print(f"FAIL {failure} {name}", flush=True)
         return {"scenario": name, "passed": False, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
@@ -1220,15 +1230,17 @@ def main():
                         sim.ensure_ready(appearance)
                         sim.seed(news=True)
                         result = run_test(sim, test, appearance, screen)
-                    if (disposable and test is automatic_ai_composer and not result["passed"]
-                            and any(s in result["failure"] for s in ("current state: Shutdown", "is not booted"))):
-                        (args.output / f"{appearance}-ai-interruption.json").write_text(json.dumps(result), encoding="utf-8")
-                        movie = args.output / f"{appearance}-automatic-ai-composer.mp4"
+                    if (disposable and test in (automatic_ai_composer, archive_gestures, message_actions)
+                            and not result["passed"] and simulator_stopped(result["failure"])):
+                        # Recreate the complete offline scenario, never replay an individual gesture.
+                        name = result["scenario"]
+                        (args.output / f"{name}-interruption.json").write_text(json.dumps(result), encoding="utf-8")
+                        movie = args.output / f"{name}.mp4"
                         if movie.exists():
                             movie.rename(movie.with_suffix(".interrupted"))
                         sim.appearance = None
                         sim.ensure_ready(appearance)
-                        sim.seed()
+                        sim.seed(archive_gestures=test is archive_gestures)
                         result = run_test(sim, test, appearance, screen)
                     if (disposable and test is individual_chat_lock and not result["passed"]
                             and any(s in result["failure"] for s in ("current state: Shutdown", "is not booted"))):

@@ -1455,12 +1455,14 @@ public protocol ChannelMembersSearchController: ViewController {
 }
 
 public final class TextProcessingScreenSendContextActions {
+    public let styleSaved: ((AiComposeChatStyle?) -> Void)?
     public let peerId: EnginePeer.Id
     public let send: (ComposedRichMessage, ChatSendMessageActionSheetController.SendMode, ChatSendMessageActionSheetController.SendParameters?) -> Void
     public let schedule: (ComposedRichMessage, ChatSendMessageActionSheetController.SendParameters?) -> Void
     
-    public init(peerId: EnginePeer.Id, send: @escaping (ComposedRichMessage, ChatSendMessageActionSheetController.SendMode, ChatSendMessageActionSheetController.SendParameters?) -> Void, schedule: @escaping (ComposedRichMessage, ChatSendMessageActionSheetController.SendParameters?) -> Void) {
+    public init(peerId: EnginePeer.Id, styleSaved: ((AiComposeChatStyle?) -> Void)? = nil, send: @escaping (ComposedRichMessage, ChatSendMessageActionSheetController.SendMode, ChatSendMessageActionSheetController.SendParameters?) -> Void, schedule: @escaping (ComposedRichMessage, ChatSendMessageActionSheetController.SendParameters?) -> Void) {
         self.peerId = peerId
+        self.styleSaved = styleSaved
         self.send = send
         self.schedule = schedule
     }

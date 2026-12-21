@@ -110,6 +110,20 @@ private final class MediaPlayerAudioRendererContext {
 }
 
 private final class MediaPlayerContext {
+    #if targetEnvironment(simulator)
+    private func tracePlayback(_ event: String) {
+        guard CommandLine.arguments.contains("--ui-test-playback"),
+              let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let url = directory.appendingPathComponent("ui-test-player-events.log")
+        let line = "\(CACurrentMediaTime()) \(ObjectIdentifier(self)) \(event) sound=\(self.enableSound)\n"
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try? Data(line.utf8).write(to: url)
+        } else if let file = FileHandle(forWritingAtPath: url.path) {
+            defer { file.closeFile() }
+            if file.seekToEndOfFile() < 16384 { file.write(Data(line.utf8)) }
+        }
+    }
+    #endif
     private let queue: Queue
     private let audioSessionManager: ManagedAudioSession
     
@@ -493,6 +507,9 @@ private final class MediaPlayerContext {
     }
     
     fileprivate func play(faded: Bool = false) {
+        #if targetEnvironment(simulator)
+        self.tracePlayback("play")
+        #endif
         assert(self.queue.isCurrent())
         
         switch self.state {
@@ -571,6 +588,9 @@ private final class MediaPlayerContext {
     }
     
     fileprivate func playOnceWithSound(playAndRecord: Bool, seek: MediaPlayerSeek = .start) {
+        #if targetEnvironment(simulator)
+        self.tracePlayback("withSound")
+        #endif
         assert(self.queue.isCurrent())
         
         if !self.enableSound {
@@ -728,7 +748,10 @@ private final class MediaPlayerContext {
         }
     }
     
-    fileprivate func pause(lostAudioSession: Bool, faded: Bool = false) {
+    fileprivate func pause(lostAudioSession: Bool, faded: Bool = false, line: Int = #line) {
+        #if targetEnvironment(simulator)
+        self.tracePlayback("pause lost=\(lostAudioSession) line=\(line)")
+        #endif
         assert(self.queue.isCurrent())
         
         switch self.state {

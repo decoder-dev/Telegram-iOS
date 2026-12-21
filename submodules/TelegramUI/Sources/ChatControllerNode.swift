@@ -5561,6 +5561,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     },
                     sendContextActions: isEdit ? nil : self.chatLocation.peerId.flatMap { peerId in return TextProcessingScreen.SendContextActions(
                             peerId: peerId,
+                            styleSaved: { [weak self] style in
+                                guard let self, self.automaticAIStylePeerId == peerId else { return }
+                                self.textInputPanelNode?.automaticStyleUpdated?(style)
+                            },
                             send: { [weak self] text, mode, parameters in
                                 guard let self, let controller = self.controller else {
                                     return

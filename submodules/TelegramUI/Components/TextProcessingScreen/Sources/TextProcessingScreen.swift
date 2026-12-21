@@ -467,7 +467,27 @@ final class TextProcessingContentComponent: Component {
             guard let component = self.component, let peerId = component.alwaysUsePeerId else {
                 return
             }
-            let _ = component.context.engine.messages.setAiComposeChatStyle(peerId: peerId, style: settings?.chatStyle).startStandalone()
+            guard case let .edit(_, _, _, actions) = component.mode else { return }
+            let style = settings?.chatStyle
+            let engine = component.context.engine
+            let notify = actions?.styleSaved
+            // Read back the current value so a late response cannot restore an older edit.
+            let refresh: (Bool) -> Void = { [weak self] failed in
+                let _ = (engine.data.get(TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: peerId))
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] stored in
+                    notify?(stored)
+                    guard failed, let self, self.isAlwaysUseOn == (settings != nil),
+                          settings == nil || self.lastAlwaysUseSettings == settings else { return }
+                    self.lastAlwaysUseSettings = stored.flatMap(TextProcessingAlwaysUseSettings.init(chatStyle:))
+                    self.isAlwaysUseOn = self.lastAlwaysUseSettings != nil
+                    self.state?.updated(transition: .immediate)
+                    if let strings = self.environment?.strings {
+                        self.component?.displayToast(strings.TextProcessing_AutomaticStyleSaveError)
+                    }
+                })
+            }
+            let _ = (engine.messages.setAiComposeChatStyle(peerId: peerId, style: style)
+            |> deliverOnMainQueue).startStandalone(error: { _ in refresh(true) }, completed: { refresh(false) })
         }
         
         /// While the switch is on, the chat follows the editor: a new tab, language, style or emoji choice is saved.

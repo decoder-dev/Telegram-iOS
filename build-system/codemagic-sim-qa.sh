@@ -141,6 +141,7 @@ BUNDLE_ID="$(jq -r .bundle_id build-system/sideload-configuration.json)"
   xcodebuild -version
   xcrun simctl list runtimes
 } > "$QA_OUT/environment.txt"
+system_profiler SPAudioDataType 2>/dev/null | grep -E 'Default (Input|Output) Device|Channels|SampleRate' > "$QA_OUT/audio-routes.txt" || true
 
 if ! xcrun simctl install "$UDID" "$APP"; then
   xcrun simctl bootstatus "$UDID" -b

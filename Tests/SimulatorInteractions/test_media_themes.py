@@ -85,6 +85,13 @@ class MediaAndThemes(unittest.TestCase):
         for action in ("component.action?()", "component.sendAction?()", "component.longPressSendAction?("):
             self.assertLess(update.index("self.component = component"), update.index(action))
 
+    def test_only_simulator_shutdown_allows_recovery(self):
+        from tools.simulator_interactions import simulator_stopped
+        for reason in ("phone | Shutdown | iPhone", "Current state: Shutting Down.", "is not booted"):
+            self.assertTrue(simulator_stopped(reason))
+        for reason in (None, "chat title did not appear", "playback paused", "tap timed out"):
+            self.assertFalse(simulator_stopped(reason))
+
     def test_keyboard_runs_on_both_appearances_before_typing(self):
         import tempfile
         from unittest.mock import patch
