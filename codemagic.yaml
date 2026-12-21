@@ -13,6 +13,8 @@ workflows:
           git config --global http.postBuffer 524288000
           git config --global http.version HTTP/1.1
           git config --global core.compression 0
+          git config --global checkout.workers 0
+          git config --global checkout.thresholdForParallelism 1000
     cache:
       cache_paths:
         - $HOME/banana-bazel-actions
@@ -41,6 +43,8 @@ workflows:
           git config --global http.postBuffer 524288000
           git config --global http.version HTTP/1.1
           git config --global core.compression 0
+          git config --global checkout.workers 0
+          git config --global checkout.thresholdForParallelism 1000
     cache:
       cache_paths:
         - $HOME/banana-bazel-qa-actions
