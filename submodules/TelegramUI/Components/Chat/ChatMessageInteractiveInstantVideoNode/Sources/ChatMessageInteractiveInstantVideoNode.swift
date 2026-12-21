@@ -840,13 +840,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                             }
                             let mediaManager = item.context.sharedContext.mediaManager
                             let videoNode = UniversalVideoNode(context: item.context, postbox: item.context.account.postbox, audioSession: mediaManager.audioSession, manager: mediaManager.universalVideoManager, decoration: ChatBubbleInstantVideoDecoration(inset: 2.0, backgroundImage: instantVideoBackgroundImage, tapped: {
-                                if let strongSelf = self {
-                                    if let item = strongSelf.item {
-                                        if strongSelf.infoBackgroundNode.alpha.isZero {
-                                            item.context.sharedContext.mediaManager.playlistControl(.playback(.togglePlayPause), type: .voice)
-                                        }
-                                    }
-                                }
+                                self?.activateVideoPlayback()
                             }), content: NativeVideoContent(id: .message(item.message.stableId, telegramFile.fileId), userLocation: .peer(item.message.id.peerId), fileReference: .message(message: MessageReference(item.message), media: telegramFile), streamVideo: streamVideo ? .conservative : .none, enableSound: false, fetchAutomatically: false, isAudioVideoMessage: true, captureProtected: item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected(), storeAfterDownload: nil), priority: item.associatedData.isStandalone ? .overlay : .embedded, autoplay: item.context.sharedContext.energyUsageSettings.autoplayVideo && !isViewOnceMessage, snapshotContentWhenGone: true)
                             if let previousVideoNode = previousVideoNode {
                                 videoNode.bounds = previousVideoNode.bounds
@@ -1716,17 +1710,18 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         }
     }
     
+    private var ownsVoicePlayback: Bool {
+        guard let status = self.status, case .playbackStatus = status.mediaStatus else { return false }
+        return true
+    }
+
     private func activateVideoPlayback() {
         guard let item = self.item, self.shouldOpen() else {
             return
         }
-        if self.infoBackgroundNode.alpha.isZero {
-            if let status = self.status, case let .fetchStatus(fetchStatus) = status.mediaStatus, case .Remote = fetchStatus {
-                item.context.sharedContext.mediaManager.playlistControl(.playback(.pause), type: .voice)
-                self.videoNode?.fetchControl(.fetch)
-            } else {
-                item.context.sharedContext.mediaManager.playlistControl(.playback(.togglePlayPause), type: .voice)
-            }
+        // A hidden mute badge also occurs before download and with autoplay disabled.
+        if self.ownsVoicePlayback {
+            item.context.sharedContext.mediaManager.playlistControl(.playback(.togglePlayPause), type: .voice)
         } else {
             let _ = item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: .default))
         }
@@ -1871,7 +1866,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             }
             
             return ({ _ in
-                if !self.infoBackgroundNode.alpha.isZero {
+                if !self.ownsVoicePlayback {
                     let _ = (item.context.sharedContext.mediaManager.globalMediaPlayerState
                     |> take(1)
                     |> deliverOnMainQueue).startStandalone(next: { playlistStateAndType in

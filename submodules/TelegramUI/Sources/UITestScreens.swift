@@ -34,12 +34,16 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         ForkPresentationLanguage.uiTestLanguageCode = arguments[languageIndex + 1]
     }
     // The fork does not follow the system appearance (one selected theme, no automatic switching), so a dark
-    // screenshot needs the dark theme selected: `--ui-test-theme <day|night|cream|graphite|halloween>`.
+    // screenshot needs the dark theme selected: `--ui-test-theme <palette>`.
     if let themeIndex = arguments.firstIndex(of: "--ui-test-theme"), themeIndex + 1 < arguments.count {
         let builtin: PresentationBuiltinThemeReference?
         switch arguments[themeIndex + 1] {
         case "day": builtin = .dayClassic
         case "night": builtin = .night
+        case "dayModern": builtin = .day
+        case "nightAccent": builtin = .nightAccent
+        case "neutral": builtin = .neutral
+        case "neutralNight": builtin = .neutralNight
         case "cream": builtin = .bananaGramCream
         case "graphite": builtin = .bananaGramGraphite
         case "halloween": builtin = .bananaGramHalloween
@@ -47,7 +51,10 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         }
         if let builtin {
             let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { settings in
-                return settings.withUpdatedTheme(.builtin(builtin))
+                // Pin the requested palette even when the simulator uses dark appearance.
+                return settings.withUpdatedTheme(.builtin(builtin)).withUpdatedAutomaticThemeSwitchSetting(
+                    AutomaticThemeSwitchSetting(force: false, trigger: .explicitNone, theme: settings.automaticThemeSwitchSetting.theme)
+                )
             }).startStandalone()
         }
     }

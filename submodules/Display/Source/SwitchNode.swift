@@ -8,6 +8,17 @@ private final class SwitchNodeViewLayer: CALayer {
 }
 
 private final class SwitchNodeView: UISwitch {
+    // iOS 26 may ignore tintColor on the off track. Draw the themed outline
+    // on the switch itself without clipping the thumb or its pressed animation.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if #available(iOS 26.0, *) {
+            self.layer.cornerRadius = self.bounds.height * 0.5
+            self.layer.borderWidth = self.isOn ? 0.0 : 1.0
+            self.layer.borderColor = self.tintColor.cgColor
+        }
+    }
+
     override class var layerClass: AnyClass {
         if #available(iOS 26.0, *) {
             return super.layerClass
@@ -25,6 +36,7 @@ open class SwitchNode: ASDisplayNode {
             if self.isNodeLoaded {
                 if oldValue != self.frameColor {
                     (self.view as! UISwitch).tintColor = self.frameColor
+                    self.view.setNeedsLayout()
                 }
             }
         }
@@ -103,6 +115,7 @@ open class SwitchNode: ASDisplayNode {
             // The dark on-accent thumb is legible on Graphite's yellow ON track. OFF keeps the
             // system thumb, so a dark thumb does not disappear against the dark disabled track.
             (self.view as! UISwitch).thumbTintColor = self._isOn ? self.handleColor : nil
+            self.view.setNeedsLayout()
         }
     }
 

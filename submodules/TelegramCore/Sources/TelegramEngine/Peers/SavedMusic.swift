@@ -520,9 +520,27 @@ public final class ProfileSavedMusicContext {
         self.isStartingMutations = false
     }
 
+    // Only expose the track already shown by the profile. Never persist it as a fetched page,
+    // change pagination, or revive it after an authoritative empty response.
+    private var previewTrack: TelegramMediaFile?
+
+    public func preparePlayback(preview: TelegramMediaFile?) {
+        guard self.count == nil, self.files.isEmpty, self.pendingMutations.isEmpty else { return }
+        if let preview {
+            self.previewTrack = preview
+            self.pushState()
+        }
+        if self.needsFirstPageRetry {
+            self.loadMore()
+        }
+    }
+
     private func pushState() {
+        if self.count != nil || !self.files.isEmpty {
+            self.previewTrack = nil
+        }
         let state = State(
-            files: self.files,
+            files: self.previewTrack.map { [$0] } ?? self.files,
             count: self.count,
             dataState: self.dataState
         )

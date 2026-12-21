@@ -327,7 +327,7 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
         
         transition.updateSublayerTransformScale(node: self.contentNode, scale: 1.0 * fraction + 0.001 * (1.0 - fraction))
         
-        let cornerRadius = min(11.0, backgroundFrame.height * 0.5, backgroundFrame.width * 0.5)
+        let cornerRadius = min(14.0, backgroundFrame.height * 0.5, backgroundFrame.width * 0.5)
         transition.updateCornerRadius(layer: self.backgroundView.layer, cornerRadius: cornerRadius)
         // The context source contains only the foreground; its backdrop is a
         // separate shared-blur mask. Match both its rounded shape and its visible

@@ -3244,8 +3244,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         }
         self.previousSavedMusicTimestamp = currentTimestamp
         
-        // Until the list answers, the strip shows the full user's track (`peerInfoProfileMusic`); the player plays the
-        // list, so it waits for it.
+        savedMusicContext.preparePlayback(preview: self.headerNode.profileMusic(peer: self.data?.savedMessagesPeer ?? self.data?.peer, screenData: self.data))
         let answeredList = savedMusicContext.state
         |> filter { state in
             return !state.files.isEmpty || state.dataState != .loading
@@ -3257,12 +3256,8 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 return
             }
             let peerId = self.peerId
-            var initialId: Int32
-            if let initialFileId = listState.files.first?.fileId {
-                initialId = Int32(clamping: initialFileId.id % Int64(Int32.max))
-            } else {
-                initialId = 0
-            }
+            guard let initialFileId = listState.files.first?.fileId else { return }
+            var initialId = Int32(clamping: initialFileId.id % Int64(Int32.max))
 
             let canReorder = peerId == self.context.account.peerId
             var playlistLocation: PeerMessagesPlaylistLocation = .savedMusic(context: savedMusicContext, at: initialId, canReorder: canReorder)

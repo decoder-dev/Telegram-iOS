@@ -2875,7 +2875,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             let isOverlay = self.isAvatarExpanded || hasBackground
             let musicPrimaryColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemAccentColor
             let musicSecondaryColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemSecondaryTextColor
-            let musicBandWidth = max(0.0, backgroundFrame.width - stripLeft - stripRight)
+            let musicBandWidth = max(0.0, backgroundFrame.width - stripLeft - stripRight - 2.0 * buttonSideInset)
             var artist = presentationData.strings.MediaPlayer_UnknownArtist
             var track: String?
             for attribute in currentSavedMusic.attributes {
@@ -2935,10 +2935,23 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 environment: {},
                 containerSize: CGSize(width: musicBandWidth, height: musicHeight)
             )
-            let musicFrame = CGRect(origin: CGPoint(x: stripLeft, y: apparentBackgroundHeight - musicHeight), size: musicSize)
+            let musicFrame = CGRect(origin: CGPoint(x: stripLeft + buttonSideInset, y: apparentBackgroundHeight - musicHeight - buttonSpacing), size: musicSize)
             if let musicView = music.view {
                 let opaque = UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled
-                musicView.backgroundColor = isOverlay ? UIColor(white: 0.0, alpha: opaque ? 1.0 : 0.6) : .clear
+                if self.isAvatarExpanded {
+                    musicView.backgroundColor = UIColor(white: 0.0, alpha: opaque ? 1.0 : 0.60)
+                } else if isOverlay {
+                    // Keep the cover hue. Cap the brightest channel for white text over light covers.
+                    let base = contentButtonBackgroundColor.blendOver(background: presentationData.theme.list.itemBlocksBackgroundColor)
+                    var brightness: CGFloat = 1.0
+                    base.getHue(nil, saturation: nil, brightness: &brightness, alpha: nil)
+                    let limit: CGFloat = opaque ? 0.34 : 0.45
+                    musicView.backgroundColor = base.withMultiplied(hue: 1.0, saturation: 1.0, brightness: limit / max(limit, brightness))
+                } else {
+                    musicView.backgroundColor = presentationData.theme.list.itemBlocksBackgroundColor
+                }
+                musicView.layer.cornerRadius = min(14.0, musicHeight * 0.5)
+                musicView.clipsToBounds = true
                 musicView.isAccessibilityElement = true
                 musicView.accessibilityLabel = musicString.string
                 musicView.accessibilityIdentifier = self.isAvatarExpanded ? "PeerInfo.ProfileMusic.Expanded" : "PeerInfo.ProfileMusic"

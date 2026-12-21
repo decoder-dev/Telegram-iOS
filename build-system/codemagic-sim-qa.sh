@@ -258,12 +258,22 @@ xcrun simctl ui "$UDID" appearance dark
 for target in chats saved chat:user:1001 settings extras banana-security; do
   capture dark night "$target"
 done
-# BananaGram themes (classic UI review)
-capture cream cream chats
-capture cream cream settings
-capture cream cream extras:appearance
-capture graphite graphite chats
-capture graphite graphite settings
+# Match the system appearance to each built-in palette, including native controls.
+for theme in day dayModern neutral cream night nightAccent neutralNight graphite halloween; do
+  appearance="$theme"
+  case "$theme" in
+    day) appearance=light ;;
+    night) appearance=dark ;;
+  esac
+  case "$theme" in
+    day|dayModern|neutral|cream) system=light ;;
+    *) system=dark ;;
+  esac
+  xcrun simctl ui "$UDID" appearance "$system"
+  for target in chats chats-folders settings extras:appearance extras:chatList chat:user:1001:profile chat:user:1002:reply; do
+    capture "$appearance" "$theme" "$target"
+  done
+done
 
 ls "$QA_OUT/screens" | wc -l | tee "$QA_OUT/screen-count.txt"
 test "$(find "$QA_OUT/screens" -name '*.png' | wc -l | tr -d ' ')" -ge 20

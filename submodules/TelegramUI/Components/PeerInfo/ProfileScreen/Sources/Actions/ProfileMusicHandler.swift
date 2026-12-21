@@ -239,6 +239,7 @@ final class ProfileMusicHandler {
         guard let savedMusicContext = self.savedMusicContext else {
             return
         }
+        savedMusicContext.preparePlayback(preview: self.track)
         let answeredList = savedMusicContext.state
         |> filter { state in
             return !state.files.isEmpty || state.dataState != .loading
@@ -284,6 +285,7 @@ final class ProfileMusicHandler {
         self.previousPlaylistOpen = now
         let context = self.context
         let peerId = savedMusicContext.peerId
+        savedMusicContext.preparePlayback(preview: self.track)
         let answeredList = savedMusicContext.state
         |> filter { state in
             return !state.files.isEmpty || state.dataState != .loading

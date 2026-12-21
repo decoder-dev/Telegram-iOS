@@ -121,8 +121,9 @@ public enum PeerMessagesPlaylistLocation: Equatable, SharedMediaPlaylistLocation
                         peers[peerId] = peer._asPeer()
                     }
                     for file in state.files {
-                        let stableId = UInt32(clamping: file.fileId.id % Int64(Int32.max))
-                        messages.append(EngineRawMessage(stableId: stableId, stableVersion: 0, id: EngineMessage.Id(peerId: peerId, namespace: Namespaces.Message.Local, id: Int32(stableId)), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 0, flags: [], tags: [.music], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: "", attributes: [], media: [file], peers: peers, associatedMessages: EngineSimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:]))
+                        let messageId = Int32(file.fileId.id % Int64(Int32.max))
+                        let stableId = UInt32(bitPattern: messageId)
+                        messages.append(EngineRawMessage(stableId: stableId, stableVersion: 0, id: EngineMessage.Id(peerId: peerId, namespace: Namespaces.Message.Local, id: messageId), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 0, flags: [], tags: [.music], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: "", attributes: [], media: [file], peers: peers, associatedMessages: EngineSimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:]))
                     }
                     var canLoadMore = false
                     if case let .ready(canLoadMoreValue) = state.dataState {

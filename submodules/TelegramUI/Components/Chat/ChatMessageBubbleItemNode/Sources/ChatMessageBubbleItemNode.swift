@@ -1100,7 +1100,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                                   item.content.contains(where: { $0.0.id == message.id }) else {
                                 return
                             }
-                            item.controllerInteraction.openMessageContextMenu(message, false, strongSelf, openContextMenu.subFrame, nil, location)
+                            item.controllerInteraction.openMessageContextMenu(message, false, strongSelf, openContextMenu.subFrame, nil, nil)
                         })) {
                             gesture.cancel()
                             return
@@ -1115,8 +1115,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                             }
                         }
                     }
-                    let hasText = strongSelf.contentNodes.contains { $0 is ChatMessageTextBubbleContentNode || $0 is ChatMessageRichDataBubbleContentNode }
-                    item.controllerInteraction.openMessageContextMenu(tapMessage, openContextMenu.selectAll, strongSelf, openContextMenu.subFrame, gesture, hasText ? location : nil)
+                    // Lift the bubble for touch menus so reactions and actions surround the selected message.
+                    // Secondary clicks still use the pointer location.
+                    item.controllerInteraction.openMessageContextMenu(tapMessage, openContextMenu.selectAll, strongSelf, openContextMenu.subFrame, gesture, nil)
                 }
             }
         }

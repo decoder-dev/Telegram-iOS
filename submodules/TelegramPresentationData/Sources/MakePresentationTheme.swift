@@ -109,7 +109,8 @@ private func makeBananaGramTheme(dark: Bool, halloween: Bool = false) -> Present
     let selectedRow = surface.mixedWith(accent, alpha: dark ? 0.16 : 0.12)
     let fieldFill = dark ? raisedSurface : UIColor(rgb: 0xFFFFFF)
     // Keep ordinary controls in the brand palette; destructive/success colours remain semantic.
-    let switchColors = theme.list.itemSwitchColors.withUpdated(frameColor: separator, handleColor: onAccent, contentColor: accent)
+    let switchTrack = UIColor(rgb: halloween ? 0x867993 : dark ? 0x857D73 : 0x938574)
+    let switchColors = theme.list.itemSwitchColors.withUpdated(frameColor: switchTrack, handleColor: onAccent, contentColor: accent)
     let disclosureActions = theme.list.itemDisclosureActions.withUpdated(
         neutral1: PresentationThemeFillForeground(fillColor: accent, foregroundColor: onAccent),
         accent: PresentationThemeFillForeground(fillColor: accent, foregroundColor: onAccent)
