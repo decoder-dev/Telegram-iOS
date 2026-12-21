@@ -11,6 +11,31 @@ export SIM_CONFIGURATION=debug_sim_arm64
 QA_OUT="${QA_OUT:-qa-artifacts}"
 mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE" "$QA_OUT/screens" "$QA_OUT/navigation" artifacts
 
+APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')"
+BUILD_NUMBER="${PROJECT_BUILD_NUMBER:-${BUILD_NUMBER:-0}}"
+git rev-parse HEAD > "$QA_OUT/commit.txt"
+# Preserve partial evidence on early build or capture errors, too. Keep the failing exit code.
+qa_stage=setup
+active_recorder=""
+finish_qa() {
+  local status=$?
+  trap - EXIT
+  if [ -n "$active_recorder" ]; then
+    kill -INT "$active_recorder" 2>/dev/null || true
+    wait "$active_recorder" || true
+  fi
+  printf 'stage=%s\nstatus=%s\n' "$qa_stage" "$status" > "$QA_OUT/status.txt"
+  ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-sim-qa.zip"
+  (
+    cd "$QA_OUT"
+    zip -r "../artifacts/$ZIP_NAME" .
+  )
+  shasum -a 256 "artifacts/$ZIP_NAME" | tee "artifacts/$ZIP_NAME.sha256"
+  echo "Wrote artifacts/$ZIP_NAME"
+  exit "$status"
+}
+trap finish_qa EXIT
+
 xcodebuild -version
 df -h /
 if ! xcrun --no-cache metal -v >/dev/null 2>&1; then
@@ -26,6 +51,7 @@ git config --file=.gitmodules submodule.submodules/rlottie/rlottie.url \
   https://github.com/TelegramMessenger/rlottie.git
 git config --file=.gitmodules submodule.submodules/TgVoipWebrtc/tgcalls.url \
   https://github.com/TelegramMessenger/tgcalls.git
+qa_stage=build
 git submodule sync --recursive
 git submodule update --init --recursive --depth 1 --jobs 8
 
@@ -140,10 +166,11 @@ launch_and_wait() {
 
 # First-launch light + recording, then dark
 xcrun simctl ui "$UDID" appearance light
+qa_stage=first-launch
 xcrun simctl io "$UDID" recordVideo --codec h264 --force "$QA_OUT/first-launch.mp4" \
   > "$QA_OUT/first-launch.recording.log" 2>&1 &
 VIDEO_PID=$!
-trap 'kill -INT "$VIDEO_PID" 2>/dev/null || true' EXIT
+active_recorder="$VIDEO_PID"
 for _ in $(seq 1 50); do
   if grep -q 'Recording started' "$QA_OUT/first-launch.recording.log"; then break; fi
   sleep 0.1
@@ -153,7 +180,7 @@ launch_and_wait 20 --ui-test
 xcrun simctl io "$UDID" screenshot "$QA_OUT/welcome-light.png"
 kill -INT "$VIDEO_PID"
 wait "$VIDEO_PID" || true
-trap - EXIT
+active_recorder=""
 
 xcrun simctl ui "$UDID" appearance dark
 launch_and_wait 12 --ui-test --ui-test-keep-data --ui-test-theme night
@@ -177,6 +204,7 @@ wait_for_marker() {
 }
 
 xcrun simctl ui "$UDID" appearance light
+qa_stage=fixture
 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" --ui-test --ui-test-fixture
 wait_for_marker ui-test-login.done 180
 sleep 2
@@ -184,6 +212,7 @@ xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
 
 capture() {
   local appearance="$1" theme="$2" target="$3" language="${4:-}" video="${5:-}"
+  qa_stage="capture:$appearance:$target"
   local name recording data marker settle=5 ready=false
   name="$(echo "$target" | sed -E 's#^url:##; s#^tg://##; s#[^A-Za-z0-9]+#-#g; s#-+$##')"
   [ -f "$QA_OUT/screens/$appearance-$name.png" ] && return 0
@@ -195,7 +224,7 @@ capture() {
     xcrun simctl io "$UDID" recordVideo --codec h264 --force "$recording_path" \
       > "$recording_path.log" 2>&1 &
     recording=$!
-    trap "kill -INT $recording 2>/dev/null || true" EXIT
+    active_recorder="$recording"
     for _ in $(seq 1 50); do
       if grep -q 'Recording started' "$recording_path.log"; then break; fi
       sleep 0.1
@@ -226,7 +255,7 @@ capture() {
   if [ -n "$video" ]; then
     kill -INT "$recording"
     wait "$recording" || true
-    trap - EXIT
+    active_recorder=""
     test -s "$recording_path"
   fi
   if ! xcrun simctl terminate "$UDID" "$BUNDLE_ID"; then
@@ -278,20 +307,11 @@ done
 ls "$QA_OUT/screens" | wc -l | tee "$QA_OUT/screen-count.txt"
 test "$(find "$QA_OUT/screens" -name '*.png' | wc -l | tr -d ' ')" -ge 20
 
-APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')"
-BUILD_NUMBER="${PROJECT_BUILD_NUMBER:-${BUILD_NUMBER:-0}}"
-git rev-parse HEAD > "$QA_OUT/commit.txt"
 # Preserve the full evidence bundle even if a touch test fails.
 df -h "$QA_OUT" > "$QA_OUT/disk-before.txt"
+qa_stage=interactions
 interaction_status=0
 bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$QA_OUT" || interaction_status=$?
 df -h "$QA_OUT" > "$QA_OUT/disk-after.txt"
 echo "$interaction_status" > "$QA_OUT/interaction-status.txt"
-ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-sim-qa.zip"
-(
-  cd "$QA_OUT"
-  zip -r "../artifacts/$ZIP_NAME" .
-)
-shasum -a 256 "artifacts/$ZIP_NAME" | tee "artifacts/$ZIP_NAME.sha256"
-echo "Wrote artifacts/$ZIP_NAME"
 exit "$interaction_status"
