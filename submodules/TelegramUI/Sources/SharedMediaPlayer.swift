@@ -12,7 +12,7 @@ import DeviceProximity
 import PeerMessagesMediaPlaylist
 
 private enum SharedMediaPlaybackItem: Equatable {
-    case audio(MediaPlayer)
+    case audio(ChunkMediaPlayer)
     case instantVideo(OverlayInstantVideoNode)
     
     var playbackStatus: Signal<MediaPlayerStatus, NoError> {
@@ -86,7 +86,7 @@ private enum SharedMediaPlaybackItem: Equatable {
     func seek(_ timestamp: Double) {
         switch self {
             case let .audio(player):
-                player.seek(timestamp: timestamp)
+                player.seek(timestamp: timestamp, play: nil)
             case let .instantVideo(node):
                 node.seek(timestamp)
         }
@@ -163,7 +163,7 @@ final class SharedMediaPlayer {
             if playbackItem != oldValue {
                 switch playbackItem {
                 case let .audio(player):
-                    self.audioPlayerValue.set(.single(player))
+                    self.audioPlayerValue.set(.single(player as? MediaPlayer))
                     let audioLevelPipe = self.audioLevelPipe
                     self.audioLevelDisposable.set((player.audioLevelEvents.startStrict(next: { [weak audioLevelPipe] value in
                         audioLevelPipe?.putNext(value)
@@ -243,7 +243,48 @@ final class SharedMediaPlayer {
                             case .voice, .music:
                                 switch playbackData.source {
                                     case let .telegramFile(fileReference, _, _):
-                                    strongSelf.playbackItem = .audio(MediaPlayer(audioSessionManager: strongSelf.audioSession, postbox: strongSelf.engine.account.postbox, userLocation: .other,  userContentType: .audio, resourceReference: fileReference.resourceReference(fileReference.media.resource), streamable: playbackData.type == .music ? .conservative : .none, video: false, preferSoftwareDecoding: false, enableSound: true, baseRate: rateValue, fetchAutomatically: true, playAndRecord: controlPlaybackWithProximity, mixWithOthers: playbackData.type == .voice && !BananaAudioPolicy.current.pauseMusicOnVoicePlayback, isAudioVideoMessage: playbackData.type == .voice))
+                                        #if targetEnvironment(simulator)
+                                        // The legacy music reader stalls before its first PCM packet on
+                                        // headless Simulator. Use the same direct reader as round videos.
+                                        if playbackData.type == .music, !controlPlaybackWithProximity,
+                                           fileReference.media.mimeType == "audio/mp4",
+                                           let size = fileReference.media.size, size > 0 {
+                                            strongSelf.playbackItem = .audio(ChunkMediaPlayerV2(
+                                                params: .init(useV2Reader: true),
+                                                audioSessionManager: strongSelf.audioSession,
+                                                source: .directFetch(.init(
+                                                    postbox: strongSelf.engine.account.postbox,
+                                                    size: size,
+                                                    reference: fileReference.resourceReference(fileReference.media.resource),
+                                                    userLocation: .other,
+                                                    userContentType: .audio,
+                                                    statsCategory: .audio,
+                                                    fetchAutomatically: true
+                                                )),
+                                                video: false,
+                                                enableSound: true,
+                                                baseRate: rateValue,
+                                                playerNode: nil
+                                            ))
+                                            break
+                                        }
+                                        #endif
+                                        strongSelf.playbackItem = .audio(MediaPlayer(
+                                            audioSessionManager: strongSelf.audioSession,
+                                            postbox: strongSelf.engine.account.postbox,
+                                            userLocation: .other,
+                                            userContentType: .audio,
+                                            resourceReference: fileReference.resourceReference(fileReference.media.resource),
+                                            streamable: playbackData.type == .music ? .conservative : .none,
+                                            video: false,
+                                            preferSoftwareDecoding: false,
+                                            enableSound: true,
+                                            baseRate: rateValue,
+                                            fetchAutomatically: true,
+                                            playAndRecord: controlPlaybackWithProximity,
+                                            mixWithOthers: playbackData.type == .voice && !BananaAudioPolicy.current.pauseMusicOnVoicePlayback,
+                                            isAudioVideoMessage: playbackData.type == .voice
+                                        ))
                                 }
                             case .instantVideo:
                                 if let mediaManager = strongSelf.mediaManager, let context = strongSelf.context, let item = item as? MessageMediaPlaylistItem {
@@ -308,7 +349,7 @@ final class SharedMediaPlayer {
                                     switch playbackItem {
                                         case let .audio(player):
                                             if let scheduledStartTime = scheduledStartTime {
-                                                player.seek(timestamp: scheduledStartTime)
+                                                player.seek(timestamp: scheduledStartTime, play: nil)
                                                 player.play()
                                             } else {
                                                 player.play()

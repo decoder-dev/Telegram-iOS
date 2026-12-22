@@ -104,6 +104,7 @@ class Simulator:
         if "--ui-test-playback" in args:
             kind = "profile-music" if "chat:user:1001:profile" in args else "round-video"
             stderr = self.output.resolve() / f"{self.appearance}-{kind}.stderr.log"
+            stderr.unlink(missing_ok=True)
             diagnostics = [f"--stderr={stderr}"]
         self.run(["xcrun", "simctl", "launch", "--terminate-running-process", *diagnostics, self.udid, self.bundle_id,
                   "--ui-test", *args, "--ui-test-skip-permission-prompts"])
@@ -171,6 +172,8 @@ class Simulator:
                 if absent and nodes and not candidates:
                     return None
             except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+                if simulator_stopped(str(error)):
+                    raise
                 last_error = error
             if time.monotonic() >= deadline:
                 expected = "disappear" if absent else "appear"
@@ -205,8 +208,8 @@ class Simulator:
                     self.input("type", expected[len(current):])
         self.wait("complete typed text", lambda node: input_field(node) and node.get("AXValue") == expected)
 
-    def hold_at(self, x, y):
-        self.input("touch", "-x", str(round(x)), "-y", str(round(y)), "--down", "--up", "--delay", "0.72")
+    def hold_at(self, x, y, *, duration=0.72):
+        self.input("touch", "-x", str(round(x)), "-y", str(round(y)), "--down", "--up", "--delay", str(duration))
 
     def swipe_back(self, y):
         self.input("swipe", "--start-x", "4", "--start-y", str(round(y)), "--end-x", "275",
@@ -495,6 +498,20 @@ def check_playback(sim, marker, screen, name):
             (sim.output / f"{sim.appearance}-{name}.playback.log").write_bytes(log.read_bytes())
 
 
+def verify_music_output(log):
+    # A running player clock alone can come from a silent synchronizer.
+    deadline = time.monotonic() + 3
+    while True:
+        lines = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+        pcm = re.search(r"\[SimulatorMusic\] first PCM pts=\S+ frames=[1-9]\d*\b", lines)
+        clock = re.search(r"\[SimulatorMusic\] clock=([0-9]+(?:\.[0-9]+)?) status=1\b", lines)
+        if pcm and clock and float(clock.group(1)) >= 0.5:
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError("profile music missing decoded PCM or advancing audio output")
+        time.sleep(0.1)
+
+
 def profile_music_playback(sim):
     screen = "chat:user:1001:profile"
     sim.launch_screen(screen, sim.appearance, "--ui-test-playback")
@@ -504,6 +521,7 @@ def profile_music_playback(sim):
     time.sleep(1.0)
     sim.tap("play the synthetic profile track", track)
     check_playback(sim, marker, screen, "profile-music")
+    verify_music_output(sim.output / f"{sim.appearance}-profile-music.stderr.log")
 
 
 def round_video_playback(sim):
@@ -1010,6 +1028,24 @@ def offline_dictation_prompt(sim):
     assert sim.wait("message editor still available", INPUT).get("AXValue") == draft
 
 
+def hold_seeded_chat(sim, preview):
+    # AX exposes the list before the navigation animation finishes. Wait for
+    # the same row to settle, then send one long press, never a blind retry.
+    previous = None
+
+    def stable_row(node):
+        nonlocal previous
+        if not (MARIA(node) and preview(node)):
+            return False
+        current = frame(node)
+        stable = current == previous and current[2] > 0 and current[3] > 0
+        previous = current
+        return stable
+
+    x, y, width, height = frame(sim.wait("stationary chat row with the seeded preview", stable_row, timeout=90))
+    sim.hold_at(x + width / 2, y + height / 2, duration=1.35)
+
+
 def individual_chat_lock(sim):
     password = "2584"
     locked_title = has_label("Locked Chat")
@@ -1017,10 +1053,6 @@ def individual_chat_lock(sim):
     preview = has_text("Жду фотографий с поездки")
     def is_password_field(node):
         return node.get("type") in ("TextField", "SecureTextField")
-
-    def hold_chat():
-        x, y, width, height = frame(sim.wait("chat row with the seeded preview", lambda node: MARIA(node) and preview(node), timeout=90))
-        sim.hold_at(x + width / 2, y + height / 2)
 
     def enter_password(action):
         sim.tap("focus the secure password field", lambda node: is_password_field(node) and has_text("Password")(node))
@@ -1040,7 +1072,7 @@ def individual_chat_lock(sim):
         sim.wait("the full password was entered", lambda node: masked_length(node) == len(password))
         sim.tap(f"confirm with {action}", has_label(action))
 
-    hold_chat()
+    hold_seeded_chat(sim, preview)
     sim.tap("lock the individual chat", has_label("Lock Chat"))
     sim.wait("prompt to create the shared password", set_title)
     sim.tap("cancel before creating a password", has_label("Cancel"))
@@ -1048,7 +1080,7 @@ def individual_chat_lock(sim):
     sim.wait("preview intact after cancellation", lambda n: MARIA(n) and preview(n))
     open_chat(sim)
     go_back(sim)
-    hold_chat()
+    hold_seeded_chat(sim, preview)
     sim.tap("retry locking after cancellation", has_label("Lock Chat"))
     sim.wait("password setup is available again", set_title)
     enter_password("Continue")
@@ -1270,10 +1302,11 @@ def main():
                         sim.seed(archive_gestures=test is archive_gestures)
                         result = run_test(sim, test, appearance, screen)
                     if (disposable and test is individual_chat_lock and not result["passed"]
-                            and any(s in result["failure"] for s in ("current state: Shutdown", "is not booted"))):
+                            and simulator_stopped(result["failure"])):
                         # Only retry the full offline scenario after resetting its credentials and fixture.
                         record_result_path = args.output / f"{appearance}-lock-interruption.json"
                         record_result_path.write_text(json.dumps(result), encoding="utf-8")
+                        sim.appearance = None
                         sim.ensure_ready(appearance)
                         sim.reset_test_keychain(appearance)
                         sim.seed()

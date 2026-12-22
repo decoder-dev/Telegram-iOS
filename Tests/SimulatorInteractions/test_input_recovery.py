@@ -26,6 +26,38 @@ class SimulatorInputTests(unittest.TestCase):
                         if attempts == 2:
                             sim.return_value.seed.assert_called_with(archive_gestures=False)
 
+    def test_long_press_waits_for_a_stationary_chat(self):
+        from tools import simulator_interactions as qa
+        sim = Simulator("device", "bundle", "axe", Path("."))
+        sim.screen = Mock(side_effect=[{"frame": dict(x=x, y=140, width=320, height=80)}
+                                       for x in (45, 0, 0)])
+        sim.input = Mock()
+        with patch.object(qa, "MARIA", return_value=True), patch("time.sleep"):
+            qa.hold_seeded_chat(sim, lambda _: True)
+        self.assertEqual(sim.screen.call_count, 3)
+        sim.input.assert_called_once_with("touch", "-x", "160", "-y", "180", "--down", "--up", "--delay", "1.35")
+
+    def test_shutdown_is_not_retried_as_a_missing_control(self):
+        sim = Simulator("device", "bundle", "axe", Path("."))
+        sim.screen = Mock(side_effect=[RuntimeError("Current state: Shutdown"), {"frame": dict(width=10, height=10)}])
+        with self.assertRaisesRegex(RuntimeError, "Shutdown"):
+            sim.wait("menu", lambda _: True)
+        sim.screen.assert_called_once()
+
+    def test_music_requires_pcm_and_rendering_clock_from_current_launch(self):
+        from tools.simulator_interactions import verify_music_output
+        first = "[SimulatorMusic] first PCM pts=0.0 frames=1024\n"
+        clock = "[SimulatorMusic] clock=0.52 status=1\n"
+        with tempfile.TemporaryDirectory() as output:
+            log = Path(output, "music.stderr.log")
+            for trace in (first, clock, first + clock.replace("0.52", "0.02"),
+                          first + clock.replace("status=1", "status=2"), first.replace("1024", "0") + clock):
+                log.write_text(trace)
+                with patch("time.monotonic", side_effect=[0, 4]), self.assertRaises(AssertionError):
+                    verify_music_output(log)
+            log.write_text(first + clock)
+            verify_music_output(log)
+
     def test_draft_requires_both_lines_in_the_composer(self):
         value = "A short draft\nA second line for the composer."
         self.assertTrue(seeded_composer_draft({"AXUniqueId": "chat.input", "AXValue": value}))

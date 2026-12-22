@@ -362,6 +362,7 @@ public final class ChatListNavigationBar: Component {
         fileprivate let contentView = UIView()
         fileprivate var isContentLifted = false
         fileprivate var transitionRole: NavigationBarTransitionRole?
+        fileprivate weak var suspendedNetworkTitle: ChatListTitleView?
         /// The transition left the edge effect to this header (`updateKeepsOwnBackdrop`).
         fileprivate var keepsOwnBackdrop = false
         fileprivate let glassHold = NavigationBarGlassHold()
@@ -1352,6 +1353,22 @@ extension ChatListNavigationBar.View: NavigationBarComponentTransitionSource {
         // it to this header, the backdrop once above both screens; everything else rides this header's screen (UIKit's
         // matching views). The edge effect may live outside the header (a host re-parents it); alpha hides it wherever
         // it is.
+        // The list and the chat are lifted into a shared header during a swipe.
+        // Keep the spinner and its label together until the chat capsule leaves.
+        if role == .bottom {
+            if self.suspendedNetworkTitle == nil,
+               let title = (self.headerContent.view as? ChatListHeaderComponent.View)?.findTitleView(),
+               title.title.activity, !title.isHidden {
+                self.suspendedNetworkTitle = title
+                title.isHidden = true
+            }
+        } else if let title = self.suspendedNetworkTitle {
+            self.suspendedNetworkTitle = nil
+            title.isHidden = false
+            if !UIAccessibility.isReduceMotionEnabled {
+                title.layer.animateAlpha(from: 0.0, to: title.alpha, duration: 0.12)
+            }
+        }
         self.transitionRole = role
         self.applyEdgeEffectVisibility()
         self.applyGlassVisibility()

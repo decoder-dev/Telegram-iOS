@@ -141,6 +141,8 @@ public final class ChunkMediaPlayerPartsState {
 import UIKit
 import TelegramAudio
 
+extension MediaPlayer: ChunkMediaPlayer {}
+
 public protocol ChunkMediaPlayer: AnyObject {
     var status: Signal<MediaPlayerStatus, NoError> { get }
     var audioLevelEvents: Signal<Float, NoError> { get }

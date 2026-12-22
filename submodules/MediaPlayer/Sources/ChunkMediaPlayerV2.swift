@@ -171,6 +171,9 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         var parts: [ChunkMediaPlayerPart.Id: LoadedPart.MediaData] = [:]
         var directMediaData: LoadedPart.MediaData?
         var directReaderId: Double?
+        #if targetEnvironment(simulator)
+        var traceFirstPCM = false
+        #endif
         var notifiedHasSound: Bool = false
         var seekFromMinTimestamp: Double?
         var audioBufferTimingState: AudioBufferTimingState?
@@ -191,6 +194,10 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     // for pre-roll frames that are not displayed). Decoded when the part names its codec.
     private let onVideoSampleBuffer: ((CMSampleBuffer) -> Void)?
     private weak var playerNode: MediaPlayerNode?
+    private let videoEnabled: Bool
+    #if targetEnvironment(simulator)
+    private var traceMusicClock = false
+    #endif
     
     private let renderSynchronizer: AVSampleBufferRenderSynchronizer
     private var videoRenderer: AVSampleBufferDisplayLayer
@@ -282,7 +289,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         onSeeked: (() -> Void)? = nil,
         onAudioSessionDeactivated: (() -> Void)? = nil,
         onVideoSampleBuffer: ((CMSampleBuffer) -> Void)? = nil,
-        playerNode: MediaPlayerNode
+        playerNode: MediaPlayerNode?
     ) {
         self.dataQueue = ChunkMediaPlayerV2.sharedDataQueue
         
@@ -291,13 +298,21 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         self.onSeeked = onSeeked
         self.onAudioSessionDeactivated = onAudioSessionDeactivated
         self.onVideoSampleBuffer = onVideoSampleBuffer
+        self.videoEnabled = video
         self.playerNode = playerNode
-        playerNode.externalVideoRotationAngle = 0.0
+        playerNode?.externalVideoRotationAngle = 0.0
+        #if targetEnvironment(simulator)
+        let traceMusic = !video && CommandLine.arguments.contains("--ui-test-playback")
+        self.traceMusicClock = traceMusic
+        #endif
         
         let forkEqualizerKind: ForkPlaybackEqualizerKind = !video ? .audio : (isAudioVideoMessage ? .roundVideo : .video)
         self.loadedPartsMediaData = QueueLocalObject(queue: self.dataQueue, generate: {
             let data = LoadedPartsMediaData()
             data.forkEqualizer = ForkPlaybackEqualizer(kind: forkEqualizerKind)
+            #if targetEnvironment(simulator)
+            data.traceFirstPCM = traceMusic
+            #endif
             return data
         })
         
@@ -310,10 +325,8 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         self.renderSynchronizer = AVSampleBufferRenderSynchronizer()
         self.renderSynchronizer.setRate(0.0, time: CMTime(seconds: 0.0, preferredTimescale: 44000))
         
-        if playerNode.videoLayer == nil {
-            assertionFailure()
-        }
-        self.videoRenderer = playerNode.videoLayer ?? AVSampleBufferDisplayLayer()
+        assert(!video || playerNode?.videoLayer != nil)
+        self.videoRenderer = playerNode?.videoLayer ?? AVSampleBufferDisplayLayer()
         
         switch source {
         case let .externalParts(partsState):
@@ -336,10 +349,13 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             self.updateInternalState()
         })
         
-        if #available(iOS 17.0, *) {
-            self.renderSynchronizer.addRenderer(self.videoRenderer.sampleBufferRenderer)
-        } else {
-            self.renderSynchronizer.addRenderer(self.videoRenderer)
+        // An audio-only stream must never wait for preroll from an empty video layer.
+        if video {
+            if #available(iOS 17.0, *) {
+                self.renderSynchronizer.addRenderer(self.videoRenderer.sampleBufferRenderer)
+            } else {
+                self.renderSynchronizer.addRenderer(self.videoRenderer)
+            }
         }
     }
     
@@ -508,6 +524,13 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         } else {
             timestamp = self.renderSynchronizer.currentTime()
         }
+        #if targetEnvironment(simulator)
+        if self.traceMusicClock, self.pendingSeekTimestamp == nil, self.isPlaying,
+           let renderer = self.audioRenderer, renderer.status == .rendering, timestamp.seconds >= 0.5 {
+            self.traceMusicClock = false
+            FileHandle.standardError.write(Data("[SimulatorMusic] clock=\(timestamp.seconds) status=\(renderer.status.rawValue)\n".utf8))
+        }
+        #endif
         let rawTimestampSeconds = timestamp.seconds
         let timestampSeconds = rawTimestampSeconds.isFinite ? rawTimestampSeconds : 0.0
 
@@ -822,9 +845,10 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         // its first frame, and its end action runs once, below.
         let isTooShortToPlay = duration > 0.0 && duration <= ChunkMediaPlayerV2.endTolerance
 
+        let waitingForAudio = !self.videoEnabled && self.isPlaying && self.audioRenderer == nil
         var effectiveRate: Double = 0.0
         if self.isPlaying {
-            if !isBuffering && !isTooShortToPlay {
+            if !isBuffering && !isTooShortToPlay && !waitingForAudio {
                 effectiveRate = self.baseRate
             }
         }
@@ -856,7 +880,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             self.triggerRequestMediaData(now: now)
         }
         
-        if isBuffering {
+        if isBuffering || waitingForAudio {
             if self.bufferingStartTime == nil {
                 self.bufferingStartTime = CFAbsoluteTimeGetCurrent()
             }
@@ -865,7 +889,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         }
         
         let playbackStatus: MediaPlayerPlaybackStatus
-        if isBuffering {
+        if isBuffering || waitingForAudio {
             var displayBuffering = false
             if let bufferingStartTime = self.bufferingStartTime, (CFAbsoluteTimeGetCurrent() - bufferingStartTime) >= 0.3 {
                 displayBuffering = true
@@ -1170,7 +1194,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     private func triggerRequestMediaData(now: Double) {
         let loadedPartsMediaData = self.loadedPartsMediaData
 
-        if !self.videoIsRequestingMediaData, now >= self.videoRearmNotBefore {
+        if self.videoEnabled, !self.videoIsRequestingMediaData, now >= self.videoRearmNotBefore {
             self.videoIsRequestingMediaData = true
             
             let videoTarget: AVQueuedSampleBufferRendering
@@ -1403,6 +1427,15 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                         print("Enqueue audio \(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).value) next: \(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).value + 1024)")
                     }*/
                     bufferTarget.enqueue(sampleBuffer)
+                    #if targetEnvironment(simulator)
+                    if !isVideo, loadedPartsMediaData.traceFirstPCM,
+                       let format = CMSampleBufferGetFormatDescription(sampleBuffer),
+                       CMFormatDescriptionGetMediaSubType(format) == kAudioFormatLinearPCM,
+                       CMSampleBufferGetNumSamples(sampleBuffer) > 0 {
+                        loadedPartsMediaData.traceFirstPCM = false
+                        FileHandle.standardError.write(Data("[SimulatorMusic] first PCM pts=\(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds) frames=\(CMSampleBufferGetNumSamples(sampleBuffer))\n".utf8))
+                    }
+                    #endif
                     didEnqueue = true
                     hasData = true
                     continue outer
