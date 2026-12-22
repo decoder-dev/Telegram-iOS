@@ -432,7 +432,7 @@ private func themeSettingsControllerEntries(
         profileColor = nil
     }
     
-    let russianThemeNames = strings.baseLanguageCode.hasPrefix("ru")
+    let russianThemeNames = ForkPresentationLanguage.prefersRussianStrings
     let themeButtons: [(PresentationBuiltinThemeReference, String)] = [
         (.dayClassic, russianThemeNames ? "Классика" : "Classic"),
         (.day, russianThemeNames ? "Белая" : "Classic White"),

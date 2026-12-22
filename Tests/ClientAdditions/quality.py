@@ -140,7 +140,7 @@ precondition(!appIconChangeInProgress && currentAppIconName.value == "BlueIcon" 
 applyIcon(appIcons[1]); context.sharedContext.applicationBindings.actual="BlackIcon"
 context.sharedContext.applicationBindings.completion!(true)
 precondition(currentAppIconName.value == "BlackIcon" && errors == 1)
-class UISwitch { var thumbTintColor: Int? }
+class UISwitch { var thumbTintColor: Int?; func setNeedsLayout() {} }
 class SwitchHarness {
     var isNodeLoaded=false; var view=UISwitch(); var _isOn=false; var handleColor=7
 __HANDLE_UPDATE__
