@@ -286,7 +286,7 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
                     strings: contentData.strings,
                     dateTimeFormat: contentData.dateTimeFormat,
                     nameDisplayOrder: contentData.nameDisplayOrder,
-                    displayBackground: false,
+                    displayBackground: true,
                     content: contentData.content,
                     labelsWithoutGlass: contentData.labelsWithoutGlass,
                     leadingIcon: contentData.leadingIcon,

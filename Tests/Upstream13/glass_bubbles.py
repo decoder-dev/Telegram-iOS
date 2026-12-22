@@ -123,6 +123,13 @@ class GlassSurfaces(unittest.TestCase):
 
 
 class ChatTitleSize(unittest.TestCase):
+    def test_navigation_title_uses_its_interactive_glass_capsule(self):
+        title = read(f'{COMPONENTS}/ChatTitleView/Sources/ChatTitleComponent.swift')
+        navigation = title.split('public final class ChatNavigationBarTitleView:', 1)[1].split('public final class ChatTitleComponent:', 1)[0]
+        self.assertIn('displayBackground: true,', navigation)
+        self.assertIn('labelsWithoutGlass: contentData.labelsWithoutGlass', navigation)
+        self.assertIn('isInteractive: isEnabled, isVisible: !hidesGlass', title)
+
     def test_title_does_not_outgrow_its_capsule(self):
         # Simulator QA: at the largest text size the status line under the chat name was cut off.
         title = read('submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleComponent.swift')

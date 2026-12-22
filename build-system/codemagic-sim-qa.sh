@@ -24,6 +24,22 @@ finish_qa() {
     kill -INT "$active_recorder" 2>/dev/null || true
     wait "$active_recorder" || true
   fi
+  if [ -f "$QA_OUT/qa-started" ] && [ -n "${APP:-}" ]; then
+    # Collect only crash reports for the app tested on this disposable machine.
+    reports="$HOME/Library/Logs/DiagnosticReports"
+    if [ -d "$reports" ]; then
+      executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist" 2>/dev/null || true)
+      if [ -n "$executable" ]; then
+        mkdir -p "$QA_OUT/crashes"
+        find "$reports" -maxdepth 1 -type f -newer "$QA_OUT/qa-started" \
+          \( -name "$executable-*.ips" -o -name "$executable*.crash" \) -exec cp {} "$QA_OUT/crashes/" \; || true
+      fi
+    fi
+    if [ "$status" -eq 0 ] && [ -n "$(ls -A "$QA_OUT/crashes" 2>/dev/null || true)" ]; then
+      echo "Telegram crashed during QA. See crashes/ in the evidence bundle." >&2
+      status=1
+    fi
+  fi
   printf 'stage=%s\nstatus=%s\n' "$qa_stage" "$status" > "$QA_OUT/status.txt"
   ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-sim-qa.zip"
   (
@@ -85,8 +101,11 @@ done
 echo "UDID=$UDID"
 xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
 xcrun simctl spawn "$UDID" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true || true
-xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
-  --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+apply_status_bar() {
+  xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+    --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+}
+apply_status_bar
 
 STAGE="$(mktemp -d /tmp/cm-sim-qa.XXXXXX)"
 unzip -q bazel-bin/Telegram/Telegram.ipa -d "$STAGE"
@@ -124,6 +143,7 @@ launch_and_wait() {
   return 1
 }
 
+touch "$QA_OUT/qa-started"
 # First-launch light + recording, then dark
 xcrun simctl ui "$UDID" appearance light
 qa_stage=first-launch
@@ -170,10 +190,12 @@ wait_for_marker ui-test-login.done 180
 sleep 2
 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
 
-capture() {
+capture_once() {
+  local name="$1"
+  shift
   local appearance="$1" theme="$2" target="$3" language="${4:-}" video="${5:-}"
   qa_stage="capture:$appearance:$target"
-  local name recording marker settle=5 ready=false
+  local recording marker settle=5 ready=false
   # The fixture stays installed until interaction testing. Poll its marker
   # rather than locating the same container on every launch.
   if [ -z "$video" ]; then
@@ -183,10 +205,8 @@ capture() {
       # Profile, reply and roundtrip flows have delayed navigation.
     esac
   fi
-  name="$(echo "$target" | sed -E 's#^url:##; s#^tg://##; s#[^A-Za-z0-9]+#-#g; s#-+$##')"
-  [ -f "$QA_OUT/screens/$appearance-$name.png" ] && return 0
   marker="$capture_documents/ui-test-screen.started"
-  rm -f "$marker" "$capture_documents/ui-test-traits.json"
+  rm -f "$marker" "$capture_documents/ui-test-traits.json" || return $?
   if [ -n "$video" ]; then
     local recording_path="$QA_OUT/navigation/$appearance-$name.mp4"
     xcrun simctl io "$UDID" recordVideo --codec h264 --force "$recording_path" \
@@ -197,14 +217,14 @@ capture() {
       if grep -q 'Recording started' "$recording_path.log"; then break; fi
       sleep 0.1
     done
-    grep -q 'Recording started' "$recording_path.log"
+    grep -q 'Recording started' "$recording_path.log" || return $?
   fi
   if [ -n "$language" ]; then
     xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-keep-data \
-      --ui-test-theme "$theme" --ui-test-language "$language" --ui-test-screen "$target" >/dev/null
+      --ui-test-theme "$theme" --ui-test-language "$language" --ui-test-screen "$target" >/dev/null || return $?
   else
     xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-keep-data \
-      --ui-test-theme "$theme" --ui-test-screen "$target" >/dev/null
+      --ui-test-theme "$theme" --ui-test-screen "$target" >/dev/null || return $?
   fi
   for _ in $(seq 1 250); do
     if [ -f "$marker" ] && [ "$(cat "$marker")" = "$target" ]; then
@@ -219,17 +239,61 @@ capture() {
     return 1
   fi
   sleep "$settle"
-  xcrun simctl io "$UDID" screenshot "$QA_OUT/screens/$appearance-$name.png"
+  xcrun simctl io "$UDID" screenshot "$QA_OUT/screens/$appearance-$name.png" || return $?
   if [ -n "$video" ]; then
-    kill -INT "$recording"
+    kill -INT "$recording" || return $?
     wait "$recording" || true
     active_recorder=""
-    test -s "$recording_path"
+    test -s "$recording_path" || return $?
   fi
   if ! xcrun simctl terminate "$UDID" "$BUNDLE_ID"; then
     echo "Telegram exited before the $appearance-$name capture finished" >&2
     return 1
   fi
+}
+
+capture() {
+  local appearance="$1" theme="$2" target="$3" name status state system
+  name="$(echo "$target" | sed -E 's#^url:##; s#^tg://##; s#[^A-Za-z0-9]+#-#g; s#-+$##')"
+  [ -f "$QA_OUT/screens/$appearance-$name.png" ] && return 0
+  if capture_once "$name" "$@"; then
+    return 0
+  else
+    status=$?
+  fi
+  # A failed assertion, lost app process or recording on a live device is a real failure.
+  state="$(xcrun simctl list devices -j | jq -r --arg udid "$UDID" '.devices[][] | select(.udid == $udid) | .state')" || return "$status"
+  case "$state" in
+    Shutdown|"Shutting Down") ;;
+    *) return "$status" ;;
+  esac
+  echo "$appearance-$name: simulator $state (exit $status), restarting this capture once" | tee -a "$QA_OUT/interruptions.log"
+  if [ -n "$active_recorder" ]; then
+    kill -INT "$active_recorder" 2>/dev/null || true
+    wait "$active_recorder" || true
+    active_recorder=""
+  fi
+  local file
+  for file in "$QA_OUT/screens/$appearance-$name.png" "$QA_OUT/navigation/$appearance-$name.mp4" "$QA_OUT/navigation/$appearance-$name.mp4.log"; do
+    if [ -e "$file" ]; then mv "$file" "$file.interrupted"; fi
+  done
+  if [ "$state" = "Shutting Down" ]; then
+    for _ in $(seq 1 30); do
+      sleep 1
+      state="$(xcrun simctl list devices -j | jq -r --arg udid "$UDID" '.devices[][] | select(.udid == $udid) | .state')"
+      if [ "$state" != "Shutting Down" ]; then break; fi
+    done
+  fi
+  xcrun simctl bootstatus "$UDID" -b
+  apply_status_bar
+  case "$theme" in
+    day|dayModern|neutral|cream|snow) system=light ;;
+    *) system=dark ;;
+  esac
+  xcrun simctl ui "$UDID" appearance "$system"
+  capture_documents="$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents"
+  test -d "$capture_documents"
+  capture_once "$name" "$@"
 }
 
 capture_documents="$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents"
@@ -285,16 +349,6 @@ qa_stage=interactions
 touch "$QA_OUT/interactions-started"
 interaction_status=0
 bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$QA_OUT" || interaction_status=$?
-# Collect only crash reports for the app tested on this disposable machine.
-reports="$HOME/Library/Logs/DiagnosticReports"
-if [ -d "$reports" ]; then
-  executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist" 2>/dev/null || true)
-  if [ -n "$executable" ]; then
-    mkdir -p "$QA_OUT/crashes"
-    find "$reports" -maxdepth 1 -type f -newer "$QA_OUT/interactions-started" \
-      \( -name "$executable-*.ips" -o -name "$executable*.crash" \) -exec cp {} "$QA_OUT/crashes/" \; || true
-  fi
-fi
 df -h "$QA_OUT" > "$QA_OUT/disk-after.txt"
 echo "$interaction_status" > "$QA_OUT/interaction-status.txt"
 exit "$interaction_status"

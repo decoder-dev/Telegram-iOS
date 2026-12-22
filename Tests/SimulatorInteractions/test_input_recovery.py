@@ -7,6 +7,25 @@ from tools.simulator_interactions import Simulator, gallery_photo, select_galler
 
 
 class SimulatorInputTests(unittest.TestCase):
+    def test_interrupted_phone_restarts_scenario_but_does_not_mask_a_failure(self):
+        from tools import simulator_interactions as qa
+
+        for test in ("tabs_and_archive", "composer_paste"):
+            for failure, attempts in (("Device is not booted", 2), ("chat | Shutdown | iPhone", 2), ("unexpected title", 1)):
+                name = "dark-" + test.replace("_", "-")
+                first = {"scenario": name, "passed": False, "failure": failure}
+                with self.subTest(test=test, failure=failure), tempfile.TemporaryDirectory() as output:
+                    args = ["qa", "--udid", "qa-device", "--bundle-id", "app", "--axe", "axe",
+                            "--output", output, "--appearance", "dark", "--scenarios", test]
+                    with patch.dict("os.environ", BANANA_QA_CREATED_UDID="qa-device"), patch("sys.argv", args), \
+                            patch.object(qa, "Simulator") as sim, patch.object(qa, "run_test", return_value=first) as run, \
+                            patch("builtins.print"):
+                        self.assertEqual(qa.main(), 1)
+                        self.assertEqual(run.call_count, attempts)
+                        self.assertEqual(Path(output, name + "-interruption.json").exists(), attempts == 2)
+                        if attempts == 2:
+                            sim.return_value.seed.assert_called_with(archive_gestures=False)
+
     def test_draft_requires_both_lines_in_the_composer(self):
         value = "A short draft\nA second line for the composer."
         self.assertTrue(seeded_composer_draft({"AXUniqueId": "chat.input", "AXValue": value}))

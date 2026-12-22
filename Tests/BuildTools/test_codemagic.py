@@ -24,6 +24,52 @@ class CodemagicBuild(unittest.TestCase):
                     self.assertIn('--cacheDir="$BAZEL_CACHE_DIR"', script)
                     self.assertIn("BAZEL_REPO_CACHE=", script)
 
+    def test_capture_reboots_only_a_stopped_phone_once(self):
+        script = (BUILD / "codemagic-sim-qa.sh").read_text(encoding="utf8")
+        capture = script[script.index("capture_once() {"):script.index("\ncapture_documents=")]
+        stubs = r"""
+set -euo pipefail
+QA_OUT="$PWD"
+capture_documents="$PWD/Documents"
+mkdir -p screens navigation Documents
+UDID=qa
+BUNDLE_ID=app
+active_recorder=""
+apply_status_bar() { echo status >> events; }
+sleep() { :; }
+jq() { cat; }
+xcrun() {
+  case "$2" in
+    list) echo "$STATE" ;;
+    bootstatus) echo reboot >> events ;;
+    ui) echo "$5" >> events ;;
+    get_app_container) pwd ;;
+    launch) echo 'chat:user:1001' > Documents/ui-test-screen.started ;;
+    io)
+      echo shot >> events
+      echo partial > "$5"
+      if [ "$FAIL" = always ] || ! grep -q reboot events; then return 149; fi
+      echo complete > "$5" ;;
+    terminate) echo terminated >> events ;;
+    *) return 5 ;;
+  esac
+}
+"""
+        for state, failure, expected in (("Shutdown", "once", 0), ("Shutdown", "always", 149), ("Booted", "once", 149)):
+            with self.subTest(state=state, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                run = subprocess.run([BASH], cwd=tmp, capture_output=True, timeout=15, text=True,
+                                     env=dict(os.environ, STATE=state, FAIL=failure),
+                                     input=stubs + capture + "\ncapture graphite graphite chat:user:1001\n")
+                self.assertEqual(run.returncode, expected, run.stderr)
+                events = Path(tmp, "events").read_text().splitlines()
+                self.assertEqual(events.count("reboot"), int(state == "Shutdown"))
+                self.assertEqual(events.count("shot"), 2 if state == "Shutdown" else 1)
+                if expected == 0:
+                    self.assertEqual(events, ["shot", "reboot", "status", "dark", "shot", "terminated"])
+                    frame = Path(tmp, "screens/graphite-chat-user-1001.png")
+                    self.assertEqual(frame.read_text().strip(), "complete")
+                    self.assertEqual(frame.with_suffix(".png.interrupted").read_text().strip(), "partial")
+
     def test_independent_preparation_jobs_propagate_errors(self):
         # Simulate a successful download and extraction. A failed checksum must
         # stop extraction even when the parent shell is waiting on another job.

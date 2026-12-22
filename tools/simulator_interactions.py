@@ -450,10 +450,13 @@ def archive_gestures(sim):
 def chat_profile_and_back(sim):
     message = open_chat(sim)
     _, y, _, height = frame(message)
+    sim.snapshot(f"{sim.appearance}-chat-title-before-profile")
     sim.tap("chat title opens profile", TITLE)
     sim.wait("Profile call action", has_label("Call", prefix=True))
     go_back(sim)
     sim.wait("chat attachment control after returning from profile", ATTACHMENT)
+    sim.wait("chat title restored after returning from profile", TITLE)
+    sim.snapshot(f"{sim.appearance}-chat-title-after-profile")
     sim.swipe_back(min(y + height / 2, 650))
     sim.wait("main chat list after swipe back", MARIA)
     sim.wait("chat title after swipe back", TITLE, absent=True)
@@ -1254,7 +1257,7 @@ def main():
                         sim.ensure_ready(appearance)
                         sim.seed(news=True)
                         result = run_test(sim, test, appearance, screen)
-                    if (disposable and test in (automatic_ai_composer, archive_gestures, message_actions)
+                    if (disposable and test in (automatic_ai_composer, archive_gestures, message_actions, tabs_and_archive, composer_paste)
                             and not result["passed"] and simulator_stopped(result["failure"])):
                         # Recreate the complete offline scenario, never replay an individual gesture.
                         name = result["scenario"]

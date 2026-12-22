@@ -225,7 +225,63 @@ private final class RequestingFramesContext {
     }
 }
 
+#if targetEnvironment(simulator)
+// On a headless Mac AURemoteIO can abort inside AUGraphInitialize before it
+// returns an OSStatus. Use the same AVFoundation output as chunked video for
+// music in Simulator. Its audio timebase, not a wall timer, drives the player.
+private final class SimulatorMusicOutput {
+    let renderer = AVSampleBufferAudioRenderer()
+    let synchronizer = AVSampleBufferRenderSynchronizer()
+    private var rateObserver: NSObjectProtocol?
+    private var appliedRate: Float = 0.0
+    private var hasSamples = false
+    var sessionActive = false
+    var playing = false
+
+    init(muted: Bool, updatedRate: @escaping () -> Void) {
+        self.renderer.isMuted = muted
+        self.synchronizer.addRenderer(self.renderer)
+        self.rateObserver = NotificationCenter.default.addObserver(forName: AVSampleBufferRenderSynchronizer.rateDidChangeNotification, object: self.synchronizer, queue: nil) { _ in
+            updatedRate()
+        }
+    }
+
+    deinit {
+        if let rateObserver = self.rateObserver {
+            NotificationCenter.default.removeObserver(rateObserver)
+        }
+        self.renderer.stopRequestingMediaData()
+        self.synchronizer.setRate(0, time: .invalid)
+        self.renderer.flush()
+    }
+
+    func seek(to timestamp: CMTime) {
+        self.hasSamples = false
+        self.appliedRate = 0
+        self.synchronizer.setRate(0, time: timestamp)
+        self.renderer.flush()
+    }
+
+    func enqueue(_ sample: CMSampleBuffer, baseRate: Double) {
+        self.renderer.enqueue(sample)
+        self.hasSamples = true
+        self.updateRate(baseRate)
+    }
+
+    func updateRate(_ baseRate: Double) {
+        let rate: Float = self.sessionActive && self.playing && self.hasSamples ? Float(baseRate) : 0
+        if self.appliedRate != rate {
+            self.appliedRate = rate
+            self.synchronizer.setRate(rate, time: .invalid)
+        }
+    }
+}
+#endif
+
 private final class AudioPlayerRendererContext {
+    #if targetEnvironment(simulator)
+    var musicOutput: SimulatorMusicOutput?
+    #endif
     let audioStreamDescription: AudioStreamBasicDescription
     let bufferSizeInSeconds: Int = 5
     let lowWaterSizeInSeconds: Int = 2
@@ -341,6 +397,13 @@ private final class AudioPlayerRendererContext {
     }
     
     fileprivate func setBaseRate(_ baseRate: Double) {
+        #if targetEnvironment(simulator)
+        if let output = self.musicOutput {
+            self.baseRate = baseRate
+            output.updateRate(baseRate)
+            return
+        }
+        #endif
         if let timePitchAudioUnit = self.timePitchAudioUnit, !self.baseRate.isEqual(to: baseRate) {
             self.baseRate = baseRate
             AudioUnitSetParameter(timePitchAudioUnit, kTimePitchParam_Rate, kAudioUnitScope_Global, 0, Float32(baseRate), 0)
@@ -354,6 +417,9 @@ private final class AudioPlayerRendererContext {
     
     fileprivate func setVolume(_ volume: Double) {
         self.volume = volume
+        #if targetEnvironment(simulator)
+        self.musicOutput?.renderer.volume = Float(volume)
+        #endif
         
         if let mixerAudioUnit = self.mixerAudioUnit {
             AudioUnitSetParameter(mixerAudioUnit, kMultiChannelMixerParam_Volume, kAudioUnitScope_Input, 0, Float32(volume) * (self.soundMuted ? 0.0 : 1.0), 0)
@@ -367,6 +433,13 @@ private final class AudioPlayerRendererContext {
             self.start()
         }
         
+        #if targetEnvironment(simulator)
+        if let output = self.musicOutput {
+            output.playing = !rate.isZero
+            output.updateRate(self.baseRate)
+            return
+        }
+        #endif
         let baseRate = self.baseRate
         
         self.bufferContext.with { context in
@@ -383,6 +456,9 @@ private final class AudioPlayerRendererContext {
     }
     
     fileprivate func setSoundMuted(soundMuted: Bool) {
+        #if targetEnvironment(simulator)
+        self.musicOutput?.renderer.isMuted = soundMuted
+        #endif
         self.soundMuted = soundMuted
         
         if let mixerAudioUnit = self.mixerAudioUnit {
@@ -418,6 +494,13 @@ private final class AudioPlayerRendererContext {
         self.endRequestingFrames()
         self.pendingSamples = nil
         self.audioFeatureTapPrimedActivation = -1
+        #if targetEnvironment(simulator)
+        if let output = self.musicOutput {
+            output.seek(to: timestamp)
+            completion()
+            return
+        }
+        #endif
         self.bufferContext.with { context in
             context.buffer.clear()
             context.bufferMaxChannelSampleIndex = 0
@@ -450,6 +533,9 @@ private final class AudioPlayerRendererContext {
         self.pendingGraphRetry = nil
         if !self.paused {
             self.paused = true
+            #if targetEnvironment(simulator)
+            self.musicOutput?.sessionActive = false
+            #endif
             self.setRate(0.0)
             self.closeAudioUnit()
         }
@@ -699,6 +785,15 @@ private final class AudioPlayerRendererContext {
     private func audioSessionAcquired(retrying: Bool = false) {
         assert(audioPlayerRendererQueue.isCurrent())
         self.pendingGraphRetry = nil
+        #if targetEnvironment(simulator)
+        if let output = self.musicOutput {
+            output.sessionActive = true
+            self.keptRenderingThroughTemporaryDeactivation = false
+            output.updateRate(self.baseRate)
+            self.checkBuffer()
+            return
+        }
+        #endif
         self.startAudioUnit()
         
         let keptRenderingThroughTemporaryDeactivation = self.keptRenderingThroughTemporaryDeactivation
@@ -796,6 +891,28 @@ private final class AudioPlayerRendererContext {
             return
         }
 
+        #if targetEnvironment(simulator)
+        if let output = self.musicOutput {
+            guard output.sessionActive else { return }
+            if output.renderer.status == .failed {
+                Logger.shared.log("AudioPlayerRenderer", "Music renderer failed: \(String(describing: output.renderer.error))")
+                self.endRequestingFrames()
+                self.stop()
+                self.audioPaused()
+                return
+            }
+            if !output.renderer.isReadyForMoreMediaData {
+                request.takingFrame = true
+                output.renderer.requestMediaDataWhenReady(on: audioPlayerRendererQueue.queue) { [weak self, weak request] in
+                    guard let self, let request, self.requestingFramesContext === request else { return }
+                    self.musicOutput?.renderer.stopRequestingMediaData()
+                    request.takingFrame = false
+                    self.checkBuffer()
+                }
+                return
+            }
+        }
+        #endif
         // The reader may signal low water while a frame is being decoded. Drain it
         // and rearm the notification under the same lock, without re-entering it.
         var writeFailed = false
@@ -870,7 +987,21 @@ private final class AudioPlayerRendererContext {
         guard copied, let samples = PendingAudioSamples(data: data, sampleIndex: pts.value) else {
             return
         }
+        #if targetEnvironment(simulator)
+        if let output = self.musicOutput {
+            let equalizer = self.bufferContext.with { $0.forkEqualizer }
+            equalizer?.process(sampleBuffer: buffer)
+            output.enqueue(buffer, baseRate: self.baseRate)
+            let peak = data.withUnsafeBytes { bytes in
+                bytes.bindMemory(to: Int16.self).reduce(0) { max($0, abs(Int($1))) }
+            }
+            self.audioLevelPipe.putNext(Float(peak) / 4000.0)
+        } else {
+            self.pendingSamples = samples
+        }
+        #else
         self.pendingSamples = samples
+        #endif
 
         guard let tap = self.audioFeatureTap, tap.isActive else {
             return
@@ -904,6 +1035,9 @@ private final class AudioPlayerRendererContext {
     func endRequestingFrames() {
         assert(audioPlayerRendererQueue.isCurrent())
         
+        #if targetEnvironment(simulator)
+        self.musicOutput?.renderer.stopRequestingMediaData()
+        #endif
         self.requestingFramesContext = nil
     }
 }
@@ -956,10 +1090,23 @@ public final class MediaPlayerAudioRenderer {
         #else
         CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: audioClock!, timebaseOut: &audioTimebase)
         #endif
+        #if targetEnvironment(simulator)
+        let musicOutput: SimulatorMusicOutput?
+        if forkEqualizerKind == .audio && !forAudioVideoMessage && !playAndRecord && !useVoiceProcessingMode {
+            let output = SimulatorMusicOutput(muted: soundMuted, updatedRate: updatedRate)
+            musicOutput = output
+            audioTimebase = output.synchronizer.timebase
+        } else {
+            musicOutput = nil
+        }
+        #endif
         self.audioTimebase = audioTimebase!
         
         audioPlayerRendererQueue.async {
             let context = AudioPlayerRendererContext(controlTimebase: audioTimebase!, audioSession: audioSession, forAudioVideoMessage: forAudioVideoMessage, playAndRecord: playAndRecord, useVoiceProcessingMode: useVoiceProcessingMode, soundMuted: soundMuted, ambient: ambient, mixWithOthers: mixWithOthers, forceAudioToSpeaker: forceAudioToSpeaker, baseRate: baseRate, audioLevelPipe: audioLevelPipe, audioFeatureTap: audioFeatureTap, updatedRate: updatedRate, audioPaused: audioPaused, forkEqualizerKind: forkEqualizerKind)
+            #if targetEnvironment(simulator)
+            context.musicOutput = musicOutput
+            #endif
             self.contextRef = Unmanaged.passRetained(context)
         }
     }
