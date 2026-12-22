@@ -232,7 +232,9 @@ private final class RequestingFramesContext {
 private final class SimulatorMusicOutput {
     let renderer = AVSampleBufferAudioRenderer()
     let synchronizer = AVSampleBufferRenderSynchronizer()
-    private var rateObserver: NSObjectProtocol?
+    private var timeObserver: Any?
+    private let traceEnabled = CommandLine.arguments.contains("--ui-test-playback")
+    private var reportedProgress = false
     private var appliedRate: Float = 0.0
     private var hasSamples = false
     var sessionActive = false
@@ -241,21 +243,40 @@ private final class SimulatorMusicOutput {
     init(muted: Bool, updatedRate: @escaping () -> Void) {
         self.renderer.isMuted = muted
         self.synchronizer.addRenderer(self.renderer)
-        self.rateObserver = NotificationCenter.default.addObserver(forName: AVSampleBufferRenderSynchronizer.rateDidChangeNotification, object: self.synchronizer, queue: nil) { _ in
+        // MediaTrackFrameBuffer already enforces preroll. A second, independent
+        // AVFoundation threshold can stall playback behind the player's low water mark.
+        if #available(iOS 14.5, *) {
+            self.synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
+        }
+        // A requested rate change can precede the first rendered sample. Drive
+        // UI progress from actual renderer time, including after a seek or resume.
+        self.timeObserver = self.synchronizer.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: audioPlayerRendererQueue.queue) { [weak self] time in
+            guard let self else { return }
+            if self.traceEnabled && !self.reportedProgress && self.playing && time.seconds >= 0.5 {
+                self.reportedProgress = true
+                self.trace("clock=\(time.seconds) status=\(self.renderer.status.rawValue)")
+            }
             updatedRate()
         }
     }
 
     deinit {
-        if let rateObserver = self.rateObserver {
-            NotificationCenter.default.removeObserver(rateObserver)
+        if let timeObserver = self.timeObserver {
+            self.synchronizer.removeTimeObserver(timeObserver)
         }
         self.renderer.stopRequestingMediaData()
         self.synchronizer.setRate(0, time: .invalid)
         self.renderer.flush()
     }
 
+    func trace(_ message: @autoclosure () -> String) {
+        guard self.traceEnabled else { return }
+        FileHandle.standardError.write(Data("[SimulatorMusic] \(message())\n".utf8))
+    }
+
     func seek(to timestamp: CMTime) {
+        self.trace("seek=\(timestamp.seconds)")
+        self.reportedProgress = false
         self.hasSamples = false
         self.appliedRate = 0
         self.synchronizer.setRate(0, time: timestamp)
@@ -264,7 +285,10 @@ private final class SimulatorMusicOutput {
 
     func enqueue(_ sample: CMSampleBuffer, baseRate: Double) {
         self.renderer.enqueue(sample)
-        self.hasSamples = true
+        if !self.hasSamples {
+            self.trace("first PCM pts=\(CMSampleBufferGetPresentationTimeStamp(sample).seconds) frames=\(CMSampleBufferGetNumSamples(sample))")
+            self.hasSamples = true
+        }
         self.updateRate(baseRate)
     }
 
@@ -272,6 +296,7 @@ private final class SimulatorMusicOutput {
         let rate: Float = self.sessionActive && self.playing && self.hasSamples ? Float(baseRate) : 0
         if self.appliedRate != rate {
             self.appliedRate = rate
+            self.trace("request rate=\(rate) status=\(self.renderer.status.rawValue)")
             self.synchronizer.setRate(rate, time: .invalid)
         }
     }
@@ -435,7 +460,11 @@ private final class AudioPlayerRendererContext {
         
         #if targetEnvironment(simulator)
         if let output = self.musicOutput {
-            output.playing = !rate.isZero
+            let playing = !rate.isZero
+            if output.playing != playing {
+                output.playing = playing
+                output.trace("play=\(output.playing) session=\(output.sessionActive)")
+            }
             output.updateRate(self.baseRate)
             return
         }
@@ -788,6 +817,7 @@ private final class AudioPlayerRendererContext {
         #if targetEnvironment(simulator)
         if let output = self.musicOutput {
             output.sessionActive = true
+            output.trace("session active")
             self.keptRenderingThroughTemporaryDeactivation = false
             output.updateRate(self.baseRate)
             self.checkBuffer()
@@ -895,6 +925,7 @@ private final class AudioPlayerRendererContext {
         if let output = self.musicOutput {
             guard output.sessionActive else { return }
             if output.renderer.status == .failed {
+                output.trace("failed code=\((output.renderer.error as NSError?)?.code ?? 0)")
                 Logger.shared.log("AudioPlayerRenderer", "Music renderer failed: \(String(describing: output.renderer.error))")
                 self.endRequestingFrames()
                 self.stop()
@@ -959,6 +990,9 @@ private final class AudioPlayerRendererContext {
                 case .restoreState, .skipFrame:
                     break
                 case .noFrames, .finished:
+                    #if targetEnvironment(simulator)
+                    self.musicOutput?.trace("frame queue drained")
+                    #endif
                     self.endRequestingFrames()
                     return
                 }

@@ -703,6 +703,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
                     // (this bar's capsule arrived late) is taken over, as SwiftUI's resolver reuses a removed entry
                     // matching an insertion (`Resolver.updateInsertion` -> `reuseEntry`).
                     platter.isLeaving = false
+                    let exitingTitle = platter.isTitlePill && target.titlePillRole != role
                     platter.isTitlePill = target.titlePillRole == role
                     platter.animateFrame(to: frame, spring: motion.transition, at: self.time)
                     platter.roundness = platter.roundness.retargeted(at: self.time, to: target.roundness[role] ?? 1.0, spring: motion.transition)
@@ -729,7 +730,8 @@ public final class NavigationBarPlatterTransitionView: UIView {
                             for items in platter.items where !items.isLeaving {
                                 items.isLeaving = true
                                 items.maxScale = motion.matchScale
-                                items.appearance = items.appearance.retargeted(at: self.time, to: 1.0, spring: motion.transition)
+                                let exitSpring = exitingTitle && !motion.reduce ? NavigationBarGlassSettings.titleExit : motion.transition
+                                items.appearance = items.appearance.retargeted(at: self.time, to: 1.0, spring: exitSpring)
                             }
                             if let returning = platter.items.first(where: { $0.side == side }) {
                                 returning.isLeaving = false
@@ -796,13 +798,14 @@ public final class NavigationBarPlatterTransitionView: UIView {
                         self.pulseMatchedPair(platter, ownSize: own.size, start: start, partner: partnerPlatter, partnerFrame: partner.frame, rowFrame: rowFrame)
                     }
                 } else {
-                    // Only the other bar has it: it dematerializes in place, on the transition spring as well.
+                    // No counterpart to morph into. Fade the title and its glass together.
                     platter.isMatched = false
                     platter.partner = nil
                     platter.isLeaving = true
                     platter.maxScale = motion.materializeScale(size: platter.frame(at: self.time).size)
                     platter.blurRadius = motion.blurRadius
-                    platter.dematerialization = platter.dematerialization.retargeted(at: self.time, to: 1.0, spring: motion.transition)
+                    let exitSpring = platter.isTitlePill && !motion.reduce ? NavigationBarGlassSettings.titleExit : motion.transition
+                    platter.dematerialization = platter.dematerialization.retargeted(at: self.time, to: 1.0, spring: exitSpring)
                 }
             }
         }

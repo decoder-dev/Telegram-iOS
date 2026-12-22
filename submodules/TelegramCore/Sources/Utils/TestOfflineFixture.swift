@@ -205,12 +205,12 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     #if targetEnvironment(simulator)
     if CommandLine.arguments.contains("--ui-test-media"), let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
         if let bytes = try? Data(contentsOf: documents.appendingPathComponent("profile.m4a")) {
-            trackResource = LocalFileMediaResource(fileId: 777300)
+            trackResource = LocalFileMediaResource(fileId: 777300, size: Int64(bytes.count))
             trackSize = Int64(bytes.count)
             mediaBox.storeResourceData(trackResource.id, data: bytes, synchronous: true)
         }
         if let bytes = try? Data(contentsOf: documents.appendingPathComponent("round.mp4")) {
-            let resource = LocalFileMediaResource(fileId: 777302)
+            let resource = LocalFileMediaResource(fileId: 777302, size: Int64(bytes.count))
             mediaBox.storeResourceData(resource.id, data: bytes, synchronous: true)
             roundVideo = TelegramMediaFile(
                 fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 777302),

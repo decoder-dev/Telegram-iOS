@@ -11,6 +11,9 @@ import GlassBackgroundComponent
 /// SwiftUI's toolbar glass settings (SwiftUICore 27 `GlassContainer.defaultOverride(context:)` 0x1c6ff2468).
 enum NavigationBarGlassSettings {
     static let transition = NavigationTransitionSpring(duration: 0.416, bounce: 0.25)
+    // The chat list title travels with its screen. Clear the outgoing name and
+    // status before the list's activity indicator reaches the same space.
+    static let titleExit = NavigationTransitionSpring(duration: 0.16, bounce: 0.0)
     /// A `.materialize` update resolves the transition spring with no bounce.
     static let materialize = NavigationTransitionSpring(duration: 0.416, bounce: 0.0)
     static let blurRadius: CGFloat = 10.0
