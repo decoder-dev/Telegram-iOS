@@ -173,6 +173,27 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         var directReaderId: Double?
         #if targetEnvironment(simulator)
         var traceFirstPCM = false
+        private var reportedInvalidBuffer = false
+
+        func inspectAudio(_ sample: CMSampleBuffer) {
+            guard self.traceFirstPCM else { return }
+            let count = CMSampleBufferGetNumSamples(sample)
+            let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            guard let format = CMSampleBufferGetFormatDescription(sample),
+                  let stream = CMAudioFormatDescriptionGetStreamBasicDescription(format),
+                  stream.pointee.mFormatID == kAudioFormatLinearPCM,
+                  stream.pointee.mBytesPerFrame > 0,
+                  let block = CMSampleBufferGetDataBuffer(sample), count > 0,
+                  count <= CMBlockBufferGetDataLength(block) / Int(stream.pointee.mBytesPerFrame) else {
+                if !self.reportedInvalidBuffer {
+                    self.reportedInvalidBuffer = true
+                    FileHandle.standardError.write(Data("[SimulatorMusic] invalid audio buffer frames=\(count)\n".utf8))
+                }
+                return
+            }
+            self.traceFirstPCM = false
+            FileHandle.standardError.write(Data("[SimulatorMusic] first PCM pts=\(pts) frames=\(count) hz=\(stream.pointee.mSampleRate)\n".utf8))
+        }
         #endif
         var notifiedHasSound: Bool = false
         var seekFromMinTimestamp: Double?
@@ -1359,6 +1380,10 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                         )
                         // Fork (Ghostgram): the playback equalizer, in place.
                         loadedPartsMediaData.forkEqualizer?.process(sampleBuffer: sampleBuffer)
+                        #if targetEnvironment(simulator)
+                        // Inspect while the reader still owns the buffer, before enqueue.
+                        loadedPartsMediaData.inspectAudio(sampleBuffer)
+                        #endif
                     }
                     /*if !isVideo {
                         print("Enqueue audio \(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).value) next: \(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).value + 1024)")
@@ -1419,6 +1444,10 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                         )
                         // Fork (Ghostgram): the playback equalizer, in place.
                         loadedPartsMediaData.forkEqualizer?.process(sampleBuffer: sampleBuffer)
+                        #if targetEnvironment(simulator)
+                        // Inspect while the reader still owns the buffer, before enqueue.
+                        loadedPartsMediaData.inspectAudio(sampleBuffer)
+                        #endif
                     }
                     /*if isVideo {
                         print("Enqueue video \(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).value)")
@@ -1427,15 +1456,6 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                         print("Enqueue audio \(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).value) next: \(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).value + 1024)")
                     }*/
                     bufferTarget.enqueue(sampleBuffer)
-                    #if targetEnvironment(simulator)
-                    if !isVideo, loadedPartsMediaData.traceFirstPCM,
-                       let format = CMSampleBufferGetFormatDescription(sampleBuffer),
-                       CMFormatDescriptionGetMediaSubType(format) == kAudioFormatLinearPCM,
-                       CMSampleBufferGetNumSamples(sampleBuffer) > 0 {
-                        loadedPartsMediaData.traceFirstPCM = false
-                        FileHandle.standardError.write(Data("[SimulatorMusic] first PCM pts=\(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds) frames=\(CMSampleBufferGetNumSamples(sampleBuffer))\n".utf8))
-                    }
-                    #endif
                     didEnqueue = true
                     hasData = true
                     continue outer

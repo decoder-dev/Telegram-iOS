@@ -1139,7 +1139,7 @@ SIGNED_IN_TESTS = (
 
 def simulator_stopped(failure):
     return bool(failure and any(token in failure.lower() for token in (
-        "current state: shutdown", "is not booted", "current state: shutting down", "| shutdown |",
+        "current state: shutdown", "is not booted", "current state: shutting down", "| shutdown |", "| shutting down |",
         "mach port invalid, device disconnected"
     )))
 
@@ -1174,6 +1174,42 @@ def run_test(sim, test, appearance, screen=None):
 
     print(f"{'FAIL ' + failure if failure else 'PASS'} {name}", flush=True)
     return {"scenario": name, "passed": failure is None, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
+
+
+def run_signed_in(sim, test, appearance, screen, disposable, output):
+    """Restart one complete offline scenario after losing a disposable phone."""
+    result = run_test(sim, test, appearance, screen)
+    if result["passed"] or not disposable:
+        return result
+    failure = result["failure"] or ""
+    stopped = simulator_stopped(failure)
+    feed_timeout = test is news_feed and any(token in failure for token in ("describe-ui", "timed out", ".mp4 is empty"))
+    if not stopped and not feed_timeout:
+        return result
+
+    name = result["scenario"]
+    (output / f"{name}-interruption.json").write_text(json.dumps(result), encoding="utf-8")
+    movie = output / f"{name}.mp4"
+    if movie.exists():
+        movie.rename(movie.with_suffix(".interrupted"))
+    if not stopped:
+        sim.stop()
+        sim.simctl("shutdown", check=False)
+    sim.appearance = None
+    sim.ensure_ready(appearance)
+
+    # Rebuild the exact fixture. Never replay an individual tap or resume a
+    # partially entered password. The second result is final even on shutdown.
+    if test is individual_chat_lock:
+        sim.reset_test_keychain(appearance)
+        sim.seed()
+    elif test in (profile_music_playback, round_video_playback):
+        sim.seed(media=True)
+    elif test is news_feed:
+        sim.seed(news=True)
+    else:
+        sim.seed(archive_gestures=test in (tab_bar_scroll, archive_gestures))
+    return run_test(sim, test, appearance, screen)
 
 
 def main():
@@ -1227,18 +1263,7 @@ def main():
                     sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
                     sim.appearance = appearance
                 sim.seed()
-                result = run_test(sim, test, appearance, screen)
-                if disposable and simulator_stopped(result.get("failure")):
-                    name = result["scenario"]
-                    (args.output / f"{name}-interruption.json").write_text(json.dumps(result), encoding="utf-8")
-                    movie = args.output / f"{name}.mp4"
-                    if movie.exists():
-                        movie.rename(movie.with_suffix(".interrupted"))
-                    sim.appearance = None
-                    sim.ensure_ready(appearance)
-                    sim.seed()
-                    result = run_test(sim, test, appearance, screen)
-                record_result(result)
+                record_result(run_signed_in(sim, test, appearance, screen, disposable, args.output))
         signed_in_tests = tuple(pair for pair in signed_in_tests if pair[0] not in keyboard_tests)
         if run_phone_entry:
             if disposable:
@@ -1276,42 +1301,7 @@ def main():
                     elif test in (composer, automatic_ai_composer, composer_paste):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
-                    result = run_test(sim, test, appearance, screen)
-                    if (disposable and test is news_feed and not result["passed"]
-                            and any(token in result["failure"] for token in ("describe-ui", "timed out", ".mp4 is empty"))):
-                        # Repeat only the isolated local feed, never individual taps or sends.
-                        (args.output / f"{appearance}-news-interruption.json").write_text(json.dumps(result), encoding="utf-8")
-                        movie = args.output / f"{appearance}-news-feed.mp4"
-                        if movie.exists() and movie.stat().st_size:
-                            movie.rename(movie.with_suffix(".first.mp4"))
-                        sim.stop()
-                        sim.simctl("shutdown", check=False)
-                        sim.ensure_ready(appearance)
-                        sim.seed(news=True)
-                        result = run_test(sim, test, appearance, screen)
-                    if (disposable and test in (automatic_ai_composer, archive_gestures, message_actions, tabs_and_archive, composer_paste)
-                            and not result["passed"] and simulator_stopped(result["failure"])):
-                        # Recreate the complete offline scenario, never replay an individual gesture.
-                        name = result["scenario"]
-                        (args.output / f"{name}-interruption.json").write_text(json.dumps(result), encoding="utf-8")
-                        movie = args.output / f"{name}.mp4"
-                        if movie.exists():
-                            movie.rename(movie.with_suffix(".interrupted"))
-                        sim.appearance = None
-                        sim.ensure_ready(appearance)
-                        sim.seed(archive_gestures=test is archive_gestures)
-                        result = run_test(sim, test, appearance, screen)
-                    if (disposable and test is individual_chat_lock and not result["passed"]
-                            and simulator_stopped(result["failure"])):
-                        # Only retry the full offline scenario after resetting its credentials and fixture.
-                        record_result_path = args.output / f"{appearance}-lock-interruption.json"
-                        record_result_path.write_text(json.dumps(result), encoding="utf-8")
-                        sim.appearance = None
-                        sim.ensure_ready(appearance)
-                        sim.reset_test_keychain(appearance)
-                        sim.seed()
-                        result = run_test(sim, test, appearance, screen)
-                    record_result(result)
+                    record_result(run_signed_in(sim, test, appearance, screen, disposable, args.output))
     finally:
         sim.stop()
     passed = sum(result["passed"] for result in results)

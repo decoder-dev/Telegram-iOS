@@ -172,13 +172,21 @@ then
 		CXXFLAGS="$CFLAGS"
 		LDFLAGS="$CFLAGS"
 
+		# Headless Simulator can advance the audio clock without delivering
+		# AAC frames through AudioToolbox. Keep the device decoder unchanged.
+		ARCH_CONFIGURE_FLAGS="$CONFIGURE_FLAGS"
+		case "$PLATFORM" in
+			iPhoneSimulator) ARCH_CONFIGURE_FLAGS="$ARCH_CONFIGURE_FLAGS --enable-decoder=aac" ;;
+			iPhoneOS|MacOSX) ARCH_CONFIGURE_FLAGS="$ARCH_CONFIGURE_FLAGS --enable-decoder=aac_at" ;;
+		esac
+
 		CONFIGURED_MARKER="$THIN/$RAW_ARCH/configured_marker"
 		CONFIGURED_MARKER_CONTENTS=""
 		if [ -r "$CONFIGURED_MARKER" ]
 		then
 			CONFIGURED_MARKER_CONTENTS=`cat "$CONFIGURED_MARKER"`
 		fi
-		if [ "$CONFIGURED_MARKER_CONTENTS" = "$CONFIGURE_FLAGS" ]
+		if [ "$CONFIGURED_MARKER_CONTENTS" = "$ARCH_CONFIGURE_FLAGS" ]
 		then
 			echo "1" >/dev/null
 		else
@@ -203,9 +211,9 @@ then
 				    --arch=$ARCH \
 				    --cc="$CC" \
 				    --as="$AS" \
-				    $CONFIGURE_FLAGS \
+				    $ARCH_CONFIGURE_FLAGS \
 				    --enable-audiotoolbox \
-				    --enable-decoder=alac_at,gsm_ms_at,aac_at \
+				    --enable-decoder=alac_at,gsm_ms_at \
 				    --enable-encoder=libvpx_vp9,aac_at \
 				    --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,av1_videotoolbox \
 				    --extra-cflags="$CFLAGS" \
@@ -215,7 +223,7 @@ then
 				    --pkg-config-flags="--libopus_path $LIBOPUS_PATH --libvpx_path $LIBVPX_PATH --libdav1d_path $LIBDAV1D_PATH" \
 				|| { tail -n 100 ffbuild/config.log >&2; exit 1; }
 			fi
-			echo "$CONFIGURE_FLAGS" > "$CONFIGURED_MARKER"
+			echo "$ARCH_CONFIGURE_FLAGS" > "$CONFIGURED_MARKER"
 		fi
 
 		CORE_COUNT=$(nproc 2>/dev/null || PATH="$PATH:/usr/sbin" sysctl -n hw.logicalcpu 2>/dev/null || echo 4)

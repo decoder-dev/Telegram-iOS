@@ -202,9 +202,11 @@ capture_once() {
     case "$target" in
       chats|settings|accounts|recordings|local-news|bookmarks|archive-settings|banana-security|extras|extras:*) settle=2 ;;
       chats-folders|chat:user:1001|chat:user:1002|chat:channel:2001) settle=3 ;;
-      # Profile, reply and roundtrip flows have delayed navigation.
     esac
   fi
+  # The roundtrip starts its animated pop at 4.5 s, after chat creation.
+  # Capture the settled list as well as the animation on slower hosts.
+  case "$target" in *:roundtrip|*:reply-roundtrip) settle=8 ;; esac
   marker="$capture_documents/ui-test-screen.started"
   rm -f "$marker" "$capture_documents/ui-test-traits.json" || return $?
   if [ -n "$video" ]; then

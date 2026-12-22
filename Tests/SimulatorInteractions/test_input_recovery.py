@@ -10,7 +10,7 @@ class SimulatorInputTests(unittest.TestCase):
     def test_interrupted_phone_restarts_scenario_but_does_not_mask_a_failure(self):
         from tools import simulator_interactions as qa
 
-        for test in ("tabs_and_archive", "composer_paste"):
+        for test in ("tabs_and_archive", "composer_paste", "chat_profile_and_back"):
             for failure, attempts in (("Device is not booted", 2), ("chat | Shutdown | iPhone", 2), ("unexpected title", 1)):
                 name = "dark-" + test.replace("_", "-")
                 first = {"scenario": name, "passed": False, "failure": failure}
@@ -25,6 +25,40 @@ class SimulatorInputTests(unittest.TestCase):
                         self.assertEqual(Path(output, name + "-interruption.json").exists(), attempts == 2)
                         if attempts == 2:
                             sim.return_value.seed.assert_called_with(archive_gestures=False)
+
+    def test_recovery_restores_media_lock_and_archive_fixtures(self):
+        from tools import simulator_interactions as qa
+
+        for test, seed in ((qa.profile_music_playback, {"media": True}), (qa.round_video_playback, {"media": True}),
+                           (qa.news_feed, {"news": True}), (qa.individual_chat_lock, {}),
+                           (qa.tab_bar_scroll, {"archive_gestures": True}), (qa.chat_profile_and_back, {"archive_gestures": False})):
+            with self.subTest(test=test), tempfile.TemporaryDirectory() as directory:
+                sim = Mock()
+                scenario = "light-" + test.__name__.replace("_", "-")
+                first = dict(scenario=scenario, passed=False, failure="QA | Shutting Down | iPhone 17")
+                second = dict(scenario=scenario, passed=True, failure=None)
+                with patch.object(qa, "run_test", side_effect=[first, second]) as run:
+                    Path(directory, scenario + ".mp4").touch()
+                    result = qa.run_signed_in(sim, test, "light", "chats", True, Path(directory))
+                self.assertEqual(result, second)
+                self.assertEqual(run.call_args_list, [call(sim, test, "light", "chats")] * 2)
+                self.assertTrue(Path(directory, scenario + ".interrupted").exists())
+                sim.ensure_ready.assert_called_once_with("light")
+                sim.seed.assert_called_once_with(**seed)
+                self.assertEqual(sim.reset_test_keychain.call_count, int(test is qa.individual_chat_lock))
+
+    def test_no_retry_on_playback_failure_or_personal_phone(self):
+        from tools import simulator_interactions as qa
+        for disposable, error in ((True, "missing decoded PCM"), (False, "device is not booted")):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                sim = Mock()
+                first = dict(scenario="light-profile-music-playback", passed=False, failure=error)
+                with patch.object(qa, "run_test", return_value=first) as run:
+                    result = qa.run_signed_in(sim, qa.profile_music_playback, "light", None, disposable, Path(directory))
+                self.assertEqual(result, first)
+                run.assert_called_once()
+                sim.seed.assert_not_called()
+                sim.reset_test_keychain.assert_not_called()
 
     def test_long_press_waits_for_a_stationary_chat(self):
         from tools import simulator_interactions as qa

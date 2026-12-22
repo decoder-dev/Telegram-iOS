@@ -13,6 +13,17 @@ BASH = ("C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else shutil.which
 
 @unittest.skipUnless(BASH and Path(BASH).exists(), "Bash is required")
 class CodemagicBuild(unittest.TestCase):
+    def test_simulator_aac_decoder_is_scoped(self):
+        source = (ROOT / "submodules/ffmpeg/Sources/FFMpeg/build-ffmpeg-bazel.sh").read_text(encoding="utf8")
+        subprocess.run([BASH, "-n"], input=source, text=True, check=True)
+        selection = source[source.index('ARCH_CONFIGURE_FLAGS="$CONFIGURE_FLAGS"'):source.index('CONFIGURED_MARKER="$THIN/$RAW_ARCH/configured_marker"')]
+        for platform, decoder in (("iPhoneSimulator", "aac"), ("iPhoneOS", "aac_at"), ("MacOSX", "aac_at"), ("linux", None)):
+            with self.subTest(platform=platform):
+                script = f"CONFIGURE_FLAGS=base\nPLATFORM={platform}\n" + selection + '\necho "$ARCH_CONFIGURE_FLAGS"'
+                result = subprocess.run([BASH], input=script, text=True, capture_output=True, check=True)
+                expected = "base" + (f" --enable-decoder={decoder}" if decoder else "")
+                self.assertEqual(result.stdout.strip(), expected)
+
     def test_workflows(self):
         for target in ("prepare", "sim-qa", "ipa", "interactions"):
             with self.subTest(target=target):
