@@ -2208,23 +2208,24 @@ public class VideoMessageCameraScreen: ViewController {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             let result = super.hitTest(point, with: event)
             
-            if let layout = self.validLayout, point.y > self.containerView.frame.maxY {
-                if !layout.metrics.isTablet || point.x >= layout.size.width * 0.33 {
-                    return nil
-                }
-            }
-
             // The component host and the preview can both return non-control views over
             // the zoom row. Route the visible dial before the preview's bounding square.
             if !self.isComponentControl(result), let zoomResult = self.zoomControlsView.hitTest(self.view.convert(point, to: self.zoomControlsView), with: event) {
                 return zoomResult
             }
 
+            // The preview is claimed by its *bounding square*, while only the inscribed circle is
+            // visible - `previewContainerContentView` clips to a corner radius. The component host is a
+            // full-screen sibling above `previewContainerView`, and when the keyboard is up the container
+            // is only as tall as the input panel's top edge, so on a small screen the controls pinned to
+            // its bottom edge sit inside that square's bottom corners while remaining outside the circle.
+            // `super.hitTest` has already resolved which of the two the touch really landed on, so only
+            // fall back to the preview when it did not land on a control. Over the input panel's rows the
+            // square's corners cover the panel's trash and send, so there only the circle is the preview's.
             var passesToInputPanel = false
             if let controller = self.controller, let layout = self.validLayout {
                 let insets = layout.insets(options: .input)
-                let bottomInset = max(insets.bottom, layout.additionalInsets.bottom)
-                passesToInputPanel = videoMessageCameraPassesTouchToInputPanel(y: point.y, layoutHeight: layout.size.height, bottomInset: bottomInset, inputPanelFrame: controller.inputPanelFrame.0, hasInputNode: controller.inputPanelFrame.1)
+                passesToInputPanel = videoMessageCameraPassesTouchToInputPanel(y: point.y, layoutHeight: layout.size.height, bottomInset: max(insets.bottom, layout.additionalInsets.bottom), inputPanelFrame: controller.inputPanelFrame.0, hasInputNode: controller.inputPanelFrame.1)
             }
 
             if let resultPreviewView = self.resultPreviewView, !self.isComponentControl(result) {
@@ -2234,8 +2235,10 @@ public class VideoMessageCameraScreen: ViewController {
             }
 
             if passesToInputPanel, let layout = self.validLayout {
-                if layout.metrics.isTablet && point.x < layout.size.width * 0.33 {
-                    return result
+                if layout.metrics.isTablet {
+                    if point.x < layout.size.width * 0.33 {
+                        return result
+                    }
                 }
                 return nil
             }
@@ -2426,15 +2429,11 @@ public class VideoMessageCameraScreen: ViewController {
                 self.didAppear()
             }
 
-            // The keyboard can be dismissed while this controller is being presented.
-            // Use the current insets, never the panel's captured pre-dismissal origin.
-            let insets = layout.insets(options: .input)
-            var contentHeight = max(0.0, layout.size.height - max(insets.bottom, layout.additionalInsets.bottom) - controller.inputPanelFrame.0.height - 8.0)
-            if controller.inputPanelFrame.1 {
-                contentHeight = min(contentHeight, max(0.0, controller.inputPanelFrame.0.minY))
+            var backgroundFrame = CGRect(origin: .zero, size: CGSize(width: layout.size.width, height: controller.inputPanelFrame.0.minY))
+            let actualBackgroundFrame = CGRect(origin: .zero, size: CGSize(width: layout.size.width, height: layout.size.height))
+            if backgroundFrame.maxY < layout.size.height - 100.0 && (layout.inputHeight ?? 0.0).isZero && !controller.inputPanelFrame.1 && layout.additionalInsets.bottom.isZero {
+                backgroundFrame = CGRect(origin: .zero, size: CGSize(width: layout.size.width, height: layout.size.height - layout.intrinsicInsets.bottom - controller.inputPanelFrame.0.height - 8.0))
             }
-            let backgroundFrame = CGRect(origin: .zero, size: CGSize(width: layout.size.width, height: contentHeight))
-            let actualBackgroundFrame = CGRect(origin: .zero, size: layout.size)
 
             transition.setPosition(view: self.backgroundView, position: actualBackgroundFrame.center)
             transition.setBounds(view: self.backgroundView, bounds: CGRect(origin: .zero, size: actualBackgroundFrame.size))
@@ -2448,7 +2447,7 @@ public class VideoMessageCameraScreen: ViewController {
             let previewBandInsets: (left: CGFloat, right: CGFloat) = layout.safeInsets.left != layout.safeInsets.right ? (layout.safeInsets.left, layout.safeInsets.right) : (0.0, 0.0)
             let previewBandWidth = layout.size.width - previewBandInsets.left - previewBandInsets.right
             let previewSide = min(369.0, previewBandWidth - 24.0)
-            var previewFrame: CGRect
+            let previewFrame: CGRect
             if layout.metrics.isTablet {
                 // Use the scene this view actually lives in; `connectedScenes` is unordered and a
                 // tablet can have several window scenes. The first layout comes before the view is in a window.
@@ -2471,7 +2470,6 @@ public class VideoMessageCameraScreen: ViewController {
                 containerSize: backgroundFrame.size,
                 topInset: (layout.statusBarHeight ?? 0.0) + 24.0
             )
-            previewFrame = cameraLayout.previewFrame
             if !self.animatingIn {
                 transition.setFrame(view: self.previewContainerView, frame: previewFrame)
                 transition.setFrame(view: self.previewContainerContentView, frame: CGRect(origin: CGPoint(), size: previewFrame.size))

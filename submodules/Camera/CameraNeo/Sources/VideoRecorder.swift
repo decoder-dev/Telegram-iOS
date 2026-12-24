@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import AVFoundation
+import AudioToolbox
 import CoreMedia
 import CoreVideo
 import VideoToolbox
@@ -691,24 +692,71 @@ final class VideoRecorder {
             return
         }
 
-        guard let audioSettings = roundVideoAudioSettings(formatDescription: formatDescription, preferredBitRate: self.processor.profile.audioBitrate, canApply: { settings in
+        if let audioSettings = roundVideoAudioSettings(formatDescription: formatDescription, preferredBitRate: self.processor.profile.audioBitrate, canApply: { settings in
             return assetWriter.canApply(outputSettings: settings, forMediaType: .audio)
-        }) else {
-            self.fail(.audioInitializationError)
+        }) {
+            let audioInput = AVAssetWriterInput(
+                mediaType: .audio,
+                outputSettings: audioSettings,
+                sourceFormatHint: formatDescription
+            )
+            audioInput.expectsMediaDataInRealTime = true
+            if assetWriter.canAdd(audioInput) {
+                assetWriter.add(audioInput)
+                self.audioInput = audioInput
+                return
+            }
+        }
+
+        // Official 13.5 tries the microphone format, a plain layout, then 48 kHz mono. A USB or
+        // Bluetooth route that the Donutgram bit-rate helper cannot write still records this way.
+        let streamDescription = CMAudioFormatDescriptionGetStreamBasicDescription(formatDescription)?.pointee
+        var channelLayoutSize = 0
+        let channelLayout = CMAudioFormatDescriptionGetChannelLayout(formatDescription, sizeOut: &channelLayoutSize)
+        let candidates: [CameraAudioWriterFormat?]
+        if let streamDescription {
+            candidates = CameraAudioWriterFormat(inputSampleRate: streamDescription.mSampleRate, inputChannelCount: Int(streamDescription.mChannelsPerFrame)).candidates
+        } else {
+            candidates = [nil, CameraAudioWriterFormat.fallback]
+        }
+
+        for format in candidates {
+            var audioSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVEncoderBitRateKey: 64_000
+            ]
+            if let format {
+                audioSettings[AVSampleRateKey] = format.sampleRate
+                audioSettings[AVNumberOfChannelsKey] = format.channelCount
+            }
+            if format?.isInputFormat ?? true {
+                if let channelLayout, channelLayoutSize > 0 {
+                    audioSettings[AVChannelLayoutKey] = Data(bytes: channelLayout, count: channelLayoutSize)
+                }
+            } else if let format {
+                var layout = AudioChannelLayout()
+                layout.mChannelLayoutTag = format.channelCount == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo
+                audioSettings[AVChannelLayoutKey] = Data(bytes: &layout, count: MemoryLayout<AudioChannelLayout>.size)
+            }
+
+            guard assetWriter.canApply(outputSettings: audioSettings, forMediaType: .audio) else {
+                continue
+            }
+            let audioInput = AVAssetWriterInput(
+                mediaType: .audio,
+                outputSettings: audioSettings,
+                sourceFormatHint: formatDescription
+            )
+            audioInput.expectsMediaDataInRealTime = true
+            guard assetWriter.canAdd(audioInput) else {
+                continue
+            }
+            assetWriter.add(audioInput)
+            self.audioInput = audioInput
             return
         }
-        let audioInput = AVAssetWriterInput(
-            mediaType: .audio,
-            outputSettings: audioSettings,
-            sourceFormatHint: formatDescription
-        )
-        audioInput.expectsMediaDataInRealTime = true
-        guard assetWriter.canAdd(audioInput) else {
-            self.fail(.audioInitializationError)
-            return
-        }
-        assetWriter.add(audioInput)
-        self.audioInput = audioInput
+
+        self.fail(.audioInitializationError)
     }
 
     private func tryStartWriting() {
