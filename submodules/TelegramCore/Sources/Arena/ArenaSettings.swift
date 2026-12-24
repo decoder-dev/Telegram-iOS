@@ -10,6 +10,10 @@ public class ArenaSettings {
 
     public init(defaults: UserDefaults = UserDefaults(suiteName: "group.ph.teleg.Telegrapf") ?? UserDefaults.standard) {
         self.defaults = defaults
+        // Chat-list rows, reply headers, reaction avatars and typing filters read these on every
+        // layout. Hitting UserDefaults there copies the arrays through cfprefsd on the main thread.
+        self.shadowBannedPeerIdsValue = defaults.array(forKey: "shadowBannedPeerIds") as? [Int64] ?? []
+        self.shadowBanRevealedChatIdsValue = defaults.array(forKey: "shadowBanRevealedChatIds") as? [Int64] ?? []
     }
 
     private func locked<T>(_ body: () -> T) -> T {
@@ -19,20 +23,28 @@ public class ArenaSettings {
     }
 
     public var shadowBanSnapshot: (bannedPeerIds: [Int64], revealedChatIds: [Int64]) {
-        return self.locked { (self.shadowBannedPeerIds, self.shadowBanRevealedChatIds) }
+        return self.locked { (self.shadowBannedPeerIdsValue, self.shadowBanRevealedChatIdsValue) }
     }
     
+    private var shadowBannedPeerIdsValue: [Int64] = []
+    private var shadowBanRevealedChatIdsValue: [Int64] = []
+
     public var shadowBannedPeerIds: [Int64] {
-        get { return self.locked { defaults.array(forKey: "shadowBannedPeerIds") as? [Int64] ?? [] } }
-        set { self.locked { defaults.set(newValue, forKey: "shadowBannedPeerIds") } }
+        get { return self.locked { self.shadowBannedPeerIdsValue } }
+        set {
+            self.locked {
+                self.shadowBannedPeerIdsValue = newValue
+                defaults.set(newValue, forKey: "shadowBannedPeerIds")
+            }
+        }
     }
     
     public var hasShadowBans: Bool {
-        return !shadowBannedPeerIds.isEmpty
+        return self.locked { !self.shadowBannedPeerIdsValue.isEmpty }
     }
     
     public func isShadowBanned(_ peerId: Int64) -> Bool {
-        return shadowBannedPeerIds.contains(peerId)
+        return self.locked { self.shadowBannedPeerIdsValue.contains(peerId) }
     }
     
     public func setShadowBanned(_ banned: Bool, peerId: Int64) {
@@ -49,12 +61,17 @@ public class ArenaSettings {
     }
     
     public var shadowBanRevealedChatIds: [Int64] {
-        get { return self.locked { defaults.array(forKey: "shadowBanRevealedChatIds") as? [Int64] ?? [] } }
-        set { self.locked { defaults.set(newValue, forKey: "shadowBanRevealedChatIds") } }
+        get { return self.locked { self.shadowBanRevealedChatIdsValue } }
+        set {
+            self.locked {
+                self.shadowBanRevealedChatIdsValue = newValue
+                defaults.set(newValue, forKey: "shadowBanRevealedChatIds")
+            }
+        }
     }
     
     public func isShadowBanRevealed(chatPeerId: Int64) -> Bool {
-        return shadowBanRevealedChatIds.contains(chatPeerId)
+        return self.locked { self.shadowBanRevealedChatIdsValue.contains(chatPeerId) }
     }
     
     public func setShadowBanRevealed(_ revealed: Bool, chatPeerId: Int64) {

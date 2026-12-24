@@ -489,6 +489,9 @@ public enum ForkPerformanceTelemetry {
     /// nonsense rather than to an error. The UUID is what settles it: it must match
     /// `dwarfdump --uuid` on the dSYM being used.
     private static func logLoadedImages() {
+        guard Logger.shared.logToFile || Logger.shared.logToConsole else {
+            return
+        }
         var entries: [String] = []
         for index in 0 ..< _dyld_image_count() {
             guard let namePointer = _dyld_get_image_name(index) else {

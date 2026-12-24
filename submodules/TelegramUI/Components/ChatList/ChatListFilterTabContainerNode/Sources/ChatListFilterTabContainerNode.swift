@@ -301,7 +301,7 @@ private final class ItemNode: ASDisplayNode {
         self.shortTitleActiveNode.visibility = title.enableAnimations
         
         if themeUpdated || titleUpdated {
-            let titleFontSize: CGFloat = self.context.sharedContext.immediateForkExtrasSettings.compactFolderNames ? 13.0 : 14.0
+            let titleFontSize: CGFloat = ForkExtrasHotFlags.compactFolderNames ? 13.0 : 14.0
             self.titleNode.attributedText = title.attributedString(font: Font.medium(titleFontSize), textColor: presentationData.theme.list.itemSecondaryTextColor)
             self.titleActiveNode.attributedText = title.attributedString(font: Font.medium(titleFontSize), textColor: presentationData.theme.list.itemCheckColors.foregroundColor)
 
@@ -815,7 +815,7 @@ public final class ChatListFilterTabContainerNode: ASDisplayNode {
                 }
                 folderIndex += 1
             }
-            if self.context.sharedContext.immediateForkExtrasSettings.hideFolderUnreadCount {
+            if ForkExtrasHotFlags.hideFolderUnreadCount {
                 unreadCount = 0
             }
             if !wasAdded && (itemNode.unreadCount != 0) != (unreadCount != 0) {

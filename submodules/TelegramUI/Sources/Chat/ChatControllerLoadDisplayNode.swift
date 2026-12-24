@@ -5249,7 +5249,7 @@ extension ChatControllerImpl {
                             let hideBlocked = ForkExtrasHotFlags.hideBlockedMessages
                             let accountPeerId = strongSelf.context.account.peerId
                             // Fork: "Hide typing status in private chats".
-                            let hidePrivateActivities = strongSelf.context.sharedContext.immediateForkExtrasSettings.hidePrivateChatActivities && (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.SecretChat)
+                            let hidePrivateActivities = ForkExtrasHotFlags.hidePrivateChatActivities && (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.SecretChat)
                             let displayActivities = activities.filter({
                                 if hidePrivateActivities {
                                     return false

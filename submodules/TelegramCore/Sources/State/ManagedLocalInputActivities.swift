@@ -188,6 +188,8 @@ public enum ForkExtrasHotFlags {
         public var compactChatList: Bool = false
         public var compactMessagePreview: Bool = false
         public var compactFolderNames: Bool = false
+        public var hideFolderUnreadCount: Bool = false
+        public var hidePrivateChatActivities: Bool = false
         public var hideAllChats: Bool = false
         public var rememberLastFolder: Bool = false
         public var hideTabBar: Bool = false
@@ -222,6 +224,8 @@ public enum ForkExtrasHotFlags {
             compactChatList: Bool = false,
             compactMessagePreview: Bool = false,
             compactFolderNames: Bool = false,
+            hideFolderUnreadCount: Bool = false,
+            hidePrivateChatActivities: Bool = false,
             hideAllChats: Bool = false,
             rememberLastFolder: Bool = false,
             hideTabBar: Bool = false,
@@ -253,6 +257,8 @@ public enum ForkExtrasHotFlags {
             self.compactChatList = compactChatList
             self.compactMessagePreview = compactMessagePreview
             self.compactFolderNames = compactFolderNames
+            self.hideFolderUnreadCount = hideFolderUnreadCount
+            self.hidePrivateChatActivities = hidePrivateChatActivities
             self.hideAllChats = hideAllChats
             self.rememberLastFolder = rememberLastFolder
             self.hideTabBar = hideTabBar
@@ -308,7 +314,7 @@ public enum ForkExtrasHotFlags {
         if previous != next {
             NotificationCenter.default.post(name: didChangeNotification, object: nil)
         }
-        if previous.compactChatList != next.compactChatList || previous.compactMessagePreview != next.compactMessagePreview || previous.compactFolderNames != next.compactFolderNames {
+        if previous.compactChatList != next.compactChatList || previous.compactMessagePreview != next.compactMessagePreview || previous.compactFolderNames != next.compactFolderNames || previous.hideFolderUnreadCount != next.hideFolderUnreadCount {
             NotificationCenter.default.post(name: compactLayoutDidChangeNotification, object: nil)
         }
         if previous.hideAllChats != next.hideAllChats {
@@ -353,6 +359,14 @@ public enum ForkExtrasHotFlags {
     public static var compactFolderNames: Bool {
         get { return state.with { $0.compactFolderNames } }
         set { let _ = state.modify { var s = $0; s.compactFolderNames = newValue; return s } }
+    }
+    public static var hideFolderUnreadCount: Bool {
+        get { return state.with { $0.hideFolderUnreadCount } }
+        set { let _ = state.modify { var s = $0; s.hideFolderUnreadCount = newValue; return s } }
+    }
+    public static var hidePrivateChatActivities: Bool {
+        get { return state.with { $0.hidePrivateChatActivities } }
+        set { let _ = state.modify { var s = $0; s.hidePrivateChatActivities = newValue; return s } }
     }
     public static var compactMessagePreview: Bool {
         get { return state.with { $0.compactMessagePreview } }

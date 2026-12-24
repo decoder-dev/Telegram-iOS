@@ -3234,10 +3234,9 @@ public final class ChatListNode: ListViewImpl {
         let engine = context.engine
         let previousPeerCache = Atomic<[EnginePeer.Id: EnginePeer]>(value: [:])
         let previousActivities = Atomic<ChatListNodePeerInputActivities?>(value: nil)
-        let forkActivitySharedContext = context.sharedContext
         self.activityStatusesDisposable = (context.account.allPeerInputActivities()
         |> mapToSignal { activitiesByPeerId -> Signal<[ChatListNodePeerInputActivities.ItemId: [(EnginePeer, PeerInputActivity)]], NoError> in
-            let hidePrivateChatActivities = forkActivitySharedContext.immediateForkExtrasSettings.hidePrivateChatActivities
+            let hidePrivateChatActivities = ForkExtrasHotFlags.hidePrivateChatActivities
             var activitiesByPeerId = activitiesByPeerId
             for key in activitiesByPeerId.keys {
                 activitiesByPeerId[key]?.removeAll(where: { peerId, activity in

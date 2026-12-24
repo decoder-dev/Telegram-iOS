@@ -239,8 +239,11 @@ class BazelCommandLine:
                     '--output_groups=+dsyms',
                 ]
             if self.ci_fast:
-                # Skip WMO / -Osize / strip — biggest compile-time wins after dbg.
+                # Keep CI parallelism and the repository cache. Still compile the device IPA
+                # with the store-style release flags: without WMO, Swift hot paths stay
+                # un-inlined across modules and the app feels sluggish on device.
                 self.configuration_args += ci_jobs
+                self.configuration_args += self.common_release_args
             else:
                 self.configuration_args += self.common_release_args
         else:
@@ -1241,7 +1244,7 @@ if __name__ == '__main__':
         '--ciFast',
         action='store_true',
         default=False,
-        help='Max out Bazel/Swift parallelism and skip release WMO/osize/strip (CI speed profile).'
+        help='Max out Bazel/Swift parallelism and the repository cache. Device release_arm64 still uses WMO, -Osize, strip and Rust LTO.'
     )
     buildParser.add_argument(
         '--profileSwift',

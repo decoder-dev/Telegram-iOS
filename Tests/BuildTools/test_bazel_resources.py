@@ -45,6 +45,13 @@ class BazelResourcesTests(unittest.TestCase):
         self.assertIn('--release-sentinel', command.configuration_args)
         self.assertNotIn('--local_resources=cpu=3', command.configuration_args)
 
+    def test_fast_device_release_keeps_optimizations(self):
+        with patch.object(os, 'cpu_count', return_value=3):
+            command = self.command(True)
+            command.set_configuration('release_arm64')
+            self.assertIn('--release-sentinel', command.configuration_args)
+            self.assertIn('--local_resources=cpu=3', command.configuration_args)
+
     def test_verbose_cli_does_not_dump_credentials(self):
         tree = ast.parse((ROOT / 'build-system/Make/Make.py').read_text(encoding='utf-8'))
         verbose = next(node for node in ast.walk(tree)

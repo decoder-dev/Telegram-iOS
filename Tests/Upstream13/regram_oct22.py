@@ -63,10 +63,10 @@ class InviteRevocation(unittest.TestCase):
 class FolderBadges(unittest.TestCase):
     def test_both_tab_implementations_honour_the_switch(self):
         node = read('submodules/ChatListUI/Sources/ChatListControllerNode.swift')
-        self.assertIn('unread.value != 0 && !self.context.sharedContext.immediateForkExtrasSettings.hideFolderUnreadCount', node)
+        self.assertIn('unread.value != 0 && !ForkExtrasHotFlags.hideFolderUnreadCount', node)
         tabs = read('submodules/TelegramUI/Components/ChatList/ChatListFilterTabContainerNode/Sources/ChatListFilterTabContainerNode.swift')
         self.assertIn('var unreadCount: Int', tabs)
-        self.assertIn('immediateForkExtrasSettings.hideFolderUnreadCount {\n                unreadCount = 0', tabs)
+        self.assertIn('ForkExtrasHotFlags.hideFolderUnreadCount {\n                unreadCount = 0', tabs)
 
 
 class ChatBehaviours(unittest.TestCase):
@@ -78,10 +78,10 @@ class ChatBehaviours(unittest.TestCase):
 
     def test_private_typing_status_is_hidden_in_list_and_title(self):
         chat_list = read('submodules/ChatListUI/Sources/Node/ChatListNode.swift')
-        self.assertIn('forkActivitySharedContext.immediateForkExtrasSettings.hidePrivateChatActivities', chat_list)
+        self.assertIn('ForkExtrasHotFlags.hidePrivateChatActivities', chat_list)
         self.assertIn('key.peerId.namespace == Namespaces.Peer.CloudUser || key.peerId.namespace == Namespaces.Peer.SecretChat', chat_list)
         chat = read('submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift')
-        self.assertIn('immediateForkExtrasSettings.hidePrivateChatActivities && (peerId.namespace == Namespaces.Peer.CloudUser', chat)
+        self.assertIn('ForkExtrasHotFlags.hidePrivateChatActivities && (peerId.namespace == Namespaces.Peer.CloudUser', chat)
 
     def test_reload_stays_at_newest_only_from_the_edge(self):
         source = read('submodules/TelegramUI/Sources/ChatHistoryListNode.swift')
