@@ -33,10 +33,41 @@ prepare_submodules() {
   )
 }
 
+xray_ready() {
+  local dest="$1"
+  [ -f "$dest/Info.plist" ] && [ -d "$dest/ios-arm64" ] && \
+    { [ -d "$dest/ios-arm64-simulator" ] || [ -d "$dest/ios-arm64_x86_64-simulator" ]; }
+}
+
+restore_xray_cache() {
+  local dest=third-party/libxray/LibXray.xcframework
+  local cache="${LIBXRAY_CACHE:-}"
+  [ -n "$cache" ] || return 0
+  if xray_ready "$dest"; then
+    return 0
+  fi
+  if xray_ready "$cache/LibXray.xcframework"; then
+    mkdir -p third-party/libxray
+    rm -rf "$dest"
+    cp -R "$cache/LibXray.xcframework" "$dest"
+  fi
+}
+
+save_xray_cache() {
+  local dest=third-party/libxray/LibXray.xcframework
+  local cache="${LIBXRAY_CACHE:-}"
+  [ -n "$cache" ] || return 0
+  xray_ready "$dest" || return 0
+  mkdir -p "$cache"
+  rm -rf "$cache/LibXray.xcframework"
+  cp -R "$dest" "$cache/LibXray.xcframework"
+}
+
 prepare_xray() {
   local dest=third-party/libxray/LibXray.xcframework
-  if [ -f "$dest/Info.plist" ] && [ -d "$dest/ios-arm64" ] && \
-     { [ -d "$dest/ios-arm64-simulator" ] || [ -d "$dest/ios-arm64_x86_64-simulator" ]; }; then
+  restore_xray_cache
+  if xray_ready "$dest"; then
+    save_xray_cache
     return 0
   fi
 
@@ -60,6 +91,7 @@ prepare_xray() {
   done
   test -d "$dest/ios-arm64"
   test -d "$dest/ios-arm64-simulator" || test -d "$dest/ios-arm64_x86_64-simulator"
+  save_xray_cache
 }
 
 # Keep failures visible. A failed prerequisite must never start Bazel.

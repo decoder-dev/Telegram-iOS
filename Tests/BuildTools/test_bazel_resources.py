@@ -28,6 +28,7 @@ class BazelResourcesTests(unittest.TestCase):
         command.skip_dsym = True
         command.common_debug_args = ['--debug-sentinel']
         command.common_release_args = ['--release-sentinel']
+        command.ci_device_release_args = ['--ci-release-sentinel']
         return command
 
     def test_all_fast_configurations_use_bazel9_resource_option(self):
@@ -49,8 +50,18 @@ class BazelResourcesTests(unittest.TestCase):
         with patch.object(os, 'cpu_count', return_value=3):
             command = self.command(True)
             command.set_configuration('release_arm64')
-            self.assertIn('--release-sentinel', command.configuration_args)
+            self.assertIn('--ci-release-sentinel', command.configuration_args)
+            self.assertNotIn('--release-sentinel', command.configuration_args)
             self.assertIn('--local_resources=cpu=3', command.configuration_args)
+
+    def test_sideload_release_uses_speed_optimization(self):
+        source = (ROOT / 'build-system/Make/Make.py').read_text(encoding='utf-8')
+        self.assertIn("'--features=swift.opt_uses_osize'", source)
+        self.assertIn('self.ci_device_release_args', source)
+        self.assertIn("if arg != '--features=swift.opt_uses_osize'", source)
+        self.assertIn('self.configuration_args += self.ci_device_release_args', source)
+        self.assertIn('--features=swift.split_derived_files_generation', source)
+        self.assertIn('BAZEL_DISK_CACHE_MAX_SIZE', source)
 
     def test_verbose_cli_does_not_dump_credentials(self):
         tree = ast.parse((ROOT / 'build-system/Make/Make.py').read_text(encoding='utf-8'))

@@ -114,6 +114,13 @@ class BazelCommandLine:
             '--features=dead_strip',
             '--objc_enable_binary_stripping',
         ]
+        # Sideload IPAs are installed from Codemagic / GitHub, not the App Store.
+        # Keep WMO, LTO and stripping, but compile Swift with -O so hot paths are
+        # inlined for speed instead of packed for download size.
+        self.ci_device_release_args = [
+            arg for arg in self.common_release_args
+            if arg != '--features=swift.opt_uses_osize'
+        ]
 
     def set_lock(self, lock):
         self.lock = lock
@@ -239,11 +246,10 @@ class BazelCommandLine:
                     '--output_groups=+dsyms',
                 ]
             if self.ci_fast:
-                # Keep CI parallelism and the repository cache. Still compile the device IPA
-                # with the store-style release flags: without WMO, Swift hot paths stay
-                # un-inlined across modules and the app feels sluggish on device.
+                # Keep CI parallelism and the repository cache. Compile the sideload
+                # IPA with WMO, LTO and stripping, and with Swift -O rather than -Osize.
                 self.configuration_args += ci_jobs
-                self.configuration_args += self.common_release_args
+                self.configuration_args += self.ci_device_release_args
             else:
                 self.configuration_args += self.common_release_args
         else:
@@ -307,9 +313,7 @@ class BazelCommandLine:
                 '--experimental_remote_downloader={}'.format(self.remote_cache)
             ]
         elif self.cache_dir is not None:
-            combined_arguments += [
-                '--disk_cache={path}'.format(path=self.cache_dir)
-            ]
+            combined_arguments += self.disk_cache_arguments()
 
         if self.continue_on_error:
             combined_arguments += ['--keep_going']
@@ -318,11 +322,24 @@ class BazelCommandLine:
 
         return combined_arguments
 
+    def disk_cache_arguments(self):
+        arguments = [
+            '--disk_cache={path}'.format(path=self.cache_dir)
+        ]
+        # Bazel 9 can GC the disk cache while the server is idle. CI also prunes
+        # the directory before Codemagic / GitHub upload the cache, because those
+        # uploads happen after the build process has already exited.
+        max_size = os.environ.get('BAZEL_DISK_CACHE_MAX_SIZE')
+        if max_size:
+            arguments.append('--experimental_disk_cache_gc_max_size={}'.format(max_size))
+        return arguments
+
     def get_additional_build_arguments(self):
         combined_arguments = []
         if self.additional_args:
             combined_arguments += self.additional_args
-        if self.split_submodules:
+        wmo = self.configuration_args is not None and '--features=swift.opt_uses_wmo' in self.configuration_args
+        if self.split_submodules or (self.ci_fast and wmo):
             combined_arguments += [
                 # https://github.com/bazelbuild/rules_swift
                 # If enabled and whole module optimisation is being used, the `*.swiftdoc`,
@@ -384,9 +401,7 @@ class BazelCommandLine:
                 '--experimental_remote_downloader={}'.format(self.remote_cache)
             ]
         elif self.cache_dir is not None:
-            combined_arguments += [
-                '--disk_cache={path}'.format(path=self.cache_dir)
-            ]
+            combined_arguments += self.disk_cache_arguments()
 
         combined_arguments += self.configuration_args
         if self.profile_swift:
@@ -426,9 +441,7 @@ class BazelCommandLine:
                 '--experimental_remote_downloader={}'.format(self.remote_cache)
             ]
         elif self.cache_dir is not None:
-            combined_arguments += [
-                '--disk_cache={path}'.format(path=self.cache_dir)
-            ]
+            combined_arguments += self.disk_cache_arguments()
 
         combined_arguments += self.configuration_args
 
@@ -458,9 +471,7 @@ class BazelCommandLine:
                 '--experimental_remote_downloader={}'.format(self.remote_cache)
             ]
         elif self.cache_dir is not None:
-            combined_arguments += [
-                '--disk_cache={path}'.format(path=self.cache_dir)
-            ]
+            combined_arguments += self.disk_cache_arguments()
 
         # Add user-provided query arguments
         combined_arguments += query_args
@@ -500,9 +511,7 @@ class BazelCommandLine:
                 '--experimental_remote_downloader={}'.format(self.remote_cache)
             ]
         elif self.cache_dir is not None:
-            combined_arguments += [
-                '--disk_cache={path}'.format(path=self.cache_dir)
-            ]
+            combined_arguments += self.disk_cache_arguments()
 
         combined_arguments += self.configuration_args
 

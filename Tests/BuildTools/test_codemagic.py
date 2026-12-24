@@ -24,6 +24,12 @@ class CodemagicBuild(unittest.TestCase):
                 expected = "base" + (f" --enable-decoder={decoder}" if decoder else "")
                 self.assertEqual(result.stdout.strip(), expected)
 
+    def test_codemagic_caches_libxray_with_the_bazel_caches(self):
+        workflow = (ROOT / "codemagic.yaml").read_text(encoding="utf8")
+        self.assertEqual(workflow.count("$HOME/banana-libxray"), 2)
+        self.assertIn("$HOME/banana-bazel-actions", workflow)
+        self.assertIn("$HOME/banana-bazel-qa-actions", workflow)
+
     def test_workflows(self):
         for target in ("prepare", "sim-qa", "ipa", "interactions"):
             with self.subTest(target=target):
@@ -34,6 +40,12 @@ class CodemagicBuild(unittest.TestCase):
                     self.assertIn("--ciFast", script)
                     self.assertIn('--cacheDir="$BAZEL_CACHE_DIR"', script)
                     self.assertIn("BAZEL_REPO_CACHE=", script)
+                    self.assertIn("prune_bazel_caches.py", script)
+                    self.assertIn("LIBXRAY_CACHE=", script)
+                    self.assertIn("BAZEL_DISK_CACHE_MAX_SIZE", script)
+                if target == "prepare":
+                    self.assertIn("LIBXRAY_CACHE", script)
+                    self.assertIn("restore_xray_cache", script)
 
     def test_capture_reboots_only_a_stopped_phone_once(self):
         script = (BUILD / "codemagic-sim-qa.sh").read_text(encoding="utf8")
