@@ -1545,6 +1545,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             compactChatList: settings.compactChatList,
             compactMessagePreview: settings.compactMessagePreview,
             compactFolderNames: settings.compactFolderNames,
+            hideFolderUnreadCount: settings.hideFolderUnreadCount,
+            hidePrivateChatActivities: settings.hidePrivateChatActivities,
             hideAllChats: settings.hideAllChats,
             rememberLastFolder: settings.rememberLastFolder,
             hideTabBar: settings.hideTabBar,

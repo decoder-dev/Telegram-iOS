@@ -16,6 +16,11 @@ DispatchQueue.concurrentPerform(iterations: 100) { index in
 }
 precondition(Set(settings.shadowBanSnapshot.bannedPeerIds) == Set((0..<100).map(Int64.init)))
 precondition(Set(settings.shadowBanSnapshot.revealedChatIds) == Set((0..<100).map(Int64.init)))
+precondition((defaults.array(forKey: "shadowBannedPeerIds") ?? []).count == 100)
+precondition((defaults.array(forKey: "shadowBanRevealedChatIds") ?? []).count == 100)
+// Hot-path reads must follow the in-process cache, not a later app-group rewrite.
+defaults.set([Int64(999)], forKey: "shadowBannedPeerIds")
+precondition(settings.hasShadowBans && settings.isShadowBanned(0) && !settings.isShadowBanned(999))
 DispatchQueue.concurrentPerform(iterations: 100) { index in
     settings.setShadowBanned(false, peerId: Int64(index))
     settings.setShadowBanRevealed(false, chatPeerId: Int64(index))

@@ -19,6 +19,7 @@ workflows:
       cache_paths:
         - $HOME/banana-bazel-actions
         - $HOME/banana-bazel-repositories
+        - $HOME/banana-libxray
     scripts:
       - name: Build and verify the sideload IPA
         script: bash build-system/codemagic-ipa.sh
@@ -49,6 +50,7 @@ workflows:
       cache_paths:
         - $HOME/banana-bazel-qa-actions
         - $HOME/banana-bazel-qa-repositories
+        - $HOME/banana-libxray
     scripts:
       - name: Build simulator app and capture QA screenshots
         script: bash build-system/codemagic-sim-qa.sh

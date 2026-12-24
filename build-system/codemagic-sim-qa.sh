@@ -7,9 +7,14 @@ cd "$(git rev-parse --show-toplevel)"
 export BAZEL_USER_ROOT=/private/var/tmp/_bazel_telegram_ios_qa
 export BAZEL_CACHE_DIR="${BAZEL_CACHE_DIR:-$HOME/banana-bazel-qa-actions}"
 export BAZEL_REPO_CACHE="${BAZEL_REPO_CACHE:-$HOME/banana-bazel-qa-repositories}"
+export LIBXRAY_CACHE="${LIBXRAY_CACHE:-$HOME/banana-libxray}"
+export BAZEL_DISK_CACHE_MAX_SIZE="${BAZEL_DISK_CACHE_MAX_SIZE:-1800M}"
+export BAZEL_REPO_CACHE_MAX_SIZE="${BAZEL_REPO_CACHE_MAX_SIZE:-700M}"
 export SIM_CONFIGURATION=debug_sim_arm64
 QA_OUT="${QA_OUT:-qa-artifacts}"
-mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE" "$QA_OUT/screens" "$QA_OUT/navigation" artifacts
+mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE" "$LIBXRAY_CACHE" "$QA_OUT/screens" "$QA_OUT/navigation" artifacts
+python3 build-system/prune_bazel_caches.py "$BAZEL_CACHE_DIR" "$BAZEL_DISK_CACHE_MAX_SIZE"
+python3 build-system/prune_bazel_caches.py "$BAZEL_REPO_CACHE" "$BAZEL_REPO_CACHE_MAX_SIZE"
 
 APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')"
 BUILD_NUMBER="${PROJECT_BUILD_NUMBER:-${BUILD_NUMBER:-0}}"
@@ -41,6 +46,8 @@ finish_qa() {
     fi
   fi
   printf 'stage=%s\nstatus=%s\n' "$qa_stage" "$status" > "$QA_OUT/status.txt"
+  python3 build-system/prune_bazel_caches.py "$BAZEL_CACHE_DIR" "$BAZEL_DISK_CACHE_MAX_SIZE" || true
+  python3 build-system/prune_bazel_caches.py "$BAZEL_REPO_CACHE" "$BAZEL_REPO_CACHE_MAX_SIZE" || true
   ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-sim-qa.zip"
   (
     cd "$QA_OUT"

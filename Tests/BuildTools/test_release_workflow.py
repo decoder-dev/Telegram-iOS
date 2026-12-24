@@ -45,6 +45,10 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertIn('contents: write', job('publish'))
         self.assertIn('contents: read', job('build'))
         self.assertNotIn('gh release', job('build'))
+        self.assertIn('fetch-depth: 1', job('build'))
+        self.assertIn('prune_bazel_caches.py', job('build'))
+        self.assertIn('BAZEL_DISK_CACHE_MAX_SIZE: 7G', job('build'))
+        self.assertIn('libxray-v26.9.9-', job('build'))
 
     def test_publish_requires_main_and_ships_checksums(self):
         publish = job('publish')

@@ -4,6 +4,12 @@ cd "$(git rev-parse --show-toplevel)"
 export BAZEL_USER_ROOT=/private/var/tmp/_bazel_telegram_ios
 export BAZEL_CACHE_DIR="$HOME/banana-bazel-actions"
 export BAZEL_REPO_CACHE="$HOME/banana-bazel-repositories"
+export LIBXRAY_CACHE="$HOME/banana-libxray"
+# Personal Codemagic accounts keep 3 GB of workflow cache; teams keep 10 GB.
+# Stay under the personal cap so the upload is not dropped and the next build
+# does not start cold. Override when the account is known to be a team.
+export BAZEL_DISK_CACHE_MAX_SIZE="${BAZEL_DISK_CACHE_MAX_SIZE:-1800M}"
+export BAZEL_REPO_CACHE_MAX_SIZE="${BAZEL_REPO_CACHE_MAX_SIZE:-700M}"
 export BUILD_CONFIGURATION=release_arm64
 export DSYM_FLAG=--skipDsym EXTENSION_FLAG=
 bash build-system/codemagic-prepare.sh
@@ -33,7 +39,9 @@ APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["
 BUILD_NUMBER="$((4715 + PROJECT_BUILD_NUMBER))"
 IPA_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-codemagic.ipa"
 set -euo pipefail
-mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE" artifacts build/artifacts
+mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE" "$LIBXRAY_CACHE" artifacts build/artifacts
+python3 build-system/prune_bazel_caches.py "$BAZEL_CACHE_DIR" "$BAZEL_DISK_CACHE_MAX_SIZE"
+python3 build-system/prune_bazel_caches.py "$BAZEL_REPO_CACHE" "$BAZEL_REPO_CACHE_MAX_SIZE"
 
 python3 build-system/Make/ImportCertificates.py \
   --path build-system/fake-codesigning/certs
@@ -76,3 +84,5 @@ shutil.copyfile(ipa, Path('artifacts') / sys.argv[1])
 PY
 python3 build-system/check_ipa_version.py "artifacts/$IPA_NAME" "$APP_VERSION" "$BUILD_NUMBER"
 (cd artifacts && shasum -a 256 "$IPA_NAME" > "$IPA_NAME.sha256")
+python3 build-system/prune_bazel_caches.py "$BAZEL_CACHE_DIR" "$BAZEL_DISK_CACHE_MAX_SIZE"
+python3 build-system/prune_bazel_caches.py "$BAZEL_REPO_CACHE" "$BAZEL_REPO_CACHE_MAX_SIZE"

@@ -802,6 +802,12 @@ public func openAnvaNewThreadFromControl() {
         let logsPath = rootPath + "/logs/app-logs"
         let _ = try? FileManager.default.createDirectory(atPath: logsPath, withIntermediateDirectories: true, attributes: nil)
         Logger.setSharedLogger(Logger(rootPath: rootPath, basePath: logsPath))
+        // Logger starts with file and console logging on. Apply the build defaults before any
+        // launch telemetry, otherwise a release sideload writes every early log line to disk
+        // until the shared-data settings arrive.
+        Logger.shared.logToFile = LoggingSettings.defaultSettings.logToFile
+        Logger.shared.logToConsole = LoggingSettings.defaultSettings.logToConsole
+        Logger.shared.redactSensitiveData = LoggingSettings.defaultSettings.redactSensitiveData
         ForkLaunchBreadcrumbs.mark(.loggerReady)
         if let previousLaunchCrashRecord {
             Logger.shared.log("Launch", previousLaunchCrashRecord)

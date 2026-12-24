@@ -194,11 +194,16 @@ jobs:
       # Bazel 9 also caches extracted repository contents here. It must reside
       # outside the source workspace; actions/cache still persists this path.
       BAZEL_REPO_CACHE: /private/var/tmp/telegram-bazel-repo-cache
+      # GitHub Actions keeps 10 GB of cache per repository. Leave room for the
+      # repository cache so the next restore still hits.
+      BAZEL_DISK_CACHE_MAX_SIZE: 7G
+      BAZEL_REPO_CACHE_MAX_SIZE: 2G
 
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          # The IPA job uses GITHUB_RUN_NUMBER, not git history.
+          fetch-depth: 1
           submodules: false
 
       - name: Select native Lean toolchain on Intel Mac
@@ -213,13 +218,20 @@ jobs:
             https://github.com/TelegramMessenger/tgcalls.git
           git submodule sync --recursive
 
-      - name: Checkout submodules
-        run: git submodule update --init --recursive --depth 1 --jobs 8
+      - name: Restore LibXray framework
+        id: libxray-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: third-party/libxray/LibXray.xcframework
+          key: libxray-v26.9.9-84a11f0923efb65be7631b3c4cac75bd4351fc13b9cc2394def6af5c1696e9fa
 
-      - name: Fetch libxray framework for VLESS support
+      - name: Checkout submodules and fetch LibXray
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          git submodule update --init --recursive --depth 1 --jobs 8 &
+          modules=$!
           mkdir -p third-party/libxray
           if [ ! -d third-party/libxray/LibXray.xcframework ]; then
             # The release's download link answered 504 for hours on 2026-11-08 while the API served the same
@@ -246,7 +258,12 @@ jobs:
             ls third-party/libxray/LibXray.xcframework
             echo "::warning::LibXray layout: $(find third-party/libxray -maxdepth 3 | tr '\n' '|' | head -c 900)"
             echo "::warning::LibXray binaries: $(find third-party/libxray -name '*.a' -o -name 'LibXray' -type f | head -5 | while read f; do echo -n "$f=$(file -b "$f" | head -c 60) "; done)"
-          fi
+          fi &
+          xray=$!
+          status=0
+          wait "$modules" || status=1
+          wait "$xray" || status=1
+          exit "$status"
 
       - name: Apply vendored tgcalls patch (managed SOCKS5 media routing)
         run: |
@@ -288,6 +305,13 @@ jobs:
           restore-keys: |
             bazel-warm-${{ (inputs.toolchain || (github.event_name == 'push' && 'xcode27' || 'xcode27')) == 'xcode27' && 'xcode27-' || (inputs.toolchain || (github.event_name == 'push' && 'xcode27' || 'xcode27')) == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-${{ hashFiles('versions.json', 'MODULE.bazel', 'MODULE.bazel.lock') }}-
             bazel-warm-${{ (inputs.toolchain || (github.event_name == 'push' && 'xcode27' || 'xcode27')) == 'xcode27' && 'xcode27-' || (inputs.toolchain || (github.event_name == 'push' && 'xcode27' || 'xcode27')) == 'xcode26-intel' && 'xcode26-intel-' || '' }}release_arm64-
+
+      - name: Prune restored Bazel caches
+        run: |
+          set -euo pipefail
+          mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE"
+          python3 build-system/prune_bazel_caches.py "$BAZEL_CACHE_DIR" "$BAZEL_DISK_CACHE_MAX_SIZE"
+          python3 build-system/prune_bazel_caches.py "$BAZEL_REPO_CACHE" "$BAZEL_REPO_CACHE_MAX_SIZE"
 
       - name: Write sideload configuration
         env:
@@ -398,6 +422,20 @@ jobs:
           path: liquid-theme-tests.log
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Save LibXray framework
+        if: ${{ !cancelled() && steps.libxray-cache.outcome == 'success' && steps.libxray-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: third-party/libxray/LibXray.xcframework
+          key: libxray-v26.9.9-84a11f0923efb65be7631b3c4cac75bd4351fc13b9cc2394def6af5c1696e9fa
+
+      - name: Prune Bazel caches before upload
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 build-system/prune_bazel_caches.py "$BAZEL_CACHE_DIR" "$BAZEL_DISK_CACHE_MAX_SIZE"
+          python3 build-system/prune_bazel_caches.py "$BAZEL_REPO_CACHE" "$BAZEL_REPO_CACHE_MAX_SIZE"
 
       - name: Save Bazel cache
         if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' }}
