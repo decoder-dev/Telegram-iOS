@@ -15,6 +15,11 @@ def declaration(source, marker):
     return source[start:source.index('\n}', start) + 2]
 
 
+def block(source, marker):
+    start = source.index(marker)
+    return source[start:source.index('\n}\n', start) + 2]
+
+
 camera = 'submodules/Camera/'
 editor = 'submodules/TelegramUI/Components/MediaEditor/Sources/'
 screen = 'submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/'
@@ -51,14 +56,15 @@ let roundVideoPreferredAudioBitRate = 64_000
 fixture += '\n'.join([
     read(camera + 'Sources/RoundVideoRecordingProfile.swift'),
     read(editor + 'VideoMessageEncodingProfile.swift'),
-    declaration(read(editor + 'MediaEditorValues.swift'), 'public enum MediaQualityPreset:'),
+    block(read(editor + 'MediaEditorValues.swift'), 'public enum MediaQualityPreset:'),
     read(screen + 'RoundVideoRecordingCountdown.swift'),
     declaration(capture, 'enum RoundVideoCaptureProfile:'),
     declaration(capture, 'struct RoundVideoCaptureFormatCandidate'),
     declaration(capture, 'private func selectRoundVideoCaptureFormat('),
     declaration(audio, 'func roundVideoAudioBitRate('),
     declaration(read(editor + 'MediaEditorValues.swift'), 'func targetSize('),
-    declaration(read(editor + 'MediaEditorValues.swift'), 'private struct VideoMessageExportSettings'),
+    declaration(read(editor + 'MediaEditorValues.swift'), 'func videoMessageSquareSize('),
+    block(read(editor + 'MediaEditorValues.swift'), 'private struct VideoMessageExportSettings'),
     declaration(read('submodules/SettingsUI/Sources/AccountOrderController.swift'), 'private func accountIdsApplyingOrder'),
     settings,
 ])
@@ -125,7 +131,8 @@ for highQuality in [false, true] {
         for vga in [false, true] {
             let recording = RoundVideoRecordingProfile(recordAt60FPS: sixtyFPS, maximumQuality: highQuality, limitToVga: vga)
             precondition(recording.frameRate == (sixtyFPS ? 60 : 30))
-            precondition(recording.outputSide == (highQuality && !vga ? 640 : 480))
+            precondition(recording.outputSide == 480)
+            precondition(recording.videoBitrate == (highQuality ? (sixtyFPS ? 7_500_000 : 5_000_000) : (sixtyFPS ? 1_500_000 : 1_200_000)))
             let encoding = VideoMessageEncodingProfile(maximumDimension: recording.outputSide, videoBitrate: recording.videoBitrate, audioBitrate: recording.audioBitrate, frameRate: recording.frameRate)
             let decoded = try JSONDecoder().decode(VideoMessageEncodingProfile.self, from: JSONEncoder().encode(encoding))
             precondition(decoded == encoding)
@@ -136,8 +143,13 @@ for highQuality in [false, true] {
                 precondition(payload <= Double(encoding.maximumFileSize))
                 let output = VideoMessageExportSettings(sourceSize: CGSize(width: 1920, height: 1080), cropSize: CGSize(width: 1080, height: 1080), rotateSideward: false, profile: encoding, duration: duration)
                 precondition(output.dimensions.width == CGFloat(recording.outputSide))
+                precondition(output.dimensions.width == output.dimensions.height)
                 precondition(output.bitrateKbps * 1000 <= bitrate)
             }
+            let nearlySquare = VideoMessageExportSettings(sourceSize: CGSize(width: 401, height: 400), cropSize: CGSize(width: 401, height: 400), rotateSideward: false, profile: encoding, duration: 5)
+            precondition(nearlySquare.dimensions.width == nearlySquare.dimensions.height)
+            let oversized = VideoMessageExportSettings(sourceSize: CGSize(width: 640, height: 640), cropSize: CGSize(width: 640, height: 640), rotateSideward: false, profile: encoding, duration: 5)
+            precondition(oversized.dimensions == CGSize(width: 480, height: 480))
             let small = VideoMessageExportSettings(sourceSize: CGSize(width: 240, height: 240), cropSize: CGSize(width: 240, height: 240), rotateSideward: false, profile: encoding, duration: 5)
             precondition(small.dimensions == CGSize(width: 240, height: 240))
             for duration in [0.0, -1.0, .nan, .infinity, -.infinity] {
@@ -149,7 +161,7 @@ for highQuality in [false, true] {
 }
 let corrupt = Data(#"{"maximumDimension":9999,"videoBitrate":9223372036854775807,"audioBitrate":-1,"frameRate":120,"maximumFileSize":-1}"#.utf8)
 let bounded = try JSONDecoder().decode(VideoMessageEncodingProfile.self, from: corrupt)
-precondition(bounded.maximumDimension == 640 && bounded.videoBitrate == 7_500_000)
+precondition(bounded.maximumDimension == 480 && bounded.videoBitrate == 7_500_000)
 precondition(bounded.audioBitrate == 32_000 && bounded.frameRate == 30 && bounded.maximumFileSize == 1)
 precondition(bounded.fittingVideoBitrate(duration: 60) == 1000)
 

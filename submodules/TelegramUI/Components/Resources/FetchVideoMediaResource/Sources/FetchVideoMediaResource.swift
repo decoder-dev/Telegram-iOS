@@ -399,6 +399,11 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
                         subscriber.putError(.generic)
                         return
                     }
+                    if case .compress(.some) = resource.conversion, mediaEditorValues == nil && adjustments == nil {
+                        Logger.shared.log("VideoUpload", "Library video has invalid adjustments")
+                        subscriber.putError(.generic)
+                        return
+                    }
                     let tempFile = EngineTempBox.shared.tempFile(fileName: "video.mp4")
                     let updatedSize = Atomic<Int64>(value: 0)
                     if let mediaEditorValues {
@@ -602,6 +607,13 @@ public func fetchLocalFileVideoMediaResource(postbox: Postbox, resource: LocalFi
         }
         if isStory && mediaEditorValues == nil {
             Logger.shared.log("StoryUpload", "Local video has invalid adjustments")
+            subscriber.putError(.generic)
+            return EmptyDisposable
+        }
+        if resource.adjustments != nil && mediaEditorValues == nil && adjustments == nil {
+            // Unreadable adjustments used to convert as a regular video. A round video sent that way
+            // loses `round_message` on the server.
+            Logger.shared.log("VideoUpload", "Local video has invalid adjustments")
             subscriber.putError(.generic)
             return EmptyDisposable
         }

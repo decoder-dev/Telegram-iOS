@@ -12,11 +12,14 @@ public struct VideoMessageEncodingProfile: Codable, Equatable {
     public let maximumFileSize: Int64
 
     public init(maximumDimension: Int, videoBitrate: Int, audioBitrate: Int, frameRate: Double, maximumFileSize: Int64 = defaultMaximumFileSize) {
-        self.maximumDimension = maximumDimension > 480 ? 640 : 480
+        // Official 13.5 exports at most 480. A stored 640 profile from an earlier build is clamped so the
+        // server still accepts the file as a round video message.
+        self.maximumDimension = 480
         self.videoBitrate = min(7_500_000, max(64_000, videoBitrate))
         self.audioBitrate = min(128_000, max(32_000, audioBitrate))
         self.frameRate = frameRate == 60.0 ? 60.0 : 30.0
         self.maximumFileSize = min(Self.defaultMaximumFileSize, max(1, maximumFileSize))
+        let _ = maximumDimension
     }
 
     public init(from decoder: Decoder) throws {

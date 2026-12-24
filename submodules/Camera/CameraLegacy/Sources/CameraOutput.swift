@@ -670,9 +670,9 @@ final class CameraOutput: NSObject {
                 let processedSampleBuffer = self.processRoundVideoSampleBuffer(sampleBuffer, additional: additional, transitionFactor: transitionFactor)
                 if let processedSampleBuffer {
                     videoRecorder.appendSampleBuffer(processedSampleBuffer)
-                } else {
-                    videoRecorder.appendSampleBuffer(sampleBuffer)
                 }
+                // A raw camera frame is not square. Appending it makes the recorded file fail Telegram's
+                // round-video check, and the server then delivers a regular video.
             }
         } else {
             if type == kCMMediaType_Audio {

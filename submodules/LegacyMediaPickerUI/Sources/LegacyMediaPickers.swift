@@ -985,6 +985,9 @@ public func legacyAssetPickerEnqueueMessages(
                                 if adjustments.trimApplied() {
                                     finalDuration = adjustments.trimEndValue - adjustments.trimStartValue
                                 }
+                                if isRoundVideo {
+                                    finalDuration = min(finalDuration, 60.0)
+                                }
                                 
                                 if let dict = adjustments.dictionary(), let data = try? NSKeyedArchiver.archivedData(withRootObject: dict, requiringSecureCoding: false) {
                                     let adjustmentsData = EngineMemoryBuffer(data: data)

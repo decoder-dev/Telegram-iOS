@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import AVFoundation
 import Display
 import AsyncDisplayKit
 import ComponentFlow
@@ -390,6 +391,33 @@ private func storeUneditedVideoMessage(
         return nil
     }
     return id
+}
+
+/// Telegram keeps `round_message` only for a square file of at most 480 px and at most 60 s.
+/// Anything else is delivered as a regular video, even when the client set `.instantRoundVideo`.
+private func roundVideoRecordingNeedsExport(path: String, dimensions: PixelDimensions, duration: Double) -> Bool {
+    let maximumSide = Int32(RoundVideoRecordingProfile.maximumOutputSide)
+    if dimensions.width != dimensions.height || dimensions.width <= 0 || dimensions.width > maximumSide {
+        return true
+    }
+    if !duration.isFinite || duration > RoundVideoRecordingProfile.maximumDuration {
+        return true
+    }
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    let assetDuration = asset.duration.seconds
+    if assetDuration.isFinite && assetDuration > RoundVideoRecordingProfile.maximumDuration {
+        return true
+    }
+    guard let track = asset.tracks(withMediaType: .video).first else {
+        return true
+    }
+    let transformed = track.naturalSize.applying(track.preferredTransform)
+    let width = abs(transformed.width)
+    let height = abs(transformed.height)
+    if abs(width - height) > 1.0 || max(width, height) > CGFloat(maximumSide) + 0.5 {
+        return true
+    }
+    return false
 }
 
 struct CameraState: Equatable {
@@ -2920,19 +2948,30 @@ public class VideoMessageCameraScreen: ViewController {
             }
             
             var startTime: Double = 0.0
-            let finalDuration: Double
-            if let trimRange = self.node.previewState?.trimRange {
-                startTime = trimRange.lowerBound
-                finalDuration = trimRange.upperBound - trimRange.lowerBound
+            var trimRange = self.node.previewState?.trimRange
+            var finalDuration: Double
+            if let currentTrimRange = trimRange {
+                startTime = currentTrimRange.lowerBound
+                finalDuration = currentTrimRange.upperBound - currentTrimRange.lowerBound
                 if finalDuration != duration {
                     hasAdjustments = true
                 }
             } else {
                 finalDuration = duration
             }
+            if finalDuration > RoundVideoRecordingProfile.maximumDuration {
+                let trimStart = trimRange?.lowerBound ?? 0.0
+                trimRange = trimStart ..< (trimStart + RoundVideoRecordingProfile.maximumDuration)
+                startTime = trimStart
+                finalDuration = RoundVideoRecordingProfile.maximumDuration
+                hasAdjustments = true
+            }
 
             if let attributes = try? FileManager.default.attributesOfItem(atPath: video.videoPath),
                let fileSize = attributes[.size] as? NSNumber, fileSize.int64Value > self.node.encodingProfile.maximumFileSize {
+                hasAdjustments = true
+            }
+            if roundVideoRecordingNeedsExport(path: video.videoPath, dimensions: video.dimensions, duration: finalDuration) {
                 hasAdjustments = true
             }
             
@@ -2979,7 +3018,7 @@ public class VideoMessageCameraScreen: ViewController {
                     cropOrientation: nil,
                     cropPerspective: .zero,
                     gradientColors: nil,
-                    videoTrimRange: self.node.previewState?.trimRange,
+                    videoTrimRange: trimRange,
                     videoBounce: false,
                     videoIsMuted: false,
                     videoIsFullHd: false,
@@ -3047,12 +3086,18 @@ public class VideoMessageCameraScreen: ViewController {
                     resource = LocalFileMediaResource(fileId: storedFileId)
                     outputDimensions = video.dimensions
                 } else {
+                    // Without adjustments the fetch path converts this as a regular video, and the server
+                    // then drops `round_message`.
+                    guard let resourceAdjustments else {
+                        self.completion(nil, nil, nil, nil)
+                        return
+                    }
                     resource = LocalFileVideoMediaResource(randomId: Int64.random(in: Int64.min ... Int64.max), paths: videoPaths, adjustments: resourceAdjustments)
                     let exportConfiguration = recommendedVideoExportConfiguration(values: values, duration: duration, frameRate: Float(self.node.recordingProfile.frameRate))
-                    outputDimensions = PixelDimensions(
-                        width: Int32(exportConfiguration.videoSettings[AVVideoWidthKey] as? Int ?? Int(video.dimensions.width)),
-                        height: Int32(exportConfiguration.videoSettings[AVVideoHeightKey] as? Int ?? Int(video.dimensions.height))
-                    )
+                    let exportWidth = exportConfiguration.videoSettings[AVVideoWidthKey] as? Int ?? Int(video.dimensions.width)
+                    let exportHeight = exportConfiguration.videoSettings[AVVideoHeightKey] as? Int ?? Int(video.dimensions.height)
+                    let exportSide = min(exportWidth, exportHeight, RoundVideoRecordingProfile.maximumOutputSide)
+                    outputDimensions = PixelDimensions(width: Int32(exportSide), height: Int32(exportSide))
                 }
                 
                 var previewRepresentations: [TelegramMediaImageRepresentation] = []
