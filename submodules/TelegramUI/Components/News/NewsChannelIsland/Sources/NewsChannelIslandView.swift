@@ -66,7 +66,7 @@ public final class NewsChannelIslandView: UIView {
         self.layoutCapsule(now: now)
         self.updateLink(now: now)
     }
-    private let glassView = GlassBackgroundView()
+    private var glassView = GlassBackgroundView()
     private let paintLayer = SimpleLayer()
     private let labelContainer = SimpleLayer()
     private let button = HighlightTrackingButton()
@@ -167,6 +167,9 @@ public final class NewsChannelIslandView: UIView {
         self.content = content
 
         let target = newsIslandWidth(labelWidth: self.incoming?.size.width ?? 0.0, available: rightLimit - leftLimit)
+        if let previous, previous != content, !animated, let width = self.width, abs(width.to - target) >= 0.5 {
+            self.moveToNewGlassView()
+        }
         if previous == nil || !animated {
             self.width = (target, target, now)
         } else if let width = self.width, width.to != target {
@@ -187,6 +190,23 @@ public final class NewsChannelIslandView: UIView {
 
         self.layoutCapsule(now: now)
         self.updateLink(now: now)
+    }
+
+    /// A width change applied while the menu is open (`animated: false`) moves the island's contents into a new glass
+    /// view. The menu closes by morphing into the island's glass, and a close that takes over the still-running opening
+    /// keeps UIKit's morph item for the glass the opening started from: it lands where that glass was, at its old width,
+    /// and UIKit keeps that glass hidden until the morph ends. A new glass is a destination the morph has not seen.
+    /// Nothing is copied: the paint, the label and the button move.
+    private func moveToNewGlassView() {
+        let previous = self.glassView
+        let glassView = GlassBackgroundView()
+        self.capsuleView.insertSubview(glassView, aboveSubview: previous)
+        let contentView = glassView.contentView
+        contentView.layer.addSublayer(self.paintLayer)
+        contentView.layer.addSublayer(self.labelContainer)
+        contentView.addSubview(self.button)
+        previous.removeFromSuperview()
+        self.glassView = glassView
     }
 
     private func makeLabel(content: Content, labels: Labels) -> NewsIslandLabel {
@@ -291,9 +311,9 @@ public final class NewsChannelIslandView: UIView {
         let scale = self.currentScale(now: now)
         self.capsuleView.transform = scale == 1.0 ? .identity : CGAffineTransform(scaleX: scale, y: scale)
         self.glassView.frame = CGRect(origin: CGPoint(), size: size)
-        let panelColor = self.preferClearGlass ? theme.chat.inputPanel.inputBackgroundColor : theme.chat.inputPanel.panelBackgroundColor
-        self.glassView.update(size: size, cornerRadius: size.height * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: .custom(style: .default, color: panelColor.withAlphaComponent(1.0))), isInteractive: true, transition: .immediate)
-
+        self.glassView.update(size: size, cornerRadius: size.height * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: self.preferClearGlass ? .clear : .panel), isInteractive: true, transition: .immediate)
+        // Set on every layout: the glass may replace its native view.
+        self.glassView.transitionView.morphsIntoContextMenu = true
         self.button.frame = CGRect(origin: CGPoint(), size: size)
 
         let dye: NewsIslandDye

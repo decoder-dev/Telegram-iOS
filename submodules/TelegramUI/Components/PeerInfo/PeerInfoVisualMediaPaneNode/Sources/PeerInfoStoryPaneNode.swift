@@ -5834,15 +5834,7 @@ private final class BottomActionsPanelComponent: Component {
     
     public final class View: UIView {
         private let edgeEffectView: EdgeEffectView
-        private var buttons: [UIButton] = []
-
-        @objc private func buttonPressed(_ sender: UIButton) {
-            guard let component = self.component, component.items.indices.contains(sender.tag) else { return }
-            let item = component.items[sender.tag]
-            if item.isEnabled {
-                item.action()
-            }
-        }
+        private let panel = ComponentView<Empty>()
         
         private var component: BottomActionsPanelComponent?
         
@@ -5885,36 +5877,64 @@ private final class BottomActionsPanelComponent: Component {
             transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
             self.edgeEffectView.update(content: component.theme.list.plainBackgroundColor, blur: true, alpha: 1.0, rect: edgeEffectFrame, edge: .bottom, edgeSize: edgeEffectFrame.height, transition: transition)
             
-            while self.buttons.count > component.items.count {
-                self.buttons.removeLast().removeFromSuperview()
-            }
-            let spacing: CGFloat = 8.0
-            let count = component.items.count
-            let availableWidth = max(0.0, size.width - sideInset - component.insets.right - 20.0)
-            let buttonWidth = count > 0 ? max(0.0, (availableWidth - CGFloat(count - 1) * spacing) / CGFloat(count)) : 0.0
-            for (index, item) in component.items.enumerated() {
-                let button: UIButton
-                if index < self.buttons.count {
-                    button = self.buttons[index]
-                } else {
-                    button = UIButton(type: .system)
-                    button.addTarget(self, action: #selector(self.buttonPressed(_:)), for: .touchUpInside)
-                    self.buttons.append(button)
-                    self.addSubview(button)
+            func makeItem(_ item: Item) -> GlassControlPanelComponent.Item {
+                let foregroundColor: UIColor?
+                switch item.color {
+                case .accent:
+                    foregroundColor = nil
+                case .destructive:
+                    foregroundColor = item.isEnabled ? component.theme.list.itemDestructiveColor : nil
                 }
-                button.tag = index
-                button.setTitle(item.title, for: .normal)
-                button.titleLabel?.font = Font.medium(17.0)
-                button.isEnabled = item.isEnabled
-                button.alpha = item.isEnabled ? 1.0 : 0.5
-                button.setTitleColor(item.color == .destructive ? component.theme.list.itemDestructiveColor : component.theme.list.itemAccentColor, for: .normal)
-                button.backgroundColor = component.theme.list.itemBlocksBackgroundColor
-                button.layer.cornerRadius = 10.0
-                button.accessibilityLabel = item.title
-                let frame = CGRect(x: sideInset + CGFloat(index) * (buttonWidth + spacing), y: topInset, width: buttonWidth, height: panelHeight)
-                transition.setFrame(view: button, frame: frame)
+                return GlassControlPanelComponent.Item(
+                    items: [GlassControlGroupComponent.Item(
+                        id: item.id,
+                        content: .text(item.title),
+                        foregroundColor: foregroundColor,
+                        action: item.isEnabled ? {
+                            item.action()
+                        } : nil
+                    )],
+                    background: .panel
+                )
             }
-
+            
+            var leftItem: GlassControlPanelComponent.Item?
+            var centralItem: GlassControlPanelComponent.Item?
+            var rightItem: GlassControlPanelComponent.Item?
+            switch component.items.count {
+            case 0:
+                break
+            case 1:
+                centralItem = makeItem(component.items[0])
+            case 2:
+                leftItem = makeItem(component.items[0])
+                rightItem = makeItem(component.items[1])
+            default:
+                leftItem = makeItem(component.items[0])
+                centralItem = makeItem(component.items[1])
+                rightItem = makeItem(component.items[component.items.count - 1])
+            }
+            
+            let panelFrame = CGRect(origin: CGPoint(x: sideInset, y: topInset), size: CGSize(width: availableSize.width - sideInset - component.insets.right - 20.0, height: panelHeight))
+            let _ = self.panel.update(
+                transition: transition,
+                component: AnyComponent(GlassControlPanelComponent(
+                    theme: component.theme,
+                    leftItem: leftItem,
+                    centralItem: centralItem,
+                    rightItem: rightItem,
+                    centerAlignmentIfPossible: true
+                )),
+                environment: {},
+                containerSize: panelFrame.size
+            )
+            if let panelView = self.panel.view {
+                if panelView.superview == nil {
+                    self.addSubview(panelView)
+                }
+                transition.setFrame(view: panelView, frame: panelFrame)
+            }
+            
             return size
         }
     }
