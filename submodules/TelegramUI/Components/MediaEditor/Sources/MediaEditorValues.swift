@@ -2071,9 +2071,18 @@ func targetSize(cropSize: CGSize, rotateSideward: Bool = false) -> CGSize {
     return CGSize(width: renderWidth, height: renderHeight)
 }
 
+/// Telegram accepts a round video only when the file is square. `targetSize` can turn a nearly square
+/// crop into 400×399, and the server then delivers a regular video.
+func videoMessageSquareSize(_ size: CGSize, maximumSide: CGFloat) -> CGSize {
+    let blockSize: CGFloat = 16.0
+    let side = min(size.width, size.height, maximumSide)
+    let aligned = max(blockSize, (side / blockSize).rounded(.down) * blockSize)
+    return CGSize(width: aligned, height: aligned)
+}
+
 public func videoMessageDimensions(for cropSize: CGSize) -> CGSize {
     let maxSide = MediaQualityPreset.videoMessage.maximumDimensions
-    return targetSize(cropSize: cropSize.aspectFitted(CGSize(width: maxSide, height: maxSide)))
+    return videoMessageSquareSize(cropSize.aspectFitted(CGSize(width: maxSide, height: maxSide)), maximumSide: maxSide)
 }
 
 private struct VideoMessageExportSettings {
@@ -2089,10 +2098,9 @@ private struct VideoMessageExportSettings {
             sourceSize.width / cropSize.width,
             sourceSize.height / cropSize.height
         )
-        self.dimensions = targetSize(
-            cropSize: CGSize(width: cropSize.width * scale, height: cropSize.height * scale),
-            rotateSideward: rotateSideward
-        )
+        let scaled = CGSize(width: cropSize.width * scale, height: cropSize.height * scale)
+        let oriented = rotateSideward ? CGSize(width: scaled.height, height: scaled.width) : scaled
+        self.dimensions = videoMessageSquareSize(oriented, maximumSide: CGFloat(profile.maximumDimension))
         let ceiling = max(self.dimensions.width, self.dimensions.height) <= 400.0 ? 1_000_000 : profile.videoBitrate
         self.bitrateKbps = max(1, min(ceiling, profile.fittingVideoBitrate(duration: duration)) / 1000)
     }

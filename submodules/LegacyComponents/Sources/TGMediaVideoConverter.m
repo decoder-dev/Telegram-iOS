@@ -342,6 +342,9 @@
     if (TGOrientationIsSideward(adjustments.cropOrientation, NULL))
         outputDimensions = CGSizeMake(outputDimensions.height, outputDimensions.width);
     
+    if (preset == TGMediaVideoConversionPresetVideoMessage)
+        outputDimensions = [self _squareVideoMessageSize:outputDimensions];
+    
     return outputDimensions;
 }
 
@@ -366,6 +369,9 @@
     
     if (TGOrientationIsSideward(adjustments.cropOrientation, NULL))
         outputDimensions = CGSizeMake(outputDimensions.height, outputDimensions.width);
+    
+    if (preset == TGMediaVideoConversionPresetVideoMessage)
+        outputDimensions = [self _squareVideoMessageSize:outputDimensions];
     
     if ((preset == TGMediaVideoConversionPresetProfile || preset == TGMediaVideoConversionPresetProfileLow || preset == TGMediaVideoConversionPresetProfileHigh || preset == TGMediaVideoConversionPresetProfileVeryHigh) && MIN(outputDimensions.width, outputDimensions.height) < 160.0) {
         outputDimensions = CGSizeMake(160.0, 160.0);
@@ -515,6 +521,13 @@
     videoComposition.frameDuration = frameDuration;
     
     videoComposition.renderSize = [self _renderSizeWithCropSize:cropRect.size rotateSideward:TGOrientationIsSideward(adjustments.cropOrientation, NULL)];
+    if (preset == TGMediaVideoConversionPresetVideoMessage) {
+        // Keep the composition square. Do not shrink it here: the writer scales
+        // this render size down to the video-message output dimensions.
+        CGFloat side = MIN(videoComposition.renderSize.width, videoComposition.renderSize.height);
+        if (side > FLT_EPSILON)
+            videoComposition.renderSize = CGSizeMake(side, side);
+    }
     if (videoComposition.renderSize.width < FLT_EPSILON || videoComposition.renderSize.height < FLT_EPSILON)
         return nil;
 
@@ -623,6 +636,8 @@
             }
         }
         timeRange = CMTimeRangeMake(CMTimeAdd(timeRange.start, CMTimeMake(10, 100)), CMTimeSubtract(timeRange.duration, CMTimeMake(10, 100)));
+        if (preset == TGMediaVideoConversionPresetVideoMessage && CMTimeGetSeconds(timeRange.duration) > 60.0)
+            timeRange = CMTimeRangeMake(timeRange.start, CMTimeMakeWithSeconds(60.0, NSEC_PER_SEC));
         
         NSDictionary *outputSettings = nil;
         AVMutableComposition *composition = [AVMutableComposition composition];
@@ -943,6 +958,16 @@
     if (fmod(renderHeight, blockSize) != 0)
         renderHeight = CGFloor(cropSize.height / blockSize) * blockSize;
     return CGSizeMake(renderWidth, renderHeight);
+}
+
++ (CGSize)_squareVideoMessageSize:(CGSize)size
+{
+    // Telegram keeps round_message only for a square file. A nearly square crop
+    // otherwise becomes 400×399, and the server delivers a regular video.
+    const CGFloat blockSize = 16.0f;
+    CGFloat side = MIN(MIN(size.width, size.height), 480.0f);
+    side = MAX(blockSize, CGFloor(side / blockSize) * blockSize);
+    return CGSizeMake(side, side);
 }
 
 + (NSUInteger)estimatedSizeForPreset:(TGMediaVideoConversionPreset)preset duration:(NSTimeInterval)duration hasAudio:(bool)hasAudio

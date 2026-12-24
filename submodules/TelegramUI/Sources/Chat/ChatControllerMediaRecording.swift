@@ -183,7 +183,7 @@ extension ChatControllerImpl {
                     allowLiveUpload: allowLiveUpload,
                     viewOnceAvailable: viewOnceAvailable,
                     inputPanelFrame: (currentInputPanelFrame, self.chatDisplayNode.inputNode != nil),
-                    chatNode: self.chatDisplayNode.historyNode,
+                    chatNode: self.chatDisplayNode,
                     existingVideo: existingVideo,
                     completion: { [weak self] message, silentPosting, scheduleTime, repeatPeriod in
                         guard let self, let videoController = self.videoRecorderValue else {

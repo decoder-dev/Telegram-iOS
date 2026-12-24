@@ -128,7 +128,9 @@ class RoundVideoAudio(unittest.TestCase):
         self.assertIn('func roundVideoAudioSettings(', helper)
         recorder = read('submodules/Camera/CameraNeo/Sources/VideoRecorder.swift')
         self.assertIn('roundVideoAudioSettings(formatDescription: formatDescription', recorder)
-        self.assertNotIn('AVEncoderBitRateKey', recorder)
+        # Official 13.5 still tries CameraAudioWriterFormat after the encoder-chosen bit rate fails.
+        self.assertIn('CameraAudioWriterFormat', recorder)
+        self.assertIn('CameraAudioWriterFormat.fallback', recorder)
 
 
 class ProfileHeaderEmptyName(unittest.TestCase):

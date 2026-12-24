@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import AVFoundation
 import Display
 import AsyncDisplayKit
 import ComponentFlow
@@ -390,6 +391,33 @@ private func storeUneditedVideoMessage(
         return nil
     }
     return id
+}
+
+/// Telegram keeps `round_message` only for a square file of at most 480 px and at most 60 s.
+/// Anything else is delivered as a regular video, even when the client set `.instantRoundVideo`.
+private func roundVideoRecordingNeedsExport(path: String, dimensions: PixelDimensions, duration: Double) -> Bool {
+    let maximumSide = Int32(RoundVideoRecordingProfile.maximumOutputSide)
+    if dimensions.width != dimensions.height || dimensions.width <= 0 || dimensions.width > maximumSide {
+        return true
+    }
+    if !duration.isFinite || duration > RoundVideoRecordingProfile.maximumDuration {
+        return true
+    }
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    let assetDuration = asset.duration.seconds
+    if assetDuration.isFinite && assetDuration > RoundVideoRecordingProfile.maximumDuration {
+        return true
+    }
+    guard let track = asset.tracks(withMediaType: .video).first else {
+        return true
+    }
+    let transformed = track.naturalSize.applying(track.preferredTransform)
+    let width = abs(transformed.width)
+    let height = abs(transformed.height)
+    if abs(width - height) > 1.0 || max(width, height) > CGFloat(maximumSide) + 0.5 {
+        return true
+    }
+    return false
 }
 
 struct CameraState: Equatable {
@@ -2208,23 +2236,24 @@ public class VideoMessageCameraScreen: ViewController {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             let result = super.hitTest(point, with: event)
             
-            if let layout = self.validLayout, point.y > self.containerView.frame.maxY {
-                if !layout.metrics.isTablet || point.x >= layout.size.width * 0.33 {
-                    return nil
-                }
-            }
-
             // The component host and the preview can both return non-control views over
             // the zoom row. Route the visible dial before the preview's bounding square.
             if !self.isComponentControl(result), let zoomResult = self.zoomControlsView.hitTest(self.view.convert(point, to: self.zoomControlsView), with: event) {
                 return zoomResult
             }
 
+            // The preview is claimed by its *bounding square*, while only the inscribed circle is
+            // visible - `previewContainerContentView` clips to a corner radius. The component host is a
+            // full-screen sibling above `previewContainerView`, and when the keyboard is up the container
+            // is only as tall as the input panel's top edge, so on a small screen the controls pinned to
+            // its bottom edge sit inside that square's bottom corners while remaining outside the circle.
+            // `super.hitTest` has already resolved which of the two the touch really landed on, so only
+            // fall back to the preview when it did not land on a control. Over the input panel's rows the
+            // square's corners cover the panel's trash and send, so there only the circle is the preview's.
             var passesToInputPanel = false
             if let controller = self.controller, let layout = self.validLayout {
                 let insets = layout.insets(options: .input)
-                let bottomInset = max(insets.bottom, layout.additionalInsets.bottom)
-                passesToInputPanel = videoMessageCameraPassesTouchToInputPanel(y: point.y, layoutHeight: layout.size.height, bottomInset: bottomInset, inputPanelFrame: controller.inputPanelFrame.0, hasInputNode: controller.inputPanelFrame.1)
+                passesToInputPanel = videoMessageCameraPassesTouchToInputPanel(y: point.y, layoutHeight: layout.size.height, bottomInset: max(insets.bottom, layout.additionalInsets.bottom), inputPanelFrame: controller.inputPanelFrame.0, hasInputNode: controller.inputPanelFrame.1)
             }
 
             if let resultPreviewView = self.resultPreviewView, !self.isComponentControl(result) {
@@ -2234,8 +2263,10 @@ public class VideoMessageCameraScreen: ViewController {
             }
 
             if passesToInputPanel, let layout = self.validLayout {
-                if layout.metrics.isTablet && point.x < layout.size.width * 0.33 {
-                    return result
+                if layout.metrics.isTablet {
+                    if point.x < layout.size.width * 0.33 {
+                        return result
+                    }
                 }
                 return nil
             }
@@ -2426,15 +2457,11 @@ public class VideoMessageCameraScreen: ViewController {
                 self.didAppear()
             }
 
-            // The keyboard can be dismissed while this controller is being presented.
-            // Use the current insets, never the panel's captured pre-dismissal origin.
-            let insets = layout.insets(options: .input)
-            var contentHeight = max(0.0, layout.size.height - max(insets.bottom, layout.additionalInsets.bottom) - controller.inputPanelFrame.0.height - 8.0)
-            if controller.inputPanelFrame.1 {
-                contentHeight = min(contentHeight, max(0.0, controller.inputPanelFrame.0.minY))
+            var backgroundFrame = CGRect(origin: .zero, size: CGSize(width: layout.size.width, height: controller.inputPanelFrame.0.minY))
+            let actualBackgroundFrame = CGRect(origin: .zero, size: CGSize(width: layout.size.width, height: layout.size.height))
+            if backgroundFrame.maxY < layout.size.height - 100.0 && (layout.inputHeight ?? 0.0).isZero && !controller.inputPanelFrame.1 && layout.additionalInsets.bottom.isZero {
+                backgroundFrame = CGRect(origin: .zero, size: CGSize(width: layout.size.width, height: layout.size.height - layout.intrinsicInsets.bottom - controller.inputPanelFrame.0.height - 8.0))
             }
-            let backgroundFrame = CGRect(origin: .zero, size: CGSize(width: layout.size.width, height: contentHeight))
-            let actualBackgroundFrame = CGRect(origin: .zero, size: layout.size)
 
             transition.setPosition(view: self.backgroundView, position: actualBackgroundFrame.center)
             transition.setBounds(view: self.backgroundView, bounds: CGRect(origin: .zero, size: actualBackgroundFrame.size))
@@ -2448,7 +2475,7 @@ public class VideoMessageCameraScreen: ViewController {
             let previewBandInsets: (left: CGFloat, right: CGFloat) = layout.safeInsets.left != layout.safeInsets.right ? (layout.safeInsets.left, layout.safeInsets.right) : (0.0, 0.0)
             let previewBandWidth = layout.size.width - previewBandInsets.left - previewBandInsets.right
             let previewSide = min(369.0, previewBandWidth - 24.0)
-            var previewFrame: CGRect
+            let previewFrame: CGRect
             if layout.metrics.isTablet {
                 // Use the scene this view actually lives in; `connectedScenes` is unordered and a
                 // tablet can have several window scenes. The first layout comes before the view is in a window.
@@ -2471,7 +2498,6 @@ public class VideoMessageCameraScreen: ViewController {
                 containerSize: backgroundFrame.size,
                 topInset: (layout.statusBarHeight ?? 0.0) + 24.0
             )
-            previewFrame = cameraLayout.previewFrame
             if !self.animatingIn {
                 transition.setFrame(view: self.previewContainerView, frame: previewFrame)
                 transition.setFrame(view: self.previewContainerContentView, frame: CGRect(origin: CGPoint(), size: previewFrame.size))
@@ -2922,19 +2948,30 @@ public class VideoMessageCameraScreen: ViewController {
             }
             
             var startTime: Double = 0.0
-            let finalDuration: Double
-            if let trimRange = self.node.previewState?.trimRange {
-                startTime = trimRange.lowerBound
-                finalDuration = trimRange.upperBound - trimRange.lowerBound
+            var trimRange = self.node.previewState?.trimRange
+            var finalDuration: Double
+            if let currentTrimRange = trimRange {
+                startTime = currentTrimRange.lowerBound
+                finalDuration = currentTrimRange.upperBound - currentTrimRange.lowerBound
                 if finalDuration != duration {
                     hasAdjustments = true
                 }
             } else {
                 finalDuration = duration
             }
+            if finalDuration > RoundVideoRecordingProfile.maximumDuration {
+                let trimStart = trimRange?.lowerBound ?? 0.0
+                trimRange = trimStart ..< (trimStart + RoundVideoRecordingProfile.maximumDuration)
+                startTime = trimStart
+                finalDuration = RoundVideoRecordingProfile.maximumDuration
+                hasAdjustments = true
+            }
 
             if let attributes = try? FileManager.default.attributesOfItem(atPath: video.videoPath),
                let fileSize = attributes[.size] as? NSNumber, fileSize.int64Value > self.node.encodingProfile.maximumFileSize {
+                hasAdjustments = true
+            }
+            if roundVideoRecordingNeedsExport(path: video.videoPath, dimensions: video.dimensions, duration: finalDuration) {
                 hasAdjustments = true
             }
             
@@ -2981,7 +3018,7 @@ public class VideoMessageCameraScreen: ViewController {
                     cropOrientation: nil,
                     cropPerspective: .zero,
                     gradientColors: nil,
-                    videoTrimRange: self.node.previewState?.trimRange,
+                    videoTrimRange: trimRange,
                     videoBounce: false,
                     videoIsMuted: false,
                     videoIsFullHd: false,
@@ -3049,12 +3086,18 @@ public class VideoMessageCameraScreen: ViewController {
                     resource = LocalFileMediaResource(fileId: storedFileId)
                     outputDimensions = video.dimensions
                 } else {
+                    // Without adjustments the fetch path converts this as a regular video, and the server
+                    // then drops `round_message`.
+                    guard let resourceAdjustments else {
+                        self.completion(nil, nil, nil, nil)
+                        return
+                    }
                     resource = LocalFileVideoMediaResource(randomId: Int64.random(in: Int64.min ... Int64.max), paths: videoPaths, adjustments: resourceAdjustments)
                     let exportConfiguration = recommendedVideoExportConfiguration(values: values, duration: duration, frameRate: Float(self.node.recordingProfile.frameRate))
-                    outputDimensions = PixelDimensions(
-                        width: Int32(exportConfiguration.videoSettings[AVVideoWidthKey] as? Int ?? Int(video.dimensions.width)),
-                        height: Int32(exportConfiguration.videoSettings[AVVideoHeightKey] as? Int ?? Int(video.dimensions.height))
-                    )
+                    let exportWidth = exportConfiguration.videoSettings[AVVideoWidthKey] as? Int ?? Int(video.dimensions.width)
+                    let exportHeight = exportConfiguration.videoSettings[AVVideoHeightKey] as? Int ?? Int(video.dimensions.height)
+                    let exportSide = min(exportWidth, exportHeight, RoundVideoRecordingProfile.maximumOutputSide)
+                    outputDimensions = PixelDimensions(width: Int32(exportSide), height: Int32(exportSide))
                 }
                 
                 var previewRepresentations: [TelegramMediaImageRepresentation] = []

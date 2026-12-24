@@ -37,6 +37,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("localGroupingKey: isRoundVideo ? nil : item.groupedId", source)
         self.assertIn("videoCover: isRoundVideo ? nil : videoCover", source)
         self.assertIn("videoMessageDimensions(for: adjustments.cropRect.size)", source)
+        self.assertIn("finalDuration = min(finalDuration, 60.0)", source)
 
     def test_stable_appearance_ids_are_unique(self):
         source = read("submodules/SettingsUI/Sources/ForkExtrasController.swift")
