@@ -4298,8 +4298,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let sendActionsScale: CGFloat = sendOccupiesActionSlot ? 1.0 : 0.001
         let mediaActionsScale: CGFloat = micOccupiesActionSlot ? 1.0 : 0.001
         
-        // Same clock as `updateActionButtons` alpha — parent layout often arrives as a 0.4s
-        // spring (capsule growth), which made the morph read as "fade, then grow".
+        // Same 0.18s easeInOut clock as `updateActionButtons` alpha and the send-icon fly-out.
+        // Parent layout often arrives as a 0.4s spring (capsule growth), which made the morph
+        // read as "fade, then grow".
         let actionSlotMorphTransition: ContainedViewLayoutTransition = transition.isAnimated ? .animated(duration: 0.18, curve: .easeInOut) : .immediate
         actionSlotMorphTransition.updateTransformScale(node: self.sendActionButtons, scale: CGPoint(x: sendActionsScale, y: sendActionsScale))
         sendActionButtonsTransition.updatePosition(node: self.sendActionButtons, position: sendActionButtonsFrame.offsetBy(dx: -sendActionButtonsOffset.x, dy: -sendActionButtonsOffset.y).center)
@@ -5569,7 +5570,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     private func updateActionButtons(hasText: Bool, sendButtonIsLaidOut: Bool, transition: ContainedViewLayoutTransition) {
-        let alphaTransition: ContainedViewLayoutTransition = transition.isAnimated ? .animated(duration: 0.2, curve: .easeInOut) : .immediate
+        let alphaTransition: ContainedViewLayoutTransition = transition.isAnimated ? .animated(duration: 0.18, curve: .easeInOut) : .immediate
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         let blurTransition: ComponentTransition = transition.isAnimated && !reduceMotion ? .easeInOut(duration: 0.18) : .immediate
         
@@ -5670,7 +5671,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     self.sendActionButtons.updateSendButtonGlassVisibility(true, transition: alphaTransition)
                     blurTransition.setBlur(layer: self.sendActionButtons.sendContainerNode.layer, radius: 0.0)
                     if !reduceMotion {
-                        transition.animatePositionAdditive(layer: self.sendActionButtons.sendButton.imageNode.layer, offset: CGPoint(x: -22.0, y: 18.0))
+                        alphaTransition.animatePositionAdditive(layer: self.sendActionButtons.sendButton.imageNode.layer, offset: CGPoint(x: -22.0, y: 18.0))
                     }
                     if let sendButtonRadialStatusNode = self.sendActionButtons.sendButtonRadialStatusNode {
                         alphaTransition.updateAlpha(node: sendButtonRadialStatusNode, alpha: 1.0)

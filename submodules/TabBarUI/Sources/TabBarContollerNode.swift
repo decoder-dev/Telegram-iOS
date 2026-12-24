@@ -225,11 +225,10 @@ final class TabBarControllerNode: ASDisplayNode {
         transition.updateAlpha(node: self.disabledOverlayNode, alpha: value ? 0.0 : 1.0)
     }
     
-    private weak var outgoingBarSnapshot: UIView?
     private var compactForScrolling = false
 
     func setCompactForScrolling(_ compact: Bool) {
-        guard compact != self.compactForScrolling, let result = self.layoutResult, let view = self.tabBarView.view else { return }
+        guard compact != self.compactForScrolling, let result = self.layoutResult, self.tabBarView.view != nil else { return }
         let params = result.params
         let next = compact && !self.tabBarHidden && params.toolbar == nil
             && params.layout.metrics.widthClass == .compact && params.layout.size.height > params.layout.size.width
@@ -240,24 +239,11 @@ final class TabBarControllerNode: ASDisplayNode {
         self.compactForScrolling = next
         // Preserve the list's content inset while the labels disappear. A moving
         // bottom inset would also move the last row under the user's finger.
-        self.outgoingBarSnapshot?.removeFromSuperview()
-        let oldFrame = view.frame
-        let snapshot = UIAccessibility.isReduceMotionEnabled ? nil : view.snapshotView(afterScreenUpdates: false)
-        let _ = self.updateImpl(params: params, transition: .immediate)
-        if let snapshot, oldFrame != view.frame {
-            self.outgoingBarSnapshot = snapshot
-            snapshot.frame = oldFrame
-            snapshot.isUserInteractionEnabled = false
-            snapshot.accessibilityElementsHidden = true
-            self.view.insertSubview(snapshot, aboveSubview: view)
-            snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.16, removeOnCompletion: false, completion: { [weak snapshot] _ in
-                snapshot?.removeFromSuperview()
-            })
-            let scale: CGFloat = next ? 1.06 : 0.94
-            view.layer.animateScale(from: scale, to: 1.0, duration: 0.2)
-            snapshot.layer.animateScale(from: 1.0, to: 1.0 / scale, duration: 0.16)
-            view.layer.animateAlpha(from: 0.0, to: view.alpha, duration: 0.16)
-        }
+        // Drive the compact/expanded layout through `updateImpl` so the glass bar,
+        // items, badges and height share one transition instead of a mid-drag
+        // snapshot of the live glass.
+        let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.4, curve: .spring)
+        let _ = self.updateImpl(params: params, transition: transition)
     }
 
     var tabBarHidden = false {

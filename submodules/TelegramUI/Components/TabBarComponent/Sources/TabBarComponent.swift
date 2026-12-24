@@ -1002,10 +1002,11 @@ public final class TabBarComponent: Component {
             let availableSize = CGSize(width: component.layout.wide ? availableSize.width : min(500.0, availableSize.width), height: availableSize.height)
             
             let previousComponent = self.component
-            // A new axis or mode is applied without animation, so the capsule does not morph through
-            // intermediate shapes.
+            // An axis or system-layout change is applied without animation, so the capsule does not
+            // morph through intermediate shapes. Compact mode (chat-list scroll) keeps the caller's
+            // transition so the bar, items, titles and glass share one layout animation.
             var transition = transition
-            if let previousComponent, previousComponent.axis != component.axis || previousComponent.isCompact != component.isCompact || previousComponent.usesSystemLayout != component.usesSystemLayout {
+            if let previousComponent, previousComponent.axis != component.axis || previousComponent.usesSystemLayout != component.usesSystemLayout {
                 transition = .immediate
             }
             // Search is laid out on the horizontal axis only.
@@ -1721,6 +1722,9 @@ private final class ItemComponent: Component {
                 if titleView.superview == nil {
                     self.contextContainerView.contentView.addSubview(titleView)
                 }
+                // Size is applied at once: animating a text view's bounds would stretch the glyphs
+                // while compact mode is hiding or restoring the label. Alpha still follows the
+                // compact transition.
                 titleView.frame = titleFrame
                 alphaTransition.setAlpha(view: titleView, alpha: (component.isSearchActive || !component.showsTitle) ? 0.0 : 1.0)
             }
