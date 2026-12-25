@@ -178,6 +178,7 @@ func uploadFileToCloud(
         fileReference = .standalone(media: file)
     }
 
+    let isCloudRoundVideo = file.isInstantVideo
     return messageMediaPreuploadManager.upload(
         network: network,
         postbox: postbox,
@@ -185,8 +186,9 @@ func uploadFileToCloud(
         encrypt: false,
         tag: TelegramMediaResourceFetchTag(statsCategory: .video, userContentType: .video),
         hintFileSize: hintSize,
-        hintFileIsLarge: hintFileIsLarge,
-        forceNoBigParts: false
+        hintFileIsLarge: hintFileIsLarge && !isCloudRoundVideo,
+        forceNoBigParts: isCloudRoundVideo,
+        useLargerParts: isCloudRoundVideo
     )
     |> mapError { _ -> PendingMessageUploadError in
         return .generic
