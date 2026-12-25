@@ -1384,6 +1384,13 @@ public final class CoreVirtualListView: UIView {
         layoutExitOverlay()
     }
 
+    public override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            (self.engine as? PhysicsScrollEngine)?.tearDown()
+        }
+    }
+
     /// `additionalScrollDistance` displaces the resolved anchor by that many points, on top of
     /// whatever compensation an inset change already applies — positive moves content DOWN, the same
     /// sign convention as a growing top inset. It is the analogue of `ListViewImpl.transaction`'s

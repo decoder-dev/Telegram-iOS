@@ -108,6 +108,8 @@ final class UnauthorizedApplicationContext {
 }
 
 final class AuthorizedApplicationContext {
+    static let liveInstanceCount = Atomic<Int>(value: 0)
+
     let sharedApplicationContext: SharedApplicationContext
     let mainWindow: Window1
     let lockedCoveringView: LockedWindowCoveringView
@@ -167,6 +169,7 @@ final class AuthorizedApplicationContext {
     private var enablePostboxTransactionsDiposable: Disposable?
     
     init(sharedApplicationContext: SharedApplicationContext, mainWindow: Window1, context: AccountContextImpl, accountManager: AccountManager<TelegramAccountManagerTypes>, showCallsTab: Bool, reinitializedNotificationSettings: @escaping () -> Void) {
+        let _ = AuthorizedApplicationContext.liveInstanceCount.modify { $0 + 1 }
         self.sharedApplicationContext = sharedApplicationContext
         
         setupLegacyComponents(context: context)
@@ -945,8 +948,13 @@ final class AuthorizedApplicationContext {
     }
     
     deinit {
+        let _ = AuthorizedApplicationContext.liveInstanceCount.modify { $0 - 1 }
+        self.rootController.tearDownForAccountSwitch()
         self.context.account.postbox.clearCaches()
         self.showNewsTabDisposable?.dispose()
+        self.showCallsTabDisposable?.dispose()
+        self.appUpdateInfoDisposable.dispose()
+        self.applicationInForegroundDisposable?.dispose()
         self.context.account.shouldKeepOnlinePresence.set(.single(false))
         self.context.account.shouldBeServiceTaskMaster.set(.single(.never))
         self.loggedOutDisposable.dispose()

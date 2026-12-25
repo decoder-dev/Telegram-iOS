@@ -80,6 +80,8 @@ private class DetailsChatPlaceholderNode: ASDisplayNode, NavigationDetailsPlaceh
 }
 
 public final class TelegramRootController: NavigationController, TelegramRootControllerInterface {
+    public static let liveInstanceCount = Atomic<Int>(value: 0)
+
     private let context: AccountContext
     
     public var rootTabController: TabBarController?
@@ -125,6 +127,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
         
         super.init(mode: .automaticMasterDetail, theme: NavigationControllerTheme(presentationTheme: self.presentationData.theme))
+        let _ = TelegramRootController.liveInstanceCount.modify { $0 + 1 }
         
         self.presentationDataDisposable = (context.sharedContext.presentationData
         |> deliverOnMainQueue).startStrict(next: { [weak self] presentationData in
@@ -176,12 +179,49 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     deinit {
+        let _ = TelegramRootController.liveInstanceCount.modify { $0 - 1 }
         self.permissionsDisposable?.dispose()
         self.presentationDataDisposable?.dispose()
         self.applicationInFocusDisposable?.dispose()
         self.storyUploadEventsDisposable?.dispose()
         self.contactsTabDisposable?.dispose()
         self.hideTabBarDisposable?.dispose()
+    }
+
+    /// Drop every tab, child controller and subscription this root owns so an
+    /// account switch cannot leave the previous `ChatListController` (and its
+    /// `ListViewItemNode`s) retained by UIKit's parent/child graph.
+    public func tearDownForAccountSwitch() {
+        self.permissionsDisposable?.dispose()
+        self.permissionsDisposable = nil
+        self.presentationDataDisposable?.dispose()
+        self.presentationDataDisposable = nil
+        self.applicationInFocusDisposable?.dispose()
+        self.applicationInFocusDisposable = nil
+        self.storyUploadEventsDisposable?.dispose()
+        self.storyUploadEventsDisposable = nil
+        self.contactsTabDisposable?.dispose()
+        self.contactsTabDisposable = nil
+        self.hideTabBarDisposable?.dispose()
+        self.hideTabBarDisposable = nil
+
+        if let rootTabController = self.rootTabController {
+            rootTabController.setControllers([], selectedIndex: nil)
+        }
+        self.setViewControllers([], animated: false)
+
+        self.contactsController = nil
+        self.anvaThreadsController = nil
+        self.callListController = nil
+        self.newsController = nil
+        self.chatListController = nil
+        self.accountSettingsController = nil
+        self.rootTabController = nil
+        self.pushedContactsController = nil
+        self.detailsPlaceholderNode = nil
+        self.hiddenTabSettingsController = nil
+        self.minimizedContainerUpdated = { _ in }
+        self.globalOverlayControllersUpdated = nil
     }
     
     public func getContactsController() -> ViewController? {
@@ -255,8 +295,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             chatListController.tabBarItem.accessibilityValue = sharedContext.switchingData.chatListBadgeAccessibilityValue
         }
         let callListController = CallListController(context: self.context, mode: .tab)
-        // Created even when hidden, like the calls tab: `updateRootControllers` shows and hides it.
-        let newsController = NewsScreen(context: self.context)
         
         var controllers: [ViewController] = []
         
@@ -272,7 +310,11 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             controllers.append(callListController)
         }
         if showNewsTab {
+            let newsController = NewsScreen(context: self.context)
+            self.newsController = newsController
             controllers.append(newsController)
+        } else {
+            self.newsController = nil
         }
         controllers.append(chatListController)
         
@@ -314,7 +356,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : initialIndex)
         self.contactsController = contactsController
         self.callListController = callListController
-        self.newsController = newsController
         self.chatListController = chatListController
         self.accountSettingsController = accountSettingsController
         self.rootTabController = tabBarController
@@ -360,8 +401,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             controllers.append(self.callListController!)
         }
         let previousNews: ViewController? = wasShowingNews ? self.newsController : nil
-        if showNewsTab, let newsController = self.newsController {
-            controllers.append(newsController)
+        if showNewsTab {
+            if self.newsController == nil {
+                self.newsController = NewsScreen(context: self.context)
+            }
+            if let newsController = self.newsController {
+                controllers.append(newsController)
+            }
+        } else {
+            self.newsController = nil
         }
         controllers.append(self.chatListController!)
         controllers.append(self.accountSettingsController!)

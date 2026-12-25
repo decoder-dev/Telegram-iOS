@@ -53,6 +53,56 @@ private struct CatalogDirectory: Decodable {
     let proxies: [Item]
 }
 
+/// Holds one catalog fetch's merge state so the `@Sendable` `URLSession` completion never
+/// mutates captured locals. All access goes through `NSLock`.
+private final class CatalogFetchAccumulator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var abandoned = false
+    private var entries: [WebProxyCatalogEntry]
+    private var seen: Set<String>
+
+    init(entries: [WebProxyCatalogEntry]) {
+        self.entries = entries
+        self.seen = Set(entries.map { $0.host.lowercased() })
+    }
+
+    func isAbandoned() -> Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.abandoned
+    }
+
+    func markAbandoned() {
+        self.lock.lock()
+        self.abandoned = true
+        self.lock.unlock()
+    }
+
+    func appendIfNotAbandoned(_ items: [CatalogDirectory.Item]) {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard !self.abandoned else {
+            return
+        }
+        for item in items {
+            guard !item.host.isEmpty, !item.resolvedSecret.isEmpty,
+                  WebProxyHostname.isValid(item.host),
+                  self.seen.insert(item.host.lowercased()).inserted else {
+                continue
+            }
+            self.entries.append(WebProxyCatalogEntry(title: item.title.isEmpty ? item.host : item.title,
+                                                    host: item.host,
+                                                    secretHex: item.resolvedSecret))
+        }
+    }
+
+    func snapshot() -> [WebProxyCatalogEntry] {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.entries
+    }
+}
+
 /// Loads WEB-proxy catalog entries (bootstrap first, then remote).
 public enum WebProxyCatalog {
     /// Instant access: bootstrap entries only (no network).
@@ -69,48 +119,29 @@ public enum WebProxyCatalog {
             return
         }
         DispatchQueue.global(qos: .utility).async {
-            var all = WebProxyCatalogBootstrap.entries
-            var seen = Set(all.map { $0.host.lowercased() })
+            let accumulator = CatalogFetchAccumulator(entries: WebProxyCatalogBootstrap.entries)
             for urlString in urls {
                 guard let url = URL(string: urlString) else { continue }
                 let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
                 let sema = DispatchSemaphore(value: 0)
-                let fetchLock = NSLock()
-                var abandoned = false
                 let task = URLSession.shared.dataTask(with: req) { data, response, _ in
                     defer { sema.signal() }
-                    fetchLock.lock()
-                    let ignoreResult = abandoned
-                    fetchLock.unlock()
-                    guard !ignoreResult else {
+                    guard !accumulator.isAbandoned() else {
                         return
                     }
                     guard let http = response as? HTTPURLResponse, http.statusCode == 200,
                           let data = data,
                           let dir = try? JSONDecoder().decode(CatalogDirectory.self, from: data) else { return }
-                    fetchLock.lock()
-                    defer { fetchLock.unlock() }
-                    guard !abandoned else {
-                        return
-                    }
-                    for item in dir.proxies {
-                        guard !item.host.isEmpty, !item.resolvedSecret.isEmpty,
-                              WebProxyHostname.isValid(item.host),
-                              seen.insert(item.host.lowercased()).inserted else { continue }
-                        all.append(WebProxyCatalogEntry(title: item.title.isEmpty ? item.host : item.title,
-                                                        host: item.host,
-                                                        secretHex: item.resolvedSecret))
-                    }
+                    accumulator.appendIfNotAbandoned(dir.proxies)
                 }
                 task.resume()
                 if sema.wait(timeout: .now() + 12) == .timedOut {
-                    fetchLock.lock()
-                    abandoned = true
-                    fetchLock.unlock()
+                    accumulator.markAbandoned()
                     task.cancel()
                 }
             }
-            DispatchQueue.main.async { completion(all) }
+            let snapshot = accumulator.snapshot()
+            DispatchQueue.main.async { completion(snapshot) }
         }
     }
 }

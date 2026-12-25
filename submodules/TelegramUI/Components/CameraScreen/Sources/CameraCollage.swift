@@ -838,7 +838,7 @@ final class CameraCollageView: UIView, UIGestureRecognizerDelegate {
                     let player = AVPlayer(playerItem: playerItem)
                     player.isMuted = true
                     if self.didPlayToEndTimeObserver == nil {
-                        self.didPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: nil, using: { [weak self] notification in
+                        self.didPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemDidPlayToEndTime, object: playerItem, queue: OperationQueue.main, using: { [weak self] _ in
                             if let self {
                                 self.didPlayToEnd()
                             }

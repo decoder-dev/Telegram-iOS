@@ -14,22 +14,36 @@ private protocol VolumeButtonHandlerImpl: AnyObject {
 /// Falls back to `AVAudioSession.outputVolume` KVO when those notifications are quiet.
 private final class NotificationVolumeHandlerImpl: NSObject, VolumeButtonHandlerImpl {
     private let performAction: (VolumeButtonsListener.Action) -> Void
+    private let stateLock = NSLock()
     private var enabled: Bool = false
     private var volumeObservation: NSKeyValueObservation?
     private var lastVolume: Float
     private var ignoreKvoUntil: CFAbsoluteTime = 0
+
+    /// The only notifications this handler acts on. A wildcard `name: nil` observer
+    /// received every `CoreMedia` post on a background thread and crashed while
+    /// bridging a non-ObjC payload into `Notification`.
+    private static let observedNotificationNames: [String] = [
+        "_UIApplicationVolumeDownButtonDownNotification",
+        "_UIApplicationVolumeDownButtonUpNotification",
+        "_UIApplicationVolumeUpButtonDownNotification",
+        "_UIApplicationVolumeUpButtonUpNotification",
+        "SystemVolumeDidChange",
+    ]
 
     init(performAction: @escaping (VolumeButtonsListener.Action) -> Void) {
         self.performAction = performAction
         self.lastVolume = AVAudioSession.sharedInstance().outputVolume
         super.init()
 
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(self.handleNotification(_:)),
-            name: nil,
-            object: nil
-        )
+        for name in Self.observedNotificationNames {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(self.handleNotification(_:)),
+                name: Notification.Name(rawValue: name),
+                object: nil
+            )
+        }
         self.setEnabled(true)
 
         // Do not eagerly AVAudioSession.setActive(true) — that contends with
@@ -37,26 +51,13 @@ private final class NotificationVolumeHandlerImpl: NSObject, VolumeButtonHandler
         // still works once the session is active for other reasons; private
         // volume-button notifications remain the primary path.
         self.volumeObservation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.old, .new]) { [weak self] _, change in
-            guard let self, self.enabled else {
+            guard let self else {
                 return
             }
-            if CFAbsoluteTimeGetCurrent() < self.ignoreKvoUntil {
-                if let newValue = change.newValue {
-                    self.lastVolume = newValue
-                }
-                return
-            }
-            guard let oldValue = change.oldValue ?? Optional(self.lastVolume), let newValue = change.newValue, oldValue != newValue else {
-                return
-            }
-            self.lastVolume = newValue
-            // KVO cannot observe release; emit a synthetic release so the public API stays complete.
-            if newValue > oldValue {
-                self.performAction(.up)
-                self.performAction(.upRelease)
-            } else {
-                self.performAction(.down)
-                self.performAction(.downRelease)
+            let oldValue = change.oldValue
+            let newValue = change.newValue
+            self.runOnMain {
+                self.handleVolumeKvo(oldValue: oldValue, newValue: newValue)
             }
         }
     }
@@ -67,8 +68,16 @@ private final class NotificationVolumeHandlerImpl: NSObject, VolumeButtonHandler
         NotificationCenter.default.removeObserver(self)
     }
 
+    private func isEnabled() -> Bool {
+        self.stateLock.lock()
+        defer { self.stateLock.unlock() }
+        return self.enabled
+    }
+
     private func setEnabled(_ enabled: Bool) {
+        self.stateLock.lock()
         self.enabled = enabled
+        self.stateLock.unlock()
         // Best-effort: mirror ObjC Freedom hook that turns on volume-button
         // monitoring. Absence of the private selector is fine — notifications
         // still arrive on many OS versions once another client enables them.
@@ -79,11 +88,58 @@ private final class NotificationVolumeHandlerImpl: NSObject, VolumeButtonHandler
         }
     }
 
-    @objc private func handleNotification(_ notification: Notification) {
-        guard self.enabled else {
+    private func runOnMain(_ work: @escaping () -> Void) {
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
+    private func handleVolumeKvo(oldValue: Float?, newValue: Float?) {
+        guard self.isEnabled() else {
             return
         }
+        if CFAbsoluteTimeGetCurrent() < self.ignoreKvoUntil {
+            if let newValue {
+                self.lastVolume = newValue
+            }
+            return
+        }
+        guard let resolvedOld = oldValue ?? Optional(self.lastVolume), let newValue, resolvedOld != newValue else {
+            return
+        }
+        self.lastVolume = newValue
+        // KVO cannot observe release; emit a synthetic release so the public API stays complete.
+        if newValue > resolvedOld {
+            self.performAction(.up)
+            self.performAction(.upRelease)
+        } else {
+            self.performAction(.down)
+            self.performAction(.downRelease)
+        }
+    }
+
+    @objc private func handleNotification(_ notification: NSNotification) {
         let name = notification.name.rawValue
+        var explicitVolumeChange = false
+        if name == "SystemVolumeDidChange" {
+            if let reason = notification.userInfo?["Reason"] as? String, reason == "ExplicitVolumeChange" {
+                explicitVolumeChange = true
+            }
+        }
+        self.runOnMain { [weak self] in
+            guard let self else {
+                return
+            }
+            self.handleNotificationOnMain(name: name, explicitVolumeChange: explicitVolumeChange)
+        }
+    }
+
+    private func handleNotificationOnMain(name: String, explicitVolumeChange: Bool) {
+        guard self.isEnabled() else {
+            return
+        }
         let nameLength = name.count
         guard nameLength == 46 || nameLength == 44 || nameLength == 42 || nameLength == 21 else {
             return
@@ -102,11 +158,9 @@ private final class NotificationVolumeHandlerImpl: NSObject, VolumeButtonHandler
             self.suppressKvoEcho()
             self.performAction(.upRelease)
         case -119584760: // SystemVolumeDidChange (4175382536 as Int32)
-            if let reason = notification.userInfo?["Reason"] as? String, reason == "ExplicitVolumeChange" {
+            if explicitVolumeChange {
                 self.suppressKvoEcho()
-                DispatchQueue.main.async {
-                    self.performAction(.up)
-                }
+                self.performAction(.up)
             }
         default:
             break

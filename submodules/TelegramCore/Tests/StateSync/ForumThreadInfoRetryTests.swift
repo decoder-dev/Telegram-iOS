@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 import SwiftSignalKit
 import Postbox
+import MtProtoKit
 import TelegramApi
 @testable import TelegramCore
 
@@ -64,5 +65,46 @@ final class ForumThreadInfoRetryTests: StateSyncTestCase {
         }
         XCTAssertNotNil(self.fixture.message(self.messageId(forum.id, 40)), "the topic's top message was not stored: \(self.server.requestNames)")
         XCTAssertNotNil(self.fixture.transaction { $0.getStory(id: storyId) } ?? nil, "the retried topic's top message story was never resolved: \(self.server.requestNames)")
+    }
+
+    /// A permanent 400 is a definite answer: the pending entry is pruned and the request is not repeated.
+    func testPermanentRpcErrorSettlesThePendingThread() {
+        let forum = StateSyncFixture.makeChannel(id: StateSyncFixture.channelPeerId(421), accessHash: 1, title: "F421", isBroadcast: false).withUpdatedFlags([.isForum])
+        self.fixture.seedChannel(forum, state: ChannelState(pts: 10, invalidatedPts: nil, synchronizedUntilMessageId: nil))
+        let _ = self.fixture.wait(addPendingForumThreadInfos(postbox: self.fixture.postbox, peerId: forum.id, threadIds: [7]), timeout: 5.0)
+        XCTAssertEqual(self.pending().map(\.threadId), [7])
+        self.server.always(getForumTopicsByID, { _ in .error(code: 400, text: "CHANNEL_INVALID") })
+
+        let retries = managedForumThreadInfoRetries(accountPeerId: StateSyncFixture.accountPeerId, postbox: self.fixture.postbox, network: self.network).start()
+        defer {
+            retries.dispose()
+        }
+        self.fixture.eventually(timeout: 5.0) {
+            return self.pending().isEmpty
+        }
+        XCTAssertEqual(self.server.requestNames.filter { $0 == getForumTopicsByID }.count, 1, "a permanent error was retried: \(self.server.requestNames)")
+        XCTAssertTrue(forumThreadInfoRetryErrorIsPermanent(MTRpcError(errorCode: 400, errorDescription: "CHANNEL_INVALID")))
+        XCTAssertTrue(forumThreadInfoRetryErrorIsPermanent(MTRpcError(errorCode: 403, errorDescription: "CHANNEL_PRIVATE")))
+        XCTAssertFalse(forumThreadInfoRetryErrorIsPermanent(MTRpcError(errorCode: 500, errorDescription: "INTERNAL")))
+        XCTAssertFalse(forumThreadInfoRetryErrorIsPermanent(MTRpcError(errorCode: 420, errorDescription: "FLOOD_WAIT_3")))
+        XCTAssertTrue(forumThreadInfoRetryErrorIsTransient(MTRpcError(errorCode: 500, errorDescription: "INTERNAL")))
+        XCTAssertTrue(forumThreadInfoRetryErrorIsTransient(MTRpcError(errorCode: 420, errorDescription: "FLOOD_WAIT_3")))
+    }
+
+    /// A stored forum that cannot be named (`accessHash` missing) is settled instead of retried forever.
+    func testUnnameablePeerSettlesThePendingThread() {
+        let forum = StateSyncFixture.makeChannel(id: StateSyncFixture.channelPeerId(422), accessHash: nil, title: "F422", isBroadcast: false).withUpdatedFlags([.isForum])
+        self.fixture.seedChannel(forum, state: ChannelState(pts: 10, invalidatedPts: nil, synchronizedUntilMessageId: nil))
+        let _ = self.fixture.wait(addPendingForumThreadInfos(postbox: self.fixture.postbox, peerId: forum.id, threadIds: [9]), timeout: 5.0)
+        XCTAssertEqual(self.pending().map(\.threadId), [9])
+
+        let retries = managedForumThreadInfoRetries(accountPeerId: StateSyncFixture.accountPeerId, postbox: self.fixture.postbox, network: self.network).start()
+        defer {
+            retries.dispose()
+        }
+        self.fixture.eventually(timeout: 5.0) {
+            return self.pending().isEmpty
+        }
+        XCTAssertEqual(self.server.requestNames.filter { $0 == getForumTopicsByID }.count, 0, "an unnameable peer was requested: \(self.server.requestNames)")
     }
 }

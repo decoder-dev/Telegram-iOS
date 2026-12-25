@@ -118,7 +118,7 @@ private final class SystemVideoContentNode: ASDisplayNode, UniversalVideoContent
         self.addSubnode(self.playerNode)
         self.player.actionAtItemEnd = .pause
         
-        self.didPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemDidPlayToEndTime, object: self.player.currentItem, queue: nil, using: { [weak self] notification in
+        self.didPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemDidPlayToEndTime, object: self.playerItem, queue: OperationQueue.main, using: { [weak self] _ in
             if let strongSelf = self {
                 strongSelf.player.seek(to: CMTime(seconds: 0.0, preferredTimescale: 30))
                 strongSelf.play()

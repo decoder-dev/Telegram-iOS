@@ -5,11 +5,34 @@ import UIKit
 /// layout math is unchanged — only the driver differs. Touch only; trackpad and `.keyframe`
 /// deceleration during virtualization are future increments.
 public final class PhysicsScrollEngine: NSObject, ScrollEngine {
+    /// `CADisplayLink` retains its target. A weak proxy keeps the link from
+    /// holding `PhysicsScrollEngine` after the list leaves the window.
+    private final class DisplayLinkProxy: NSObject {
+        weak var target: PhysicsScrollEngine?
+
+        init(target: PhysicsScrollEngine) {
+            self.target = target
+        }
+
+        @objc func programmaticStep(_ link: CADisplayLink) {
+            self.target?.programmaticStep(link)
+        }
+
+        @objc func step(_ link: CADisplayLink) {
+            self.target?.step(link)
+        }
+
+        @objc func sampleTick(_ link: CADisplayLink) {
+            self.target?.sampleTick(link)
+        }
+    }
+
     /// Repeats the content's motion on mirror layers (`addContentMotionMirror`).
     private let host = ContentMotionHostView()
     private let core: PhysicsScrollCore
     private let pan = PhysicsPanGestureRecognizer(target: nil, action: nil)
     private var displayLink: CADisplayLink?
+    private var displayLinkProxy: DisplayLinkProxy?
     /// Whether the pan recognized a drag this gesture (so a bare-tap touch-up can spring back without
     /// double-handling a real release, which `.ended`/`.cancelled` already handle).
     private var sawDrag = false
@@ -1204,7 +1227,9 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         case .stepped:
             stopDisplayLink()
             programmaticMotion = ProgrammaticMotion(trajectory: trajectory, start: now, replan: replan)
-            let link = CADisplayLink(target: self, selector: #selector(programmaticStep(_:)))
+            let proxy = DisplayLinkProxy(target: self)
+            self.displayLinkProxy = proxy
+            let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.programmaticStep(_:)))
             if #available(iOS 15.0, *), let r = maxRefreshRange() {
                 link.preferredFrameRateRange = r
             }
@@ -1213,7 +1238,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         }
     }
 
-    @objc private func programmaticStep(_ link: CADisplayLink) {
+    @objc fileprivate func programmaticStep(_ link: CADisplayLink) {
         stepProgrammaticMotion(at: host.layer.convertTime(link.targetTimestamp, from: nil))
     }
 
@@ -1497,7 +1522,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
 
     // MARK: - Stepped driver (default)
 
-    @objc private func step(_ link: CADisplayLink) {
+    @objc fileprivate func step(_ link: CADisplayLink) {
         stepFrame(dtMs: CGFloat((link.targetTimestamp - link.timestamp) * 1000), targetTime: host.layer.convertTime(link.targetTimestamp, from: nil))
     }
 
@@ -1540,7 +1565,9 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
             + "edges=\(String(describing: core.edges)) vScale=\(core.decelerationVelocityScale)")
         stopDisplayLink()
         steppedStateTime = localNow()
-        let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+        let proxy = DisplayLinkProxy(target: self)
+        self.displayLinkProxy = proxy
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.step(_:)))
         // This link is what moves the content, so it holds the rate the keyframe flight pins. With no range
         // it ran at ~61Hz on a 120Hz device, so a fling dropped to half the drag's rate at the release.
         if #available(iOS 15.0, *), let r = maxRefreshRange() {
@@ -1652,7 +1679,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     /// FIRST the `isComplete` finalize check; else `beginTick` (reseed core to the live sample), THEN
     /// `onScroll(liveOffset)` (the list rebalances → applyShift/setEdges → noteShift/noteEdgesChanged),
     /// THEN `rebakeIfNeeded`; on a rebake, re-emit the CA animation from the spliced trajectory.
-    @objc private func sampleTick(_ link: CADisplayLink) {
+    @objc fileprivate func sampleTick(_ link: CADisplayLink) {
         sampleTick(now: localNow())
     }
 
@@ -1866,7 +1893,9 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
 
     private func startSamplingLink() {
         stopDisplayLink()
-        let link = CADisplayLink(target: self, selector: #selector(sampleTick(_:)))
+        let proxy = DisplayLinkProxy(target: self)
+        self.displayLinkProxy = proxy
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.sampleTick(_:)))
         if #available(iOS 15.0, *), Self.pinsSamplingLinkRate, let r = maxRefreshRange() {
             link.preferredFrameRateRange = r        // hold the ProMotion rate (residual-hitch fix)
         }
@@ -1942,6 +1971,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     private func stopDisplayLink() {
         displayLink?.invalidate()
         displayLink = nil
+        displayLinkProxy = nil
         programmaticMotion = nil
         steppedStateTime = nil
         handsOffAfterSteppedFrame = false

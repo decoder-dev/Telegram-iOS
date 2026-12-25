@@ -30,7 +30,8 @@ final class ResultPreviewView: UIView {
     init(composition: AVComposition) {
         self.composition = composition
         
-        self.player = AVPlayer(playerItem: AVPlayerItem(asset: composition))
+        let playerItem = AVPlayerItem(asset: composition)
+        self.player = AVPlayer(playerItem: playerItem)
         self.player.isMuted = true
         
         self.playerLayer = AVPlayerLayer(player: self.player)
@@ -39,7 +40,7 @@ final class ResultPreviewView: UIView {
         
         self.layer.addSublayer(self.playerLayer)
         
-        self.didPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemDidPlayToEndTime, object: self.player.currentItem, queue: nil, using: { [weak self] notification in
+        self.didPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemDidPlayToEndTime, object: playerItem, queue: OperationQueue.main, using: { [weak self] _ in
             guard let self else {
                 return
             }

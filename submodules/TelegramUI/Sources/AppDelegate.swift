@@ -1647,7 +1647,8 @@ public func openAnvaNewThreadFromControl() {
             }
             
             let firstTime = self.contextValue == nil
-            if let contextValue = self.contextValue {
+            let outgoingContext = self.contextValue
+            if let contextValue = outgoingContext {
                 contextValue.passcodeController?.dismiss()
                 contextValue.context.account.shouldExplicitelyKeepWorkerConnections.set(.single(false))
                 contextValue.context.account.shouldKeepBackgroundDownloadConnections.set(.single(false))
@@ -1669,6 +1670,9 @@ public func openAnvaNewThreadFromControl() {
 
                     self.mainWindow.debugAction = nil
                     self.mainWindow.viewController = context.rootController
+                    if let outgoingContext, outgoingContext !== context {
+                        outgoingContext.rootController.tearDownForAccountSwitch()
+                    }
                     ForkLaunchBreadcrumbs.mark(.rootControllerReady)
                     
                     #if DEBUG
@@ -1707,6 +1711,7 @@ public func openAnvaNewThreadFromControl() {
                 self.mainWindow.viewController = nil
                 self.mainWindow.topLevelOverlayControllers = []
                 contextReadyDisposable.set(nil)
+                outgoingContext?.rootController.tearDownForAccountSwitch()
             }
         }))
         

@@ -223,10 +223,6 @@ private final class PlatformVideoContentNode: ASDisplayNode, UniversalVideoConte
         self.addSubnode(self.playerNode)
         self.player.actionAtItemEnd = .pause
         
-        self.didPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemDidPlayToEndTime, object: self.player.currentItem, queue: nil, using: { [weak self] notification in
-            self?.performActionAtEnd()
-        })
-        
         self.imageNode.imageUpdated = { [weak self] _ in
             self?._ready.set(.single(Void()))
         }
@@ -289,6 +285,10 @@ private final class PlatformVideoContentNode: ASDisplayNode, UniversalVideoConte
                 NotificationCenter.default.removeObserver(playerItemFailedToPlayToEndTimeObserver)
                 self.playerItemFailedToPlayToEndTimeObserver = nil
             }
+            if let didPlayToEndTimeObserver = self.didPlayToEndTimeObserver {
+                NotificationCenter.default.removeObserver(didPlayToEndTimeObserver)
+                self.didPlayToEndTimeObserver = nil
+            }
         }
         
         self.playerItem = item
@@ -298,6 +298,9 @@ private final class PlatformVideoContentNode: ASDisplayNode, UniversalVideoConte
             playerItem.addObserver(self, forKeyPath: "playbackLikelyToKeepUp", options: .new, context: nil)
             playerItem.addObserver(self, forKeyPath: "playbackBufferFull", options: .new, context: nil)
             playerItem.addObserver(self, forKeyPath: "status", options: .new, context: nil)
+            self.didPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemDidPlayToEndTime, object: playerItem, queue: OperationQueue.main, using: { [weak self] _ in
+                self?.performActionAtEnd()
+            })
             self.playerItemFailedToPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemFailedToPlayToEndTime, object: playerItem, queue: OperationQueue.main, using: { [weak self] _ in
                 guard let strongSelf = self else {
                     return

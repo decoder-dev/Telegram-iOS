@@ -95,6 +95,8 @@ private final class ContextControllerContentSourceImpl: ContextControllerContent
 }
 
 public class ChatListControllerImpl: TelegramBaseController, ChatListController, ChatListMenuHost {
+    public static let liveInstanceCount = Atomic<Int>(value: 0)
+
     private let forkLiveToken = ForkLiveToken(kind: "chat list controller")
 
     private var bananaSnowView: BananaSnowView?
@@ -391,6 +393,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         )
                 
         super.init(context: context, navigationBarPresentationData: nil)
+        let _ = ChatListControllerImpl.liveInstanceCount.modify { $0 + 1 }
 
         if case .chatList(groupId: .root) = location {
             self.updateTabBarSearchState(TabBarSearchState(isActive: false), transition: .immediate)
@@ -721,6 +724,11 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     deinit {
+        let _ = ChatListControllerImpl.liveInstanceCount.modify { $0 - 1 }
+        self.clearUnseenDownloadsTimer?.invalidate()
+        self.clearUnseenDownloadsTimer = nil
+        self.currentTooltipUpdateTimer?.invalidate()
+        self.currentTooltipUpdateTimer = nil
         if let compactFolderNamesObserver = self.compactFolderNamesObserver {
             NotificationCenter.default.removeObserver(compactFolderNamesObserver)
         }
