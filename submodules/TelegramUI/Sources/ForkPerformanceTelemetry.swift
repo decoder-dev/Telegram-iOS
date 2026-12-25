@@ -9,6 +9,7 @@ import Darwin
 import Network
 import TelegramCore
 import Display
+import ChatListUI
 
 /// Thermal and CPU telemetry.
 ///
@@ -362,6 +363,9 @@ public enum ForkPerformanceTelemetry {
             parts.append("blocks=\(heap.blocks / 1000)k")
         }
         parts.append("rows=\(ListViewItemNode.liveInstanceCount.with({ $0 }))")
+        parts.append("contexts=\(AuthorizedApplicationContext.liveInstanceCount.with({ $0 }))")
+        parts.append("roots=\(TelegramRootController.liveInstanceCount.with({ $0 }))")
+        parts.append("chatLists=\(ChatListControllerImpl.liveInstanceCount.with({ $0 }))")
         var viewCount = 0
         var screens: [String] = []
         for scene in UIApplication.shared.connectedScenes {
@@ -447,6 +451,9 @@ public enum ForkPerformanceTelemetry {
                 // the log moves with it. Rows are the one large population that is built and torn
                 // down by scrolling, which leaves no trace of its own.
                 parts.append("rows=\(ListViewItemNode.liveInstanceCount.with({ $0 }))")
+                parts.append("contexts=\(AuthorizedApplicationContext.liveInstanceCount.with({ $0 }))")
+                parts.append("roots=\(TelegramRootController.liveInstanceCount.with({ $0 }))")
+                parts.append("chatLists=\(ChatListControllerImpl.liveInstanceCount.with({ $0 }))")
                 // Carried on every line, not only on transitions: a crash is read from the minute
                 // around it, and "was a tunnel up" has to be answerable there without hunting
                 // backwards for the last path change.

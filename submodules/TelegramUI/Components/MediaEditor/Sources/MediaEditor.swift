@@ -1119,8 +1119,8 @@ public final class MediaEditor {
             }
         }
 
-        if self.didPlayToEndTimeObserver == nil {
-            self.didPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemDidPlayToEndTime, object: observedPlayer.currentItem, queue: nil, using: { [weak self] notification in
+        if self.didPlayToEndTimeObserver == nil, let observedItem = observedPlayer.currentItem {
+            self.didPlayToEndTimeObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.AVPlayerItemDidPlayToEndTime, object: observedItem, queue: OperationQueue.main, using: { [weak self] _ in
                 if let self {
                     var start: Double = 0.0
                     if self.player != nil {
