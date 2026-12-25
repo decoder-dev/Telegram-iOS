@@ -33,6 +33,40 @@ import ChatControllerInteraction
 import LottieComponent
 import GlassBackgroundComponent
 
+/// Tracks whether a live-uploaded recording may be deleted. Upload completion
+/// alone is not enough: preview, trim, a second segment, and send still need
+/// the file until `storeUneditedVideoMessage` has copied it.
+private final class LiveUploadTempFileState {
+    private let lock = NSLock()
+    private let path: String
+    private var uploadFinished = false
+    private var safeToDeleteAfterStore = false
+
+    init(path: String) {
+        self.path = path
+    }
+
+    func markUploadFinished() {
+        self.lock.lock()
+        self.uploadFinished = true
+        let shouldDelete = self.safeToDeleteAfterStore
+        self.lock.unlock()
+        if shouldDelete {
+            try? FileManager.default.removeItem(atPath: self.path)
+        }
+    }
+
+    func markSafeToDeleteAfterStore() {
+        self.lock.lock()
+        self.safeToDeleteAfterStore = true
+        let shouldDelete = self.uploadFinished
+        self.lock.unlock()
+        if shouldDelete {
+            try? FileManager.default.removeItem(atPath: self.path)
+        }
+    }
+}
+
 private func storeUneditedVideoMessage(
     path: String,
     hasAdjustments: Bool,
@@ -1014,6 +1048,7 @@ public class VideoMessageCameraScreen: ViewController {
         private var liveUploadSetupWorkItem: DispatchWorkItem?
         private let readyCameraDisposable = MetaDisposable()
         fileprivate var recordedTempPaths: [String] = []
+        fileprivate var liveUploadTempFileState: LiveUploadTempFileState?
                 
         fileprivate let backgroundView: UIVisualEffectView
         fileprivate let containerView: UIView
@@ -1224,8 +1259,10 @@ public class VideoMessageCameraScreen: ViewController {
             }
             self.currentLiveUploadPath = filePath
             self.trackRecordedTempPath(filePath)
+            let tempFileState = LiveUploadTempFileState(path: filePath)
+            self.liveUploadTempFileState = tempFileState
             let liveUploadInterface = LegacyLiveUploadInterface(context: self.context, forceNoBigParts: true, useLargerParts: true, onComplete: {
-                try? FileManager.default.removeItem(atPath: filePath)
+                tempFileState.markUploadFinished()
             })
             let workItem = DispatchWorkItem { [weak self] in
                 guard let self, let controller = self.controller, !controller.isDismissed else {
@@ -2331,6 +2368,8 @@ public class VideoMessageCameraScreen: ViewController {
                             try? FileManager.default.removeItem(atPath: path)
                         }
                         self.node.recordedTempPaths.removeAll()
+                    } else {
+                        self.node.liveUploadTempFileState?.markSafeToDeleteAfterStore()
                     }
                 } else {
                     resource = LocalFileVideoMediaResource(randomId: Int64.random(in: Int64.min ... Int64.max), paths: videoPaths, adjustments: resourceAdjustments)
@@ -2504,6 +2543,9 @@ public class VideoMessageCameraScreen: ViewController {
             self.node.liveUploadInterface = nil
             self.node.removeRecordedTempFiles(preservingLiveUpload: false)
         } else if self.node.currentLiveUploadData != nil {
+            // Keep the live-upload path until the state box marks it safe
+            // after storeUneditedVideoMessage. Trimmed/multi-segment sends
+            // never mark that flag and must keep videoPaths for the resource.
             self.node.removeRecordedTempFiles(preservingLiveUpload: true)
         }
         self.isDismissed = true

@@ -121,7 +121,6 @@ private final class MessageMediaPreuploadManagerContext {
                 queue.async {
                     guard let self, let context, self.uploadContexts[id] === context else { return }
                     self.uploadContexts.removeValue(forKey: id)
-                    onComplete?()
                     for subscriber in context.subscribers.copyItems() {
                         subscriber(nil)
                     }
