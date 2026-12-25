@@ -1010,18 +1010,31 @@ final class VideoRecorder {
         assetWriter.endSession(atSourceTime: endTime)
         videoInput.markAsFinished()
         self.audioInput?.markAsFinished()
+        let url = self.url
         assetWriter.finishWriting { [weak self] in
             guard let self else {
+                try? FileManager.default.removeItem(at: url)
                 return
             }
             self.mediaQueue.async {
+                guard self.state == .finishing else {
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
                 if assetWriter.status == .completed, let recordingStartTime = self.recordingStartTime {
+                    let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+                    let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+                    guard FileManager.default.fileExists(atPath: url.path), fileSize > 0 else {
+                        try? FileManager.default.removeItem(at: url)
+                        self.fail()
+                        return
+                    }
                     self.state = .finished
                     let duration = max(0.0, (lastVideoTime - recordingStartTime).seconds)
                     let timestamps = self.positionChangeTimestamps.map { ($0.0, $0.1) }
                     self.discardSingleCameraSwitch()
                     self.complete(.success(
-                        url: self.url,
+                        url: url,
                         thumbnail: self.thumbnail,
                         duration: duration,
                         positionChangeTimestamps: timestamps

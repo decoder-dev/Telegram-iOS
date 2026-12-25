@@ -67,8 +67,9 @@ class RoundVideoUploadTests(unittest.TestCase):
         preupload = read("submodules/TelegramCore/Sources/State/MessageMediaPreuploadManager.swift")
         add = preupload[preupload.index("func add(network: Network, postbox: Postbox, id: Int64"):]
         add = add[:add.index("func upload(network: Network, postbox: Postbox, source: MultipartUploadSource")]
-        self.assertIn("hintFileIsLarge: false, forceNoBigParts: false", add)
+        self.assertIn("hintFileIsLarge: false, forceNoBigParts: forceNoBigParts, useLargerParts: useLargerParts", add)
         self.assertNotIn("hintFileIsLarge: !encrypt", add)
+        self.assertIn("forceNoBigParts: Bool = false, useLargerParts: Bool = false", add)
 
         upload = preupload[preupload.index("func upload(network: Network, postbox: Postbox, source: MultipartUploadSource"):]
         self.assertIn("preuploadResultCanBeReused(result, forceNoBigParts: forceNoBigParts)", upload)
@@ -87,38 +88,42 @@ class RoundVideoUploadTests(unittest.TestCase):
         self.assertIn("if resourceData.size > 10 * 1024 * 1024, !self.forceNoBigParts {", multipart)
         self.assertIn("Api.InputFile.inputFileBig", multipart)
 
-    def test_cameraneo_detaches_preview_before_session_teardown(self):
+    def test_cameraneo_tears_down_session_before_preview_invalidate(self):
         source = read("submodules/Camera/CameraNeo/Sources/CameraNeo.swift")
-        stop = source[source.index("func stopCapture(invalidate: Bool)"):source.index("private func detachPreviewViews()")]
-        self.assertIn("self.detachPreviewViews()", stop)
-        self.assertIn("self.sessionQueue.async", stop)
-        self.assertLess(stop.index("self.detachPreviewViews()"), stop.index("self.sessionQueue.async"))
-        self.assertIn("if Thread.isMainThread {", stop)
-        self.assertIn("DispatchQueue.main.async(execute: detachThenTearDown)", stop)
+        stop = source[source.index("func stopCapture(invalidate: Bool)"):source.index("private func canMutateSession()")]
+        self.assertIn("beginDisposingTransition()", stop)
+        self.assertIn("scheduleInvalidatingTeardown", stop)
+        self.assertNotIn("previewView?.invalidate()", stop)
         self.assertNotIn("DispatchQueue.main.sync {", stop)
         self.assertNotIn("DispatchQueue.main.sync(", stop)
-        self.assertIn("if !self.isInvalidated {", stop)
-        self.assertIn("self.tearDownSession()", stop)
 
-        detach = source[source.index("private func detachPreviewViews()"):source.index("var position:")]
+        teardown = source[source.index("func tearDownSessionOnSessionQueue()"):source.index("func detachPreviewLayersOnMain()")]
+        self.assertIn("session.stopRunning()", teardown)
+        self.assertIn("setSampleBufferDelegate(nil, queue: nil)", teardown)
+
+        detach = source[source.index("func detachPreviewLayersOnMain()"):source.index("func cancelRecorderOnMediaQueue()")]
         self.assertIn("dispatchPrecondition(condition: .onQueue(.main))", detach)
         self.assertIn("self.previewView?.invalidate()", detach)
         self.assertIn("self.secondaryPreviewView?.invalidate()", detach)
-        self.assertIn("guard !self.previewViewsDetached else", detach)
 
-        teardown = source[source.index("private func tearDownSession()"):source.index("@objc private func sessionDidStartRunning")]
-        self.assertIn("guard !self.didTearDownSession else", teardown)
+        schedule = source[source.index("private func scheduleInvalidatingTeardown"):source.index("var position:")]
+        self.assertLess(schedule.index("resources.tearDownSessionOnSessionQueue()"), schedule.index("DispatchQueue.main.async"))
+        self.assertIn("resources.detachPreviewLayersOnMain()", schedule)
+
+        session_teardown = source[source.index("private func tearDownSession()"):source.index("@objc private func sessionDidStartRunning")]
+        self.assertIn("guard !self.didTearDownSession else", session_teardown)
 
         deinit = source[source.index("deinit {"):source.index("func startCapture()")]
-        self.assertIn("previewView?.invalidate()", deinit)
+        self.assertNotIn("previewView?.invalidate()", deinit)
         self.assertNotIn("sessionQueue.sync", deinit)
+        self.assertNotIn("mediaQueue.sync", deinit)
         self.assertNotIn("DispatchQueue.main.sync {", deinit)
         self.assertNotIn("DispatchQueue.main.sync(", deinit)
-        self.assertIn("DispatchQueue.main.async", deinit)
-        self.assertLess(deinit.index("previewView?.invalidate()"), deinit.index("sessionQueue.async(execute: cleanUpSession)"))
+        self.assertIn("scheduleInvalidatingTeardown", deinit)
 
         screen = read("submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift")
-        self.assertGreaterEqual(screen.count("stopCapture(invalidate: true)"), 2)
+        self.assertGreaterEqual(screen.count("stopCapture(invalidate: true)"), 1)
+        self.assertIn("forceNoBigParts: true, useLargerParts: true", screen)
 
 
 if __name__ == "__main__":

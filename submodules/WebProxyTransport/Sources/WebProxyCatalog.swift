@@ -75,11 +75,24 @@ public enum WebProxyCatalog {
                 guard let url = URL(string: urlString) else { continue }
                 let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
                 let sema = DispatchSemaphore(value: 0)
-                URLSession.shared.dataTask(with: req) { data, response, _ in
+                let fetchLock = NSLock()
+                var abandoned = false
+                let task = URLSession.shared.dataTask(with: req) { data, response, _ in
                     defer { sema.signal() }
+                    fetchLock.lock()
+                    let ignoreResult = abandoned
+                    fetchLock.unlock()
+                    guard !ignoreResult else {
+                        return
+                    }
                     guard let http = response as? HTTPURLResponse, http.statusCode == 200,
                           let data = data,
                           let dir = try? JSONDecoder().decode(CatalogDirectory.self, from: data) else { return }
+                    fetchLock.lock()
+                    defer { fetchLock.unlock() }
+                    guard !abandoned else {
+                        return
+                    }
                     for item in dir.proxies {
                         guard !item.host.isEmpty, !item.resolvedSecret.isEmpty,
                               WebProxyHostname.isValid(item.host),
@@ -88,8 +101,14 @@ public enum WebProxyCatalog {
                                                         host: item.host,
                                                         secretHex: item.resolvedSecret))
                     }
-                }.resume()
-                sema.wait()
+                }
+                task.resume()
+                if sema.wait(timeout: .now() + 12) == .timedOut {
+                    fetchLock.lock()
+                    abandoned = true
+                    fetchLock.unlock()
+                    task.cancel()
+                }
             }
             DispatchQueue.main.async { completion(all) }
         }

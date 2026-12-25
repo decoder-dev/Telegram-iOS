@@ -466,7 +466,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             controller.node.withReadyCamera(isFirstTime: !controller.node.cameraIsActive) { [weak self] in
                 Queue.mainQueue().after(0.15) {
                     // A segment that ended before its preview was ready must not start a recorder in a later one.
-                    guard let self, self.recordingSegmentId == recordingSegmentId, let controller = self.getController() else {
+                    guard let self, self.recordingSegmentId == recordingSegmentId, let controller = self.getController(), !controller.isDismissed else {
                         return
                     }
                     if case .none = controller.cameraState.recording {
@@ -482,6 +482,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                                 controller.isAwaitingFirstRecordedFrame = false
                             }
                             controller.updateCameraState({ $0.updatedDuration(duration) }, transition: .easeInOut(duration: 0.1))
+                            controller.node.trackRecordedTempPath(recordingData.filePath)
                             if isFirstRecording {
                                 controller.node.setupLiveUpload(filePath: recordingData.filePath)
                             }
@@ -1010,6 +1011,9 @@ public class VideoMessageCameraScreen: ViewController {
         fileprivate var liveUploadInterface: LegacyLiveUploadInterface?
         private var currentLiveUploadPath: String?
         fileprivate var currentLiveUploadData: LegacyLiveUploadInterfaceResult?
+        private var liveUploadSetupWorkItem: DispatchWorkItem?
+        private let readyCameraDisposable = MetaDisposable()
+        fileprivate var recordedTempPaths: [String] = []
                 
         fileprivate let backgroundView: UIVisualEffectView
         fileprivate let containerView: UIView
@@ -1189,6 +1193,9 @@ public class VideoMessageCameraScreen: ViewController {
         deinit {
             self.cameraStateDisposable?.dispose()
             self.idleTimerExtensionDisposable.dispose()
+            self.readyCameraDisposable.dispose()
+            self.liveUploadSetupWorkItem?.cancel()
+            self.liveUploadSetupWorkItem = nil
             self.backgroundView.removeFromSuperview()
         }
         
@@ -1200,23 +1207,62 @@ public class VideoMessageCameraScreen: ViewController {
                 previewReady = .single(true) |> delay(0.35, queue: Queue.mainQueue())
             }
             
-            let _ = (previewReady
+            self.readyCameraDisposable.set((previewReady
             |> filter { $0 }
             |> take(1)
-            |> deliverOnMainQueue).startStandalone(next: { _ in
+            |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+                guard let self, let controller = self.controller, !controller.isDismissed else {
+                    return
+                }
                 f()
-            })
+            }))
         }
         
         func setupLiveUpload(filePath: String) {
-            guard let controller = self.controller, controller.allowLiveUpload, self.liveUploadInterface == nil else {
+            guard let controller = self.controller, !controller.isDismissed, controller.allowLiveUpload, self.liveUploadInterface == nil else {
                 return
             }
-            let liveUploadInterface = LegacyLiveUploadInterface(context: self.context)
-            Queue.mainQueue().after(1.5, {
-                liveUploadInterface.setup(withFileURL: URL(fileURLWithPath: filePath))
+            self.currentLiveUploadPath = filePath
+            self.trackRecordedTempPath(filePath)
+            let liveUploadInterface = LegacyLiveUploadInterface(context: self.context, forceNoBigParts: true, useLargerParts: true, onComplete: {
+                try? FileManager.default.removeItem(atPath: filePath)
             })
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let self, let controller = self.controller, !controller.isDismissed else {
+                    return
+                }
+                liveUploadInterface.setup(withFileURL: URL(fileURLWithPath: filePath))
+            }
+            self.liveUploadSetupWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: workItem)
             self.liveUploadInterface = liveUploadInterface
+        }
+        
+        func cancelPendingCameraWork() {
+            self.readyCameraDisposable.set(nil)
+            self.liveUploadSetupWorkItem?.cancel()
+            self.liveUploadSetupWorkItem = nil
+        }
+        
+        func trackRecordedTempPath(_ path: String) {
+            if !self.recordedTempPaths.contains(path) {
+                self.recordedTempPaths.append(path)
+            }
+        }
+        
+        func removeRecordedTempFiles(preservingLiveUpload: Bool) {
+            let livePath = preservingLiveUpload ? (self.currentLiveUploadPath ?? self.liveUploadInterface.flatMap { _ in self.recordedTempPaths.first }) : nil
+            for path in self.recordedTempPaths {
+                if let livePath, path == livePath {
+                    continue
+                }
+                try? FileManager.default.removeItem(atPath: path)
+            }
+            if preservingLiveUpload, let livePath {
+                self.recordedTempPaths = [livePath]
+            } else {
+                self.recordedTempPaths.removeAll()
+            }
         }
         
         override func didLoad() {
@@ -1231,6 +1277,9 @@ public class VideoMessageCameraScreen: ViewController {
                 
         fileprivate func setupCamera() {
             guard self.camera == nil else {
+                return
+            }
+            guard let controller = self.controller, !controller.isDismissed else {
                 return
             }
             
@@ -1327,8 +1376,6 @@ public class VideoMessageCameraScreen: ViewController {
         }
 
         func animateOut(completion: @escaping () -> Void) {
-            self.camera?.stopCapture(invalidate: true)
-                                    
             UIView.animate(withDuration: 0.25, animations: {
                 self.backgroundView.alpha = 0.0
             }, completion: { [weak self] _ in
@@ -1433,6 +1480,9 @@ public class VideoMessageCameraScreen: ViewController {
             self.pauseCameraCapture()
             
             self.results.append(result)
+            if case let .video(video) = result {
+                self.trackRecordedTempPath(video.videoPath)
+            }
             self.resultsPipe.putNext(result)
             
             self.transitioningToPreview = false
@@ -2069,6 +2119,13 @@ public class VideoMessageCameraScreen: ViewController {
     
     deinit {
         self.audioSessionDisposable?.dispose()
+        self.audioSessionDisposable = nil
+        if self.isNodeLoaded {
+            self.node.cancelPendingCameraWork()
+            if !self.didSend {
+                self.node.removeRecordedTempFiles(preservingLiveUpload: false)
+            }
+        }
     }
 
     override public func loadDisplayNode() {
@@ -2135,7 +2192,15 @@ public class VideoMessageCameraScreen: ViewController {
                 }
             }
             
-            if duration < 1.0 {
+            let videoPathsAreValid = !videoPaths.isEmpty && videoPaths.allSatisfy { path in
+                guard FileManager.default.fileExists(atPath: path),
+                      let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+                      let size = attributes[.size] as? NSNumber else {
+                    return false
+                }
+                return size.int64Value > 0
+            }
+            if !videoPathsAreValid || duration < 1.0 {
                 self.completion(nil, nil, nil, nil)
                 return
             }
@@ -2261,6 +2326,12 @@ public class VideoMessageCameraScreen: ViewController {
                 if let storedFileId {
                     resource = LocalFileMediaResource(fileId: storedFileId)
                     outputDimensions = video.dimensions
+                    if liveUploadData?.id == nil {
+                        for path in videoPaths {
+                            try? FileManager.default.removeItem(atPath: path)
+                        }
+                        self.node.recordedTempPaths.removeAll()
+                    }
                 } else {
                     resource = LocalFileVideoMediaResource(randomId: Int64.random(in: Int64.min ... Int64.max), paths: videoPaths, adjustments: resourceAdjustments)
                     let exportConfiguration = recommendedVideoExportConfiguration(values: values, duration: duration, frameRate: 30.0)
@@ -2394,7 +2465,10 @@ public class VideoMessageCameraScreen: ViewController {
         self.audioSessionDisposable = self.context.sharedContext.mediaManager.audioSession.push(audioSessionType: audioSessionType, activate: { [weak self] _ in
             Logger.shared.log("VideoMessageCamera", "audio session activated")
             if let self {
-                Queue.mainQueue().after(0.05) {
+                Queue.mainQueue().after(0.05) { [weak self] in
+                    guard let self, !self.isDismissed else {
+                        return
+                    }
                     self.node.setupCamera()
                 }
             }
@@ -2414,7 +2488,7 @@ public class VideoMessageCameraScreen: ViewController {
         previousAudioSessionDisposable?.dispose()
     }
             
-    private var isDismissed = false
+    fileprivate var isDismissed = false
     fileprivate func requestDismiss(animated: Bool) {
         guard !self.isDismissed else {
             return
@@ -2423,10 +2497,19 @@ public class VideoMessageCameraScreen: ViewController {
         self.node.dismissAllTooltips()
         
         self.node.camera?.stopCapture(invalidate: true)
+        self.audioSessionDisposable?.dispose()
+        self.audioSessionDisposable = nil
+        self.node.cancelPendingCameraWork()
+        if !self.didSend {
+            self.node.liveUploadInterface = nil
+            self.node.removeRecordedTempFiles(preservingLiveUpload: false)
+        } else if self.node.currentLiveUploadData != nil {
+            self.node.removeRecordedTempFiles(preservingLiveUpload: true)
+        }
         self.isDismissed = true
         if animated {
-            self.node.animateOut(completion: {
-                self.dismiss(animated: false)
+            self.node.animateOut(completion: { [weak self] in
+                self?.dismiss(animated: false)
             })
         } else {
             self.dismiss(animated: false)

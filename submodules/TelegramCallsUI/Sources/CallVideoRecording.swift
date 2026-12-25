@@ -119,7 +119,7 @@ final class CallVideoRecording {
         let time = CMTime(seconds: ProcessInfo.processInfo.systemUptime - self.startedAt, preferredTimescale: 600)
         if self.writer == nil {
             guard let writer = try? AVAssetWriter(outputURL: self.url, fileType: .mp4) else {
-                self.isFinished = true
+                self.finishWithWriterError()
                 return
             }
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -129,7 +129,7 @@ final class CallVideoRecording {
             ])
             input.expectsMediaDataInRealTime = true
             guard writer.canAdd(input) else {
-                self.isFinished = true
+                self.finishWithWriterError()
                 return
             }
             let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
@@ -139,7 +139,7 @@ final class CallVideoRecording {
             ])
             writer.add(input)
             guard writer.startWriting() else {
-                self.isFinished = true
+                self.finishWithWriterError()
                 return
             }
             writer.startSession(atSourceTime: .zero)
@@ -169,7 +169,27 @@ final class CallVideoRecording {
         if adaptor.append(output, withPresentationTime: time - origin) {
             self.firstFrameTime = origin
         } else if self.writer?.status == .failed {
-            self.isFinished = true
+            self.finishWithWriterError()
+        }
+    }
+
+    private func finishWithWriterError() {
+        self.timer?.cancel()
+        self.timer = nil
+        self.isFinished = true
+        if self.writer?.status == .writing {
+            self.writer?.cancelWriting()
+        }
+    }
+
+    deinit {
+        self.timer?.cancel()
+        self.timer = nil
+        self.stateDisposable.dispose()
+        self.incoming.dispose()
+        self.outgoing.dispose()
+        if !self.isFinished, self.writer?.status == .writing {
+            self.writer?.cancelWriting()
         }
     }
 

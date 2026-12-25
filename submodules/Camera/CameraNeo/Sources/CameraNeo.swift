@@ -6,6 +6,7 @@ import CoreVideo
 import SwiftSignalKit
 import DeviceModel
 import Camera
+import TelegramCore
 import os.log
 
 private let cameraCaptureLog = OSLog(subsystem: "org.telegram.CameraNeo", category: "Capture")
@@ -16,6 +17,158 @@ private enum CaptureInitializationStatus {
     case failed(CameraRecordingError)
 }
 
+private enum CameraLifecycleState: String {
+    case idle
+    case initializing
+    case ready
+    case running
+    case stopping
+    case interrupted
+    case error
+    case disposing
+    case disposed
+}
+
+/// Per-recording completion box. Unlike a hot `ValuePipe`, a subscriber that
+/// arrives after the terminal result still receives it, and a stop that races
+/// decoration prepare cannot lose the event.
+private final class RecordingSession {
+    let operationId: Int
+    private let lock = NSLock()
+    private var terminal: VideoCaptureResult?
+    private var waiters: [(VideoCaptureResult) -> Void] = []
+
+    init(operationId: Int) {
+        self.operationId = operationId
+    }
+
+    func complete(_ result: VideoCaptureResult) {
+        self.lock.lock()
+        guard self.terminal == nil else {
+            self.lock.unlock()
+            return
+        }
+        self.terminal = result
+        let waiters = self.waiters
+        self.waiters.removeAll()
+        self.lock.unlock()
+        for waiter in waiters {
+            waiter(result)
+        }
+    }
+
+    func subscribe(_ waiter: @escaping (VideoCaptureResult) -> Void) {
+        self.lock.lock()
+        if let terminal = self.terminal {
+            self.lock.unlock()
+            waiter(terminal)
+            return
+        }
+        self.waiters.append(waiter)
+        self.lock.unlock()
+    }
+
+    func signal() -> Signal<VideoCaptureResult, NoError> {
+        return Signal { [weak self] subscriber in
+            guard let self else {
+                subscriber.putCompletion()
+                return EmptyDisposable
+            }
+            self.subscribe { result in
+                subscriber.putNext(result)
+                subscriber.putCompletion()
+            }
+            return EmptyDisposable
+        }
+    }
+}
+
+/// Snapshot of owned capture resources. Teardown closures retain this object so
+/// cleanup cannot be abandoned if `CameraNeo` deinitializes mid-flight.
+private final class CameraNeoTeardownResources {
+    let session: AVCaptureSession
+    let previewView: CameraPreviewView?
+    let secondaryPreviewView: CameraPreviewView?
+    var primaryVideoOutput: AVCaptureVideoDataOutput?
+    var secondaryVideoOutput: AVCaptureVideoDataOutput?
+    var audioOutput: AVCaptureAudioDataOutput?
+    var stabilizationObservers: [NSKeyValueObservation]
+    var recorder: VideoRecorder?
+    var didTearDownSession: Bool
+    let lifecycleState: Atomic<CameraLifecycleState>
+    let operationId: Int
+    let startedAt: CFTimeInterval
+
+    init(
+        session: AVCaptureSession,
+        previewView: CameraPreviewView?,
+        secondaryPreviewView: CameraPreviewView?,
+        primaryVideoOutput: AVCaptureVideoDataOutput?,
+        secondaryVideoOutput: AVCaptureVideoDataOutput?,
+        audioOutput: AVCaptureAudioDataOutput?,
+        stabilizationObservers: [NSKeyValueObservation],
+        recorder: VideoRecorder?,
+        didTearDownSession: Bool,
+        lifecycleState: Atomic<CameraLifecycleState>,
+        operationId: Int,
+        startedAt: CFTimeInterval
+    ) {
+        self.session = session
+        self.previewView = previewView
+        self.secondaryPreviewView = secondaryPreviewView
+        self.primaryVideoOutput = primaryVideoOutput
+        self.secondaryVideoOutput = secondaryVideoOutput
+        self.audioOutput = audioOutput
+        self.stabilizationObservers = stabilizationObservers
+        self.recorder = recorder
+        self.didTearDownSession = didTearDownSession
+        self.lifecycleState = lifecycleState
+        self.operationId = operationId
+        self.startedAt = startedAt
+    }
+
+    func tearDownSessionOnSessionQueue() {
+        self.stabilizationObservers.removeAll()
+        self.primaryVideoOutput?.setSampleBufferDelegate(nil, queue: nil)
+        self.secondaryVideoOutput?.setSampleBufferDelegate(nil, queue: nil)
+        self.audioOutput?.setSampleBufferDelegate(nil, queue: nil)
+        if self.session.isRunning {
+            self.session.stopRunning()
+        }
+        if !self.didTearDownSession {
+            self.didTearDownSession = true
+            self.session.beginConfiguration()
+            for connection in self.session.connections {
+                self.session.removeConnection(connection)
+            }
+            for output in self.session.outputs {
+                self.session.removeOutput(output)
+            }
+            for input in self.session.inputs {
+                self.session.removeInput(input)
+            }
+            self.session.commitConfiguration()
+        }
+        self.primaryVideoOutput = nil
+        self.secondaryVideoOutput = nil
+        self.audioOutput = nil
+        let elapsedMs = Int((CACurrentMediaTime() - self.startedAt) * 1000.0)
+        let _ = self.lifecycleState.swap(.disposed)
+        Logger.shared.log("CameraNeo", "opId=\(self.operationId) disposing -> disposed elapsedMs=\(elapsedMs)")
+    }
+
+    func detachPreviewLayersOnMain() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        self.previewView?.invalidate()
+        self.secondaryPreviewView?.invalidate()
+    }
+
+    func cancelRecorderOnMediaQueue() {
+        self.recorder?.cancel()
+        self.recorder = nil
+    }
+}
+
 final class CameraNeo: NSObject, CameraProtocol {
     private let configuration: Camera.Configuration
     private let useMultiCam: Bool
@@ -23,6 +176,8 @@ final class CameraNeo: NSObject, CameraProtocol {
     private let log: ((String) -> Void)?
     private let previewView: CameraPreviewView?
     private let secondaryPreviewView: CameraPreviewView?
+    private let previewLayer: AVCaptureVideoPreviewLayer?
+    private let secondaryPreviewLayer: AVCaptureVideoPreviewLayer?
 
     private let sessionQueue = DispatchQueue(label: "Camera.Session", qos: .userInitiated)
     private let mediaQueue = DispatchQueue(label: "Camera.Media", qos: .userInitiated)
@@ -32,9 +187,20 @@ final class CameraNeo: NSObject, CameraProtocol {
     private let session: AVCaptureSession
     private var wantsRunning = false
     private var isConfigured = false
-    private var isInvalidated = false
+    private let isInvalidatedFlag = Atomic<Bool>(value: false)
+    private var isInvalidated: Bool {
+        get {
+            return self.isInvalidatedFlag.with { $0 }
+        }
+        set {
+            let _ = self.isInvalidatedFlag.modify { _ in newValue }
+        }
+    }
     private var previewViewsDetached = false
     private var didTearDownSession = false
+    private let lifecycleState = Atomic<CameraLifecycleState>(value: .idle)
+    private let lifecycleOperationId = Atomic<Int>(value: 0)
+    private var lifecycleEnteredAt = CACurrentMediaTime()
 
     private var backDevice: AVCaptureDevice?
     private var frontDevice: AVCaptureDevice?
@@ -60,7 +226,8 @@ final class CameraNeo: NSObject, CameraProtocol {
     private let recordingStopRequested = Atomic<Bool>(value: false)
     private let recordingDuration = Atomic<Double>(value: 0.0)
     private let singleCameraSwitchGeneration = Atomic<Int>(value: 0)
-    private let recordingCompletionPipe = ValuePipe<VideoCaptureResult>()
+    private var recordingSession: RecordingSession?
+    private let recordingOperationId = Atomic<Int>(value: 0)
     private let captureInitializationStatus = Atomic<CaptureInitializationStatus>(value: .pending)
 
     private var mainVideoOutput: CameraVideoOutput?
@@ -101,6 +268,22 @@ final class CameraNeo: NSObject, CameraProtocol {
             self.session = AVCaptureSession()
         }
 
+        // Capture preview layers on the main thread once. sessionQueue must never
+        // touch UIView.layer (`videoPreviewLayer`) afterwards.
+        if Thread.isMainThread {
+            self.previewLayer = previewView?.videoPreviewLayer
+            self.secondaryPreviewLayer = secondaryPreviewView?.videoPreviewLayer
+        } else {
+            var capturedPreviewLayer: AVCaptureVideoPreviewLayer?
+            var capturedSecondaryPreviewLayer: AVCaptureVideoPreviewLayer?
+            DispatchQueue.main.sync {
+                capturedPreviewLayer = previewView?.videoPreviewLayer
+                capturedSecondaryPreviewLayer = secondaryPreviewView?.videoPreviewLayer
+            }
+            self.previewLayer = capturedPreviewLayer
+            self.secondaryPreviewLayer = capturedSecondaryPreviewLayer
+        }
+
         super.init()
 
         self.session.usesApplicationAudioSession = true
@@ -121,6 +304,12 @@ final class CameraNeo: NSObject, CameraProtocol {
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(self.sessionWasInterrupted(_:)),
+            name: .AVCaptureSessionWasInterrupted,
+            object: self.session
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(self.sessionInterruptionEnded(_:)),
             name: .AVCaptureSessionInterruptionEnded,
             object: self.session
@@ -132,6 +321,7 @@ final class CameraNeo: NSObject, CameraProtocol {
             object: self.session
         )
 
+        self.transitionLifecycle(to: .initializing)
         self.sessionQueue.async { [weak self] in
             self?.configureSession()
         }
@@ -140,144 +330,179 @@ final class CameraNeo: NSObject, CameraProtocol {
     deinit {
         NotificationCenter.default.removeObserver(self)
 
-        // Preview layers must drop the session on the main thread before
-        // tearDownSession mutates inputs/outputs. Doing those together deadlocks
-        // AVFCapture (0x8BADF00D): main waits in videoPreviewLayer.session = nil
-        // while Camera.Session waits in beginConfiguration / removeOutput.
-        let previewView = self.previewView
-        let secondaryPreviewView = self.secondaryPreviewView
-        if Thread.isMainThread {
-            previewView?.invalidate()
-            secondaryPreviewView?.invalidate()
-            self.previewViewsDetached = true
+        let state = self.lifecycleState.with { $0 }
+        if state == .disposing || state == .disposed {
+            return
         }
 
-        let session = self.session
-        let sessionQueue = self.sessionQueue
-        let sessionQueueKey = self.sessionQueueKey
-        let primaryVideoOutput = self.primaryVideoOutput
-        let secondaryVideoOutput = self.secondaryVideoOutput
-        let audioOutput = self.audioOutput
-        let alreadyTornDown = self.didTearDownSession
-        let cleanUpSession = {
-            primaryVideoOutput?.setSampleBufferDelegate(nil, queue: nil)
-            secondaryVideoOutput?.setSampleBufferDelegate(nil, queue: nil)
-            audioOutput?.setSampleBufferDelegate(nil, queue: nil)
-            if session.isRunning {
-                session.stopRunning()
-            }
-            if !alreadyTornDown {
-                session.beginConfiguration()
-                for output in session.outputs {
-                    session.removeOutput(output)
-                }
-                for input in session.inputs {
-                    session.removeInput(input)
-                }
-                session.commitConfiguration()
-            }
-        }
-        if Thread.isMainThread {
-            // Previews are already detached. Never wait on sessionQueue from main:
-            // sessionQueue may be inside stopRunning / tearDownSession.
-            if DispatchQueue.getSpecific(key: sessionQueueKey) != nil {
-                cleanUpSession()
-            } else {
-                sessionQueue.async(execute: cleanUpSession)
-            }
-        } else {
-            // Never hop to main.sync from here: the main thread may be inside
-            // stopCapture or another sessionQueue wait. Detach first, then tear down.
-            DispatchQueue.main.async {
-                previewView?.invalidate()
-                secondaryPreviewView?.invalidate()
-                sessionQueue.async(execute: cleanUpSession)
-            }
-        }
-        if DispatchQueue.getSpecific(key: self.mediaQueueKey) != nil {
-            self.recorder?.cancel()
-        } else {
-            self.mediaQueue.sync {
-                self.recorder?.cancel()
-            }
-        }
+        // Never invalidate preview layers, and never wait on sessionQueue or
+        // mediaQueue, from deinit. Capture owned resources and run the same
+        // async teardown as stopCapture(invalidate: true).
+        let _ = self.beginDisposingTransition()
+        let resources = self.makeTeardownResources(recorder: self.recorder)
+        self.scheduleInvalidatingTeardown(resources: resources, captureLiveOutputsOnSessionQueue: false)
     }
 
     func startCapture() {
         self.sessionQueue.async { [weak self] in
-            guard let self, !self.isInvalidated else {
+            guard let self, self.canMutateSession() else {
                 return
             }
             self.wantsRunning = true
             if !self.isConfigured {
                 self.configureSession()
             }
-            if self.isConfigured && !self.session.isRunning {
+            if self.canMutateSession(), self.isConfigured && !self.session.isRunning {
                 self.session.startRunning()
+                self.transitionLifecycle(to: .running)
             }
         }
     }
 
     func stopCapture(invalidate: Bool) {
         if invalidate {
-            // Detach preview layers on the main thread BEFORE stopRunning /
-            // tearDownSession. Never invalidate concurrently with teardown, and
-            // never DispatchQueue.main.sync from sessionQueue.
-            let detachThenTearDown = { [weak self] in
-                guard let self else {
-                    return
-                }
-                self.detachPreviewViews()
-                self.sessionQueue.async { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    self.wantsRunning = false
-                    if self.session.isRunning {
-                        self.session.stopRunning()
-                    }
-                    if !self.isInvalidated {
-                        self.isInvalidated = true
-                        self.tearDownSession()
-                    }
-                }
+            guard self.beginDisposingTransition() else {
+                return
             }
-            if Thread.isMainThread {
-                detachThenTearDown()
-            } else {
-                DispatchQueue.main.async(execute: detachThenTearDown)
-            }
-
-            self.mediaQueue.async { [weak self] in
-                guard let self else {
-                    return
-                }
-                self.recorder?.cancel()
-                self.recorder = nil
-                let _ = self.recordingActive.modify { _ in false }
-                let _ = self.recordingStopRequested.modify { _ in false }
-            }
+            // Snapshot owned resources now, then tear the session down on
+            // sessionQueue BEFORE preview layers drop the session on main.
+            // sessionQueue is serialized after any in-flight stopRunning.
+            let resources = self.makeTeardownResources(recorder: self.recorder)
+            self.scheduleInvalidatingTeardown(resources: resources, captureLiveOutputsOnSessionQueue: true)
         } else {
             self.sessionQueue.async { [weak self] in
-                guard let self else {
+                guard let self, self.canMutateSession() else {
                     return
                 }
+                self.transitionLifecycle(to: .stopping)
                 self.wantsRunning = false
                 if self.session.isRunning {
                     self.session.stopRunning()
+                }
+                if self.canMutateSession() {
+                    self.transitionLifecycle(to: self.isConfigured ? .ready : .idle)
                 }
             }
         }
     }
 
-    private func detachPreviewViews() {
-        dispatchPrecondition(condition: .onQueue(.main))
-        guard !self.previewViewsDetached else {
-            return
+    private func canMutateSession() -> Bool {
+        let state = self.lifecycleState.with { $0 }
+        return !self.isInvalidated && state != .disposing && state != .disposed
+    }
+
+    @discardableResult
+    private func beginDisposingTransition() -> Bool {
+        var started = false
+        var previous = CameraLifecycleState.idle
+        let _ = self.lifecycleState.modify { current in
+            previous = current
+            if current == .disposing || current == .disposed {
+                return current
+            }
+            started = true
+            return .disposing
         }
-        self.previewViewsDetached = true
-        self.previewView?.invalidate()
-        self.secondaryPreviewView?.invalidate()
+        if started {
+            self.isInvalidated = true
+            let opId = self.lifecycleOperationId.modify { $0 + 1 }
+            self.logLifecycle(opId: opId, from: previous, to: .disposing)
+        }
+        return started
+    }
+
+    private func transitionLifecycle(to next: CameraLifecycleState) {
+        var previous = CameraLifecycleState.idle
+        var changed = false
+        let _ = self.lifecycleState.modify { current in
+            previous = current
+            if current == next || current == .disposing || current == .disposed {
+                return current
+            }
+            changed = true
+            return next
+        }
+        if changed {
+            let opId = self.lifecycleOperationId.with { $0 }
+            self.logLifecycle(opId: opId, from: previous, to: next)
+        }
+    }
+
+    private func logLifecycle(opId: Int, from: CameraLifecycleState, to: CameraLifecycleState) {
+        let elapsedMs = Int((CACurrentMediaTime() - self.lifecycleEnteredAt) * 1000.0)
+        self.lifecycleEnteredAt = CACurrentMediaTime()
+        let message = "opId=\(opId) \(from.rawValue) -> \(to.rawValue) elapsedMs=\(elapsedMs)"
+        Logger.shared.log("CameraNeo", message)
+        self.log?(message)
+    }
+
+    private func makeTeardownResources(recorder: VideoRecorder?) -> CameraNeoTeardownResources {
+        return CameraNeoTeardownResources(
+            session: self.session,
+            previewView: self.previewView,
+            secondaryPreviewView: self.secondaryPreviewView,
+            primaryVideoOutput: self.primaryVideoOutput,
+            secondaryVideoOutput: self.secondaryVideoOutput,
+            audioOutput: self.audioOutput,
+            stabilizationObservers: self.stabilizationObservers,
+            recorder: recorder,
+            didTearDownSession: self.didTearDownSession,
+            lifecycleState: self.lifecycleState,
+            operationId: self.lifecycleOperationId.with { $0 },
+            startedAt: CACurrentMediaTime()
+        )
+    }
+
+    private func scheduleInvalidatingTeardown(resources: CameraNeoTeardownResources, captureLiveOutputsOnSessionQueue: Bool) {
+        let sessionQueue = self.sessionQueue
+        let mediaQueue = self.mediaQueue
+        sessionQueue.async { [weak self] in
+            if captureLiveOutputsOnSessionQueue, let self {
+                resources.primaryVideoOutput = self.primaryVideoOutput
+                resources.secondaryVideoOutput = self.secondaryVideoOutput
+                resources.audioOutput = self.audioOutput
+                resources.stabilizationObservers = self.stabilizationObservers
+                resources.didTearDownSession = self.didTearDownSession
+                self.wantsRunning = false
+                self.isInvalidated = true
+                self.stabilizationObservers.removeAll()
+            }
+            resources.tearDownSessionOnSessionQueue()
+            if let self {
+                self.wantsRunning = false
+                self.isInvalidated = true
+                self.didTearDownSession = true
+                self.isConfigured = false
+                self.primaryVideoOutput = nil
+                self.secondaryVideoOutput = nil
+                self.audioOutput = nil
+                self.stabilizationObservers.removeAll()
+                let _ = self.secondaryVideoOutputIdentity.modify { _ in nil }
+                let _ = self.audioOutputIdentity.modify { _ in nil }
+                self.singleVideoInput = nil
+                self.backVideoInput = nil
+                self.frontVideoInput = nil
+                self.audioInput = nil
+                self.backDevice = nil
+                self.frontDevice = nil
+            }
+            DispatchQueue.main.async {
+                resources.detachPreviewLayersOnMain()
+            }
+        }
+        mediaQueue.async { [weak self] in
+            if resources.recorder == nil {
+                resources.recorder = self?.recorder
+            }
+            resources.cancelRecorderOnMediaQueue()
+            self?.recorder = nil
+            self?.frameProcessor = nil
+            self?.mainVideoOutput = nil
+            self?.additionalVideoOutput = nil
+            let _ = self?.recordingActive.modify { _ in false }
+            let _ = self?.recordingStopRequested.modify { _ in false }
+            self?.recordingSession?.complete(.failed)
+        }
     }
 
     var position: Signal<Camera.Position, NoError> {
@@ -317,7 +542,7 @@ final class CameraNeo: NSObject, CameraProtocol {
         }
 
         self.sessionQueue.async { [weak self] in
-            guard let self, self.isConfigured, !self.isInvalidated else {
+            guard let self, self.isConfigured, self.canMutateSession() else {
                 return
             }
             if previousPosition == .back, position == .front, let backDevice = self.backDevice {
@@ -333,7 +558,10 @@ final class CameraNeo: NSObject, CameraProtocol {
                 self.switchSingleCamera(to: position, generation: switchGeneration)
             }
             self.sessionQueue.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-                self?.modeChangePromise.set(.none)
+                guard let self, self.canMutateSession() else {
+                    return
+                }
+                self.modeChangePromise.set(.none)
             }
         }
     }
@@ -396,6 +624,10 @@ final class CameraNeo: NSObject, CameraProtocol {
         let _ = self.recordingDuration.modify { _ in 0.0 }
         self.transitionImagePromise.set(nil)
 
+        let recordingOpId = self.recordingOperationId.modify { $0 + 1 }
+        let recordingSession = RecordingSession(operationId: recordingOpId)
+        self.recordingSession = recordingSession
+
         return Signal { [weak self] subscriber in
             guard let self else {
                 subscriber.putCompletion()
@@ -406,20 +638,27 @@ final class CameraNeo: NSObject, CameraProtocol {
             let recordingPrepared = Atomic<Bool>(value: false)
             let beginRecording: (RoundVideoDecorationResources?) -> Void = { [weak self] decorationResources in
                 guard let self else {
+                    recordingSession.complete(.failed)
                     return
                 }
                 self.mediaQueue.async { [weak self] in
                     guard let self else {
+                        recordingSession.complete(.failed)
                         return
                     }
-                    guard subscriberActive.with({ $0 }), self.recordingActive.with({ $0 }) else {
+                    if self.recordingStopRequested.with({ $0 }) || !self.recordingActive.with({ $0 }) {
                         let _ = self.recordingActive.modify { _ in false }
                         let _ = self.recordingStopRequested.modify { _ in false }
+                        recordingSession.complete(.failed)
+                        if subscriberActive.swap(false) {
+                            subscriber.putCompletion()
+                        }
                         return
                     }
                     if case let .failed(error) = self.captureInitializationStatus.with({ $0 }) {
                         let _ = self.recordingActive.modify { _ in false }
                         let _ = self.recordingStopRequested.modify { _ in false }
+                        recordingSession.complete(.failed)
                         if subscriberActive.swap(false) {
                             subscriber.putError(error)
                         }
@@ -436,6 +675,7 @@ final class CameraNeo: NSObject, CameraProtocol {
                         guard let current = RoundVideoFrameProcessor(mediaQueue: self.mediaQueue, decorationResources: nil, mode: self.roundVideoMode) else {
                             let _ = self.recordingActive.modify { _ in false }
                             let _ = self.recordingStopRequested.modify { _ in false }
+                            recordingSession.complete(.failed)
                             if subscriberActive.swap(false) {
                                 subscriber.putError(.videoRecorderInitializationError)
                             }
@@ -471,15 +711,14 @@ final class CameraNeo: NSObject, CameraProtocol {
                             }
                         },
                         completion: { [weak self] result in
-                            guard let self else {
-                                return
+                            if let self {
+                                self.recorder = nil
+                                let _ = self.recordingActive.modify { _ in false }
+                                let _ = self.recordingStopRequested.modify { _ in false }
                             }
-                            self.recorder = nil
-                            let _ = self.recordingActive.modify { _ in false }
-                            let _ = self.recordingStopRequested.modify { _ in false }
                             switch result {
                             case let .success(url, thumbnail, duration, positionChangeTimestamps):
-                                self.recordingCompletionPipe.putNext(.finished(
+                                recordingSession.complete(.finished(
                                     main: VideoCaptureResult.Result(
                                         path: url.path,
                                         thumbnail: thumbnail ?? UIImage(),
@@ -492,7 +731,7 @@ final class CameraNeo: NSObject, CameraProtocol {
                                     captureTimestamp: CACurrentMediaTime()
                                 ))
                             case .failed:
-                                self.recordingCompletionPipe.putNext(.failed)
+                                recordingSession.complete(.failed)
                             }
                         }
                     )
@@ -526,22 +765,41 @@ final class CameraNeo: NSObject, CameraProtocol {
 
     func stopRecording() -> Signal<VideoCaptureResult, NoError> {
         guard self.recordingActive.with({ $0 }) else {
+            if let recordingSession = self.recordingSession {
+                return recordingSession.signal()
+            }
             return .complete()
         }
         let _ = self.recordingStopRequested.modify { _ in true }
+        let recordingSession = self.recordingSession ?? RecordingSession(operationId: self.recordingOperationId.with { $0 })
+        self.recordingSession = recordingSession
+        // Subscribe before recorder.stop() so a terminal result that already
+        // arrived is delivered immediately, and a later result cannot be lost.
+        let resultSignal = recordingSession.signal()
         self.mediaQueue.async { [weak self] in
-            self?.recorder?.stop()
+            guard let self else {
+                recordingSession.complete(.failed)
+                return
+            }
+            if let recorder = self.recorder {
+                recorder.stop()
+            } else {
+                // Prepare is still in flight, or the recorder never started.
+                // Fail the session now so stopRecording cannot hang; beginRecording
+                // observes recordingStopRequested and will not create a recorder.
+                let _ = self.recordingActive.modify { _ in false }
+                recordingSession.complete(.failed)
+            }
         }
-        return self.recordingCompletionPipe.signal()
-        |> take(1)
+        return resultSignal
     }
 
     func focus(at point: CGPoint, autoFocus: Bool) {
         self.sessionQueue.async { [weak self] in
-            guard let device = self?.activeDevice else {
+            guard let self, self.canMutateSession(), let device = self.activeDevice else {
                 return
             }
-            self?.withLockedDevice(device) { device in
+            self.withLockedDevice(device) { device in
                 let focusMode: AVCaptureDevice.FocusMode = autoFocus ? .continuousAutoFocus : .autoFocus
                 let exposureMode: AVCaptureDevice.ExposureMode = autoFocus ? .continuousAutoExposure : .autoExpose
                 if device.isFocusPointOfInterestSupported && device.isFocusModeSupported(focusMode) {
@@ -559,7 +817,7 @@ final class CameraNeo: NSObject, CameraProtocol {
 
     func setFps(_ fps: Double) {
         self.sessionQueue.async { [weak self] in
-            guard let self, !self.isInvalidated else {
+            guard let self, self.canMutateSession() else {
                 return
             }
             self.session.beginConfiguration()
@@ -596,7 +854,7 @@ final class CameraNeo: NSObject, CameraProtocol {
 
     func rampZoom(_ zoomLevel: CGFloat, rate: CGFloat) {
         self.sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice else {
+            guard let self, self.canMutateSession(), let device = self.activeDevice else {
                 return
             }
             self.withLockedDevice(device) { device in
@@ -607,7 +865,7 @@ final class CameraNeo: NSObject, CameraProtocol {
 
     func setTorchActive(_ active: Bool) {
         self.sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice else {
+            guard let self, self.canMutateSession(), let device = self.activeDevice else {
                 return
             }
             var effectiveActive = false
@@ -675,9 +933,10 @@ final class CameraNeo: NSObject, CameraProtocol {
 
     private func configureSession() {
         dispatchPrecondition(condition: .onQueue(self.sessionQueue))
-        guard !self.isConfigured, !self.isInvalidated else {
+        guard !self.isConfigured, self.canMutateSession() else {
             return
         }
+        self.transitionLifecycle(to: .initializing)
         self.didTearDownSession = false
 
         self.session.beginConfiguration()
@@ -701,6 +960,11 @@ final class CameraNeo: NSObject, CameraProtocol {
         self.logCaptureState(reason: "configured")
 
         self.isConfigured = videoConfigured && audioConfigured
+        if self.isConfigured {
+            self.transitionLifecycle(to: .ready)
+        } else {
+            self.transitionLifecycle(to: .error)
+        }
         let initializationStatus: CaptureInitializationStatus
         if !videoConfigured {
             initializationStatus = .failed(.videoRecorderInitializationError)
@@ -717,6 +981,10 @@ final class CameraNeo: NSObject, CameraProtocol {
                     self?.recorder?.failInitialization(error)
                 }
             }
+        }
+        if !self.canMutateSession() {
+            self.tearDownSession()
+            return
         }
         self.updateActiveDeviceState()
         DispatchQueue.main.async { [weak self] in
@@ -795,12 +1063,12 @@ final class CameraNeo: NSObject, CameraProtocol {
         guard self.connectVideo(
             input: backInput,
             output: backOutput,
-            previewView: self.previewView,
+            previewLayer: self.previewLayer,
             mirrored: false
         ), self.connectVideo(
             input: frontInput,
             output: frontOutput,
-            previewView: self.secondaryPreviewView,
+            previewLayer: self.secondaryPreviewLayer,
             mirrored: true
         ) else {
             return false
@@ -820,7 +1088,7 @@ final class CameraNeo: NSObject, CameraProtocol {
     private func connectVideo(
         input: AVCaptureDeviceInput,
         output: AVCaptureVideoDataOutput,
-        previewView: CameraPreviewView?,
+        previewLayer: AVCaptureVideoPreviewLayer?,
         mirrored: Bool
     ) -> Bool {
         let videoPorts = input.ports.filter { $0.mediaType == .video }
@@ -838,8 +1106,8 @@ final class CameraNeo: NSObject, CameraProtocol {
         }
         self.session.addConnection(outputConnection)
 
-        if let previewView, let port = videoPorts.first {
-            let previewConnection = AVCaptureConnection(inputPort: port, videoPreviewLayer: previewView.videoPreviewLayer)
+        if let previewLayer, let port = videoPorts.first {
+            let previewConnection = AVCaptureConnection(inputPort: port, videoPreviewLayer: previewLayer)
             previewConnection.automaticallyAdjustsVideoMirroring = false
             if previewConnection.isVideoMirroringSupported {
                 previewConnection.isVideoMirrored = mirrored
@@ -1024,7 +1292,7 @@ final class CameraNeo: NSObject, CameraProtocol {
             connection.preferredVideoStabilizationMode = supportsStandard ? .standard : .off
             self.stabilizationObservers.append(connection.observe(\.activeVideoStabilizationMode, options: [.new]) { [weak self, weak connection] _, _ in
                 self?.sessionQueue.async { [weak self, weak connection] in
-                    guard let self, let connection,
+                    guard let self, self.canMutateSession(), let connection,
                           connection === self.primaryVideoOutput?.connection(with: .video) || connection === self.secondaryVideoOutput?.connection(with: .video) else {
                         return
                     }
@@ -1036,15 +1304,15 @@ final class CameraNeo: NSObject, CameraProtocol {
 
     private func logCaptureState(reason: String) {
         dispatchPrecondition(condition: .onQueue(self.sessionQueue))
-        for (output, device, preview) in [
-            (self.primaryVideoOutput, self.useMultiCam ? self.backDevice : self.activeDevice, self.previewView),
-            (self.secondaryVideoOutput, self.frontDevice, self.secondaryPreviewView)
+        for (output, device, previewLayer) in [
+            (self.primaryVideoOutput, self.useMultiCam ? self.backDevice : self.activeDevice, self.previewLayer),
+            (self.secondaryVideoOutput, self.frontDevice, self.secondaryPreviewLayer)
         ] {
             guard let connection = output?.connection(with: .video), let device else {
                 continue
             }
             let format = device.activeFormat
-            let previewMode = preview?.videoPreviewLayer.connection?.activeVideoStabilizationMode.rawValue ?? -1
+            let previewMode = previewLayer?.connection?.activeVideoStabilizationMode.rawValue ?? -1
             let message = "\(reason): mode=\(self.roundVideoMode.rawValue), position=\(device.position.rawValue), format=\(format), frameDuration=\(device.activeVideoMinFrameDuration.seconds), standardSupported=\(format.isVideoStabilizationModeSupported(.standard)), requested=\(connection.preferredVideoStabilizationMode.rawValue), active=\(connection.activeVideoStabilizationMode.rawValue), previewActive=\(previewMode), zoom=\(device.videoZoomFactor), upscaleThreshold=\(format.videoZoomFactorUpscaleThreshold)"
             os_log("%{public}@", log: cameraCaptureLog, type: .info, message)
             self.log?(message)
@@ -1109,7 +1377,7 @@ final class CameraNeo: NSObject, CameraProtocol {
 
     private func updateZoom(_ value: @escaping (AVCaptureDevice) -> CGFloat) {
         self.sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice else {
+            guard let self, self.canMutateSession(), let device = self.activeDevice else {
                 return
             }
             self.withLockedDevice(device) { device in
@@ -1145,6 +1413,9 @@ final class CameraNeo: NSObject, CameraProtocol {
         self.audioOutput?.setSampleBufferDelegate(nil, queue: nil)
 
         self.session.beginConfiguration()
+        for connection in self.session.connections {
+            self.session.removeConnection(connection)
+        }
         for output in self.session.outputs {
             self.session.removeOutput(output)
         }
@@ -1169,7 +1440,20 @@ final class CameraNeo: NSObject, CameraProtocol {
 
     @objc private func sessionDidStartRunning(_ notification: Notification) {
         self.sessionQueue.async { [weak self] in
-            self?.logCaptureState(reason: "started")
+            guard let self, self.canMutateSession() else {
+                return
+            }
+            self.transitionLifecycle(to: .running)
+            self.logCaptureState(reason: "started")
+        }
+    }
+
+    @objc private func sessionWasInterrupted(_ notification: Notification) {
+        self.sessionQueue.async { [weak self] in
+            guard let self, self.canMutateSession() else {
+                return
+            }
+            self.transitionLifecycle(to: .interrupted)
         }
     }
 
@@ -1178,56 +1462,64 @@ final class CameraNeo: NSObject, CameraProtocol {
               AVError(_nsError: errorValue).code == .mediaServicesWereReset else {
             return
         }
-        // Same lock order as stopCapture(invalidate:): drop preview layers on
-        // main before tearDownSession mutates the capture session.
-        let recover = { [weak self] in
-            guard let self else {
+        let state = self.lifecycleState.with { $0 }
+        guard state != .disposing && state != .disposed else {
+            return
+        }
+        // Tear the session down on sessionQueue BEFORE preview layers drop the
+        // session on the main thread, then reconfigure if capture is still wanted.
+        self.sessionQueue.async { [weak self] in
+            guard let self, self.canMutateSession() else {
                 return
             }
-            if !self.previewViewsDetached {
-                self.previewView?.invalidate()
-                self.secondaryPreviewView?.invalidate()
+            let shouldRestart = self.wantsRunning
+            let previewView = self.previewView
+            let secondaryPreviewView = self.secondaryPreviewView
+            let _ = self.captureInitializationStatus.modify { _ in .pending }
+            if self.session.isRunning {
+                self.session.stopRunning()
             }
-            self.sessionQueue.async { [weak self] in
-                guard let self, !self.isInvalidated else {
+            self.tearDownSession()
+            DispatchQueue.main.async { [weak self] in
+                previewView?.invalidate()
+                secondaryPreviewView?.invalidate()
+                guard let self else {
                     return
                 }
-                let shouldRestart = self.wantsRunning
-                let _ = self.captureInitializationStatus.modify { _ in .pending }
-                if self.session.isRunning {
-                    self.session.stopRunning()
-                }
-                self.tearDownSession()
-                if shouldRestart {
-                    self.configureSession()
-                    if self.isConfigured {
-                        self.session.startRunning()
-                    }
-                }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.isInvalidated, !self.previewViewsDetached else {
+                self.sessionQueue.async { [weak self] in
+                    guard let self, self.canMutateSession() else {
                         return
                     }
-                    self.previewView?.setSession(self.session, automaticallyConnect: !self.useMultiCam)
-                    if self.useMultiCam {
-                        self.secondaryPreviewView?.setSession(self.session, automaticallyConnect: false)
+                    if shouldRestart {
+                        self.didTearDownSession = false
+                        self.configureSession()
+                        if self.canMutateSession(), self.isConfigured {
+                            self.session.startRunning()
+                            self.transitionLifecycle(to: .running)
+                        }
+                    }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.canMutateSession() else {
+                            return
+                        }
+                        self.previewViewsDetached = false
+                        self.previewView?.setSession(self.session, automaticallyConnect: !self.useMultiCam)
+                        if self.useMultiCam {
+                            self.secondaryPreviewView?.setSession(self.session, automaticallyConnect: false)
+                        }
                     }
                 }
             }
-        }
-        if Thread.isMainThread {
-            recover()
-        } else {
-            DispatchQueue.main.async(execute: recover)
         }
     }
 
     @objc private func sessionInterruptionEnded(_ notification: Notification) {
         self.sessionQueue.async { [weak self] in
-            guard let self, self.wantsRunning, self.isConfigured, !self.isInvalidated, !self.session.isRunning else {
+            guard let self, self.canMutateSession(), self.wantsRunning, self.isConfigured, !self.session.isRunning else {
                 return
             }
             self.session.startRunning()
+            self.transitionLifecycle(to: .running)
         }
     }
 }

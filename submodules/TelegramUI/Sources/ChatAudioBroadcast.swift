@@ -55,7 +55,8 @@ public final class ChatAudioBroadcast {
     private var currentMessageId: EngineMessage.Id?
     private var pendingVideoPath: String?
     private var videoEnabledCall: PresentationGroupCallImpl?
-    private var videoGeneration: Int = 0
+    private let videoGeneration = Atomic<Int>(value: 0)
+    private let videoStopCondition = NSCondition()
     private var joinGeneration: Int = 0
     private let pcmLock = NSLock()
     private var injectionTimer: DispatchSourceTimer?
@@ -97,7 +98,7 @@ public final class ChatAudioBroadcast {
     public func stop() {
         self.stopInjectionTimer()
         self.joinGeneration += 1
-        self.videoGeneration += 1
+        self.bumpVideoGeneration()
         if let videoEnabledCall = self.videoEnabledCall {
             self.videoEnabledCall = nil
             videoEnabledCall.disableVideo()
@@ -410,8 +411,7 @@ public final class ChatAudioBroadcast {
     // AV1, MP4/MOV...). Containers AVFoundation cannot read (mkv, webm, avi) fall back to the
     // FFMpeg software decoder. Any total failure shows a toast instead of leaving a spinner forever.
     private func startVideoInjection(context: AccountContext, call: PresentationGroupCallImpl, path: String) {
-        self.videoGeneration += 1
-        let generation = self.videoGeneration
+        let generation = self.bumpVideoGeneration()
         guard self.videoEnabledCall == nil || self.videoEnabledCall === call else {
             // A video is already being broadcast by this feature; do not stack another one.
             return
@@ -422,7 +422,9 @@ public final class ChatAudioBroadcast {
         call.requestVideo(capturer: videoCapturer)
 
         guard let prepared = self.prepareAVFoundationVideoInjection(path: path, generation: generation, videoCapturer: videoCapturer) else {
+            #if DEBUG
             print("ChatAudioBroadcast: AVAssetReader could not read \(path); falling back to FFMpeg")
+            #endif
             self.startFFmpegVideoInjection(context: context, call: call, path: path, generation: generation, videoCapturer: videoCapturer)
             return
         }
@@ -483,13 +485,13 @@ public final class ChatAudioBroadcast {
             // Give the audio injection a small head start before frames appear.
             var nextTime = CACurrentMediaTime() + 0.25
             var framesInjected = 0
-            while self.videoGeneration == generation {
+            while self.videoGeneration.with({ $0 }) == generation {
                 if let sampleBuffer = trackOutput.copyNextSampleBuffer() {
                     let duration = CMSampleBufferGetDuration(sampleBuffer)
                     let frameSeconds = duration.isValid && !duration.isIndefinite && !duration.isPositiveInfinity && !duration.isNegativeInfinity && duration.seconds.isFinite && duration.seconds > 0 ? duration.seconds : defaultFrameSeconds
                     let wait = nextTime - CACurrentMediaTime()
                     if wait > 0.001 {
-                        Thread.sleep(forTimeInterval: min(wait, 0.5))
+                        self.waitForVideoGenerationChange(generation: generation, timeout: wait)
                     }
                     nextTime = max(nextTime + frameSeconds, CACurrentMediaTime())
                     guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
@@ -499,7 +501,9 @@ public final class ChatAudioBroadcast {
                     videoCapturer.injectSampleBuffer(displaySampleBuffer, rotation: rotation, completion: {})
                     framesInjected += 1
                 } else {
+                    #if DEBUG
                     print("ChatAudioBroadcast: ended playing video \(path), frames injected: \(framesInjected), reader status: \(assetReader.status.rawValue)")
+                    #endif
                     DispatchQueue.main.async { [weak self] in
                         self?.teardownVideo()
                     }
@@ -519,7 +523,7 @@ public final class ChatAudioBroadcast {
             guard let self else {
                 return
             }
-            guard self.videoGeneration == generation else {
+            guard self.videoGeneration.with({ $0 }) == generation else {
                 return
             }
             guard let reader = FFMpegFileReader(source: .file(path), useHardwareAcceleration: false, selectedStream: .mediaType(.video), seek: nil, maxReadablePts: nil) else {
@@ -534,7 +538,7 @@ public final class ChatAudioBroadcast {
             let defaultFrameSeconds = 1.0 / fps
             // Give the audio injection a small head start before frames appear.
             var nextTime = CACurrentMediaTime() + 0.25
-            while self.videoGeneration == generation {
+            while self.videoGeneration.with({ $0 }) == generation {
                 switch reader.readFrame() {
                 case let .frame(frame):
                     guard frame.type == .video else {
@@ -543,7 +547,7 @@ public final class ChatAudioBroadcast {
                     let frameSeconds = frame.duration.seconds.isFinite && frame.duration.seconds > 0 ? frame.duration.seconds : defaultFrameSeconds
                     let wait = nextTime - CACurrentMediaTime()
                     if wait > 0.001 {
-                        Thread.sleep(forTimeInterval: min(wait, 0.5))
+                        self.waitForVideoGenerationChange(generation: generation, timeout: wait)
                     }
                     nextTime = max(nextTime + frameSeconds, CACurrentMediaTime())
                     let angle = (frame.rotationAngle.rounded()).truncatingRemainder(dividingBy: 360.0)
@@ -560,7 +564,7 @@ public final class ChatAudioBroadcast {
                     }
                     videoCapturer.injectSampleBuffer(frame.sampleBuffer, rotation: rotation, completion: {})
                 case .waitingForMoreData:
-                    Thread.sleep(forTimeInterval: 0.002)
+                    self.waitForVideoGenerationChange(generation: generation, timeout: 0.002)
                 case .endOfStream, .error:
                     DispatchQueue.main.async { [weak self] in
                         self?.teardownVideo()
@@ -577,7 +581,27 @@ public final class ChatAudioBroadcast {
             self.videoEnabledCall = nil
             call.disableVideo()
         }
-        self.videoGeneration += 1
+        self.bumpVideoGeneration()
+    }
+
+    @discardableResult
+    private func bumpVideoGeneration() -> Int {
+        let generation = self.videoGeneration.modify { $0 + 1 }
+        self.videoStopCondition.lock()
+        self.videoStopCondition.broadcast()
+        self.videoStopCondition.unlock()
+        return generation
+    }
+
+    private func waitForVideoGenerationChange(generation: Int, timeout: Double) {
+        self.videoStopCondition.lock()
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while self.videoGeneration.with({ $0 }) == generation {
+            if !self.videoStopCondition.wait(until: deadline) {
+                break
+            }
+        }
+        self.videoStopCondition.unlock()
     }
 
     private func stopInjectionTimer() {
@@ -651,7 +675,10 @@ public final class ChatAudioBroadcast {
                 if starved > 50 {
                     finished = true
                 } else {
-                    Thread.sleep(forTimeInterval: 0.002)
+                    let starvedCondition = NSCondition()
+                    starvedCondition.lock()
+                    _ = starvedCondition.wait(until: Date(timeIntervalSinceNow: 0.002))
+                    starvedCondition.unlock()
                 }
             case .endOfStream, .error:
                 finished = true

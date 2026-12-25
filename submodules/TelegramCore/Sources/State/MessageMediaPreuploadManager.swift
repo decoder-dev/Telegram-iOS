@@ -88,7 +88,7 @@ private final class MessageMediaPreuploadManagerContext {
         }
     }
 
-    func add(network: Network, postbox: Postbox, id: Int64, encrypt: Bool, tag: MediaResourceFetchTag?, source: Signal<EngineMediaResource.ResourceData, NoError>, onComplete: (()->Void)? = nil) -> Disposable {
+    func add(network: Network, postbox: Postbox, id: Int64, encrypt: Bool, tag: MediaResourceFetchTag?, source: Signal<EngineMediaResource.ResourceData, NoError>, onComplete: (()->Void)? = nil, forceNoBigParts: Bool = false, useLargerParts: Bool = false) -> Disposable {
         let queue = self.queue
         let id = PreuploadKey(id: id, encrypted: encrypt)
         let context: MessageMediaPreuploadManagerUploadContext
@@ -102,7 +102,7 @@ private final class MessageMediaPreuploadManagerContext {
             self.uploadContexts[id] = context
             context.disposable.set(multipartUpload(network: network, postbox: postbox, source: .custom(source |> map { data in
                 return data.mediaResourceData
-            }), encrypt: encrypt, tag: tag, hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false).start(next: { [weak self, weak context] next in
+            }), encrypt: encrypt, tag: tag, hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: forceNoBigParts, useLargerParts: useLargerParts).start(next: { [weak self, weak context] next in
                 queue.async {
                     if let strongSelf = self, let context, strongSelf.uploadContexts[id] === context {
                         switch next {
@@ -121,6 +121,7 @@ private final class MessageMediaPreuploadManagerContext {
                 queue.async {
                     guard let self, let context, self.uploadContexts[id] === context else { return }
                     self.uploadContexts.removeValue(forKey: id)
+                    onComplete?()
                     for subscriber in context.subscribers.copyItems() {
                         subscriber(nil)
                     }
@@ -172,13 +173,27 @@ private final class MessageMediaPreuploadManagerContext {
                         subscriber.putNext(.progress(progress))
                     }
                     let fallback = MetaDisposable()
+                    let subscriberIndex = Atomic<Int?>(value: nil)
+                    let releaseFallbackSubscriber = { [weak self, weak context] in
+                        queue.async {
+                            guard let subscriberIndex = subscriberIndex.with({ $0 }) else {
+                                return
+                            }
+                            if let strongSelf = self, let context, strongSelf.uploadContexts[id] === context {
+                                context.subscribers.remove(subscriberIndex)
+                                strongSelf.scheduleGraceIfEmpty(id: id)
+                            }
+                        }
+                    }
                     let index = context.subscribers.add({ next in
                         guard let next else {
                             fallback.set(startDirectUpload())
+                            releaseFallbackSubscriber()
                             return
                         }
                         if !preuploadResultCanBeReused(next, forceNoBigParts: forceNoBigParts) {
                             fallback.set(startDirectUpload())
+                            releaseFallbackSubscriber()
                             return
                         }
                         subscriber.putNext(next)
@@ -189,6 +204,7 @@ private final class MessageMediaPreuploadManagerContext {
                                 break
                         }
                     })
+                    let _ = subscriberIndex.swap(index)
                     return ActionDisposable { [weak self, weak context] in
                         fallback.dispose()
                         queue.async {
@@ -226,10 +242,10 @@ final class MessageMediaPreuploadManager {
     }
 
     @discardableResult
-    func add(network: Network, postbox: Postbox, id: Int64, encrypt: Bool, tag: MediaResourceFetchTag?, source: Signal<EngineMediaResource.ResourceData, NoError>, onComplete:(()->Void)? = nil) -> Disposable {
+    func add(network: Network, postbox: Postbox, id: Int64, encrypt: Bool, tag: MediaResourceFetchTag?, source: Signal<EngineMediaResource.ResourceData, NoError>, onComplete:(()->Void)? = nil, forceNoBigParts: Bool = false, useLargerParts: Bool = false) -> Disposable {
         let disposable = MetaDisposable()
         self.impl.with { context in
-            disposable.set(context.add(network: network, postbox: postbox, id: id, encrypt: encrypt, tag: tag, source: source, onComplete: onComplete))
+            disposable.set(context.add(network: network, postbox: postbox, id: id, encrypt: encrypt, tag: tag, source: source, onComplete: onComplete, forceNoBigParts: forceNoBigParts, useLargerParts: useLargerParts))
         }
         return disposable
     }

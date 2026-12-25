@@ -148,6 +148,7 @@ public enum MessageSavingStore {
             dir = base.appendingPathComponent("MessageSaving", isDirectory: true)
         }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: dir.path)
         // Deleted and edited message text stays out of iCloud/computer backups.
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -359,7 +360,7 @@ public enum MessageSavingStore {
         defer { writeLock.unlock() }
         guard generation > self.lastWrittenGeneration else { return }
         do {
-            try data.write(to: self.fileURL, options: .atomic)
+            try data.write(to: self.fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             self.lastWrittenGeneration = generation
         } catch {
             // Leave the generation pending so a later flush can retry.
@@ -871,7 +872,7 @@ public enum MessageSavingStore {
                 let encoded = try JSONEncoder().encode(memory)
                 writeLock.lock()
                 do {
-                    try encoded.write(to: fileURL, options: .atomic)
+                    try encoded.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 } catch {
                     writeLock.unlock()
                     throw error
@@ -920,12 +921,14 @@ public enum MessageSavingStore {
                     let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                     guard values.isRegularFile == true, values.isSymbolicLink != true else { throw ImportError.invalidData }
                     name = UUID().uuidString + "-" + source.lastPathComponent
-                    try fm.copyItem(at: source, to: attachments.appendingPathComponent(name))
+                    let destination = attachments.appendingPathComponent(name)
+                    try fm.copyItem(at: source, to: destination)
+                    try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
                     copied[path] = name
                 }
                 records[index] = records[index].withMediaPath(name)
             }
-            try JSONEncoder().encode(records).write(to: root.appendingPathComponent(bundleRecordsFileName), options: .atomic)
+            try JSONEncoder().encode(records).write(to: root.appendingPathComponent(bundleRecordsFileName), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             return root
         } catch {
             try? fm.removeItem(at: root.deletingLastPathComponent())
@@ -962,6 +965,7 @@ public enum MessageSavingStore {
                         try fm.createDirectory(at: staged, withIntermediateDirectories: true)
                         let target = staged.appendingPathComponent(name)
                         try fm.copyItem(at: source, to: target)
+                        try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: target.path)
                         localPath = target.path
                         copied[name] = localPath
                     }
