@@ -53,18 +53,10 @@ private struct CatalogDirectory: Decodable {
     let proxies: [Item]
 }
 
-/// Holds one catalog fetch's merge state so the `@Sendable` `URLSession` completion never
-/// mutates captured locals. All access goes through `NSLock`.
-private final class CatalogFetchAccumulator: @unchecked Sendable {
+/// Per-request timeout flag so abandoning one mirror URL never discards later mirrors.
+private final class RequestCancellationState: @unchecked Sendable {
     private let lock = NSLock()
     private var abandoned = false
-    private var entries: [WebProxyCatalogEntry]
-    private var seen: Set<String>
-
-    init(entries: [WebProxyCatalogEntry]) {
-        self.entries = entries
-        self.seen = Set(entries.map { $0.host.lowercased() })
-    }
 
     func isAbandoned() -> Bool {
         self.lock.lock()
@@ -77,11 +69,27 @@ private final class CatalogFetchAccumulator: @unchecked Sendable {
         self.abandoned = true
         self.lock.unlock()
     }
+}
 
-    func appendIfNotAbandoned(_ items: [CatalogDirectory.Item]) {
+/// Holds one catalog fetch's merge state so the `@Sendable` `URLSession` completion never
+/// mutates captured locals. All access goes through `NSLock`.
+private final class CatalogFetchAccumulator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [WebProxyCatalogEntry]
+    private var seen: Set<String>
+
+    init(entries: [WebProxyCatalogEntry]) {
+        self.entries = entries
+        self.seen = Set(entries.map { $0.host.lowercased() })
+    }
+
+    func appendIfNotAbandoned(_ items: [CatalogDirectory.Item], requestState: RequestCancellationState) {
+        guard !requestState.isAbandoned() else {
+            return
+        }
         self.lock.lock()
         defer { self.lock.unlock() }
-        guard !self.abandoned else {
+        guard !requestState.isAbandoned() else {
             return
         }
         for item in items {
@@ -124,19 +132,20 @@ public enum WebProxyCatalog {
                 guard let url = URL(string: urlString) else { continue }
                 let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
                 let sema = DispatchSemaphore(value: 0)
+                let requestState = RequestCancellationState()
                 let task = URLSession.shared.dataTask(with: req) { data, response, _ in
                     defer { sema.signal() }
-                    guard !accumulator.isAbandoned() else {
+                    guard !requestState.isAbandoned() else {
                         return
                     }
                     guard let http = response as? HTTPURLResponse, http.statusCode == 200,
                           let data = data,
                           let dir = try? JSONDecoder().decode(CatalogDirectory.self, from: data) else { return }
-                    accumulator.appendIfNotAbandoned(dir.proxies)
+                    accumulator.appendIfNotAbandoned(dir.proxies, requestState: requestState)
                 }
                 task.resume()
                 if sema.wait(timeout: .now() + 12) == .timedOut {
-                    accumulator.markAbandoned()
+                    requestState.markAbandoned()
                     task.cancel()
                 }
             }

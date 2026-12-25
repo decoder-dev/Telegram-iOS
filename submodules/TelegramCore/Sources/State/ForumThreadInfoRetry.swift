@@ -251,18 +251,20 @@ private func retryForumThreadInfos(accountPeerId: PeerId, postbox: Postbox, netw
                         } else if forumThreadInfoRetryErrorIsTransient(error) {
                             retryNeeded = true
                         } else {
-                            var counts = unknownFailureCounts.with { $0 }
                             var reachedLimit = false
-                            for threadId in threadIds {
-                                let id = PeerAndBoundThreadId(peerId: peer.id, threadId: threadId)
-                                let next = (counts[id] ?? 0) + 1
-                                counts[id] = next
-                                if next >= forumThreadInfoUnknownErrorRetryLimit {
-                                    reachedLimit = true
-                                    done.insert(id)
+                            let _ = unknownFailureCounts.modify { current in
+                                var counts = current
+                                for threadId in threadIds {
+                                    let id = PeerAndBoundThreadId(peerId: peer.id, threadId: threadId)
+                                    let next = (counts[id] ?? 0) + 1
+                                    counts[id] = next
+                                    if next >= forumThreadInfoUnknownErrorRetryLimit {
+                                        reachedLimit = true
+                                        done.insert(id)
+                                    }
                                 }
+                                return counts
                             }
-                            let _ = unknownFailureCounts.swap(counts)
                             if reachedLimit {
                                 Logger.shared.log("State", "forum thread info retry settled unknown error \(error.errorCode)")
                             } else {

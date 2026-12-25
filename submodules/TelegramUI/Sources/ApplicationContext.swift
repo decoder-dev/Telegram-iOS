@@ -949,7 +949,14 @@ final class AuthorizedApplicationContext {
     
     deinit {
         let _ = AuthorizedApplicationContext.liveInstanceCount.modify { $0 - 1 }
-        self.rootController.tearDownForAccountSwitch()
+        let rootController = self.rootController
+        if Thread.isMainThread {
+            rootController.tearDownForAccountSwitch()
+        } else {
+            DispatchQueue.main.async {
+                rootController.tearDownForAccountSwitch()
+            }
+        }
         self.context.account.postbox.clearCaches()
         self.showNewsTabDisposable?.dispose()
         self.showCallsTabDisposable?.dispose()
