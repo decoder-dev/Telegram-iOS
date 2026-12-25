@@ -41,7 +41,6 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
         cache.totalCostLimit = 16 * 1024 * 1024
         return cache
     }()
-    private var appliedVideoOrientation: AVCaptureVideoOrientation?
 
     func updateOrientation() {
         guard self.videoPreviewLayer.connection?.isVideoOrientationSupported == true else {
@@ -49,12 +48,11 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
         }
         let windowScene = self.window?.windowScene ?? UIApplication.shared.connectedScenes.first(where: { $0 is UIWindowScene }) as? UIWindowScene
         let statusBarOrientation = windowScene?.interfaceOrientation ?? .portrait
-        let videoOrientation = CameraVideoOrientation(statusBarOrientation).avCaptureVideoOrientation
-        guard self.appliedVideoOrientation != videoOrientation else {
-            return
-        }
-        self.appliedVideoOrientation = videoOrientation
-        self.videoPreviewLayer.connection?.videoOrientation = videoOrientation
+        // The window's orientation is measured against its screen, the connection's against the body that holds the
+        // camera: a quarter turn apart on iPhone Duo's inner screen.
+        let windowSize = self.window?.bounds.size ?? windowScene?.coordinateSpace.bounds.size ?? .zero
+        let videoOrientation = CameraVideoOrientation(interfaceOrientation: CameraVideoOrientation(statusBarOrientation), screenPortrait: CameraVideoOrientation(screenPortraitDeviceOrientationForWindow(size: windowSize)))
+        self.videoPreviewLayer.connection?.videoOrientation = videoOrientation.avCaptureVideoOrientation
         self.videoPreviewLayer.removeAllAnimations()
     }
     

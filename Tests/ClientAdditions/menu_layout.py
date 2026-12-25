@@ -113,7 +113,7 @@ for russian in [false,true] {
      }
      if category == .messages { precondition(ids.contains(1521) && ids.contains(85) && !ids.contains(63) && ids.contains(2200) && ids.contains(2201)) }
      if category == .messageSending { precondition(ids.contains(1850) && ids.contains(81) && ids.contains(98)) }
-     if category == .voiceAndRound { precondition(ids.contains(2110) && ids.contains(1559) && ids.contains(1612)) }
+     if category == .voiceAndRound { precondition(ids.contains(1559) && ids.contains(1612) && !ids.contains(2110) && !ids.contains(2448)) }
      if category == .media { precondition(ids.contains(2202) && !ids.contains(2110)) }
      if category == .messageActions { precondition(ids.contains(1802) && ids.contains(92) && ids.contains(1911)) }
      if category == .tabBar { precondition(ids.contains(63) == (idiom == .phone) && ids.contains(1507)) }

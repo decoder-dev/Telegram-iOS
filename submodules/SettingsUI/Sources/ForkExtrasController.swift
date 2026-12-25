@@ -772,9 +772,8 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             [1910, 1911]
         ]),
         (.voiceAndRound, [
-            [2440, 2441, 2447, 2448, 2442, 2443, 2444, 2445, 2446],
+            [2440, 2441, 2447, 2442, 2443, 2444, 2445, 2446],
             [2460, 2461, 2462, 2463, 2464, 2465, 2466, 2467, 2468],
-            [1609, 2110, 2111, 2112, 2113, 2114, 1544, 1545, 2115],
             [2042, 1515, 1516, 1559, 1612]
         ]),
         (.media, [
@@ -783,7 +782,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             [83],
             [2455, 2456],
             [1613, 1554, 1555, 1556, 1614, 1982],
-            [1750, 1751, 1752, 1753, 1754, 1755, 1756, 2021, 1757, 1758],
+            [1750, 1751, 1752, 1753, 1754, 1755, 2021, 1757, 1758],
             [1860, 1861, 1862, 1863, 1864, 1865],
             [1912, 1913, 1914],
             [2381, 2382],
@@ -1640,7 +1639,6 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .intChoice(1753, russian ? "Форма стикеров" : "Sticker Shape", forkIntChoiceLabel(forkStickerShapeOptions(russian: russian), settings.stickerShape)),
             .appearanceToggle(1754, russian ? "Пауза медиа при сворачивании" : "Pause Media in Background", settings.autoPauseMediaInBackground, \.autoPauseMediaInBackground),
             .intChoice(1755, russian ? "Перемотка двойным касанием" : "Double-Tap Seek", forkIntChoiceLabel(forkDoubleTapSeekOptions(russian: russian), settings.doubleTapSeekSeconds)),
-            .appearanceToggle(1756, russian ? "Кружок: не сбрасывать зум" : "Round Video: Keep Pinch Zoom", settings.staticRoundVideoZoom, \.staticRoundVideoZoom),
             .appearanceToggle(2021, russian ? "Отправлять стикеры анонимно" : "Send Stickers Anonymously", settings.anonymousStickers, \.anonymousStickers),
             .appearanceToggle(1757, russian ? "Ускорить загрузку файлов" : "Faster Uploads", settings.accelerateUpload, \.accelerateUpload),
             .designHeader(1860, russian ? "Ссылки и медиа" : "Links and media"),
@@ -1666,9 +1664,8 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .designHeader(2440, russian ? "Смена голоса" : "Voice Changer"),
             .appearanceToggle(2441, russian ? "Менять голос в голосовых" : "Change Voice in Voice Messages", settings.voiceChangerEnabled, \.voiceChangerEnabled),
             .appearanceToggle(2447, russian ? "Менять голос в звонках" : "Change Voice in Calls", settings.voiceChangerInCallsEnabled, \.voiceChangerInCallsEnabled),
-            .appearanceToggle(2448, russian ? "Менять голос в кружках" : "Change Voice in Round Videos", settings.voiceChangerInRoundVideosEnabled, \.voiceChangerInRoundVideosEnabled),
         ]
-        if settings.voiceChangerEnabled || settings.voiceChangerInCallsEnabled || settings.voiceChangerInRoundVideosEnabled {
+        if settings.voiceChangerEnabled || settings.voiceChangerInCallsEnabled {
             entries.append(.intChoice(2442, russian ? "Голос" : "Voice", forkIntChoiceLabel(forkVoiceChangerPresetOptions(russian: russian), settings.voiceChangerPreset)))
             if settings.voiceChangerPreset == 5 {
                 entries.append(contentsOf: [
@@ -1695,15 +1692,6 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
         }
         entries.append(.designFooter(2468, russian ? "Звук голосовых, музыки и кружков проходит через эквалайзер на этом устройстве. Собеседники слышат запись без изменений." : "Voice messages, music and round videos play through the equalizer on this device. Nothing changes for anyone else."))
         entries += [
-            .designHeader(1609, russian ? "Запись кружков" : "Recording round videos"),
-            .appearanceToggle(2110, russian ? "Отсчёт перед записью кружка" : "Round Video Countdown", settings.roundVideoCountdown, \.roundVideoCountdown),
-            .appearanceToggle(2111, russian ? "Записывать кружки в 60 FPS" : "Record Round Videos at 60 FPS", settings.roundVideoRecordAt60FPS, \.roundVideoRecordAt60FPS),
-            .appearanceToggle(2112, russian ? "Максимальное качество кружков" : "Maximum Round Video Quality", settings.roundVideoMaximumQuality, \.roundVideoMaximumQuality),
-            .appearanceToggle(2113, russian ? "Фокус кружка по нажатию" : "Tap to Focus Round Videos", settings.roundVideoFocusOnTap, \.roundVideoFocusOnTap),
-            .appearanceToggle(2114, russian ? "Сбрасывать зум после жеста" : "Reset Zoom After Pinching", settings.roundVideoAlwaysResetZoom, \.roundVideoAlwaysResetZoom),
-            .appearanceToggle(1544, russian ? "Кружок: задняя камера" : "Round Video: Rear Camera", settings.roundVideoStartsWithRear, \.roundVideoStartsWithRear),
-            .appearanceToggle(1545, russian ? "Кружок: помнить камеру" : "Round Video: Remember Camera", settings.roundVideoRemembersCamera, \.roundVideoRemembersCamera),
-            .designFooter(2115, russian ? "60 FPS нужна поддерживаемая камера, максимальное качество — до 640p. Применится при следующем открытии камеры." : "60 FPS needs a supported camera; maximum quality is up to 640p. Applies the next time you open the camera."),
             .designHeader(2042, russian ? "Прослушивание и отправка" : "Playback and sending"),
             .appearanceToggle(1515, russian ? "Останавливать после голосового" : "Stop After a Voice Message", settings.stopAfterVoice, \.stopAfterVoice),
             .appearanceToggle(1516, russian ? "Останавливать после кружка" : "Stop After a Round Video", settings.stopAfterRoundVideo, \.stopAfterRoundVideo),
@@ -2201,11 +2189,6 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
             updateDisposable.set(updateForkExtrasSettingsInteractively(accountManager: context.sharedContext.accountManager) { current in
                 var updated = current
                 updated[keyPath: keyPath] = value
-                if value && keyPath == \ForkExtrasSettings.roundVideoAlwaysResetZoom {
-                    updated.staticRoundVideoZoom = false
-                } else if value && keyPath == \ForkExtrasSettings.staticRoundVideoZoom {
-                    updated.roundVideoAlwaysResetZoom = false
-                }
                 return updated
             }.start())
         },

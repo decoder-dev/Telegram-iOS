@@ -89,9 +89,11 @@ class DonutMediaFeatures(unittest.TestCase):
         self.assertIn('self.footerContentNode.seekForward?(Double(seekSeconds))', source)
         self.assertIn('self.footerContentNode.seekBackward?(Double(seekSeconds))', source)
 
-    def test_round_video_pinch_zoom_can_stay(self):
+    def test_official_round_video_screen_does_not_keep_fork_pinch_zoom(self):
         source = read('submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift')
-        self.assertRegex(source, r'if !BananaMediaTweaks\.staticRoundVideoZoom \{\n(?:\s*//.*\n)*\s*self\.setDisplayedZoom\(self\.zoomBeforePinch')
+        self.assertNotIn('BananaMediaTweaks.staticRoundVideoZoom', source)
+        controller = read(CONTROLLER)
+        self.assertNotIn('Round Video: Keep Pinch Zoom', controller)
 
     def test_sticker_shape_rounds_stickers_but_not_emoji(self):
         plain = read('submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift')
@@ -105,13 +107,14 @@ class DonutMediaFeatures(unittest.TestCase):
 
     def test_extras_rows_are_listed_in_the_media_screen(self):
         source = read(CONTROLLER)
-        self.assertIn('            [1750, 1751, 1752, 1753, 1754, 1755, 1756, 2021, 1757, 1758],\n', source)
+        self.assertIn('            [1750, 1751, 1752, 1753, 1754, 1755, 2021, 1757, 1758],\n', source)
         media = source[source.index('    case .media:\n        entries = ['):source.index('    case .profile:\n        entries = [')]
         for row in ['.designHeader(1750', '.appearanceToggle(1751', '.appearanceToggle(1752', '.intChoice(1753',
-                    '.appearanceToggle(1754', '.intChoice(1755', '.appearanceToggle(1756', '.appearanceToggle(1757',
+                    '.appearanceToggle(1754', '.intChoice(1755', '.appearanceToggle(1757',
                     '.designFooter(1758']:
             self.assertIn(row, media)
-        for name in ['onlyAddedStickers', 'infiniteRecentStickers', 'autoPauseMediaInBackground', 'staticRoundVideoZoom', 'accelerateUpload']:
+        self.assertNotIn('.appearanceToggle(1756', media)
+        for name in ['onlyAddedStickers', 'infiniteRecentStickers', 'autoPauseMediaInBackground', 'accelerateUpload']:
             self.assertIn(f'\\.{name})', media)
         self.assertIn('keyPath = \\.stickerShape', source)
         self.assertIn('keyPath = \\.doubleTapSeekSeconds', source)

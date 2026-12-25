@@ -369,6 +369,7 @@ swift_library(
         "//submodules/TelegramUI/Components/ChatMediaSend",
         "//submodules/TelegramUI/Components/ChatScheduleTimeController",
         "//submodules/ICloudResources",
+        "//submodules/TelegramUI/Components/LegacyCamera",
         "//submodules/TelegramUI/Components/ChatTextInputMediaRecordingButton",
         "//submodules/TelegramUI/Components/ChatSendButtonRadialStatusNode",
         "//submodules/TelegramUI/Components/LegacyInstantVideoController",

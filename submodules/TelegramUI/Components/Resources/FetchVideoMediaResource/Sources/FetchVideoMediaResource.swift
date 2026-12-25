@@ -236,9 +236,6 @@ func videoMediaResourceAdjustmentsAreRoundVideo(adjustments: VideoMediaResourceA
         if let preset = json["qualityPreset"] as? NSNumber, preset.int32Value == MediaQualityPreset.videoMessage.rawValue {
             return true
         }
-        if json["videoMessageEncoding"] != nil {
-            return true
-        }
     }
     if let dict = legacy_unarchiveDeprecated(data: data) as? [AnyHashable: Any] {
         if let preset = dict["preset"] as? NSNumber, preset.int32Value == Int32(TGMediaVideoConversionPresetVideoMessage.rawValue) {
@@ -303,11 +300,6 @@ private func finishStoryVideoExport(
     guard stat(file.path, &information) == 0, information.st_size > 0 else {
         EngineTempBox.shared.dispose(file)
         Logger.shared.log("StoryUpload", "Export finished without a readable video file")
-        subscriber.putError(.generic)
-        return
-    }
-    if values.qualityPreset == .videoMessage, information.st_size > (values.videoMessageEncoding ?? .default).maximumFileSize {
-        EngineTempBox.shared.dispose(file)
         subscriber.putError(.generic)
         return
     }
@@ -449,11 +441,6 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
                                 }
                                 var value = stat()
                                 if stat(tempFile.path, &value) == 0 {
-                                    if mediaEditorValues.qualityPreset == .videoMessage, value.st_size > (mediaEditorValues.videoMessageEncoding ?? .default).maximumFileSize {
-                                        EngineTempBox.shared.dispose(tempFile)
-                                        subscriber.putError(.generic)
-                                        return
-                                    }
                                     let remuxedTempFile = TempBox.shared.tempFile(fileName: "video.mp4")
                                     if !"".isEmpty, let size = fileSize(tempFile.path), size <= 32 * 1024 * 1024, FFMpegRemuxer.remux(tempFile.path, to: remuxedTempFile.path) {
                                         TempBox.shared.dispose(tempFile)
@@ -669,11 +656,6 @@ public func fetchLocalFileVideoMediaResource(postbox: Postbox, resource: LocalFi
                     }
                     var value = stat()
                     if stat(tempFile.path, &value) == 0 {
-                        if mediaEditorValues.qualityPreset == .videoMessage, value.st_size > (mediaEditorValues.videoMessageEncoding ?? .default).maximumFileSize {
-                            EngineTempBox.shared.dispose(tempFile)
-                            subscriber.putError(.generic)
-                            return
-                        }
                         let remuxedTempFile = TempBox.shared.tempFile(fileName: "video.mp4")
                         if !"".isEmpty, let size = fileSize(tempFile.path), size <= 32 * 1024 * 1024, FFMpegRemuxer.remux(tempFile.path, to: remuxedTempFile.path) {
                             TempBox.shared.dispose(tempFile)

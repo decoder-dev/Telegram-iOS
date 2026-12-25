@@ -532,17 +532,16 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
 
     def test_round_videos_default_to_the_neo_camera(self):
         settings = read('submodules/TelegramUIPreferences/Sources/ExperimentalUISettings.swift')
-        self.assertIn('return self.useModernVideoMessagePipeline ?? true', settings)
+        self.assertIn('public var useModernVideoMessagePipeline: Bool?', settings)
         screen = read('submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift')
-        self.assertIn('let useModernVideoMessagePipeline = experimentalSettings.resolvedUseModernVideoMessagePipeline', screen)
+        self.assertIn('let useModernVideoMessagePipeline = experimentalSettings.useModernVideoMessagePipeline ?? (self.context.getAppConfigValue("ios_killswitch_disable_neo_round_camera_v2") == nil)', screen)
         debug = read('submodules/DebugSettingsUI/Sources/DebugController.swift')
-        self.assertIn('experimentalSettings.resolvedUseModernVideoMessagePipeline && experimentalSettings.videoMessageCameraMode != .legacy', debug)
-        neo = read('submodules/Camera/CameraNeo/Sources/RoundVideoCameraDevice.swift')
-        self.assertIn('builtInTripleCamera', neo)
-        self.assertIn('builtInDualWideCamera', neo)
+        self.assertIn('(experimentalSettings.useModernVideoMessagePipeline ?? (context?.getAppConfigValue("ios_killswitch_disable_neo_round_camera_v2") == nil)) && experimentalSettings.videoMessageCameraMode != .legacy', debug)
+        neo = read('submodules/Camera/CameraNeo/Sources/CameraNeo.swift')
+        self.assertIn('AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)', neo)
         legacy = read('submodules/Camera/CameraLegacy/Sources/CameraDevice.swift')
         self.assertIn('AVCaptureDevice.default(.builtInTripleCamera', legacy)
-        self.assertIn('virtualDeviceSwitchOverVideoZoomFactors', legacy)
+        self.assertIn('builtInDualWideCamera', legacy)
 
     def test_web_proxy_serves_both_relay_protocols(self):
         settings = read('submodules/TelegramCore/Sources/Settings/ProxySettings.swift')
@@ -705,38 +704,15 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
         out = subprocess.run(['git', 'grep', '-n', '-E', r'primaryComponent\.languageCode\.hasPrefix\("ru"\)|baseLanguageCode\.hasPrefix\("ru"\)', '--', 'submodules/*.swift'], cwd=ROOT, capture_output=True, text=True).stdout
         self.assertEqual(out.strip(), '')
 
-    def test_gallery_round_video_opens_the_round_video_screen(self):
+    def test_gallery_round_video_sends_from_the_picker(self):
         gallery = read('submodules/MediaPickerUI/Sources/LegacyMediaPickerGallery.swift')
-        self.assertIn('openRoundVideoPreview: ((MediaPickerRoundVideoRequest) -> Void)? = nil', gallery)
-        self.assertIn('if let openRoundVideoPreview, let request = roundVideoRequest(for: item.asset, adjustments: adjustments) {', gallery)
-        picker = read('submodules/MediaPickerUI/Sources/MediaPickerScreen.swift')
-        self.assertEqual(picker.count('openRoundVideoPreview: self.controller?.openRoundVideoPreview)'), 2)
-        menu = read('submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift')
-        self.assertIn('self?.presentRoundVideoPreview(request)', menu)
+        self.assertIn('editingContext.setAdjustments(adjustments, for: item.asset)', gallery)
         recording = read('submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift')
-        # The menu closes while the video is prepared; the screen opens once both are done.
-        self.assertIn('combineLatest(menuClosed |> castError(RoundVideoPreparationError.self), video)', recording)
-        self.assertIn('|> timeout(0.6, queue: Queue.mainQueue(), alternate: .single(Void()))', recording)
-        self.assertIn('guard let videoRecorder = self.requestVideoRecorder(existingVideo: video) else {', recording)
-        # One panel update for a stopped recording and a picked video.
-        self.assertEqual(recording.count('.showVideoRecordingPreview(data)'), 2)
-        self.assertIn('Не удалось сделать кружок из этого видео.', recording)
-        # Nothing to record more into, and the recording panel never shows for a picked video.
-        self.assertIn('if let videoRecorderValue = self.videoRecorderValue, videoRecorderValue.existingVideo != nil {', recording)
+        self.assertIn('func requestVideoRecorder() -> VideoMessageCameraScreen?', recording)
         chat = read('submodules/TelegramUI/Sources/ChatController.swift')
-        self.assertIn('if panelState.mediaRecordingState == nil && videoRecorder.existingVideo == nil {', chat)
+        self.assertIn('if panelState.mediaRecordingState == nil {', chat)
         screen = read('submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift')
-        self.assertIn('guard self.existingVideo == nil, self.audioSessionReady', screen)
-        # No camera: its placeholder, first-frame shimmer and pause blur must not show through the circle.
-        self.assertIn('self.node.prepareForExistingVideo()\n            self.node.addCaptureResult(.video(existingVideo))', screen)
-        # Always the video-message export on send: the picked file was only cut to a square.
-        self.assertIn('var hasAdjustments = results.count > 1 || self.existingVideo != nil', screen)
-        self.assertIn('audioSessionType = .play(mixWithOthers: false)', screen)
-        export = read('submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/RoundVideoFromExistingVideo.swift')
-        self.assertIn('videoComposition.renderSize = CGSize(width: geometry.outputSide, height: geometry.outputSide)', export)
-        self.assertIn('videoComposition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2', export)
-        # A failed first frame is a failure, not an empty placeholder.
-        self.assertIn('subscriber.putError(.thumbnailFailed)', export)
+        self.assertIn('var hasAdjustments = results.count > 1', screen)
 
     def test_profile_expansion_is_off_unless_extras_turns_it_on(self):
         screen = read('submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift')
@@ -831,16 +807,12 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
 
 
     def test_round_video_camera_choice(self):
-        camera = read('submodules/TelegramCore/Sources/Arena/BananaRoundVideoCamera.swift')
-        self.assertIn('public static var opensWithRear: Bool', camera)
-        screen = read('submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift')
-        self.assertIn('position: opensWithRear ? .back : .front,', screen)
-        self.assertIn('BananaRoundVideoCamera.noteCameraInUse(isRear: position == .back)', screen)
         controller = read('submodules/SettingsUI/Sources/ForkExtrasController.swift')
-        # The camera switches sit with the other round video recording switches, above their footer.
-        self.assertIn('[1609, 2110, 2111, 2112, 2113, 2114, 1544, 1545, 2115],', controller)
-        shared = read('submodules/TelegramUI/Sources/SharedAccountContext.swift')
-        self.assertIn('BananaRoundVideoCamera.remembersLast = settings.roundVideoRemembersCamera', shared)
+        self.assertNotIn('Recording round videos', controller)
+        self.assertNotIn('.appearanceToggle(2110,', controller)
+        settings = read('submodules/TelegramUIPreferences/Sources/ForkExtrasSettings.swift')
+        self.assertIn('decodeIfPresent(Bool.self, forKey: "roundVideoRemembersCamera") ?? false', settings)
+        self.assertIn('decodeIfPresent(Bool.self, forKey: "roundVideoStartsWithRear") ?? false', settings)
 
 
     def test_chat_list_header_options(self):
@@ -1230,11 +1202,9 @@ print("Account-scoped ghost exceptions: isolation/persistence/revocation/overrid
         self.assertIn('ForkGhostModeSettings.readPermittedPeerIds(accountPeerId: stateManager.accountPeerId)', consume)
 
     def test_round_video_from_gallery_is_encoded_lossily_once(self):
-        # Device report (30 Oct): a picked video sent as a round video looked worse than a recorded one. The
-        # intermediate was exported with a size preset and then encoded again as a video message on send.
-        src = read('submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/RoundVideoFromExistingVideo.swift')
-        self.assertIn('AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality)', src)
-        self.assertNotIn('AVAssetExportPreset1280x720', src)
+        picker = read('submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift')
+        self.assertIn('isRoundVideo ? [.instantRoundVideo] : [.supportsStreaming]', picker)
+        self.assertIn('videoMessageDimensions(for: adjustments.cropRect.size)', picker)
 
     def test_wallet_server_state_refusal_backs_off_at_once_and_across_launches(self):
         # Device log (build 4365): wallet.getState answered 400 every time, yet each relaunch (several an hour) and

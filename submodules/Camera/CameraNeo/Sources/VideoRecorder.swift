@@ -1,7 +1,6 @@
 import Foundation
 import UIKit
 import AVFoundation
-import AudioToolbox
 import CoreMedia
 import CoreVideo
 import VideoToolbox
@@ -69,10 +68,7 @@ final class VideoRecordingStatistics {
     var gpu = Timing()
     var renderCallbackWall = Timing()
 
-    private let profile: RoundVideoRecordingProfile
-
-    init(mode: NeoCameraImpl.RoundVideoMode, usesMultiCam: Bool, log: ((String) -> Void)?, profile: RoundVideoRecordingProfile = RoundVideoRecordingProfile()) {
-        self.profile = profile
+    init(mode: NeoCameraImpl.RoundVideoMode, usesMultiCam: Bool, log: ((String) -> Void)?) {
         self.mode = mode
         self.usesMultiCam = usesMultiCam
         self.log = log
@@ -115,8 +111,8 @@ final class VideoRecordingStatistics {
         fields["device"] = String(describing: DeviceModel.current)
         fields["iOS"] = UIDevice.current.systemVersion
         fields["thermalStart"] = self.thermalStart
-        fields["output"] = "\(self.profile.outputSide)x\(self.profile.outputSide)"
-        fields["targetFps"] = self.profile.frameRate
+        fields["output"] = "\(RoundVideoFrameProcessor.outputWidth)x\(RoundVideoFrameProcessor.outputHeight)"
+        fields["targetFps"] = roundVideoCaptureFrameRate
         fields["inputFormats"] = self.inputFormats.map { "\($0.position == Camera.Position.front.rawValue ? "front" : "back"):\($0.width)x\($0.height)" }.sorted()
         fields["receivedActiveFrames"] = self.activeFramesReceived
         fields["writtenFrames"] = self.framesWritten
@@ -217,10 +213,9 @@ final class VideoRecorder {
     private let mediaQueue: DispatchQueue
     private let processor: RoundVideoFrameProcessor
     private let statistics: VideoRecordingStatistics
-    private let log: ((String) -> Void)?
     private let url: URL
     private let hasAudio: Bool
-    private let roundVideoVoiceEffect: RoundVideoVoiceEffect?
+    private let log: ((String) -> Void)?
     private let durationUpdated: (Double) -> Void
     private let transitionImageUpdated: (UIImage?) -> Void
     private let runtimeFailure: (CameraRecordingError) -> Void
@@ -263,7 +258,6 @@ final class VideoRecorder {
         processor: RoundVideoFrameProcessor,
         url: URL,
         hasAudio: Bool,
-        roundVideoVoiceEffect: RoundVideoVoiceEffect? = nil,
         initialPosition: Camera.Position,
         mode: NeoCameraImpl.RoundVideoMode,
         usesMultiCam: Bool,
@@ -275,11 +269,10 @@ final class VideoRecorder {
     ) {
         self.mediaQueue = mediaQueue
         self.processor = processor
-        self.log = log
-        self.statistics = VideoRecordingStatistics(mode: mode, usesMultiCam: usesMultiCam, log: log, profile: processor.profile)
+        self.statistics = VideoRecordingStatistics(mode: mode, usesMultiCam: usesMultiCam, log: log)
         self.url = url
         self.hasAudio = hasAudio
-        self.roundVideoVoiceEffect = roundVideoVoiceEffect
+        self.log = log
         self.activePosition = initialPosition
         self.durationUpdated = durationUpdated
         self.transitionImageUpdated = transitionImageUpdated
@@ -532,17 +525,6 @@ final class VideoRecorder {
             return
         }
 
-        let recordingBuffer: CMSampleBuffer
-        if let voiceEffect = self.roundVideoVoiceEffect {
-            guard let processed = voiceEffect.process(sampleBuffer) else {
-                self.fail(.audioInitializationError)
-                return
-            }
-            recordingBuffer = processed
-        } else {
-            recordingBuffer = sampleBuffer
-        }
-
         if self.audioFormatDescription == nil {
             self.audioFormatDescription = formatDescription
             if self.assetWriter != nil {
@@ -551,7 +533,7 @@ final class VideoRecorder {
         }
 
         self.pendingAudioBuffers.append(PendingAudioSample(
-            sampleBuffer: recordingBuffer,
+            sampleBuffer: sampleBuffer,
             timelinePresentationTime: timelinePresentationTime,
             timelineEndTime: timelineEndTime
         ))
@@ -642,15 +624,14 @@ final class VideoRecorder {
         assetWriter.shouldOptimizeForNetworkUse = false
 
         let compressionProperties: [String: Any] = [
-            AVVideoAverageBitRateKey: self.processor.profile.videoBitrate,
-            AVVideoExpectedSourceFrameRateKey: Int(self.processor.profile.frameRate),
+            AVVideoAverageBitRateKey: 1_200_000,
             AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
             AVVideoH264EntropyModeKey: AVVideoH264EntropyModeCABAC
         ]
         let videoSettings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: self.processor.outputWidth,
-            AVVideoHeightKey: self.processor.outputHeight,
+            AVVideoWidthKey: RoundVideoFrameProcessor.outputWidth,
+            AVVideoHeightKey: RoundVideoFrameProcessor.outputHeight,
             AVVideoCompressionPropertiesKey: compressionProperties,
             AVVideoColorPropertiesKey: RoundVideoFrameProcessor.videoColorProperties(from: firstVideoFrame.source)
         ]
@@ -669,8 +650,8 @@ final class VideoRecorder {
 
         let sourcePixelBufferAttributes: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: self.processor.outputWidth,
-            kCVPixelBufferHeightKey as String: self.processor.outputHeight,
+            kCVPixelBufferWidthKey as String: RoundVideoFrameProcessor.outputWidth,
+            kCVPixelBufferHeightKey as String: RoundVideoFrameProcessor.outputHeight,
             kCVPixelBufferMetalCompatibilityKey as String: true,
             kCVPixelBufferIOSurfacePropertiesKey as String: [:] as NSDictionary
         ]
@@ -692,34 +673,21 @@ final class VideoRecorder {
             return
         }
 
-        if let audioSettings = roundVideoAudioSettings(formatDescription: formatDescription, preferredBitRate: self.processor.profile.audioBitrate, canApply: { settings in
-            return assetWriter.canApply(outputSettings: settings, forMediaType: .audio)
-        }) {
-            let audioInput = AVAssetWriterInput(
-                mediaType: .audio,
-                outputSettings: audioSettings,
-                sourceFormatHint: formatDescription
-            )
-            audioInput.expectsMediaDataInRealTime = true
-            if assetWriter.canAdd(audioInput) {
-                assetWriter.add(audioInput)
-                self.audioInput = audioInput
-                return
-            }
-        }
-
-        // Official 13.5 tries the microphone format, a plain layout, then 48 kHz mono. A USB or
-        // Bluetooth route that the Donutgram bit-rate helper cannot write still records this way.
         let streamDescription = CMAudioFormatDescriptionGetStreamBasicDescription(formatDescription)?.pointee
         var channelLayoutSize = 0
         let channelLayout = CMAudioFormatDescriptionGetChannelLayout(formatDescription, sizeOut: &channelLayoutSize)
+        let inputDescription: String
         let candidates: [CameraAudioWriterFormat?]
         if let streamDescription {
+            inputDescription = "\(Int(streamDescription.mSampleRate)) Hz, \(streamDescription.mChannelsPerFrame) ch, \(streamDescription.mBitsPerChannel) bit, layout tag \(channelLayout.map { String($0.pointee.mChannelLayoutTag) } ?? "none")"
             candidates = CameraAudioWriterFormat(inputSampleRate: streamDescription.mSampleRate, inputChannelCount: Int(streamDescription.mChannelsPerFrame)).candidates
         } else {
+            // No stream description: the encoder picks the format from the source, as before, then the fallback.
+            inputDescription = "no stream description"
             candidates = [nil, CameraAudioWriterFormat.fallback]
         }
 
+        var rejected: [String] = []
         for format in candidates {
             var audioSettings: [String: Any] = [
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
@@ -738,8 +706,10 @@ final class VideoRecorder {
                 layout.mChannelLayoutTag = format.channelCount == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo
                 audioSettings[AVChannelLayoutKey] = Data(bytes: &layout, count: MemoryLayout<AudioChannelLayout>.size)
             }
+            let formatName = format?.logDescription ?? "the encoder's choice"
 
             guard assetWriter.canApply(outputSettings: audioSettings, forMediaType: .audio) else {
+                rejected.append("\(formatName): settings not applicable")
                 continue
             }
             let audioInput = AVAssetWriterInput(
@@ -749,13 +719,20 @@ final class VideoRecorder {
             )
             audioInput.expectsMediaDataInRealTime = true
             guard assetWriter.canAdd(audioInput) else {
+                rejected.append("\(formatName): input not addable")
                 continue
             }
             assetWriter.add(audioInput)
             self.audioInput = audioInput
+            if rejected.isEmpty && (format?.isInputFormat ?? true) {
+                self.log?("audio track: microphone \(inputDescription), written as \(formatName)")
+            } else {
+                self.log?("audio track: microphone \(inputDescription), written as \(formatName), rejected [\(rejected.joined(separator: "; "))], \(CameraAudioRoute.current.description)")
+            }
             return
         }
 
+        self.log?("no audio track for microphone \(inputDescription), rejected [\(rejected.joined(separator: "; "))], \(CameraAudioRoute.current.description)")
         self.fail(.audioInitializationError)
     }
 

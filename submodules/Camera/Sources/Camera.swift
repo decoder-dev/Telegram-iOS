@@ -43,8 +43,6 @@ public enum Camera {
         public let reportAudioLevel: Bool
         public let isRoundVideo: Bool
         public let captureMode: CameraCaptureMode?
-        public let roundVideoProfile: RoundVideoRecordingProfile
-        public let roundVideoVoiceEffect: RoundVideoVoiceEffectConfiguration?
 
         public init(
             preset: Preset,
@@ -57,8 +55,7 @@ public enum Camera {
             preferLowerFramerate: Bool = false,
             reportAudioLevel: Bool = false,
             isRoundVideo: Bool = false,
-            captureMode: CameraCaptureMode? = nil,
-            roundVideoProfile: RoundVideoRecordingProfile = RoundVideoRecordingProfile()
+            captureMode: CameraCaptureMode? = nil
         ) {
             self.preset = preset
             self.position = position
@@ -71,8 +68,6 @@ public enum Camera {
             self.reportAudioLevel = reportAudioLevel
             self.isRoundVideo = isRoundVideo
             self.captureMode = captureMode
-            self.roundVideoProfile = roundVideoProfile
-            self.roundVideoVoiceEffect = isRoundVideo && audio ? RoundVideoVoiceEffectConfiguration.current() : nil
         }
     }
 
@@ -105,9 +100,6 @@ public protocol CameraProtocol: AnyObject {
     func focus(at point: CGPoint, autoFocus: Bool)
     func setFps(_ fps: Double)
     func setFlashMode(_ flashMode: Camera.FlashMode)
-    var zoomFactorRange: Signal<ClosedRange<CGFloat>, NoError> { get }
-    var nativeZoomFactors: Signal<[CGFloat], NoError> { get }
-    func setZoomFactor(_ zoomFactor: CGFloat, rampRate: CGFloat?)
     func setZoomLevel(_ zoomLevel: CGFloat)
     func setZoomDelta(_ zoomDelta: CGFloat)
     func setZoomScale(_ zoomScale: CGFloat)
@@ -132,10 +124,6 @@ public protocol CameraProtocol: AnyObject {
 }
 
 public extension CameraProtocol {
-    func setZoomFactor(_ zoomFactor: CGFloat) {
-        self.setZoomFactor(zoomFactor, rampRate: nil)
-    }
-
     func stopCapture() {
         self.stopCapture(invalidate: false)
     }

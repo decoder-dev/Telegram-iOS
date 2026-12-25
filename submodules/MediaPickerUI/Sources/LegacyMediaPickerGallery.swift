@@ -44,20 +44,6 @@ private func roundVideoAdjustments(for item: TGMediaEditableItem, editingContext
     return TGVideoEditAdjustments(dictionary: values)
 }
 
-/// The chat's half of "Send as round video": the same square and trim as `adjustments`, as a fraction of the frame,
-/// so the chat can cut it from the video's own displayed size.
-private func roundVideoRequest(for item: TGMediaSelectableItem & TGMediaEditableItem, adjustments: TGVideoEditAdjustments) -> MediaPickerRoundVideoRequest? {
-    guard let asset = (item as? TGMediaAsset)?.backingAsset, let originalSize = item.originalSize, originalSize.width > 0.0, originalSize.height > 0.0 else {
-        return nil
-    }
-    let crop = adjustments.cropRect
-    return MediaPickerRoundVideoRequest(
-        asset: asset,
-        normalizedCrop: CGRect(x: crop.minX / originalSize.width, y: crop.minY / originalSize.height, width: crop.width / originalSize.width, height: crop.height / originalSize.height),
-        trimRange: adjustments.trimStartValue ..< adjustments.trimEndValue
-    )
-}
-
 private func galleryFetchResultItems(
     fetchResult: PHFetchResult<PHAsset>,
     index: Int,
@@ -184,8 +170,7 @@ func presentLegacyMediaPickerGallery(
     finishedTransitionIn: @escaping () -> Void,
     willTransitionOut: @escaping () -> Void,
     dismissAll: @escaping () -> Void,
-    editCover: @escaping (CGSize, @escaping (UIImage) -> Void) -> Void = { _, _ in },
-    openRoundVideoPreview: ((MediaPickerRoundVideoRequest) -> Void)? = nil
+    editCover: @escaping (CGSize, @escaping (UIImage) -> Void) -> Void = { _, _ in }
 ) -> TGModernGalleryController {
     let reminder = peer?.id == context.account.peerId
     let hasSilentPosting = hasSilentPosting && peer?.id != context.account.peerId
@@ -463,14 +448,6 @@ func presentLegacyMediaPickerGallery(
                         // The menu entry itself is the confirmation. A second action sheet presented right after the
                         // context menu closed ended up behind the gallery window, leaving the screen unresponsive.
                         sendAsRoundVideo = {
-                            // The chat opens the round-video screen on it, as after a recording: a circle to watch,
-                            // the input panel to trim, then Send. Sending at once remains for hosts without that screen.
-                            if let openRoundVideoPreview, let request = roundVideoRequest(for: item.asset, adjustments: adjustments) {
-                                Logger.shared.log("RoundVideo", "gallery: open round video preview, crop=\(request.normalizedCrop) trim=\(request.trimRange)")
-                                dismissImpl()
-                                openRoundVideoPreview(request)
-                                return
-                            }
                             Logger.shared.log("RoundVideo", "gallery: send as video message, crop=\(adjustments.cropRect) trim=\(adjustments.trimStartValue)..\(adjustments.trimEndValue)")
                             editingContext.setAdjustments(adjustments, for: item.asset)
                             Logger.shared.log("RoundVideo", "gallery: adjustments applied, sending")

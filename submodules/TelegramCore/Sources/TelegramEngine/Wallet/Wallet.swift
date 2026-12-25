@@ -565,7 +565,13 @@ private extension WalletTransactionPeer {
             self = .address(peer.address, domain: peer.domain)
         case let .walletTransactionPeerOnramp(peer):
             self = .onramp(address: peer.address, domain: peer.domain, providerName: peer.providerName)
-        case .walletTransactionPeerUnsupported, .walletTransactionPeerOnchainGift, .walletTransactionPeerStaking:
+        case .walletTransactionPeerOnchainGift:
+            if let counterpartyAddress = WalletOnchainGiftAction(apiPeer: apiPeer)?.offer?.counterpartyAddress, !counterpartyAddress.isEmpty {
+                self = .address(counterpartyAddress, domain: nil)
+            } else {
+                self = .unsupported
+            }
+        case .walletTransactionPeerStaking, .walletTransactionPeerUnsupported:
             self = .unsupported
         case let .walletTransactionPeerUser(apiPeer):
             let peerId = EnginePeer.Id(

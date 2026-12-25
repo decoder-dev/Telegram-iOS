@@ -20,12 +20,9 @@ submodules/AccountContext/Sources/AccountContext.swift
 submodules/AttachmentTextInputPanelNode/Sources/AttachmentTextInputPanelNode.swift
 submodules/Camera/CameraNeo/Sources/CameraNeo.swift
 submodules/Camera/CameraNeo/Sources/NeoCameraImpl.swift
-submodules/Camera/CameraNeo/Sources/RoundVideoAudioSettings.swift
-submodules/Camera/CameraNeo/Sources/RoundVideoCameraDevice.swift
 submodules/Camera/CameraNeo/Sources/RoundVideoFrameProcessor.swift
 submodules/Camera/CameraNeo/Sources/VideoRecorder.swift
 submodules/Camera/Sources/Camera.swift
-submodules/Camera/Sources/RoundVideoRecordingProfile.swift
 submodules/ChatListUI/Sources/Node/ChatListNode.swift
 submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
 submodules/FetchManagerImpl/Sources/DownloadConcurrencyPolicy.swift
@@ -58,14 +55,12 @@ submodules/TelegramUI/Components/CreateBotScreen/Sources/CreateBotScreen.swift
 submodules/TelegramUI/Components/MediaEditor/Sources/MediaEditorUtils.swift
 submodules/TelegramUI/Components/MediaEditor/Sources/MediaEditorValues.swift
 submodules/TelegramUI/Components/MediaEditor/Sources/MediaEditorVideoExport.swift
-submodules/TelegramUI/Components/MediaEditor/Sources/VideoMessageEncodingProfile.swift
 submodules/TelegramUI/Components/MessageInputPanelComponent/Sources/MessageInputPanelComponent.swift
 submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
 submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
 submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
 submodules/TelegramUI/Components/Resources/FetchVideoMediaResource/Sources/FetchVideoMediaResource.swift
 submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift
-submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/RoundVideoRecordingCountdown.swift
 submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
 submodules/TelegramUI/Components/Wallet/PeerWalletScreen/Sources/PeerWalletScreen.swift
 submodules/TelegramUI/Components/Wallet/WalletReceiveScreen/Sources/WalletReceiveQrRevealView.swift
