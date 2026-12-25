@@ -83,14 +83,30 @@ class SourceInvariantTests(unittest.TestCase):
         self.assertIn("resources.detachPreviewLayersOnMain()", schedule)
         self.assertIn("cancelRecorderOnMediaQueue()", schedule)
 
-        stop = slice_between(source, "func stopCapture(invalidate: Bool)", "private func canMutateSession()")
-        self.assertIn("beginDisposingTransition()", stop)
-        self.assertIn("guard self.beginDisposingTransition() else", stop)
+        stop_invalidate = slice_between(source, "func stopCapture(invalidate: Bool)", "private func canMutateSession()")
+        self.assertIn("beginDisposingTransition()", stop_invalidate)
+        self.assertIn("guard self.beginDisposingTransition() else", stop_invalidate)
 
         self.assertIn("AVCaptureSessionWasInterrupted", source)
         reset = slice_between(source, "@objc private func sessionRuntimeError", "@objc private func sessionInterruptionEnded")
         self.assertLess(reset.index("self.tearDownSession()"), reset.index("previewView?.invalidate()"))
+        self.assertLess(reset.index("previewView?.invalidate()"), reset.index("previewView?.setSession(self.session, automaticallyConnect: !self.useMultiCam)"))
+        self.assertLess(reset.index("previewView?.setSession(self.session, automaticallyConnect: !self.useMultiCam)"), reset.index("self.configureSession()"))
+        self.assertIn("secondaryPreviewView?.setSession(self.session, automaticallyConnect: false)", reset)
+        self.assertNotIn("previewViewsDetached", source)
         self.assertIn("canMutateSession()", source)
+
+        stop = slice_between(source, "func stopCapture(invalidate: Bool)", "private func canMutateSession()")
+        self.assertIn("makeTeardownResources(snapshotQueueOwnedState: false)", stop)
+        self.assertNotIn("self.stabilizationObservers", stop)
+        self.assertNotIn("self.primaryVideoOutput", stop)
+        self.assertNotIn("self.recorder", stop)
+        deinit = slice_between(source, "    deinit {", "    func startCapture()")
+        self.assertIn("makeTeardownResources(snapshotQueueOwnedState: true)", deinit)
+        self.assertIn("Atomic<RecordingSession?>", source)
+        self.assertIn("Atomic<CFTimeInterval>", source)
+        self.assertNotIn("private var recordingSession:", source)
+        self.assertNotIn("private var lifecycleEnteredAt", source)
 
         for method in (
             "func startCapture()",
@@ -141,6 +157,24 @@ class SourceInvariantTests(unittest.TestCase):
         self.assertIn("videoPathsAreValid", source)
         self.assertIn("forceNoBigParts: true, useLargerParts: true", source)
         self.assertIn("removeRecordedTempFiles", source)
+        self.assertIn("private final class LiveUploadTempFileState", source)
+        self.assertIn("uploadFinished", source)
+        self.assertIn("safeToDeleteAfterStore", source)
+        self.assertIn("markUploadFinished()", source)
+        self.assertIn("markSafeToDeleteAfterStore()", source)
+        setup = slice_between(source, "func setupLiveUpload(filePath: String)", "func cancelPendingCameraWork()")
+        self.assertNotIn("removeItem(atPath: filePath)", setup)
+        self.assertIn("tempFileState.markUploadFinished()", setup)
+        send = source[source.index("let storedFileId = storeUneditedVideoMessage") :]
+        self.assertIn("markSafeToDeleteAfterStore()", send[:1800])
+        dismiss = slice_between(source, "fileprivate func requestDismiss(animated: Bool)", "override public func containerLayoutUpdated")
+        self.assertIn("if !self.didSend {", dismiss)
+        self.assertNotIn("removeRecordedTempFiles(preservingLiveUpload: false)", dismiss.split("if !self.didSend {", 1)[1].split("} else", 1)[1])
+
+        preupload = read("submodules/TelegramCore/Sources/State/MessageMediaPreuploadManager.swift")
+        error = preupload[preupload.index("}, error: { [weak self, weak context] _ in") :]
+        error = error[: error.index("let index = context.subscribers.add")]
+        self.assertNotIn("onComplete?()", error)
 
     def test_multipart_cancel_and_preupload_flags(self):
         upload = read("submodules/TelegramCore/Sources/Network/MultipartUpload.swift")
