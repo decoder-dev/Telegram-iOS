@@ -18,6 +18,8 @@ enum MessageSavingAttachments {
         var root = base.appendingPathComponent("MessageSaving", isDirectory: true)
         let dir = root.appendingPathComponent("Saved Attachments", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: dir.path)
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: root.path)
         // Saved deleted messages and copies of secret/view-once media must not go into iCloud or
         // computer backups in plaintext; Telegram's own data root is excluded the same way.
         var values = URLResourceValues()
@@ -144,7 +146,10 @@ enum MessageSavingAttachments {
     /// A clone or copy keeps the source's modification date, and the unreferenced-file sweep goes by that date: a
     /// copy of media cached weeks ago would be swept before the message that refers to it is deleted.
     private static func markFresh(_ path: String) {
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: path)
+        try? FileManager.default.setAttributes([
+            .modificationDate: Date(),
+            .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
+        ], ofItemAtPath: path)
     }
 
     private static func destinationURL(message: Message, source: String, mediaBox: MediaBox) -> URL {

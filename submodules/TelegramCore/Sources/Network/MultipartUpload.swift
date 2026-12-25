@@ -145,6 +145,7 @@ final class MultipartUploadManager {
     var pendingHeaderOffsets: [Int64] = []
     
     let state: MultipartUploadState
+    private var isCancelled = false
     
     init(headerSize: @escaping () -> Int64, data: Signal<MultipartUploadData, NoError>, encryptionKey: SecretFileEncryptionKey?, hintFileSize: Int64?, hintFileIsLarge: Bool, forceNoBigParts: Bool, useLargerParts: Bool, increaseParallelParts: Bool, uploadPart: @escaping (UploadPart) -> Signal<Void, UploadPartError>, progress: @escaping (Float) -> Void, completed: @escaping (MultipartIntermediateResult?) -> Void) {
         self.dataSignal = data
@@ -215,6 +216,9 @@ final class MultipartUploadManager {
             self.dataDisposable.set((self.dataSignal
             |> deliverOn(self.queue)).startStrict(next: { [weak self] data in
                 if let strongSelf = self {
+                    guard !strongSelf.isCancelled else {
+                        return
+                    }
                     strongSelf.resourceData = data
                     strongSelf.checkState()
                 }
@@ -224,13 +228,20 @@ final class MultipartUploadManager {
     
     func cancel() {
         self.queue.async {
+            self.isCancelled = true
+            self.dataDisposable.dispose()
             for (_, (_, disposable)) in self.uploadingParts {
                 disposable.dispose()
             }
+            self.uploadingParts.removeAll()
+            self.pendingHeaderOffsets.removeAll()
         }
     }
     
     func checkState() {
+        guard !self.isCancelled else {
+            return
+        }
         if let resourceData = self.resourceData, resourceData.complete, resourceData.size <= 0 {
             self.completed(nil)
             return
@@ -343,9 +354,15 @@ final class MultipartUploadManager {
                             }
                         }
                         self.uploadingParts[nextOffset] = (partSize, part.startStrict(error: { [weak self] _ in
-                            self?.completed(nil)
+                            guard let self, !self.isCancelled else {
+                                return
+                            }
+                            self.completed(nil)
                         }, completed: { [weak self] in
                             if let strongSelf = self {
+                                guard !strongSelf.isCancelled else {
+                                    return
+                                }
                                 strongSelf.uploadingParts.removeValue(forKey: nextOffset)?.1.dispose()
                                 strongSelf.uploadedParts[partOffset] = partSize
                                 if partIndex == 0 {
@@ -402,9 +419,15 @@ final class MultipartUploadManager {
             let part = self.uploadPart(UploadPart(fileId: self.fileId, index: Int(partOffset / self.defaultPartSize), data: partData, bigTotalParts: currentBigTotalParts, bigPart: self.bigParts))
             |> deliverOn(self.queue)
             self.uploadingParts[partOffset] = (partSize, part.startStrict(error: { [weak self] _ in
-                self?.completed(nil)
+                guard let self, !self.isCancelled else {
+                    return
+                }
+                self.completed(nil)
             }, completed: { [weak self] in
                 if let strongSelf = self {
+                    guard !strongSelf.isCancelled else {
+                        return
+                    }
                     strongSelf.uploadingParts.removeValue(forKey: partOffset)?.1.dispose()
                     if strongSelf.pendingHeaderOffsets.isEmpty && strongSelf.uploadingParts.isEmpty {
                         strongSelf.headerPartState = .ready

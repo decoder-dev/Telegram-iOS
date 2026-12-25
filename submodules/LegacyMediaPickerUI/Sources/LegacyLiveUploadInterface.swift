@@ -45,6 +45,9 @@ public final class LegacyLiveUploadInterfaceResult: NSObject {
 public final class LegacyLiveUploadInterface: VideoConversionWatcher, TGLiveUploadInterface {
     private let context: AccountContext
     private let id: Int64
+    private let forceNoBigParts: Bool
+    private let useLargerParts: Bool
+    private let onComplete: (() -> Void)?
     private var path: String?
     private var size: Int?
     
@@ -52,8 +55,11 @@ public final class LegacyLiveUploadInterface: VideoConversionWatcher, TGLiveUplo
     private let dataValue = Atomic<EngineMediaResource.ResourceData?>(value: nil)
     private var preUploadDisposable: Disposable?
     
-    public init(context: AccountContext) {
+    public init(context: AccountContext, forceNoBigParts: Bool = false, useLargerParts: Bool = false, onComplete: (() -> Void)? = nil) {
         self.context = context
+        self.forceNoBigParts = forceNoBigParts
+        self.useLargerParts = useLargerParts
+        self.onComplete = onComplete
         self.id = Int64.random(in: Int64.min ... Int64.max)
         
         var updateImpl: ((String, Int) -> Void)?
@@ -65,7 +71,7 @@ public final class LegacyLiveUploadInterface: VideoConversionWatcher, TGLiveUplo
             if let strongSelf = self {
                 if strongSelf.path == nil {
                     strongSelf.path = path
-                    strongSelf.preUploadDisposable = strongSelf.context.engine.resources.preUpload(id: strongSelf.id, encrypt: false, tag: nil, source: strongSelf.data.get())
+                    strongSelf.preUploadDisposable = strongSelf.context.engine.resources.preUpload(id: strongSelf.id, encrypt: false, tag: nil, source: strongSelf.data.get(), onComplete: strongSelf.onComplete, forceNoBigParts: strongSelf.forceNoBigParts, useLargerParts: strongSelf.useLargerParts)
                 }
                 strongSelf.size = size
                 
