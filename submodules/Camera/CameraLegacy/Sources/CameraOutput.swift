@@ -428,7 +428,7 @@ final class CameraOutput: NSObject {
             orientation: orientation,
             fileUrl: outputFileURL,
             completion: { [weak self] result in
-                guard let self else {
+                guard self != nil else {
                     return
                 }
                 if case let .success(transitionImage, duration, positionChangeTimestamps) = result {
