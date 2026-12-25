@@ -56,8 +56,8 @@ private final class NotificationVolumeHandlerImpl: NSObject, VolumeButtonHandler
             }
             let oldValue = change.oldValue
             let newValue = change.newValue
-            self.runOnMain {
-                self.handleVolumeKvo(oldValue: oldValue, newValue: newValue)
+            self.runOnMain { [weak self] in
+                self?.handleVolumeKvo(oldValue: oldValue, newValue: newValue)
             }
         }
     }

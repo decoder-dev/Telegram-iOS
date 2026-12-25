@@ -20,19 +20,27 @@ def read(path: str) -> str:
 class Forensic4777Fixes(unittest.TestCase):
     def test_web_proxy_catalog_uses_sendable_accumulator(self):
         source = read("submodules/WebProxyTransport/Sources/WebProxyCatalog.swift")
+        self.assertIn("private final class RequestCancellationState: @unchecked Sendable", source)
         self.assertIn("private final class CatalogFetchAccumulator: @unchecked Sendable", source)
         self.assertIn("func isAbandoned() -> Bool", source)
         self.assertIn("func markAbandoned()", source)
-        self.assertIn("func appendIfNotAbandoned(_ items: [CatalogDirectory.Item])", source)
+        self.assertIn(
+            "func appendIfNotAbandoned(_ items: [CatalogDirectory.Item], requestState: RequestCancellationState)",
+            source,
+        )
         self.assertIn("func snapshot() -> [WebProxyCatalogEntry]", source)
+        accumulator = source.split("private final class CatalogFetchAccumulator", 1)[1].split("public enum WebProxyCatalog", 1)[0]
+        self.assertNotIn("abandoned", accumulator)
         load = source.split("public static func load(", 1)[1]
         self.assertNotIn("var abandoned", load)
         self.assertNotIn("var all =", load)
         self.assertNotIn("var seen =", load)
         self.assertNotIn("fetchLock", load)
         self.assertIn("CatalogFetchAccumulator(entries:", load)
-        self.assertIn("accumulator.appendIfNotAbandoned", load)
-        self.assertIn("accumulator.markAbandoned()", load)
+        self.assertIn("RequestCancellationState()", load)
+        self.assertIn("accumulator.appendIfNotAbandoned(dir.proxies, requestState: requestState)", load)
+        self.assertIn("requestState.markAbandoned()", load)
+        self.assertNotIn("accumulator.markAbandoned()", load)
         self.assertIn("accumulator.snapshot()", load)
 
     def test_volume_buttons_register_named_notifications_and_nsnotification(self):
@@ -54,6 +62,8 @@ class Forensic4777Fixes(unittest.TestCase):
         self.assertIn('if name == "SystemVolumeDidChange"', source)
         self.assertIn("NSLock()", source)
         self.assertIn("Thread.isMainThread", source)
+        self.assertIn("self.runOnMain { [weak self] in", source)
+        self.assertIn("self?.handleVolumeKvo(oldValue: oldValue, newValue: newValue)", source)
 
     def test_avplayer_end_observers_use_main_queue_and_concrete_items(self):
         platform = read("submodules/TelegramUniversalVideoContent/Sources/PlatformVideoContent.swift")
@@ -105,13 +115,21 @@ class Forensic4777Fixes(unittest.TestCase):
         self.assertIn("showCallsTabDisposable?.dispose()", deinit)
         self.assertIn("appUpdateInfoDisposable.dispose()", deinit)
         self.assertIn("applicationInForegroundDisposable?.dispose()", deinit)
+        self.assertIn("let rootController = self.rootController", deinit)
+        self.assertIn("Thread.isMainThread", deinit)
         self.assertIn("rootController.tearDownForAccountSwitch()", deinit)
+        self.assertIn("DispatchQueue.main.async", deinit)
         self.assertIn("static let liveInstanceCount = Atomic<Int>(value: 0)", application)
 
         root = read("submodules/TelegramUI/Sources/TelegramRootController.swift")
         self.assertIn("public static let liveInstanceCount = Atomic<Int>(value: 0)", root)
         self.assertIn("func tearDownForAccountSwitch()", root)
+        self.assertIn("private var isTornDownForAccountSwitch = false", root)
         teardown = root.split("func tearDownForAccountSwitch()", 1)[1].split("func getContactsController", 1)[0]
+        self.assertIn("Thread.isMainThread", teardown)
+        self.assertIn("DispatchQueue.main.async { self.tearDownForAccountSwitch() }", teardown)
+        self.assertIn("guard !self.isTornDownForAccountSwitch else", teardown)
+        self.assertIn("self.isTornDownForAccountSwitch = true", teardown)
         for token in (
             "chatListController = nil",
             "accountSettingsController = nil",
@@ -171,6 +189,8 @@ class Forensic4777Fixes(unittest.TestCase):
         self.assertIn("func forumThreadInfoRetryErrorIsPermanent", source)
         self.assertIn("func forumThreadInfoRetryErrorIsTransient", source)
         self.assertIn("forumThreadInfoUnknownErrorRetryLimit", source)
+        self.assertIn("unknownFailureCounts.modify { current in", source)
+        self.assertNotIn("unknownFailureCounts.swap(counts)", source)
         self.assertIn("forum thread info retry settled permanent error", source)
         self.assertIn("peer cannot be named", source)
         self.assertIn("monoforum thread peers unresolved", source)

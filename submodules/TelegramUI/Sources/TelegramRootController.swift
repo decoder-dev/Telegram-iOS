@@ -107,6 +107,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     private var currentShowCallsTab = false
     private var currentShowNewsTab = false
     private var hideTabBarDisposable: Disposable?
+    private var isTornDownForAccountSwitch = false
     private weak var hiddenTabSettingsController: PeerInfoScreenImpl?
     /// Loaded once for the account and shared by the Settings tab and every Settings screen pushed while the tab bar is
     /// hidden, each of which used to load it again.
@@ -192,6 +193,14 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     /// account switch cannot leave the previous `ChatListController` (and its
     /// `ListViewItemNode`s) retained by UIKit's parent/child graph.
     public func tearDownForAccountSwitch() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.tearDownForAccountSwitch() }
+            return
+        }
+        guard !self.isTornDownForAccountSwitch else {
+            return
+        }
+        self.isTornDownForAccountSwitch = true
         self.permissionsDisposable?.dispose()
         self.permissionsDisposable = nil
         self.presentationDataDisposable?.dispose()
