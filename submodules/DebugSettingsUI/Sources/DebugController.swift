@@ -2222,7 +2222,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
     entries.append(.coreListChatBackend(experimentalSettings.coreListChatBackend))
     entries.append(.coreListScrollTrace(experimentalSettings.coreListScrollTrace))
     entries.append(.respectSystemMicrophone(experimentalSettings.respectSystemMicrophone))
-    let useModernVideoMessagePipeline = experimentalSettings.resolvedUseModernVideoMessagePipeline && experimentalSettings.videoMessageCameraMode != .legacy
+    let useModernVideoMessagePipeline = (experimentalSettings.useModernVideoMessagePipeline ?? (context?.getAppConfigValue("ios_killswitch_disable_neo_round_camera_v2") == nil)) && experimentalSettings.videoMessageCameraMode != .legacy
     entries.append(.useModernVideoMessagePipeline(useModernVideoMessagePipeline))
     entries.append(.videoMessageCameraMode(useModernVideoMessagePipeline ? experimentalSettings.videoMessageCameraMode : .legacy))
     entries.append(.crashOnSlowQueries(presentationData.theme, experimentalSettings.crashOnLongQueries))

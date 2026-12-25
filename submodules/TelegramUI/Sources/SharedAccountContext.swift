@@ -1500,8 +1500,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         BananaExactCounts.enabled = settings.exactCounts
         BananaVoiceSendConfirmation.enabled = settings.confirmVoiceSend
         BananaActivityHiding.update(text: settings.hideTypingText, voice: settings.hideTypingVoice, files: settings.hideTypingFiles)
-        BananaRoundVideoCamera.startsWithRear = settings.roundVideoStartsWithRear
-        BananaRoundVideoCamera.remembersLast = settings.roundVideoRemembersCamera
         BananaApproximateLastSeen.update(enabled: settings.approximateLastSeen)
         BananaAnonymousStickers.enabled = settings.anonymousStickers
         BananaPresenceDisplay.current = BananaPresenceDisplay(exactLastSeen: settings.exactLastSeen, showsOfflineDot: settings.showsOfflineDot, relativeLastSeen: settings.relativeLastSeen)

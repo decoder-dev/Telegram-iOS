@@ -128,8 +128,6 @@ jobs:
           python3 Tests/ArchiveLock/run.py
           python3 Tests/MessageSaving/run.py
           python3 Tests/Camera/run.py
-          python3 Tests/Camera/native_zoom.py
-          python3 Tests/Camera/round_video_layout.py
           python3 Tests/Camera/round_video_upload.py
           python3 Tests/WalletDiagnostics/run.py
           python3 Tests/StreamingDrafts/run.py

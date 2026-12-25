@@ -153,28 +153,3 @@ func videoMessageCameraPreviewClaimsTouch(point: CGPoint, bounds: CGRect, overIn
 func videoMessageCameraInterfaceOrientation(windowScene: UIInterfaceOrientation?, layout: UIInterfaceOrientation?) -> UIInterfaceOrientation {
     return windowScene ?? layout ?? .portrait
 }
-
-struct VideoMessageCameraLayout {
-    let previewFrame: CGRect
-    let zoomFrame: CGRect
-
-    init(preferredPreviewFrame: CGRect, containerSize: CGSize, topInset: CGFloat) {
-        // Official 13.5 keeps the phone/tablet circle. The BananaGram zoom dial sits under it
-        // when there is room, otherwise it overlays the lower part of that circle and stays
-        // above the flip/flash row. Shrinking the circle to make space made the preview jump
-        // whenever the keyboard or the panel height changed.
-        self.previewFrame = preferredPreviewFrame
-
-        let zoomHeight: CGFloat = 56.0
-        let zoomWidth = max(1.0, min(240.0, containerSize.width - 72.0))
-        let maxZoomY = max(0.0, containerSize.height - 56.0 - zoomHeight)
-        var zoomY = preferredPreviewFrame.maxY + 10.0
-        if zoomY > maxZoomY {
-            zoomY = maxZoomY
-        }
-        if zoomY < topInset {
-            zoomY = min(maxZoomY, topInset)
-        }
-        self.zoomFrame = CGRect(x: (containerSize.width - zoomWidth) / 2.0, y: zoomY, width: zoomWidth, height: zoomHeight)
-    }
-}

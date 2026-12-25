@@ -376,8 +376,6 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
     public var openAvatarEditor: () -> Void = {}
     public var showsAvatarEmojiEntry = true
     public var isFromSystemShare = false
-    /// Opens the round-video preview for a selected video when available.
-    public var openRoundVideoPreview: ((MediaPickerRoundVideoRequest) -> Void)?
     
     private var completed = false {
         didSet {
@@ -1768,7 +1766,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 self?.controller?.dismissAll()
             }, editCover: { [weak self] dimensions, completion in
                 self?.controller?.editCover(dimensions, completion)
-            }, openRoundVideoPreview: self.controller?.openRoundVideoPreview)
+            })
         }
         
         fileprivate func openSelectedMedia(item: TGMediaSelectableItem, immediateThumbnail: UIImage?) {
@@ -1815,7 +1813,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 self?.controller?.dismissAll()
             }, editCover: { _, _ in
                 
-            }, openRoundVideoPreview: self.controller?.openRoundVideoPreview)
+            })
         }
         
         private func openChatMediaGallery(source: ChatMediaGallerySource, immediateThumbnail: UIImage?, transitionHostView: @escaping () -> UIView?) -> Bool {

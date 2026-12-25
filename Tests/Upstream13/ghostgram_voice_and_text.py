@@ -73,9 +73,10 @@ class Settings(unittest.TestCase):
 
     def test_new_rows_have_unique_ids_and_groups(self):
         source = read(EXTRAS)
-        for row_id in list(range(2440, 2449)) + [2450, 2451, 2453, 2455, 2456, 2457, 2458] + list(range(2460, 2469)):
+        for row_id in list(range(2440, 2448)) + [2450, 2451, 2453, 2455, 2456, 2457, 2458] + list(range(2460, 2469)):
             self.assertEqual(len(re.findall(r'\(%d,' % row_id, source)), 1, row_id)
-        self.assertIn('[2440, 2441, 2447, 2448, 2442, 2443, 2444, 2445, 2446],', source)
+        self.assertNotIn('.appearanceToggle(2448,', source)
+        self.assertIn('[2440, 2441, 2447, 2442, 2443, 2444, 2445, 2446],', source)
         self.assertIn('[2460, 2461, 2462, 2463, 2464, 2465, 2466, 2467, 2468],', source)
         self.assertIn('[2450, 2451, 2452, 2453]', source)
         # The rules editor has no id literal: its stableId is fixed in the enum.

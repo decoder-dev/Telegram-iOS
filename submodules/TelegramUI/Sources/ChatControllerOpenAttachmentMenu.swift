@@ -1813,9 +1813,6 @@ extension ChatControllerImpl {
             completion(fromGallery, signals, silently, scheduleTime, parameters, getAnimatedTransitionSource, sendCompletion)
         }
         controller.preparedCompletion = preparedCompletion
-        controller.openRoundVideoPreview = { [weak self] request in
-            self?.presentRoundVideoPreview(request)
-        }
         controller.editCover = { [weak self] dimensions, completion in
             self?.presentAttachmentCoverEditor(dimensions: dimensions, inOverlay: false, completion: completion)
         }

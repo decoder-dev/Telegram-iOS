@@ -31,9 +31,9 @@ class Audit135Regressions(unittest.TestCase):
         error = screen.split("camera.startRecording()", 1)[1].split("if initialDuration > 0.0", 1)[0]
         self.assertIn("controller.completion(nil, nil, nil, nil)", error)
         self.assertNotIn("requestDismiss", error)
-        fail = screen.split("private func failVideoRecording()", 1)[1].split("func stopVideoRecording()", 1)[0]
-        self.assertIn("controller.completion(nil, nil, nil, nil)", fail)
-        self.assertNotIn("requestDismiss", fail)
+        watchdog = screen.split("case .giveUp:", 1)[1].split("case .stopWatching:", 1)[0]
+        self.assertIn("controller.completion(nil, nil, nil, nil)", watchdog)
+        self.assertNotIn("requestDismiss", watchdog)
 
     def test_unreadable_round_video_adjustments_still_fail_closed(self):
         fetch = read("submodules/TelegramUI/Components/Resources/FetchVideoMediaResource/Sources/FetchVideoMediaResource.swift")

@@ -35,19 +35,6 @@ final class CameraOutput: NSObject {
 
     private var roundVideoFilter: CameraRoundLegacyVideoFilter?
     private let semaphore = DispatchSemaphore(value: 1)
-    /// Guards the round-video composition state: currentPosition, lastSwitchTimestamp,
-    /// needsCrossfadeTransition, crossfadeTransitionStart and lastSampleTimestamp.
-    ///
-    /// Separate from `semaphore`, which guards the audio/video offset state and the format cache,
-    /// because `processRoundVideoSampleBuffer` takes that one internally — holding it across the
-    /// composition branch would deadlock on a non-recursive semaphore. The two field sets do not
-    /// overlap, and this lock is never held across a call that takes `semaphore`, so the two
-    /// cannot form a cycle.
-    ///
-    /// Needed at all because in dual-camera round-video mode two threads run this branch on the
-    /// same instance: the master's own videoQueue, and the additional output's videoQueue reaching
-    /// the master through `masterOutput.processVideoRecording(...)`.
-    private let compositionSemaphore = DispatchSemaphore(value: 1)
     private var roundVideoFormatDescriptionCache: [RoundVideoFormatDescriptionCacheEntry] = []
     
     private let videoQueue = DispatchQueue(label: "", qos: .userInitiated)
@@ -56,12 +43,7 @@ final class CameraOutput: NSObject {
     private let metadataQueue = DispatchQueue(label: "")
     
     private var photoCaptureRequests = Atomic<[Int64: PhotoCaptureContext]>(value: [:])
-    private let recordingQueue: Queue
-    private let videoRecorderValue = Atomic<VideoRecorder?>(value: nil)
-    private var videoRecorder: VideoRecorder? {
-        get { self.videoRecorderValue.with { $0 } }
-        set { let _ = self.videoRecorderValue.swap(newValue) }
-    }
+    private var videoRecorder: VideoRecorder?
     
     private var captureOrientation: AVCaptureVideoOrientation = .portrait
         
@@ -69,8 +51,7 @@ final class CameraOutput: NSObject {
     var processAudioBuffer: ((CMSampleBuffer) -> Void)?
     var processCodes: (([CameraCode]) -> Void)?
         
-    init(recordingQueue: Queue, exclusive: Bool, ciContext: CIContext, colorSpace: CGColorSpace, use32BGRA: Bool = false) {
-        self.recordingQueue = recordingQueue
+    init(exclusive: Bool, ciContext: CIContext, colorSpace: CGColorSpace, use32BGRA: Bool = false) {
         self.exclusive = exclusive
         self.ciContext = ciContext
         self.colorSpace = colorSpace
@@ -117,17 +98,14 @@ final class CameraOutput: NSObject {
         } else if captureMode != nil {
             self.hasAudio = false
         }
-        if photo {
-            if session.session.canAddOutput(self.photoOutput) {
-                if session.hasMultiCam {
-                    session.session.addOutputWithNoConnections(self.photoOutput)
-                } else {
-                    session.session.addOutput(self.photoOutput)
-                }
+        if photo, session.session.canAddOutput(self.photoOutput) {
+            if session.hasMultiCam {
+                session.session.addOutputWithNoConnections(self.photoOutput)
             } else {
-                // Only a failure when a photo output was asked for; video messages never add one.
-                Logger.shared.log("Camera", "Can't add photo output")
+                session.session.addOutput(self.photoOutput)
             }
+        } else {
+            Logger.shared.log("Camera", "Can't add photo output")
         }
         if metadata, session.session.canAddOutput(self.metadataOutput) {
             session.session.addOutput(self.metadataOutput)
@@ -355,12 +333,11 @@ final class CameraOutput: NSObject {
     }
     
     private var currentMode: RecorderMode = .default
-    private var recordingCompletion: ValuePromise<VideoCaptureResult>?
-    func startRecording(mode: RecorderMode, position: Camera.Position? = nil, orientation: AVCaptureVideoOrientation, additionalOutput: CameraOutput? = nil, roundVideoVoiceEffect: RoundVideoVoiceEffectConfiguration? = nil) -> Signal<CameraRecordingData, CameraRecordingError> {
+    private var recordingCompletionPipe = ValuePipe<VideoCaptureResult>()
+    func startRecording(mode: RecorderMode, position: Camera.Position? = nil, orientation: AVCaptureVideoOrientation, additionalOutput: CameraOutput? = nil) -> Signal<CameraRecordingData, CameraRecordingError> {
         guard self.videoRecorder == nil else {
             return .complete()
         }
-        self.recordingCompletion = nil
         
         Logger.shared.log("CameraOutput", "startRecording")
         
@@ -410,29 +387,17 @@ final class CameraOutput: NSObject {
         let outputFilePath = NSTemporaryDirectory() + outputFileName + ".mp4"
         let outputFileURL = URL(fileURLWithPath: outputFilePath)
         
-        let recordingCompletion = ValuePromise<VideoCaptureResult>()
-        weak var activeRecorder: VideoRecorder?
         let videoRecorder = VideoRecorder(
-            configuration: VideoRecorder.Configuration(videoSettings: videoSettings, audioSettings: audioSettings, roundVideoVoiceEffect: roundVideoVoiceEffect?.makeEffect(), audioTransformFailed: { [weak self] in
-                self?.recordingQueue.async { [weak self] in
-                    guard let self, let activeRecorder, self.videoRecorder === activeRecorder else {
-                        return
-                    }
-                    self.videoRecorder = nil
-                    // Stop can replace the start subscription before consuming its error.
-                    recordingCompletion.set(.failed)
-                    self.recordingFailurePipe.putNext(.audioInitializationError)
-                }
-            }),
+            configuration: VideoRecorder.Configuration(videoSettings: videoSettings, audioSettings: audioSettings),
             ciContext: self.ciContext,
             orientation: orientation,
             fileUrl: outputFileURL,
             completion: { [weak self] result in
-                guard self != nil else {
+                guard let self else {
                     return
                 }
                 if case let .success(transitionImage, duration, positionChangeTimestamps) = result {
-                    recordingCompletion.set(
+                    self.recordingCompletionPipe.putNext(
                         .finished(
                             main: VideoCaptureResult.Result(
                                 path: outputFilePath,
@@ -447,7 +412,7 @@ final class CameraOutput: NSObject {
                         )
                     )
                 } else {
-                    recordingCompletion.set(.failed)
+                    self.recordingCompletionPipe.putNext(.failed)
                 }
             }
         )
@@ -455,9 +420,7 @@ final class CameraOutput: NSObject {
             return .fail(.videoRecorderInitializationError)
         }
         
-        activeRecorder = videoRecorder
         videoRecorder.start()
-        self.recordingCompletion = recordingCompletion
         self.videoRecorder = videoRecorder
         
         if case .dualCamera = mode, let position {
@@ -467,9 +430,6 @@ final class CameraOutput: NSObject {
         }
         
         return Signal { [videoRecorder] subscriber in
-            let failureDisposable = self.recordingFailurePipe.signal().start(next: { error in
-                subscriber.putError(error)
-            })
             let timer = SwiftSignalKit.Timer(timeout: 0.09, repeat: true, completion: { [weak videoRecorder] in
                 let recordingData = CameraRecordingData(duration: videoRecorder?.duration ?? 0.0, filePath: outputFilePath)
                 subscriber.putNext(recordingData)
@@ -477,29 +437,21 @@ final class CameraOutput: NSObject {
             timer.start()
             
             return ActionDisposable {
-                failureDisposable.dispose()
                 timer.invalidate()
             }
         }
     }
     
     func stopRecording() -> Signal<VideoCaptureResult, NoError> {
-        guard let recordingCompletion = self.recordingCompletion else {
+        guard let videoRecorder = self.videoRecorder, videoRecorder.isRecording else {
             return .complete()
         }
-        if let videoRecorder = self.videoRecorder, videoRecorder.isRecording {
-            videoRecorder.stop()
-        }
+        videoRecorder.stop()
         
-        return recordingCompletion.get()
+        return self.recordingCompletionPipe.signal()
         |> take(1)
-        |> afterDisposed { [weak self] in
-            self?.recordingQueue.async { [weak self] in
-                if let self, self.recordingCompletion === recordingCompletion {
-                    self.videoRecorder = nil
-                    self.recordingCompletion = nil
-                }
-            }
+        |> afterDisposed {
+            self.videoRecorder = nil
         }
     }
     
@@ -555,8 +507,6 @@ final class CameraOutput: NSObject {
     private var lastAudioSampleTime: CMTime?
     private var videoSwitchSampleTimeOffset: CMTime?
     
-    private let recordingFailurePipe = ValuePipe<CameraRecordingError>()
-    
     func processVideoRecording(_ sampleBuffer: CMSampleBuffer, fromAdditionalOutput: Bool) {
         guard let formatDescriptor = CMSampleBufferGetFormatDescription(sampleBuffer) else {
             return
@@ -589,19 +539,11 @@ final class CameraOutput: NSObject {
                     let processedSampleBuffer = self.processRoundVideoSampleBuffer(sampleBuffer, additional: fromAdditionalOutput, transitionFactor: transitionFactor)
                     if let processedSampleBuffer {
                         let presentationTime = CMSampleBufferGetPresentationTimeStamp(processedSampleBuffer)
-                        // Read, compare, append and write as one step. Two camera threads could
-                        // otherwise both read the same lastSampleTimestamp, both pass the check and
-                        // both append, putting out-of-order frames into the recording. The append is
-                        // inside the section on purpose — leaving it out puts the interleaving back.
-                        // `processRoundVideoSampleBuffer` has already returned here, so its own
-                        // `semaphore` is released and these two never nest.
-                        self.compositionSemaphore.wait()
                         if let lastSampleTimestamp = self.lastSampleTimestamp, lastSampleTimestamp > presentationTime {
                         } else {
                             videoRecorder.appendSampleBuffer(processedSampleBuffer)
                             self.lastSampleTimestamp = presentationTime
                         }
-                        self.compositionSemaphore.signal()
                     }
                 } else {
                 }
@@ -609,20 +551,10 @@ final class CameraOutput: NSObject {
                 var additional = self.currentPosition == .front
                 var transitionFactor = self.currentPosition == .front ? 1.0 : 0.0
                 if self.lastSwitchTimestamp > 0.0 {
-                    // Check and clear as one step, then take the other lock outside this section:
-                    // both threads could otherwise see the flag set, both clear it, and both arm a
-                    // crossfade. Sequential, never nested.
-                    self.compositionSemaphore.wait()
-                    let shouldArmCrossfade = self.needsCrossfadeTransition
-                    if shouldArmCrossfade {
+                    if self.needsCrossfadeTransition {
                         self.needsCrossfadeTransition = false
                         self.crossfadeTransitionStart = currentTimestamp + 0.03
-                    }
-                    self.compositionSemaphore.signal()
-                    if shouldArmCrossfade {
-                        self.semaphore.wait()
                         self.needsSwitchSampleOffset = true
-                        self.semaphore.signal()
                     }
                     if self.crossfadeTransitionStart > 0.0, currentTimestamp - self.crossfadeTransitionStart < duration {
                         if case .front = self.currentPosition {
@@ -633,24 +565,21 @@ final class CameraOutput: NSObject {
                     } else if currentTimestamp - self.lastSwitchTimestamp < 0.05 {
                         additional = !additional
                         transitionFactor = 1.0 - transitionFactor
-                        self.compositionSemaphore.wait()
                         self.needsCrossfadeTransition = true
-                        self.compositionSemaphore.signal()
                     }
                 }
                 let processedSampleBuffer = self.processRoundVideoSampleBuffer(sampleBuffer, additional: additional, transitionFactor: transitionFactor)
                 if let processedSampleBuffer {
                     videoRecorder.appendSampleBuffer(processedSampleBuffer)
+                } else {
+                    videoRecorder.appendSampleBuffer(sampleBuffer)
                 }
-                // A raw camera frame is not square. Appending it makes the recorded file fail Telegram's
-                // round-video check, and the server then delivers a regular video.
             }
         } else {
             if type == kCMMediaType_Audio {
-                self.semaphore.wait()
                 if self.needsSwitchSampleOffset {
                     self.needsSwitchSampleOffset = false
-
+                    
                     if let lastAudioSampleTime = self.lastAudioSampleTime {
                         let videoSampleTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
                         let offset = videoSampleTime - lastAudioSampleTime
@@ -662,9 +591,8 @@ final class CameraOutput: NSObject {
                         self.lastAudioSampleTime = nil
                     }
                 }
-
+                
                 self.lastAudioSampleTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer) + CMSampleBufferGetDuration(sampleBuffer)
-                self.semaphore.signal()
             }
             videoRecorder.appendSampleBuffer(sampleBuffer)
         }
@@ -728,12 +656,8 @@ final class CameraOutput: NSObject {
     private var lastSwitchTimestamp: Double = 0.0
    
     func markPositionChange(position: Camera.Position) {
-        // Called when the user flips the camera, off both capture queues, while they are reading
-        // these two on every frame.
-        self.compositionSemaphore.wait()
         self.currentPosition = position
         self.lastSwitchTimestamp = CACurrentMediaTime()
-        self.compositionSemaphore.signal()
         
         if let videoRecorder = self.videoRecorder {
             videoRecorder.markPositionChange(position: position)

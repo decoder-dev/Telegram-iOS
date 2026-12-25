@@ -94,6 +94,7 @@ class TabController: Controller {
 final class Root {
     let context = 0
     var rootTabController: TabController? = TabController()
+    var pushedContactsController: ContactsController?
     var viewControllers: [Controller] = []
     init() { viewControllers = [rootTabController!] }
     func popToRoot(animated: Bool) { viewControllers = Array(viewControllers.prefix(1)) }

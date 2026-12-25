@@ -23,26 +23,32 @@ public extension Camera {
             switch model {
             case  .iPodTouch1, .iPodTouch2, .iPodTouch3, .iPodTouch4, .iPodTouch5, .iPodTouch6, .iPodTouch7:
                 self = .singleCamera
-            case .iPhone11, .iPhone11Pro, .iPhone11ProMax, .iPhone12, .iPhone12Mini, .iPhone12Pro, .iPhone13, .iPhone13Mini, .iPhone14:
+            case .iPhone11, .iPhone11Pro, .iPhone11ProMax, .iPhone12, .iPhone12Mini, .iPhone12Pro, .iPhone13, .iPhone13Mini:
                 self = .iPhone14
             case .iPhone12ProMax:
                 self = .iPhone12ProMax
             case .iPhone13Pro, .iPhone13ProMax:
                 self = .iPhone13Pro
+            case .iPhone14:
+                self = .iPhone14
             case .iPhone14Plus:
                 self = .iPhone14Plus
             case .iPhone14Pro:
                 self = .iPhone14Pro
             case .iPhone14ProMax:
                 self = .iPhone14ProMax
-            case .iPhone15, .iPhone16:
+            case .iPhone15:
                 self = .iPhone15
-            case .iPhone15Plus, .iPhone16Plus:
+            case .iPhone15Plus:
                 self = .iPhone15Plus
             case .iPhone15Pro:
                 self = .iPhone15Pro
             case .iPhone15ProMax:
                 self = .iPhone15ProMax
+            case .iPhone16:
+                self = .iPhone15
+            case .iPhone16Plus:
+                self = .iPhone15Plus
             case .iPhone16Pro:
                 self = .iPhone15Pro
             case .iPhone16ProMax:
@@ -68,7 +74,7 @@ public extension Camera {
                 return [0.5, 1.0, 2.5]
             case .iPhone13Pro:
                 return [0.5, 1.0, 3.0]
-            case .iPhone14, .iPhone14Plus, .iPhone15, .iPhone15Plus, .iPhone17:
+            case .iPhone14,.iPhone14Plus, .iPhone15, .iPhone15Plus, .iPhone17:
                 return [0.5, 1.0, 2.0]
             case .iPhone14Pro, .iPhone14ProMax, .iPhone15Pro:
                 return [0.5, 1.0, 2.0, 3.0]

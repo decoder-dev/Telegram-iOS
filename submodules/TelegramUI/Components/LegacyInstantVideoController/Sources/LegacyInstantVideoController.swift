@@ -200,9 +200,6 @@ public func legacyInstantVideoController(theme: PresentationTheme, forStory: Boo
                     if adjustments.trimApplied() {
                         finalDuration = adjustments.trimEndValue - adjustments.trimStartValue
                     }
-                }
-                finalDuration = min(finalDuration, 60.0)
-                if let adjustments = adjustments {
                     
                     if let dict = adjustments.dictionary(), let data = try? NSKeyedArchiver.archivedData(withRootObject: dict, requiringSecureCoding: false) {
                         let adjustmentsData = EngineMemoryBuffer(data: data)
@@ -216,8 +213,7 @@ public func legacyInstantVideoController(theme: PresentationTheme, forStory: Boo
                 }
                 
                 let resource: TelegramMediaResource
-                let sourceIsServerSafe = dimensions.width == dimensions.height && dimensions.width > 0 && dimensions.width <= 480 && duration <= 60.0
-                if let liveUploadData = liveUploadData as? LegacyLiveUploadInterfaceResult, resourceAdjustments == nil, sourceIsServerSafe, let data = try? Data(contentsOf: videoUrl) {
+                if let liveUploadData = liveUploadData as? LegacyLiveUploadInterfaceResult, resourceAdjustments == nil, let data = try? Data(contentsOf: videoUrl) {
                     resource = LocalFileMediaResource(fileId: liveUploadData.id)
                     context.engine.resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data, synchronous: true)
                 } else {

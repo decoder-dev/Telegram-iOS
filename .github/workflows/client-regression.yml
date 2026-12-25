@@ -240,10 +240,7 @@ jobs:
         if: ${{ !cancelled() }}
       - run: python3 Tests/WalletDiagnostics/run.py
         if: ${{ !cancelled() }}
-      - run: python3 Tests/Camera/round_video_layout.py
       - run: python3 Tests/Camera/round_video_upload.py
-        if: ${{ !cancelled() }}
-      - run: python3 Tests/Camera/native_zoom.py
         if: ${{ !cancelled() }}
       - run: python3 Tests/MenuPresentation/run.py
         if: ${{ !cancelled() }}
