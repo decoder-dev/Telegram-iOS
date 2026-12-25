@@ -2549,7 +2549,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             } else if avatarPeer.smallProfileImage != nil && overrideImage == nil {
                 self.avatarNode.setPeerV2(context: item.context, theme: item.presentationData.theme, peer: avatarPeer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: avatarClipStyle, synchronousLoad: synchronousLoads, displayDimensions: CGSize(width: avatarDiameter, height: avatarDiameter))
             } else {
-                self.avatarNode.setPeer(context: item.context, theme: item.presentationData.theme, peer: avatarPeer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: avatarClipStyle, synchronousLoad: synchronousLoads, displayDimensions: CGSize(width: avatarDiameter, height: avatarDiameter))
+                self.avatarNode.setPeer(context: item.context, theme: item.baseTheme ?? item.presentationData.theme, peer: avatarPeer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: avatarClipStyle, synchronousLoad: synchronousLoads, displayDimensions: CGSize(width: avatarDiameter, height: avatarDiameter))
             }
             
             if peer.isPremium && peer.id != item.context.account.peerId {
@@ -3217,8 +3217,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         messageEntities = []
                         customEmojiRanges = nil
                         richTextPreview = nil
-                        let length = (messageText as NSString).length
-                        spoilers = length == 0 ? nil : [NSRange(location: 0, length: length)]
+                        spoilers = nil
+                        // A spoiler of the original text still leaks the message length. Replace it with a
+                        // fixed placeholder so Hide Blocked Users matches its description and VoiceOver.
+                        let russian = ForkPresentationLanguage.prefersRussianStrings
+                        messageText = russian ? "Сообщение скрыто" : "Hidden message"
                     }
                     
                     contentData = .chat(itemPeer: itemPeer, threadInfo: threadInfo, peer: peer, hideAuthor: hideAuthor, messageText: messageText, messageEntities: messageEntities, spoilers: spoilers, customEmojiRanges: customEmojiRanges, richTextPreview: richTextPreview)

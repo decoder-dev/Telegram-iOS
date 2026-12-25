@@ -91,9 +91,13 @@ private final class LegacyICloudFileController: LegacyController, UIDocumentPick
     func pickerPresentationRequested(_ picker: UIViewController) {
         self.pickerPresentation.presentationRequested(picker: picker)
         
-        // A locked Files app makes the app resign active for Face ID while the picker is being presented, and
-        // the picker can be dropped then without a word to its delegate. UIKit settles presentations shortly
-        // after the scene is active again; if the picker is gone by then, the host gives up on it.
+        // The picker's presentation can be cancelled while UIKit holds it back (a Files app locked with Face ID
+        // makes the app inactive then, and with passcode auto-lock on the app lock dismisses what the root presents).
+        // The host checks once UIKit can no longer be holding it, and again shortly after the scene is active again,
+        // when UIKit has settled its presentations; a touch on the host checks too.
+        DispatchQueue.main.asyncAfter(deadline: .now() + DocumentPickerPresentation.presentationDelayLimit + 0.1, execute: { [weak self] in
+            self?.cancelIfPickerLost()
+        })
         if self.sceneActivationObserver == nil {
             self.sceneActivationObserver = NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main, using: { [weak self] _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: { [weak self] in

@@ -112,7 +112,9 @@ for mask in 0..<8 {
     precondition(saved.withUpdatedVoiceMusicPolicy(playback: false).pauseMusicOnVoiceRecording == saved.pauseMusicOnVoiceRecording)
 }
 let old = try JSONDecoder().decode(MediaInputSettings.self, from: Data(#"{"enableRaiseToSpeak":1,"pauseMusicOnRecording_v2":0}"#.utf8))
-precondition(!old.pauseMusicOnRecording && old.pauseMusicOnVoiceRecording && old.pauseMusicOnVoicePlayback)
+precondition(!old.pauseMusicOnRecording && !old.pauseMusicOnVoiceRecording && old.pauseMusicOnVoicePlayback)
+let oldOn = try JSONDecoder().decode(MediaInputSettings.self, from: Data(#"{"enableRaiseToSpeak":1,"pauseMusicOnRecording_v2":1}"#.utf8))
+precondition(oldOn.pauseMusicOnRecording && oldOn.pauseMusicOnVoiceRecording && oldOn.pauseMusicOnVoicePlayback)
 for focus in [ForkExtrasControllerFocus.top, .ninja, .ghost, .privacy, .chatList, .tabBar, .messages, .messageSending, .messageActions, .messagesMore, .voiceAndRound, .media, .profile, .profileMore, .network] {
     let page = bananaSettingsPage(focus)
     let parsed = bananaSettingsLinkTarget("bananagram/" + page + "/1508")!

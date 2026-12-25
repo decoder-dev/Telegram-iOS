@@ -22,10 +22,12 @@ public struct MediaInputSettings: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: StringCodingKey.self)
 
-        self.pauseMusicOnVoiceRecording = try container.decodeIfPresent(Bool.self, forKey: "pauseMusicOnVoiceRecording") ?? true
-        self.pauseMusicOnVoicePlayback = try container.decodeIfPresent(Bool.self, forKey: "pauseMusicOnVoicePlayback") ?? true
         self.enableRaiseToSpeak = (try container.decode(Int32.self, forKey: "enableRaiseToSpeak")) != 0
         self.pauseMusicOnRecording = (try container.decodeIfPresent(Int32.self, forKey: "pauseMusicOnRecording_v2") ?? 1) != 0
+        // Existing installs stored one pause-music flag. When the voice-specific key is absent, keep that choice
+        // instead of turning pause-music back on for users who had already disabled it.
+        self.pauseMusicOnVoiceRecording = try container.decodeIfPresent(Bool.self, forKey: "pauseMusicOnVoiceRecording") ?? self.pauseMusicOnRecording
+        self.pauseMusicOnVoicePlayback = try container.decodeIfPresent(Bool.self, forKey: "pauseMusicOnVoicePlayback") ?? true
     }
     
     public func encode(to encoder: Encoder) throws {

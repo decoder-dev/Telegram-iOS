@@ -868,7 +868,11 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                             }
                         }
                     }, error: { [weak self] _ in
-                        self?.failVideoRecording()
+                        self?.stopRecordingStartWatchdog()
+                        if let self, let controller = self.getController() {
+                            controller.isAwaitingFirstRecordedFrame = false
+                            controller.completion(nil, nil, nil, nil)
+                        }
                     }))
                 }
             }
@@ -887,7 +891,6 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                 return
             }
             self.cancelVideoRecording()
-            controller.requestDismiss(animated: false)
             controller.completion(nil, nil, nil, nil)
         }
         

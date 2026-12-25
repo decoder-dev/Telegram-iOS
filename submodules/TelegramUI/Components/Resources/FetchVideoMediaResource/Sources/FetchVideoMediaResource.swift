@@ -221,6 +221,33 @@ public func videoMediaResourceEditorValues(adjustments: VideoMediaResourceAdjust
     return (nil, nil)
 }
 
+/// Round videos must never fall back to a regular conversion: the server then drops `round_message`.
+/// Detect them from decoded editor values, a legacy video-message preset, or a surviving JSON/legacy marker
+/// when the full adjustments blob cannot be read.
+func videoMediaResourceAdjustmentsAreRoundVideo(adjustments: VideoMediaResourceAdjustments, decoded: (values: MediaEditorValues?, legacy: TGVideoEditAdjustments?)) -> Bool {
+    if decoded.values?.qualityPreset == .videoMessage {
+        return true
+    }
+    if decoded.legacy?.preset == TGMediaVideoConversionPresetVideoMessage {
+        return true
+    }
+    let data = adjustments.data.makeData()
+    if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        if let preset = json["qualityPreset"] as? NSNumber, preset.int32Value == MediaQualityPreset.videoMessage.rawValue {
+            return true
+        }
+        if json["videoMessageEncoding"] != nil {
+            return true
+        }
+    }
+    if let dict = legacy_unarchiveDeprecated(data: data) as? [AnyHashable: Any] {
+        if let preset = dict["preset"] as? NSNumber, preset.int32Value == Int32(TGMediaVideoConversionPresetVideoMessage.rawValue) {
+            return true
+        }
+    }
+    return false
+}
+
 private let streamingChatVideoUploadMinimumSize: Int64 = 10 * 1024 * 1024
 private let streamingVideoUploadChunkSize: Int64 = 512 * 1024
 
@@ -289,7 +316,7 @@ private func finishStoryVideoExport(
     subscriber.putCompletion()
 }
 
-public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibraryMediaResource, alwaysUseModernPipeline: Bool = true) -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError> {
+public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibraryMediaResource, alwaysUseModernPipeline: Bool = true, useStreamingStoryVideoWriter: Bool = false, useStreamingChatVideoWriter: Bool = false) -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError> {
     let signal = Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError> { subscriber in
         subscriber.putNext(.reset)
         let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [resource.localIdentifier], options: nil)
@@ -394,13 +421,9 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
 //                            }
                         }
                     }
-                    if isStory && mediaEditorValues == nil {
-                        Logger.shared.log("StoryUpload", "Library video has invalid adjustments")
-                        subscriber.putError(.generic)
-                        return
-                    }
-                    if case .compress(.some) = resource.conversion, mediaEditorValues == nil && adjustments == nil {
-                        Logger.shared.log("VideoUpload", "Library video has invalid adjustments")
+                    if case let .compress(.some(adjustmentsValue)) = resource.conversion, mediaEditorValues == nil, adjustments == nil, videoMediaResourceAdjustmentsAreRoundVideo(adjustments: adjustmentsValue, decoded: (mediaEditorValues, adjustments)) {
+                        // Unreadable round-video adjustments must not convert as a regular video.
+                        Logger.shared.log("VideoUpload", "Library round video has invalid adjustments")
                         subscriber.putError(.generic)
                         return
                     }
@@ -409,7 +432,7 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
                     if let mediaEditorValues {
                         let duration: Double = avAsset.duration.seconds
                         var configuration = recommendedVideoExportConfiguration(values: mediaEditorValues, duration: duration, frameRate: 30.0)
-                        configuration.useStreamingWriter = true
+                        configuration.useStreamingWriter = isStory ? useStreamingStoryVideoWriter : useStreamingChatVideoWriter
                         let videoExport = MediaEditorVideoExport(postbox: postbox, subject: .video(asset: avAsset, isStory: isStory), configuration: configuration, outputPath: tempFile.path)
                         let streamingHeaderEnd = Atomic<Int64>(value: 0)
                         let streamingMinimumSize = isStory ? 0 : streamingChatVideoUploadMinimumSize
@@ -605,15 +628,9 @@ public func fetchLocalFileVideoMediaResource(postbox: Postbox, resource: LocalFi
             mediaEditorValues = decoded.values
             adjustments = decoded.legacy
         }
-        if isStory && mediaEditorValues == nil {
-            Logger.shared.log("StoryUpload", "Local video has invalid adjustments")
-            subscriber.putError(.generic)
-            return EmptyDisposable
-        }
-        if resource.adjustments != nil && mediaEditorValues == nil && adjustments == nil {
-            // Unreadable adjustments used to convert as a regular video. A round video sent that way
-            // loses `round_message` on the server.
-            Logger.shared.log("VideoUpload", "Local video has invalid adjustments")
+        if let videoAdjustments = resource.adjustments, mediaEditorValues == nil, adjustments == nil, videoMediaResourceAdjustmentsAreRoundVideo(adjustments: videoAdjustments, decoded: (mediaEditorValues, adjustments)) {
+            // Unreadable round-video adjustments used to convert as a regular video and lose `round_message`.
+            Logger.shared.log("VideoUpload", "Local round video has invalid adjustments")
             subscriber.putError(.generic)
             return EmptyDisposable
         }
@@ -635,7 +652,7 @@ public func fetchLocalFileVideoMediaResource(postbox: Postbox, resource: LocalFi
             }
             
             var configuration = recommendedVideoExportConfiguration(values: mediaEditorValues, duration: duration, frameRate: 30.0)
-            configuration.useStreamingWriter = true
+            configuration.useStreamingWriter = isStory ? useStreamingStoryVideoWriter : useStreamingChatVideoWriter
             let videoExport = MediaEditorVideoExport(postbox: postbox, subject: subject, configuration: configuration, outputPath: tempFile.path)
             let streamingHeaderEnd = Atomic<Int64>(value: 0)
             let streamingMinimumSize = isStory ? 0 : streamingChatVideoUploadMinimumSize

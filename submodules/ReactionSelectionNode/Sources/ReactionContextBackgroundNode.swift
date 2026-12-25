@@ -43,7 +43,8 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
     struct GlassParams {
         var isDark: Bool
         var isTinted: Bool
-        /// The tail's two drops in glass too (the chat context menu in the bubble-free mode); other glass bars have none.
+        /// The tail's two drops in glass too. Official 13.5 draws them unless `glassHasTail` is off
+        /// (stories and video chats). Chat long-press Tapbacks still hide the tail through `displayTail`.
         var hasTail: Bool
         
         init(isDark: Bool, isTinted: Bool, hasTail: Bool = false) {

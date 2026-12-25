@@ -239,7 +239,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
             let needed = GhostSettings.profileV2 && self.isCurrentlyInHierarchy && self.component?.isAvatarExpanded == false && self.orbitFraction < 0.001 && !self.iconLayers.isEmpty
             if needed, self.orbitLink == nil {
                 let link = CADisplayLink(target: OrbitTarget(view: self), selector: #selector(OrbitTarget.tick))
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30.0, maximum: 60.0, preferred: 60.0)
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60.0, maximum: 120.0, preferred: 120.0)
                 link.add(to: .main, forMode: .common)
                 self.orbitLink = link
             } else if !needed, let link = self.orbitLink {
