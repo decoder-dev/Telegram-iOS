@@ -36,7 +36,6 @@ import TelegramUIPreferences
 import ShareWithPeersScreen
 import ChatEmptyNode
 import NewsScreen
-import AnvaThreadsScreen
 import AlertUI
 import PresentationDataUtils
 
@@ -88,7 +87,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     private weak var pushedContactsController: ContactsController?
     
     public var contactsController: ContactsController?
-    public var anvaThreadsController: AnvaThreadsScreen?
     public var callListController: CallListController?
     public var chatListController: ChatListController?
     public var accountSettingsController: PeerInfoScreen?
@@ -220,7 +218,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.setViewControllers([], animated: false)
 
         self.contactsController = nil
-        self.anvaThreadsController = nil
         self.callListController = nil
         self.newsController = nil
         self.chatListController = nil
@@ -464,15 +461,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.chatListController?.activateCompose()
     }
     
-    public func openAnvaBotNewThread(botPeerId: EnginePeer.Id? = nil, sharedLink: URL? = nil, sharedPhotos: [UIImage] = []) {
-        guard let rootTabController = self.rootTabController, let anvaThreadsController = self.anvaThreadsController else { return }
-        self.popToRoot(animated: false)
-        if let index = rootTabController.controllers.firstIndex(where: { $0 === anvaThreadsController }) { rootTabController.selectedIndex = index }
-        anvaThreadsController.openBotNewThread(botPeerId: botPeerId, sharedLink: sharedLink, presentPhotoPreview: sharedPhotos.isEmpty ? nil : { chat in
-            (chat as? ChatControllerImpl)?.displayPasteMenu(sharedPhotos.map { .image($0) }, isFromSystemShare: true)
-        })
-    }
-
     public func openRootCamera() {
         guard let controller = self.viewControllers.last as? ViewController else {
             return

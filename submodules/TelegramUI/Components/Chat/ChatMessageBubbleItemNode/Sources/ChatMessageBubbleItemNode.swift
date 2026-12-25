@@ -20,7 +20,6 @@ import Emoji
 import PersistentStringHash
 import GridMessageSelectionNode
 import AppBundle
-import AnvaThreadsScreen
 import Markdown
 import TelegramStringFormatting
 import WallpaperBackgroundNode
@@ -1093,7 +1092,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                         for other in strongSelf.contentNodes where other !== textNode {
                             other.resignTextSelection()
                         }
-                        let title = AnvaStrings.messageActionsTitle(strings: item.presentationData.strings)
+                        let title = item.presentationData.strings.Conversation_ContextMenuMore
                         let point = strongSelf.view.convert(location, to: textNode.view)
                         if textNode.selectText(at: point, messageAction: (title: title, perform: { [weak strongSelf] in
                             guard let strongSelf, let item = strongSelf.item,

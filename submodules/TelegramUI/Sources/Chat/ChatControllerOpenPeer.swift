@@ -23,7 +23,6 @@ import ContextUI
 import AlertUI
 import PresentationDataUtils
 import UndoUI
-import AnvaThreadsScreen
 import TelegramCallsUI
 import TelegramNotices
 import GameUI
@@ -501,7 +500,7 @@ extension ChatControllerImpl {
                   let peer = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramUser,
                   let botInfo = peer.botInfo,
                   botInfo.flags.contains(.hasForum), botInfo.flags.contains(.forumManagedByUser) {
-            items.append(.action(ContextMenuActionItem(text: AnvaStrings.newThreadMenuTitle(strings: strings), icon: { theme in
+            items.append(.action(ContextMenuActionItem(text: strings.Chat_NewThreadInfo_Title, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.contextMenu.primaryColor)
             }, action: { [weak self] action in
                 action.dismissWithResult(.default)

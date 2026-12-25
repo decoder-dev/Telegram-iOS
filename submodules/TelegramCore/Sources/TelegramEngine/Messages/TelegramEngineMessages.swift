@@ -849,63 +849,6 @@ public extension TelegramEngine {
             }
         }
 
-        public func botThreadSummaries(peerIds: Set<EnginePeer.Id>) -> Signal<(summaries: [EnginePeer.Id: [Int64: EngineBotThreadSummary]], isLoading: Bool), NoError> {
-            if peerIds.isEmpty {
-                return .single(([:], false))
-            }
-            let sortedPeerIds = Array(peerIds)
-            let keys: [PostboxViewKey] = sortedPeerIds.map { peerId in
-                .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents())
-            }
-            return self.account.postbox.combinedView(keys: keys)
-            |> map { views -> (summaries: [EnginePeer.Id: [Int64: EngineBotThreadSummary]], isLoading: Bool) in
-                var result: [EnginePeer.Id: [Int64: EngineBotThreadSummary]] = [:]
-                var isLoading = false
-                for peerId in sortedPeerIds {
-                    let key: PostboxViewKey = .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents())
-                    if let view = views.views[key] as? MessageHistoryThreadIndexView {
-                        isLoading = isLoading || view.isLoading
-                        var peerThreads: [Int64: EngineBotThreadSummary] = [:]
-                        for item in view.items {
-                            let data = item.info.get(MessageHistoryThreadData.self)
-                            let topMessage = item.topMessage.map(EngineMessage.init)
-                            let timestamp = item.topMessage?.timestamp ?? item.index.timestamp
-                            peerThreads[item.id] = EngineBotThreadSummary(
-                                data: data,
-                                topMessage: topMessage,
-                                timestamp: timestamp,
-                                draft: item.embeddedInterfaceState.flatMap(EngineBotChatDraft.init(storedState:))
-                            )
-                        }
-                        result[peerId] = peerThreads
-                    }
-                }
-                return (result, isLoading)
-            }
-        }
-
-        /// Observes saved drafts by conversation, including topics outside the loaded forum list.
-        public func botChatDrafts(conversations: [(peerId: EnginePeer.Id, threadId: Int64?)]) -> Signal<[EnginePeer.Id: [Int64?: EngineBotChatDraft]], NoError> {
-            guard !conversations.isEmpty else {
-                return .single([:])
-            }
-            let keys = conversations.map { PostboxViewKey.chatInterfaceState(peerId: $0.peerId, threadId: $0.threadId) }
-            return self.account.postbox.combinedView(keys: keys)
-            |> map { views -> [EnginePeer.Id: [Int64?: EngineBotChatDraft]] in
-                var drafts: [EnginePeer.Id: [Int64?: EngineBotChatDraft]] = [:]
-                for (conversation, key) in zip(conversations, keys) {
-                    guard let view = views.views[key] as? ChatInterfaceStateView,
-                          let storedState = view.value,
-                          let draft = EngineBotChatDraft(storedState: storedState) else {
-                        continue
-                    }
-                    drafts[conversation.peerId, default: [:]][conversation.threadId] = draft
-                }
-                return drafts
-            }
-            |> distinctUntilChanged
-        }
-
         public func callList(scope: EngineCallList.Scope, index: EngineMessage.Index, itemCount: Int) -> Signal<EngineCallList, NoError> {
             return self.account.viewTracker.callListView(
                 type: scope == .all ? .all : .missed,

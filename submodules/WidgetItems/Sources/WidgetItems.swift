@@ -401,7 +401,7 @@ public extension WidgetPresentationData {
         autodeleteTimerUpdated: "Auto-delete timer updated",
         autodeleteTimerRemoved: "Auto-delete timer disabled",
         generalLockedTitle: "Locked",
-        generalLockedText: "Open Anva Chat and enter passcode to edit widget.",
+        generalLockedText: "Open BananaGram and enter passcode to edit widget.",
         chatSavedMessages: "Saved Messages"
     )
 }
