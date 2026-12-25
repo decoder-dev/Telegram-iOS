@@ -11,6 +11,27 @@ func localIdForResource(_ resource: MediaResource) -> Int64? {
     return nil
 }
 
+/// Telegram classifies round videos only for a small-part `inputFile` upload.
+/// `inputFileBig` makes the server drop `round_message` and deliver a regular video.
+func multipartUploadResultUsesBigFile(_ result: MultipartUploadResult) -> Bool {
+    switch result {
+        case .progress, .inputSecretFile:
+            return false
+        case let .inputFile(file):
+            if case .inputFileBig = file {
+                return true
+            }
+            return false
+    }
+}
+
+func preuploadResultCanBeReused(_ result: MultipartUploadResult, forceNoBigParts: Bool) -> Bool {
+    if forceNoBigParts && multipartUploadResultUsesBigFile(result) {
+        return false
+    }
+    return true
+}
+
 private struct PreuploadKey: Hashable {
     let id: Int64
     let encrypted: Bool
@@ -81,7 +102,7 @@ private final class MessageMediaPreuploadManagerContext {
             self.uploadContexts[id] = context
             context.disposable.set(multipartUpload(network: network, postbox: postbox, source: .custom(source |> map { data in
                 return data.mediaResourceData
-            }), encrypt: encrypt, tag: tag, hintFileSize: nil, hintFileIsLarge: !encrypt, forceNoBigParts: false).start(next: { [weak self, weak context] next in
+            }), encrypt: encrypt, tag: tag, hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false).start(next: { [weak self, weak context] next in
                 queue.async {
                     if let strongSelf = self, let context, strongSelf.uploadContexts[id] === context {
                         switch next {
@@ -135,6 +156,12 @@ private final class MessageMediaPreuploadManagerContext {
                 if case let .resource(resource) = source, let id = localIdForResource(resource.resource).map({ PreuploadKey(id: $0, encrypted: encrypt) }), let context = strongSelf.uploadContexts[id] {
                     strongSelf.cancelGrace(context)
                     if let result = context.result {
+                        if !preuploadResultCanBeReused(result, forceNoBigParts: forceNoBigParts) {
+                            // Live preupload started without forceNoBigParts and finished as
+                            // inputFileBig. Round videos must re-upload with small parts.
+                            strongSelf.scheduleGraceIfEmpty(id: id)
+                            return startDirectUpload()
+                        }
                         subscriber.putNext(.progress(1.0))
                         subscriber.putNext(result)
                         subscriber.putCompletion()
@@ -147,6 +174,10 @@ private final class MessageMediaPreuploadManagerContext {
                     let fallback = MetaDisposable()
                     let index = context.subscribers.add({ next in
                         guard let next else {
+                            fallback.set(startDirectUpload())
+                            return
+                        }
+                        if !preuploadResultCanBeReused(next, forceNoBigParts: forceNoBigParts) {
                             fallback.set(startDirectUpload())
                             return
                         }

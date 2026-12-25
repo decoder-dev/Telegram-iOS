@@ -146,6 +146,34 @@ class RoundVideoUploadTests(unittest.TestCase):
         self.assertIn("guard let videoRecorder = self.requestVideoRecorder(existingVideo: video) else {", recording)
         self.assertIn("self.sendMessages(transformedMessages)", recording)
 
+    def test_live_preupload_does_not_force_big_parts_or_reuse_input_file_big(self):
+        # Live upload of a recording longer than 1.5 s starts MessageMediaPreuploadManager.add.
+        # hintFileIsLarge: true makes MultipartUpload emit inputFileBig even for a 200 KB clip,
+        # and Telegram then drops round_message. Official 13.5 keeps hintFileIsLarge: false and
+        # lets MultipartUpload upgrade only after the file actually exceeds 10 MB.
+        preupload = read("submodules/TelegramCore/Sources/State/MessageMediaPreuploadManager.swift")
+        add = preupload[preupload.index("func add(network: Network, postbox: Postbox, id: Int64"):]
+        add = add[:add.index("func upload(network: Network, postbox: Postbox, source: MultipartUploadSource")]
+        self.assertIn("hintFileIsLarge: false, forceNoBigParts: false", add)
+        self.assertNotIn("hintFileIsLarge: !encrypt", add)
+
+        upload = preupload[preupload.index("func upload(network: Network, postbox: Postbox, source: MultipartUploadSource"):]
+        self.assertIn("preuploadResultCanBeReused(result, forceNoBigParts: forceNoBigParts)", upload)
+        self.assertIn("preuploadResultCanBeReused(next, forceNoBigParts: forceNoBigParts)", upload)
+        self.assertIn("return startDirectUpload()", upload)
+
+        send = read("submodules/TelegramCore/Sources/PendingMessages/PendingMessageUploadedContent.swift")
+        self.assertIn("forceNoBigParts: forceNoBigParts || isCloudRoundVideo", send)
+
+        cloud = read("submodules/TelegramCore/Sources/PendingMessages/UploadMediaToCloud.swift")
+        self.assertIn("forceNoBigParts: isCloudRoundVideo", cloud)
+        self.assertIn("let isCloudRoundVideo = file.isInstantVideo", cloud)
+
+        multipart = read("submodules/TelegramCore/Sources/Network/MultipartUpload.swift")
+        self.assertIn("} else if hintFileIsLarge, !forceNoBigParts {", multipart)
+        self.assertIn("if resourceData.size > 10 * 1024 * 1024, !self.forceNoBigParts {", multipart)
+        self.assertIn("Api.InputFile.inputFileBig", multipart)
+
 
 if __name__ == "__main__":
     unittest.main()
