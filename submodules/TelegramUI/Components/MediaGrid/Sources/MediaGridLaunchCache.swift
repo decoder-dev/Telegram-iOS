@@ -108,7 +108,7 @@ public final class MediaGridLaunchCache {
         self.pixelSize = pixelSize
     }
 
-    public static func coverage(screenSize: CGSize, scale: CGFloat, spacing: CGFloat = 1.0, cellAspect: CGFloat = 1.0) -> Coverage {
+    public static func coverage(screenSize: CGSize, scale: CGFloat, spacing: CGFloat = 3.0, cellAspect: CGFloat = 1.0) -> Coverage {
         let short = min(screenSize.width, screenSize.height)
         let long = max(screenSize.width, screenSize.height)
         var capacity = 0

@@ -69,12 +69,34 @@ class RoundVideoUploadTests(unittest.TestCase):
         self.assertIn("guard let resourceAdjustments else", source)
         self.assertIn("let exportSide = min(exportWidth, exportHeight, RoundVideoRecordingProfile.maximumOutputSide)", source)
         self.assertIn("qualityPreset: .videoMessage", source)
-        helper = source[source.index("private func roundVideoRecordingNeedsExport"):source.index("struct CameraState")]
+        helper = source[source.index("private func roundVideoTrackSizeIsServerSafe"):source.index("struct CameraState")]
         self.assertIn("dimensions.width != dimensions.height", helper)
         self.assertIn("dimensions.width > maximumSide", helper)
         self.assertIn("duration > RoundVideoRecordingProfile.maximumDuration", helper)
         self.assertIn("asset.tracks(withMediaType: .video)", helper)
-        self.assertIn("abs(width - height) > 1.0", helper)
+        self.assertIn("width < 1.0 || height < 1.0", helper)
+        self.assertIn("CMVideoFormatDescriptionGetDimensions", helper)
+        self.assertIn("if !sawFormatSize", helper)
+        self.assertIn("if hasAdjustments {", source)
+        self.assertIn("liveUploadData = nil", source)
+
+        def track_safe(width, height, maximum_side=480.0):
+            if width < 1.0 or height < 1.0:
+                return False
+            if abs(width - height) > 1.0:
+                return False
+            if max(width, height) > maximum_side + 0.5:
+                return False
+            return True
+
+        # An unread AVAsset track reports 0×0. The old check treated that as square
+        # (`abs(0 - 0) > 1` is false) and uploaded the unverified file.
+        self.assertFalse(track_safe(0, 0))
+        self.assertFalse(track_safe(1920, 1080))
+        self.assertFalse(track_safe(1920, 1440))
+        self.assertFalse(track_safe(640, 640))
+        self.assertTrue(track_safe(400, 400))
+        self.assertTrue(track_safe(480, 480))
 
     def test_gallery_and_legacy_paths_clamp_duration_and_square(self):
         picker = read("submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift")

@@ -240,6 +240,10 @@ final class MediaPickerGridCellLayer: MediaGridCellLayer {
                 let spoilerLayer = self.makeImageLayer(nil)
                 spoilerLayer.contentsGravity = .resizeAspectFill
                 spoilerLayer.masksToBounds = true
+                spoilerLayer.cornerRadius = 10.0
+                if #available(iOS 13.0, *) {
+                    spoilerLayer.cornerCurve = .continuous
+                }
                 self.insertSublayer(spoilerLayer, at: 0)
                 self.spoilerLayer = spoilerLayer
             }

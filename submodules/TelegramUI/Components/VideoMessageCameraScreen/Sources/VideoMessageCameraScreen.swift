@@ -395,26 +395,54 @@ private func storeUneditedVideoMessage(
 
 /// Telegram keeps `round_message` only for a square file of at most 480 px and at most 60 s.
 /// Anything else is delivered as a regular video, even when the client set `.instantRoundVideo`.
+/// An unread track reports a zero size; that used to pass the square check (`0 == 0`) and the
+/// unverified file, including a dual-camera CameraLegacy capture, was uploaded as-is.
+private func roundVideoTrackSizeIsServerSafe(width: CGFloat, height: CGFloat, maximumSide: CGFloat) -> Bool {
+    if width < 1.0 || height < 1.0 {
+        return false
+    }
+    if abs(width - height) > 1.0 {
+        return false
+    }
+    if max(width, height) > maximumSide + 0.5 {
+        return false
+    }
+    return true
+}
+
 private func roundVideoRecordingNeedsExport(path: String, dimensions: PixelDimensions, duration: Double) -> Bool {
     let maximumSide = Int32(RoundVideoRecordingProfile.maximumOutputSide)
     if dimensions.width != dimensions.height || dimensions.width <= 0 || dimensions.width > maximumSide {
         return true
     }
-    if !duration.isFinite || duration > RoundVideoRecordingProfile.maximumDuration {
+    if !duration.isFinite || duration <= 0.0 || duration > RoundVideoRecordingProfile.maximumDuration {
         return true
     }
     let asset = AVURLAsset(url: URL(fileURLWithPath: path))
     let assetDuration = asset.duration.seconds
-    if assetDuration.isFinite && assetDuration > RoundVideoRecordingProfile.maximumDuration {
+    if assetDuration.isFinite && (assetDuration <= 0.0 || assetDuration > RoundVideoRecordingProfile.maximumDuration) {
         return true
     }
     guard let track = asset.tracks(withMediaType: .video).first else {
         return true
     }
-    let transformed = track.naturalSize.applying(track.preferredTransform)
-    let width = abs(transformed.width)
-    let height = abs(transformed.height)
-    if abs(width - height) > 1.0 || max(width, height) > CGFloat(maximumSide) + 0.5 {
+    let natural = track.naturalSize
+    let transformed = natural.applying(track.preferredTransform)
+    if !roundVideoTrackSizeIsServerSafe(width: abs(natural.width), height: abs(natural.height), maximumSide: CGFloat(maximumSide)) {
+        return true
+    }
+    if !roundVideoTrackSizeIsServerSafe(width: abs(transformed.width), height: abs(transformed.height), maximumSide: CGFloat(maximumSide)) {
+        return true
+    }
+    var sawFormatSize = false
+    for case let description as CMFormatDescription in track.formatDescriptions {
+        let formatSize = CMVideoFormatDescriptionGetDimensions(description)
+        sawFormatSize = true
+        if !roundVideoTrackSizeIsServerSafe(width: CGFloat(formatSize.width), height: CGFloat(formatSize.height), maximumSide: CGFloat(maximumSide)) {
+            return true
+        }
+    }
+    if !sawFormatSize {
         return true
     }
     return false
@@ -3064,7 +3092,11 @@ public class VideoMessageCameraScreen: ViewController {
      
                 let resource: TelegramMediaResource
                 let liveUploadData: LegacyLiveUploadInterfaceResult?
-                if let current = self.node.currentLiveUploadData {
+                if hasAdjustments {
+                    // A live upload of an unverified recording must not be reused: the server drops
+                    // `round_message` when that file is not a square of at most 480 px.
+                    liveUploadData = nil
+                } else if let current = self.node.currentLiveUploadData {
                     liveUploadData = current
                 } else {
                     liveUploadData = self.node.liveUploadInterface?.fileUpdated(true) as? LegacyLiveUploadInterfaceResult

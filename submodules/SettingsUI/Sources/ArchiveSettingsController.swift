@@ -644,8 +644,10 @@ func archiveSettingsController(context: AccountContext, page: ArchiveSettingsPag
     |> map { presentationData, settings, appConfiguration, accountPeer, archiveSettingsPreference, passwordOverride, _, hiddenAccountRows, lockTargetsOverride -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
 
-        let updatedTheme = presentationData.theme.withModalBlocksBackground()
-        presentationData = presentationData.withUpdated(theme: updatedTheme)
+        if case .main = page {
+            let updatedTheme = presentationData.theme.withModalBlocksBackground()
+            presentationData = presentationData.withUpdated(theme: updatedTheme)
+        }
 
         let title: String
         switch page {

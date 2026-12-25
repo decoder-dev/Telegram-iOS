@@ -7,6 +7,7 @@ import TelegramPresentationData
 
 final class PeerInfoScreenItemSectionContainerNode: ASDisplayNode {
     private let backgroundNode: ASDisplayNode
+    private let rimNode: ASDisplayNode
     private let topSeparatorNode: ASDisplayNode
     private let bottomSeparatorNode: ASDisplayNode
     private let itemContainerNode: ASDisplayNode
@@ -17,6 +18,10 @@ final class PeerInfoScreenItemSectionContainerNode: ASDisplayNode {
     override init() {
         self.backgroundNode = ASDisplayNode()
         self.backgroundNode.isLayerBacked = true
+
+        self.rimNode = ASDisplayNode()
+        self.rimNode.isLayerBacked = true
+        self.rimNode.isUserInteractionEnabled = false
         
         self.topSeparatorNode = ASDisplayNode()
         self.topSeparatorNode.isLayerBacked = true
@@ -31,12 +36,34 @@ final class PeerInfoScreenItemSectionContainerNode: ASDisplayNode {
         
         self.addSubnode(self.backgroundNode)
         self.addSubnode(self.itemContainerNode)
+        self.addSubnode(self.rimNode)
         self.addSubnode(self.topSeparatorNode)
         self.addSubnode(self.bottomSeparatorNode)
     }
     
     func update(context: AccountContext, width: CGFloat, safeInsets: UIEdgeInsets, hasCorners: Bool, presentationData: PresentationData, items: [PeerInfoScreenItem], transition: ContainedViewLayoutTransition) -> CGFloat {
-        self.backgroundNode.backgroundColor = presentationData.theme.list.itemBlocksBackgroundColor
+        let dark = presentationData.theme.overallDarkAppearance
+        let baseFill = presentationData.theme.list.itemBlocksBackgroundColor
+        if hasCorners {
+            self.backgroundNode.backgroundColor = baseFill.withAlphaComponent(dark ? 0.56 : 0.72)
+            self.backgroundNode.cornerRadius = 12.0
+            self.backgroundNode.clipsToBounds = true
+            self.rimNode.isHidden = false
+            self.rimNode.backgroundColor = .clear
+            self.rimNode.cornerRadius = 12.0
+            self.rimNode.borderWidth = 1.0
+            self.rimNode.borderColor = (dark ? UIColor(white: 1.0, alpha: 0.22) : UIColor(white: 1.0, alpha: 0.70)).cgColor
+        } else {
+            self.backgroundNode.backgroundColor = baseFill
+            self.backgroundNode.cornerRadius = 0.0
+            self.backgroundNode.clipsToBounds = false
+            self.rimNode.isHidden = true
+            self.rimNode.borderWidth = 0.0
+        }
+        if #available(iOS 13.0, *) {
+            self.backgroundNode.layer.cornerCurve = .continuous
+            self.rimNode.layer.cornerCurve = .continuous
+        }
         self.topSeparatorNode.backgroundColor = presentationData.theme.list.itemBlocksSeparatorColor
         self.bottomSeparatorNode.backgroundColor = presentationData.theme.list.itemBlocksSeparatorColor
         
@@ -123,7 +150,9 @@ final class PeerInfoScreenItemSectionContainerNode: ASDisplayNode {
         }
         
         transition.updateFrame(node: self.itemContainerNode, frame: CGRect(origin: CGPoint(), size: CGSize(width: width, height: contentHeight)))
-        transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: contentWithBackgroundOffset), size: CGSize(width: width, height: max(0.0, contentWithBackgroundHeight - contentWithBackgroundOffset))))
+        let backgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: contentWithBackgroundOffset), size: CGSize(width: width, height: max(0.0, contentWithBackgroundHeight - contentWithBackgroundOffset)))
+        transition.updateFrame(node: self.backgroundNode, frame: backgroundFrame)
+        transition.updateFrame(node: self.rimNode, frame: backgroundFrame)
         transition.updateFrame(node: self.topSeparatorNode, frame: CGRect(origin: CGPoint(x: 0.0, y: contentWithBackgroundOffset - UIScreenPixel), size: CGSize(width: width, height: UIScreenPixel)))
         transition.updateFrame(node: self.bottomSeparatorNode, frame: CGRect(origin: CGPoint(x: 0.0, y: contentWithBackgroundHeight), size: CGSize(width: width, height: UIScreenPixel)))
         

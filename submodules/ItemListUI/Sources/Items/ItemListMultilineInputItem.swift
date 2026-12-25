@@ -196,7 +196,7 @@ public class ItemListMultilineInputItemNode: ListViewItemNode, ASEditableTextNod
                     itemBackgroundColor = item.presentationData.theme.list.plainBackgroundColor
                     itemSeparatorColor = item.presentationData.theme.list.itemPlainSeparatorColor
                 case .blocks:
-                    itemBackgroundColor = item.presentationData.theme.list.itemBlocksBackgroundColor
+                    itemBackgroundColor = itemListGlassBlocksFillColor(theme: item.presentationData.theme, systemStyle: item.systemStyle)
                     itemSeparatorColor = item.presentationData.theme.list.itemBlocksSeparatorColor
             }
             

@@ -22,6 +22,7 @@ open class MediaGridCellLayer: CALayer {
     private(set) var thumbnailPixelWidth: CGFloat = 0.0
     private(set) var thumbnailPixelSize: CGFloat = 0.0
     private(set) var launchCoverage: CGFloat = 0.0
+    private var photoLayer = CALayer()
 
     public var displayedImage: UIImage? {
         return self.sharpImage
@@ -33,8 +34,8 @@ open class MediaGridCellLayer: CALayer {
 
     public override init() {
         super.init()
-        self.masksToBounds = true
-        self.contentsGravity = .resizeAspectFill
+        self.masksToBounds = false
+        self.installPhotoLayer()
     }
 
     public override init(layer: Any) {
@@ -42,6 +43,69 @@ open class MediaGridCellLayer: CALayer {
         if let other = layer as? MediaGridCellLayer {
             self.index = other.index
         }
+        if let copied = self.sublayers?.first(where: { $0.name == "photo" }) {
+            self.photoLayer = copied
+        } else {
+            self.installPhotoLayer()
+        }
+        self.masksToBounds = false
+    }
+
+    private func installPhotoLayer() {
+        self.photoLayer.name = "photo"
+        self.photoLayer.masksToBounds = true
+        self.photoLayer.cornerRadius = 10.0
+        if #available(iOS 13.0, *) {
+            self.photoLayer.cornerCurve = .continuous
+        }
+        self.photoLayer.contentsGravity = .resizeAspectFill
+        self.photoLayer.contentsScale = super.contentsScale
+        if self.photoLayer.superlayer !== self {
+            self.insertSublayer(self.photoLayer, at: 0)
+        }
+    }
+
+    open override var contents: Any? {
+        get {
+            return self.photoLayer.contents
+        }
+        set {
+            self.photoLayer.contents = newValue
+        }
+    }
+
+    open override var contentsRect: CGRect {
+        get {
+            return self.photoLayer.contentsRect
+        }
+        set {
+            self.photoLayer.contentsRect = newValue
+        }
+    }
+
+    open override var contentsScale: CGFloat {
+        get {
+            return self.photoLayer.contentsScale
+        }
+        set {
+            self.photoLayer.contentsScale = newValue
+            super.contentsScale = newValue
+        }
+    }
+
+    open override var contentsGravity: CALayerContentsGravity {
+        get {
+            return self.photoLayer.contentsGravity
+        }
+        set {
+            self.photoLayer.contentsGravity = newValue
+        }
+    }
+
+    open override func layoutSublayers() {
+        super.layoutSublayers()
+        self.photoLayer.frame = self.bounds
+        self.photoLayer.cornerRadius = 10.0
     }
 
     public required init?(coder: NSCoder) {

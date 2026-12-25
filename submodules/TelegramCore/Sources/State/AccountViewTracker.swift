@@ -2404,7 +2404,7 @@ public final class AccountViewTracker {
                     let timestamp = CFAbsoluteTimeGetCurrent()
                     if context.timestamp == nil || abs(context.timestamp! - timestamp) > 60.0 * 60.0 {
                         context.timestamp = timestamp
-                        context.disposable.set(updatedFeaturedStickerPacks(network: account.network, postbox: account.postbox, category: .stickerPacks).start())
+                        context.disposable.set((Signal<Void, NoError>.complete() |> delay(1.25, queue: self.queue) |> then(updatedFeaturedStickerPacks(network: account.network, postbox: account.postbox, category: .stickerPacks))).start())
                     }
                     
                     let index = context.subscribers.add(Void())

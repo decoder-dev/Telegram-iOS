@@ -182,6 +182,7 @@ final class MediaPickerGridItemNode: GridItemNode {
         
         self.imageNode = ImageNode()
         self.imageNode.clipsToBounds = true
+        self.imageNode.cornerRadius = 10.0
         self.imageNode.contentMode = .scaleAspectFill
         self.imageNode.isLayerBacked = true
         self.imageNode.animateFirstTransition = false
@@ -215,7 +216,7 @@ final class MediaPickerGridItemNode: GridItemNode {
                         
         super.init()
         
-        self.clipsToBounds = true
+        self.clipsToBounds = false
         
         self.addSubnode(self.imageNode)
         self.addSubnode(self.activateAreaNode)
@@ -744,6 +745,7 @@ final class MediaPickerGridItemNode: GridItemNode {
             if self.spoilerNode == nil {
                 let spoilerNode = SpoilerOverlayNode(enableAnimations: self.enableAnimations)
                 self.insertSubnode(spoilerNode, aboveSubnode: self.imageNode)
+                spoilerNode.cornerRadius = 10.0
                 self.spoilerNode = spoilerNode
                 
                 spoilerNode.setImage(self.imageNode.image)
@@ -840,6 +842,10 @@ final class MediaPickerGridItemNode: GridItemNode {
         let backgroundSize = CGSize(width: self.bounds.width, height: floorToScreenPixels(self.bounds.height / 9.0 * 16.0))
         self.backgroundNode.frame = CGRect(origin: CGPoint(x: 0.0, y: floorToScreenPixels((self.bounds.height - backgroundSize.height) / 2.0)), size: backgroundSize)
         self.imageNode.frame = self.bounds
+        self.imageNode.cornerRadius = 10.0
+        if #available(iOS 13.0, *) {
+            self.imageNode.layer.cornerCurve = .continuous
+        }
         self.leftShadowNode.frame = CGRect(x: 0.0, y: 0.0, width: min(leftShadowImage.size.width, self.bounds.width), height: leftShadowImage.size.height)
         self.rightShadowNode.frame = CGRect(x: self.bounds.width - min(rightShadowImage.size.width, self.bounds.width), y: self.bounds.height - rightShadowImage.size.height, width: min(rightShadowImage.size.width, self.bounds.width), height: rightShadowImage.size.height)
         self.typeIconNode.frame = CGRect(x: 0.0, y: 1.0, width: 19.0, height: 19.0)

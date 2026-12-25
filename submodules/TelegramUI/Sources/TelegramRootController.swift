@@ -102,21 +102,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     private var contactsTabDisposable: Disposable?
     private var currentShowContactsTab = true
     private var currentShowCallsTab = false
-    private var localNewsController: ViewController?
-
-    private func newsTab(server: NewsScreen, available: Bool) -> ViewController {
-        if available {
-            self.localNewsController = nil
-            return server
-        }
-        if let local = self.localNewsController {
-            return local
-        }
-        let local = bananaChannelNewsController(context: self.context)
-        self.localNewsController = local
-        return local
-    }
-
     private var currentShowNewsTab = false
     private var hideTabBarDisposable: Disposable?
     private weak var hiddenTabSettingsController: PeerInfoScreenImpl?
@@ -285,7 +270,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         if showCallsTab {
             controllers.append(callListController)
         }
-        controllers.append(self.newsTab(server: newsController, available: showNewsTab))
+        if showNewsTab {
+            controllers.append(newsController)
+        }
         controllers.append(chatListController)
         
         var restoreSettignsController: (ViewController & SettingsController)?
@@ -358,6 +345,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
         
     public func updateRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
+        let wasShowingNews = self.currentShowNewsTab
         self.currentShowCallsTab = showCallsTab
         self.currentShowNewsTab = showNewsTab
         guard let rootTabController = self.rootTabController as? TabBarControllerImpl else {
@@ -370,16 +358,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         if showCallsTab {
             controllers.append(self.callListController!)
         }
-        let previousNews: ViewController? = self.localNewsController ?? self.newsController
-        if let newsController = self.newsController {
-            controllers.append(self.newsTab(server: newsController, available: showNewsTab))
+        let previousNews: ViewController? = wasShowingNews ? self.newsController : nil
+        if showNewsTab, let newsController = self.newsController {
+            controllers.append(newsController)
         }
         controllers.append(self.chatListController!)
         controllers.append(self.accountSettingsController!)
         
         let selected = rootTabController.currentController
-        let target = selected === previousNews && previousNews != nil ? (self.localNewsController ?? self.newsController) : selected
-        let selectedIndex = controllers.firstIndex(where: { $0 === target }) ?? controllers.firstIndex(where: { $0 === self.chatListController })
+        let target = selected === previousNews && previousNews != nil ? self.newsController : selected
+        let selectedIndex = controllers.firstIndex(where: { $0 === target }) ?? controllers.firstIndex(where: { $0 === self.chatListController }) ?? 0
         rootTabController.setControllers(controllers, selectedIndex: selectedIndex)
         self.preloadNewsIfAvailable()
     }
