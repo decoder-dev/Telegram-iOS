@@ -133,7 +133,7 @@ public class ItemListPlaceholderItemNode: ListViewItemNode, ItemListItemNode {
                     contentSize = CGSize(width: params.width, height: height)
                     insets = itemListNeighborsPlainInsets(neighbors)
                 case .blocks:
-                    itemBackgroundColor = itemListGlassBlocksFillColor(theme: item.theme, systemStyle: item.systemStyle)
+                    itemBackgroundColor = item.theme.list.itemBlocksBackgroundColor
                     itemSeparatorColor = item.theme.list.itemBlocksSeparatorColor
                     contentSize = CGSize(width: params.width, height: height)
                     insets = itemListNeighborsGroupedInsets(neighbors, params)

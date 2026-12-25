@@ -331,7 +331,7 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                 contentSize = CGSize(width: params.width, height: PresentationLayoutMetrics.minimumInteractiveSize)
                 insets = itemListNeighborsPlainInsets(neighbors)
             case .blocks:
-                itemBackgroundColor = itemListGlassBlocksFillColor(theme: item.presentationData.theme, systemStyle: item.systemStyle)
+                itemBackgroundColor = item.presentationData.theme.list.itemBlocksBackgroundColor
                 itemSeparatorColor = item.presentationData.theme.list.itemBlocksSeparatorColor
                 contentSize = CGSize(width: params.width, height: PresentationLayoutMetrics.minimumInteractiveSize)
                 insets = itemListNeighborsGroupedInsets(neighbors, params)

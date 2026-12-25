@@ -1422,7 +1422,7 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                         itemBackgroundColor = item.presentationData.theme.list.plainBackgroundColor
                         itemSeparatorColor = item.presentationData.theme.list.itemPlainSeparatorColor
                     case .blocks:
-                        itemBackgroundColor = itemListGlassBlocksFillColor(theme: item.presentationData.theme, systemStyle: item.systemStyle)
+                        itemBackgroundColor = item.presentationData.theme.list.itemBlocksBackgroundColor
                         itemSeparatorColor = item.presentationData.theme.list.itemBlocksSeparatorColor
                     }
                     
