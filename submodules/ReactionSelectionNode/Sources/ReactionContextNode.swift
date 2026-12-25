@@ -955,7 +955,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         case glass(isTinted: Bool)
     }
     
-    public init(context: AccountContext, animationCache: AnimationCache, presentationData: PresentationData, style: Style = .glass(isTinted: false), usesTapbacksLayout: Bool = false, items: [ReactionContextItem], selectedItems: Set<AnyHashable>, title: String? = nil, reactionsLocked: Bool, alwaysAllowPremiumReactions: Bool, allPresetReactionsAreAvailable: Bool, getEmojiContent: ((AnimationCache, MultiAnimationRenderer) -> Signal<EmojiPagerContentComponent, NoError>)?, isExpandedUpdated: @escaping (ContainedViewLayoutTransition) -> Void, requestLayout: @escaping (ContainedViewLayoutTransition) -> Void, requestUpdateOverlayWantsToBeBelowKeyboard: @escaping (ContainedViewLayoutTransition) -> Void) {
+    public init(context: AccountContext, animationCache: AnimationCache, presentationData: PresentationData, style: Style = .glass(isTinted: false), glassHasTail: Bool = true, usesTapbacksLayout: Bool = false, items: [ReactionContextItem], selectedItems: Set<AnyHashable>, title: String? = nil, reactionsLocked: Bool, alwaysAllowPremiumReactions: Bool, allPresetReactionsAreAvailable: Bool, getEmojiContent: ((AnimationCache, MultiAnimationRenderer) -> Signal<EmojiPagerContentComponent, NoError>)?, isExpandedUpdated: @escaping (ContainedViewLayoutTransition) -> Void, requestLayout: @escaping (ContainedViewLayoutTransition) -> Void, requestUpdateOverlayWantsToBeBelowKeyboard: @escaping (ContainedViewLayoutTransition) -> Void) {
         self.context = context
         self.presentationData = presentationData
         self.reactionStyle = style
@@ -984,7 +984,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         let backgroundGlassParams: ReactionContextBackgroundNode.GlassParams?
         switch style {
         case let .glass(isTinted):
-            backgroundGlassParams = ReactionContextBackgroundNode.GlassParams(isDark: presentationData.theme.overallDarkAppearance, isTinted: isTinted)
+            backgroundGlassParams = ReactionContextBackgroundNode.GlassParams(isDark: presentationData.theme.overallDarkAppearance, isTinted: isTinted, hasTail: glassHasTail)
         case .legacy:
             backgroundGlassParams = nil
         }

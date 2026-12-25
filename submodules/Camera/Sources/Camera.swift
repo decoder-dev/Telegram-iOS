@@ -205,9 +205,6 @@ public struct CameraRecordingData {
 public enum CameraRecordingError: Error {
     case videoRecorderInitializationError
     case audioInitializationError
-    /// Recording was aborted mid-way because the audio track stopped receiving samples
-    /// (e.g. the audio session died after a phone call interruption) — upstream #2113.
-    case audioInterrupted
 }
 
 public final class CameraVideoOutput {

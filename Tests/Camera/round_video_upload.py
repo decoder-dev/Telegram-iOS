@@ -104,8 +104,15 @@ class RoundVideoUploadTests(unittest.TestCase):
         self.assertIn("flags |= (1 << 0)", upload)
 
         fetch = read("submodules/TelegramUI/Components/Resources/FetchVideoMediaResource/Sources/FetchVideoMediaResource.swift")
-        self.assertIn("if resource.adjustments != nil && mediaEditorValues == nil && adjustments == nil", fetch)
-        self.assertIn("if case .compress(.some) = resource.conversion, mediaEditorValues == nil && adjustments == nil", fetch)
+        self.assertIn("func videoMediaResourceAdjustmentsAreRoundVideo(", fetch)
+        self.assertIn("mediaEditorValues == nil, adjustments == nil, videoMediaResourceAdjustmentsAreRoundVideo(adjustments: videoAdjustments, decoded: (mediaEditorValues, adjustments))", fetch)
+        self.assertIn("mediaEditorValues == nil, adjustments == nil, videoMediaResourceAdjustmentsAreRoundVideo(adjustments: adjustmentsValue, decoded: (mediaEditorValues, adjustments))", fetch)
+        self.assertIn("Local round video has invalid adjustments", fetch)
+        self.assertIn("Library round video has invalid adjustments", fetch)
+        # Regular videos and stories with unreadable adjustments fall back to the legacy converter, as in 13.5.
+        self.assertNotIn("if resource.adjustments != nil && mediaEditorValues == nil && adjustments == nil", fetch)
+        self.assertNotIn("if isStory && mediaEditorValues == nil", fetch)
+        self.assertIn("configuration.useStreamingWriter = isStory ? useStreamingStoryVideoWriter : useStreamingChatVideoWriter", fetch)
 
         export = read("submodules/TelegramUI/Components/MediaEditor/Sources/MediaEditorValues.swift")
         video_message = export[export.index("if qualityPreset == .videoMessage"):]

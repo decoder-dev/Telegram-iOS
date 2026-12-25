@@ -54,6 +54,21 @@ class OfficialLiquidGlass(unittest.TestCase):
         self.assertIn("if component.isCompact {", source)
         self.assertIn("GlassBackgroundView.generateForegroundImage(size: size, isDark: false, fillColor: .clear)", source)
 
+    def test_reaction_picker_keeps_the_official_glass_tail_unless_asked_otherwise(self):
+        node = read("submodules/ReactionSelectionNode/Sources/ReactionContextNode.swift")
+        self.assertIn("glassHasTail: Bool = true", node)
+        self.assertIn("hasTail: glassHasTail", node)
+        background = read("submodules/ReactionSelectionNode/Sources/ReactionContextBackgroundNode.swift")
+        self.assertIn("var hasTail: Bool", background)
+        stories = read("submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift")
+        self.assertIn("glassHasTail: false", stories)
+        video_chat = read("submodules/TelegramCallsUI/Sources/VideoChatScreen.swift")
+        self.assertIn("glassHasTail: false", video_chat)
+        chat_menu = read("submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift")
+        self.assertIn("hideReactionPanelTail = true", chat_menu)
+        extracted = read("submodules/TelegramUI/Components/ContextControllerImpl/Sources/ContextControllerExtractedPresentationNode.swift")
+        self.assertIn("reactionContextNode.displayTail = !hideReactionPanelTail", extracted)
+
     def test_news_island_replaces_glass_when_the_menu_width_changes(self):
         source = read("submodules/TelegramUI/Components/News/NewsChannelIsland/Sources/NewsChannelIslandView.swift")
         self.assertIn("private func moveToNewGlassView()", source)

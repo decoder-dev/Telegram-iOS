@@ -299,10 +299,10 @@ public final class BananaSnowView: UIView {
         return sprites
     }
 
-    /// Slow snow doesn't need 120 Hz: the cap lets a ProMotion screen drop to 60 Hz while nothing else moves.
+    /// Keep snow on the display's native refresh rate so enabling it does not drag a ProMotion screen down to 60 Hz.
     private static func limitFrameRate(_ animation: CAAnimation) {
         if #available(iOS 15.0, *) {
-            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 30.0, maximum: 60.0, preferred: 60.0)
+            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 60.0, maximum: 120.0, preferred: 120.0)
         }
     }
 

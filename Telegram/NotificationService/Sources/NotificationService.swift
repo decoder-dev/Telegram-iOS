@@ -682,8 +682,6 @@ private struct NotificationContent: CustomStringConvertible {
         }
         
         if let isLockedMessage = self.isLockedMessage {
-            content.title = isLockedMessage
-            content.subtitle = ""
             content.body = isLockedMessage
         }
         

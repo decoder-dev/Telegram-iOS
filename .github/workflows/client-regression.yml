@@ -133,6 +133,9 @@ jobs:
       - name: Upstream migration and fork behavior
         run: python3 Tests/Upstream13/own_features.py
         if: ${{ !cancelled() }}
+      - name: Official 13.5 audit restorations
+        run: python3 Tests/Upstream13/audit_135_regressions.py
+        if: ${{ !cancelled() }}
       - name: Restored integration wiring
         run: python3 Tests/Upstream13/merge_recovery.py
         if: ${{ !cancelled() }}
@@ -171,6 +174,8 @@ jobs:
           python3 Tests/Upstream13/merge_recovery.py || failed=1
           python3 Tests/Upstream13/migration.py || failed=1
           python3 Tests/Upstream13/own_features.py || failed=1
+          python3 Tests/Upstream13/audit_135_regressions.py || failed=1
+          python3 Tests/Upstream13/liquid_glass_135.py || failed=1
           python3 Tests/Upstream13/audio_rich_text.py || failed=1
           python3 -m unittest discover -s Tests/Upstream13 -p 'donut*.py' || failed=1
           python3 -m unittest discover -s Tests/Upstream13 -p 'regram*.py' || failed=1

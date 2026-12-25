@@ -113,6 +113,7 @@ class UIViewController {
     var presentingViewController: UIViewController?
     var viewIfLoaded: UIView?
 }
+func CACurrentMediaTime() -> Double { 0 }
 enum UIScene { static let didActivateNotification = Notification.Name("UISceneDidActivateNotification") }
 class LegacyController {
     var hasSparseContainerView = false
@@ -170,6 +171,10 @@ print("Document picker: actual completion-once delegate passed")
         self.assertNotIn('self.completion(', picker.split('private func finish(urls:', 1)[0].split('class LegacyICloudFileController', 1)[1])
         presentation = read('submodules/LegacyMediaPickerUI/Sources/DocumentPickerPresentation.swift')
         self.assertIn('if self.isFinished {\n            return false', presentation)
+        self.assertIn('static let presentationDelayLimit: Double = 4.0', presentation)
+        self.assertIn('return self.now() >= requestTime + DocumentPickerPresentation.presentationDelayLimit', presentation)
+        picker_host = read('submodules/LegacyMediaPickerUI/Sources/LegacyICloudFilePicker.swift')
+        self.assertIn('DocumentPickerPresentation.presentationDelayLimit + 0.1', picker_host)
 
     def test_ghost_restore_reconciles_deleted_counts_and_account_exceptions(self):
         source = read('submodules/TelegramCore/Sources/Arena/BananaGhostLocalRead.swift')
