@@ -1422,7 +1422,7 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                         itemBackgroundColor = item.presentationData.theme.list.plainBackgroundColor
                         itemSeparatorColor = item.presentationData.theme.list.itemPlainSeparatorColor
                     case .blocks:
-                        itemBackgroundColor = item.presentationData.theme.list.itemBlocksBackgroundColor
+                        itemBackgroundColor = itemListGlassBlocksFillColor(theme: item.presentationData.theme, systemStyle: item.systemStyle)
                         itemSeparatorColor = item.presentationData.theme.list.itemBlocksSeparatorColor
                     }
                     
@@ -1694,7 +1694,7 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                                 }
                             }
                         }
-                        currentSwitchNode.frame = CGRect(origin: CGPoint(x: revealOffset + params.width - switchSize.width - 15.0 - max(0.0, params.rightInset - params.leftInset), y: floor((contentSize.height - switchSize.height) / 2.0)), size: switchSize)
+                        currentSwitchNode.frame = CGRect(origin: CGPoint(x: revealOffset + params.width - params.rightInset - switchSize.width - 15.0, y: floor((contentSize.height - switchSize.height) / 2.0)), size: switchSize)
                         if let switchValue = item.switchValue {
                             currentSwitchNode.setOn(switchValue.value, animated: animated)
                         }

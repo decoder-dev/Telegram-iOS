@@ -282,7 +282,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     public func updateIsTabBarHidden(_ value: Bool, transition: ContainedViewLayoutTransition) {
         self.tabBarControllerNode.tabBarHidden = value
         if let layout = self.validLayout {
-            self.containerLayoutUpdated(layout, transition: .animated(duration: 0.4, curve: .slide))
+            self.containerLayoutUpdated(layout, transition: .animated(duration: 0.3, curve: .slide))
         }
     }
     
@@ -799,14 +799,14 @@ open class TabBarControllerImpl: ViewController, TabBarController {
         }
         let fromValue = NSValue(cgPoint: CGPoint(x: distance, y: 0.0))
         let toValue = NSValue(cgPoint: CGPoint())
-        tabSwipe.origin.view.layer.animate(from: fromValue, to: toValue, keyPath: "position", timingFunction: kCAMediaTimingFunctionSpring, duration: 0.4, additive: true, completion: { [weak self, weak tabSwipe] _ in
+        tabSwipe.origin.view.layer.animate(from: fromValue, to: toValue, keyPath: "position", timingFunction: kCAMediaTimingFunctionSpring, duration: 0.3, additive: true, completion: { [weak self, weak tabSwipe] _ in
             guard let self, let tabSwipe else {
                 return
             }
             self.finishTabSwipe(tabSwipe)
         }, key: tabSwipeAnimationKey)
         if let neighbour = tabSwipe.neighbour {
-            neighbour.controller.view.layer.animate(from: fromValue, to: toValue, keyPath: "position", timingFunction: kCAMediaTimingFunctionSpring, duration: 0.4, additive: true, key: tabSwipeAnimationKey)
+            neighbour.controller.view.layer.animate(from: fromValue, to: toValue, keyPath: "position", timingFunction: kCAMediaTimingFunctionSpring, duration: 0.3, additive: true, key: tabSwipeAnimationKey)
         }
     }
     

@@ -213,7 +213,7 @@ public class ItemListActionItemNode: ListViewItemNode, ItemListItemNode {
                 contentSize = CGSize(width: params.width, height: max(PresentationLayoutMetrics.minimumInteractiveSize, titleLayout.size.height + verticalInset * 2.0))
                 insets = itemListNeighborsPlainInsets(neighbors)
             case .blocks:
-                itemBackgroundColor = item.presentationData.theme.list.itemBlocksBackgroundColor
+                itemBackgroundColor = itemListGlassBlocksFillColor(theme: item.presentationData.theme, systemStyle: item.systemStyle)
                 itemSeparatorColor = item.presentationData.theme.list.itemBlocksSeparatorColor
                 contentSize = CGSize(width: params.width, height: max(PresentationLayoutMetrics.minimumInteractiveSize, titleLayout.size.height + verticalInset * 2.0))
                 insets = itemListNeighborsGroupedInsets(neighbors, params)

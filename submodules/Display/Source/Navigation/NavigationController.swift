@@ -191,14 +191,14 @@ open class NavigationController: UINavigationController, ContainableController, 
                     return
                 }
                 self.isMaximizing = true
-                self.updateContainersNonReentrant(transition: .animated(duration: 0.4, curve: .spring))
+                self.updateContainersNonReentrant(transition: .animated(duration: 0.3, curve: .spring))
             }
             self.minimizedContainer?.willDismiss = { [weak self] _ in
                 guard let self else {
                     return
                 }
                 self.minimizedContainer = nil
-                self.updateContainersNonReentrant(transition: .animated(duration: 0.4, curve: .spring))
+                self.updateContainersNonReentrant(transition: .animated(duration: 0.3, curve: .spring))
             }
             self.minimizedContainer?.didDismiss = { minimizedContainer in
                 minimizedContainer.removeFromSupernode()
@@ -668,7 +668,7 @@ open class NavigationController: UINavigationController, ContainableController, 
                         guard let strongSelf = self, let _ = modalContainer else {
                             return
                         }
-                        strongSelf.updateContainersNonReentrant(transition: .animated(duration: 0.5, curve: .spring))
+                        strongSelf.updateContainersNonReentrant(transition: .animated(duration: 0.375, curve: .spring))
                     }
                 }
                 modalContainer.updateDismissProgress = { [weak self, weak modalContainer] _, transition in
@@ -1822,7 +1822,7 @@ open class NavigationController: UINavigationController, ContainableController, 
             return controller
         }
         if let layout = self.validLayout {
-            self.updateContainers(layout: layout, transition: animated ? .animated(duration: 0.5, curve: .spring) : .immediate, completion: { [weak self] in
+            self.updateContainers(layout: layout, transition: animated ? .animated(duration: 0.375, curve: .spring) : .immediate, completion: { [weak self] in
                 self?.notifyAccessibilityScreenChanged()
                 completion()
             })
@@ -1854,7 +1854,7 @@ open class NavigationController: UINavigationController, ContainableController, 
         }
         if animated {
             self.isMaximizing = true
-            self.updateContainersNonReentrant(transition: .animated(duration: 0.4, curve: .spring))
+            self.updateContainersNonReentrant(transition: .animated(duration: 0.3, curve: .spring))
         }
         minimizedContainer.maximizeController(viewController, animated: animated, completion: { [weak self] dismissed in
             guard let self else {
@@ -1884,7 +1884,7 @@ open class NavigationController: UINavigationController, ContainableController, 
         minimizedContainer.dismissAll(completion: { [weak minimizedContainer] in
             minimizedContainer?.removeFromSupernode()
         })
-        self.updateContainersNonReentrant(transition: animated ? .animated(duration: 0.4, curve: .spring) : .immediate)
+        self.updateContainersNonReentrant(transition: animated ? .animated(duration: 0.3, curve: .spring) : .immediate)
     }
     
     public var _keepModalDismissProgress = false

@@ -344,7 +344,7 @@ public class ItemListExpandableSwitchItemNode: ListViewItemNode, ItemListItemNod
                 contentSize = CGSize(width: params.width, height: baseRowHeight)
                 insets = itemListNeighborsPlainInsets(neighbors)
             case .blocks:
-                itemBackgroundColor = item.presentationData.theme.list.itemBlocksBackgroundColor
+                itemBackgroundColor = itemListGlassBlocksFillColor(theme: item.presentationData.theme, systemStyle: item.systemStyle)
                 itemSeparatorColor = item.presentationData.theme.list.itemBlocksSeparatorColor
                 contentSize = CGSize(width: params.width, height: baseRowHeight)
                 insets = itemListNeighborsGroupedInsets(neighbors, params)

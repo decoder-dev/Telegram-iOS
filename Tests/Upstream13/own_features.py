@@ -530,14 +530,16 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
         self.assertIn('symlinkPath = data.path', export.rsplit('linkItem', 1)[1])
         self.assertIn('guard FileManager.default.fileExists(atPath: symlinkPath) else', export)
 
-    def test_round_videos_keep_lens_zoom_presets_by_default(self):
+    def test_round_videos_default_to_the_neo_camera(self):
         settings = read('submodules/TelegramUIPreferences/Sources/ExperimentalUISettings.swift')
-        self.assertIn('return self.useModernVideoMessagePipeline ?? false', settings)
+        self.assertIn('return self.useModernVideoMessagePipeline ?? true', settings)
         screen = read('submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift')
         self.assertIn('let useModernVideoMessagePipeline = experimentalSettings.resolvedUseModernVideoMessagePipeline', screen)
-        self.assertNotIn('ios_killswitch_disable_neo_round_camera_v2', screen)
         debug = read('submodules/DebugSettingsUI/Sources/DebugController.swift')
         self.assertIn('experimentalSettings.resolvedUseModernVideoMessagePipeline && experimentalSettings.videoMessageCameraMode != .legacy', debug)
+        neo = read('submodules/Camera/CameraNeo/Sources/RoundVideoCameraDevice.swift')
+        self.assertIn('builtInTripleCamera', neo)
+        self.assertIn('builtInDualWideCamera', neo)
         legacy = read('submodules/Camera/CameraLegacy/Sources/CameraDevice.swift')
         self.assertIn('AVCaptureDevice.default(.builtInTripleCamera', legacy)
         self.assertIn('virtualDeviceSwitchOverVideoZoomFactors', legacy)

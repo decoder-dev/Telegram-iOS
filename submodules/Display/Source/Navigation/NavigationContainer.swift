@@ -105,7 +105,7 @@ public final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelega
             if self.canHaveKeyboardFocus != oldValue {
                 if !self.canHaveKeyboardFocus {
                     self.view.endEditing(true)
-                    self.performUpdate(transition: .animated(duration: 0.5, curve: .spring))
+                    self.performUpdate(transition: .animated(duration: 0.375, curve: .spring))
                 }
             }
         }

@@ -648,6 +648,7 @@ public class GlassBackgroundView: UIView {
     }
     
     public private(set) var params: Params?
+    private var appliedUpdateSize: CGSize?
     /// The shape the legacy shadow image was drawn for (the clamped radii for a custom one).
     private var shadowImageShape: Shape?
 
@@ -809,6 +810,11 @@ public class GlassBackgroundView: UIView {
         
         if let glassHighlightRecognizer = self.glassHighlightRecognizer {
             glassHighlightRecognizer.isEnabled = isInteractive
+        }
+
+        let nextParams = Params(shape: shape, isDark: isDark, tintColor: tintColor, isInteractive: isInteractive, isVisible: isVisible)
+        if self.params == nextParams, self.appliedUpdateSize == size {
+            return
         }
         
         // UIKit can sample backdrop luminance synchronously while changing
@@ -1020,6 +1026,7 @@ public class GlassBackgroundView: UIView {
             transition.setFrame(view: shadowView, frame: CGRect(origin: CGPoint(), size: size).insetBy(dx: -shadowInset, dy: -shadowInset))
         }
         transition.setFrame(view: self.contentContainer, frame: CGRect(origin: CGPoint(), size: size))
+        self.appliedUpdateSize = size
     }
     
     override public func willMove(toWindow newWindow: UIWindow?) {

@@ -164,7 +164,7 @@ final class TabBarControllerNode: ASDisplayNode {
         for name in [BananaTabBarLayout.didChangeNotification, BananaChatListHeader.didChangeNotification] {
             self.tabSettingsObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 guard let self, let result = self.layoutResult else { return }
-                let _ = self.containerLayoutUpdated(result.params.layout, toolbar: result.params.toolbar, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.35, curve: .spring))
+                let _ = self.containerLayoutUpdated(result.params.layout, toolbar: result.params.toolbar, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.26, curve: .spring))
             })
         }
         
@@ -242,7 +242,7 @@ final class TabBarControllerNode: ASDisplayNode {
         // Drive the compact/expanded layout through `updateImpl` so the glass bar,
         // items, badges and height share one transition instead of a mid-drag
         // snapshot of the live glass.
-        let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.4, curve: .spring)
+        let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.3, curve: .spring)
         let _ = self.updateImpl(params: params, transition: transition)
     }
 
@@ -350,7 +350,7 @@ final class TabBarControllerNode: ASDisplayNode {
         var tabBarTransition = ComponentTransition(transition)
         if self.isChangingSelectedIndex {
             self.isChangingSelectedIndex = false
-            tabBarTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .spring(duration: 0.4)
+            tabBarTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .spring(duration: 0.3)
         }
         if self.tabBarView.view == nil {
             tabBarTransition = .immediate

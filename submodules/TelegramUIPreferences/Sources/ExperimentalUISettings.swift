@@ -145,12 +145,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
     
     public static let concurrentAudioSessionDefaultsKey = "telegram.experimental.concurrentAudioSession"
 
-    /// Round video messages default to the legacy camera: it records from the back
-    /// multi-lens device, which is where the fork's 0.5x/3x/5x zoom presets come from
-    /// (CameraLegacy/CameraDevice.nativeZoomFactors). Telegram 13's Neo pipeline only
-    /// opens the single wide-angle lens, so it is opt-in through Debug settings.
+    /// Round video messages default to the Neo camera, matching Telegram 13.5.
+    /// Neo records a 480×480 square and can zoom out to 0.5x on the virtual back device.
+    /// The legacy camera stays available from Debug settings.
     public var resolvedUseModernVideoMessagePipeline: Bool {
-        return self.useModernVideoMessagePipeline ?? false
+        return self.useModernVideoMessagePipeline ?? true
     }
 
     public static var defaultSettings: ExperimentalUISettings {

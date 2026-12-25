@@ -584,7 +584,7 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
                     insets.bottom = 0.0
                 }
             case .blocks:
-                itemBackgroundColor = item.presentationData.theme.list.itemBlocksBackgroundColor
+                itemBackgroundColor = itemListGlassBlocksFillColor(theme: item.presentationData.theme, systemStyle: item.systemStyle)
                 itemSeparatorColor = item.presentationData.theme.list.itemBlocksSeparatorColor
                 contentSize = CGSize(width: params.width, height: height)
                 insets = itemListNeighborsGroupedInsets(neighbors, params)

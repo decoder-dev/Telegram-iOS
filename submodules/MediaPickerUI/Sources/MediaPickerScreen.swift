@@ -2373,7 +2373,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 itemsPerRow = 3
             }
             let width = layout.size.width - layout.safeInsets.left - layout.safeInsets.right
-            let itemSpacing: CGFloat = 1.0
+            let itemSpacing: CGFloat = 3.0
             let itemWidth = floorToScreenPixels((width - itemSpacing * CGFloat(itemsPerRow - 1)) / CGFloat(itemsPerRow))
             
             var cutoutRects: [CGRect] = []
