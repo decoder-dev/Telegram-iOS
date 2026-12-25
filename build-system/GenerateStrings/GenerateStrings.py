@@ -445,7 +445,7 @@ static NSString * _Nonnull getPluralizationSuffix(uint32_t lc, int32_t value) {
     }
 }
 
-static NSString * _Nonnull brandAnvaAppString(NSString * _Nonnull key, NSString * _Nonnull value) {
+static NSString * _Nonnull brandBananaGramAppString(NSString * _Nonnull key, NSString * _Nonnull value) {
     static NSSet<NSString *> *appNames;
     static NSSet<NSString *> *appCopy;
     static NSArray<NSString *> *upstreamNames;
@@ -471,11 +471,11 @@ static NSString * _Nonnull brandAnvaAppString(NSString * _Nonnull key, NSString 
         upstreamNames = @[@"Telegram", @"Телеграм", @"تلگرام", @"تيليجرام", @"تيليغرام", @"텔레그램", @"テレグラム"];
     });
     if ([appNames containsObject:key]) {
-        return @"Anva Chat";
+        return @"BananaGram";
     }
     if ([appCopy containsObject:key] || [key hasPrefix:@"AccessDenied."] || [key hasPrefix:@"InfoPlist.NS"]) {
         for (NSString *name in upstreamNames) {
-            value = [value stringByReplacingOccurrencesOfString:name withString:@"Anva Chat"
+            value = [value stringByReplacingOccurrencesOfString:name withString:@"BananaGram"
                 options:NSCaseInsensitiveSearch range:NSMakeRange(0, value.length)];
         }
     }
@@ -521,7 +521,7 @@ static NSString * _Nonnull getSingle(_PresentationStrings * _Nullable strings, N
             *isFound = true;
         }
     }
-    return brandAnvaAppString(key, result);
+    return brandBananaGramAppString(key, result);
 }
 
 static NSString * _Nonnull getSingleIndirect(_PresentationStrings * _Nonnull strings, uint32_t keyId) {

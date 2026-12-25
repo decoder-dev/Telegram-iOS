@@ -33,7 +33,6 @@ import AttachmentUI
 import MinimizedContainer
 import BrowserUI
 import NewsFeedSupport
-import TelegramIntents
 
 final class UnauthorizedApplicationContext {
     let sharedContext: SharedAccountContextImpl
@@ -1140,33 +1139,6 @@ final class AuthorizedApplicationContext {
 
     func openUrl(_ url: URL, external: Bool = false) {
         if self.rootController.rootTabController != nil {
-            let scheme = url.scheme?.lowercased()
-            let host = url.host?.lowercased()
-            if scheme == "anva", host == "ask_my_bot" {
-                guard let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-                      let value = queryItems.first(where: { $0.name == "bot" })?.value.flatMap(anvaBotShareUserId) else {
-                    return
-                }
-                let botPeerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(value))
-                if let value = queryItems.first(where: { $0.name == "photos" })?.value,
-                   let sessionId = UUID(uuidString: value) {
-                    let photos = self.takeAnvaSharedPhotos(sessionId: sessionId)
-                    if !photos.isEmpty {
-                        self.rootController.openAnvaBotNewThread(botPeerId: botPeerId, sharedPhotos: photos)
-                    }
-                } else if let value = queryItems.first(where: { $0.name == "url" })?.value,
-                          let sharedLink = URL(string: value),
-                          let linkScheme = sharedLink.scheme?.lowercased(),
-                          linkScheme == "http" || linkScheme == "https",
-                          let linkHost = sharedLink.host, !linkHost.isEmpty {
-                    self.rootController.openAnvaBotNewThread(botPeerId: botPeerId, sharedLink: sharedLink)
-                }
-                return
-            }
-            if (scheme == "anva" && host == "new_thread") || (scheme == "tg" && host == "anva_new_thread") {
-                self.rootController.openAnvaBotNewThread()
-                return
-            }
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             self.context.sharedContext.openExternalUrl(context: self.context, urlContext: external ? .external : .generic, url: url.absoluteString, forceExternal: false, presentationData: presentationData, navigationController: self.rootController, dismissInput: { [weak self] in
                 self?.rootController.view.endEditing(true)
@@ -1174,26 +1146,6 @@ final class AuthorizedApplicationContext {
         } else {
             self.scheduledOpenExternalUrl = url
         }
-    }
-
-    private func takeAnvaSharedPhotos(sessionId: UUID) -> [UIImage] {
-        let container = URL(fileURLWithPath: self.context.sharedContext.applicationBindings.containerPath, isDirectory: true)
-        let directory = container.appendingPathComponent("telegram-data/share/ask-my-bot", isDirectory: true)
-            .appendingPathComponent(sessionId.uuidString, isDirectory: true)
-        let fileManager = FileManager.default
-        defer { try? fileManager.removeItem(at: directory) }
-        guard let entries = try? fileManager.contentsOfDirectory(atPath: directory.path), (1 ... 10).contains(entries.count) else {
-            return []
-        }
-        var photos: [UIImage] = []
-        for index in 0 ..< entries.count {
-            let file = directory.appendingPathComponent("\(index)")
-            guard let bytes = try? Data(contentsOf: file), let image = UIImage(data: bytes) else {
-                return []
-            }
-            photos.append(image)
-        }
-        return photos
     }
     
     func openRootSearch() {

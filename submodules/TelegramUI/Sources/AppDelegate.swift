@@ -233,12 +233,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     )
 }
 
-@MainActor
-public func openAnvaNewThreadFromControl() {
-    guard let delegate = UIApplication.shared.delegate as? AppDelegate, let url = URL(string: "anva://new_thread") else { return }
-    delegate.openUrlWhenReady(url: url)
-}
-
 @objc(AppDelegate) class AppDelegate: UIResponder, UIApplicationDelegate, PKPushRegistryDelegate, UNUserNotificationCenterDelegate, URLSessionDelegate, URLSessionTaskDelegate {
     @objc var window: UIWindow?
     var nativeWindow: (UIWindow & WindowHost)?
