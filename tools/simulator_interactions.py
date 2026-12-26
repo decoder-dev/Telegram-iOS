@@ -389,6 +389,26 @@ def change_phone_payment_required(sim):
     sim.wait("existing account still shows its chats", MARIA)
 
 
+def check_connection_title(tree):
+    # This offline fixture has three trailing buttons. Measure the title and
+    # button targets in the same snapshot, including room for the 22pt spinner.
+    nodes = list(descendants(tree))
+    def header_frame(label):
+        for node in nodes:
+            if has_label(label)(node) and frame(node)[2] > 0:
+                return frame(node)
+        raise AssertionError(f"Missing header element {label}")
+
+    edit_x, _, edit_width, _ = header_frame("Edit")
+    proxy_x, _, _, _ = header_frame("Proxy")
+    header_frame("Add Story")
+    x, _, width, _ = header_frame("Connecting...")
+    left = x - 22 - 6 - (edit_x + edit_width)
+    right = proxy_x - (x + width)
+    if min(left, right) < 3:
+        raise AssertionError(f"Connection title crowded by buttons (left {left:.1f}pt, right {right:.1f}pt)")
+
+
 def tab_bar_scroll(sim):
     chats = has_label("Chats")
     _, top, _, height = frame(sim.wait("Chats tab", chats, bottom=True))
@@ -402,6 +422,7 @@ def tab_bar_scroll(sim):
     drag(200, 590)
     sim.wait("full tab restored on reverse scroll",
              lambda node: chats(node) and abs(frame(node)[1] - top) <= 1 and frame(node)[3] == height)
+    check_connection_title(sim.screen())
 
 
 def archive_gestures(sim):

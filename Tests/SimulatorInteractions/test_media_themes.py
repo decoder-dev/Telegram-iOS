@@ -10,6 +10,19 @@ def source(path):
 
 
 class MediaAndThemes(unittest.TestCase):
+    def test_connection_title_clears_both_button_groups(self):
+        from tools.simulator_interactions import check_connection_title
+
+        def element(label, x, width):
+            return {"AXLabel": label, "frame": {"x": x, "y": 64, "width": width, "height": 44}}
+
+        buttons = [element("Edit", 16, 55), element("Proxy", 254, 44), element("Add Story", 298, 44)]
+        check_connection_title(buttons + [element("Connecting...", 123, 108)])
+        # QA 42 placed the final 15pt of the text inside Proxy.
+        for x in (161, 98):
+            with self.subTest(x=x), self.assertRaisesRegex(AssertionError, "crowded"):
+                check_connection_title(buttons + [element("Connecting...", x, 108)])
+
     def test_wakeup_manager_only_releases_paused_background_audio(self):
         manager = source("submodules/TelegramUI/Sources/SharedWakeupManager.swift")
         policy = manager.split("self.managedPausedInBackgroundPlayer =", 1)[1].split("mediaManager.audioSession.dropAll()", 1)[0]

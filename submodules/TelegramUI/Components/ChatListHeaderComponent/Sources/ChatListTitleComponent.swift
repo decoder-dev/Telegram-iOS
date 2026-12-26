@@ -96,8 +96,9 @@ final class ChatListTitleComponent: Component {
             // Centered: the title gets the free space between the buttons rather than a box mirrored from the wider side.
             let titleAreaMinX = leftButtonsExtent + 8.0
             let titleContentSize = component.centered ? CGSize(width: max(1.0, availableSize.width - rightButtonsExtent - 8.0 - titleAreaMinX), height: availableSize.height) : availableSize
-            let titleContentRect = titleView.updateLayoutInternal(size: titleContentSize, transition: transition.containedViewLayoutTransition, centerTitle: component.centered)
-            let centerContentOffsetX = -max(0.0, titleContentRect.maxX - 2.0 - (availableSize.width - rightButtonsExtent))
+            let rightEdge = availableSize.width - rightButtonsExtent
+            let bandWidth = StoryPeerListTitleLayout.availableContentWidth(minX: leftButtonsExtent, maxX: rightEdge)
+            let titleContentRect = titleView.updateLayoutInternal(size: titleContentSize, maxContentWidth: max(1.0, bandWidth), transition: transition.containedViewLayoutTransition, centerTitle: component.centered)
 
             titleView.openStatusSetup = { [weak self] sourceView in
                 guard let self else {
@@ -114,16 +115,19 @@ final class ChatListTitleComponent: Component {
 
             let titleOffset: CGFloat
             if component.centered {
-                // 0 puts the title at the bar's center; keep the offset where the title stays inside the free space. The activity
-                // indicator is outside the rect but centered with the title, so the room on its left is at most the room on its right.
+                // Keep the title and its decorations inside the free space.
                 let titleRightSpace = max(0.0, titleContentSize.width - titleContentRect.maxX)
                 let titleLeftSpace = max(0.0, min(titleContentRect.minX, titleRightSpace))
                 let titleAreaOffset = titleAreaMinX - floor((availableSize.width - titleContentSize.width) / 2.0)
                 titleOffset = max(titleAreaOffset - titleLeftSpace, min(titleAreaOffset + titleRightSpace, 0.0))
-            } else if component.title.activity {
-                titleOffset = 0.0
             } else {
-                titleOffset = centerContentOffsetX * component.sideContentFraction
+                // The measured rect includes the spinner. Balance the whole group when
+                // Proxy, Add Story and Compose leave too little room at the centre.
+                let origin = StoryPeerListTitleLayout.contentOrigin(
+                    naturalOrigin: titleContentRect.minX, contentWidth: titleContentRect.width,
+                    minX: leftButtonsExtent, maxX: rightEdge
+                )
+                titleOffset = (origin - titleContentRect.minX) * (component.title.activity ? 1.0 : component.sideContentFraction)
             }
             titleTransition.setFrame(view: titleView, frame: CGRect(origin: CGPoint(x: titleOffset + floor((availableSize.width - titleContentSize.width) / 2.0), y: floor((availableSize.height - titleContentSize.height) / 2.0)), size: titleContentSize))
 
