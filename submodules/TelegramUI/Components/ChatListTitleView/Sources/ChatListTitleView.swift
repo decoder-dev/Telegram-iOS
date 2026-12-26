@@ -265,6 +265,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
             if self.strings !== oldValue {
                 self.proxyButton.accessibilityLabel = self.strings.VoiceOver_Navigation_ProxySettings
                 self.buttonView.accessibilityHint = self.strings.DialogList_PasscodeLockHelp
+                self.updateConnectionAccessibility()
             }
         }
     }

@@ -207,6 +207,50 @@ private func makeTextInputTheme(context: AccountContext, interfaceState: ChatPre
     )
 }
 
+private final class RecordingDotView: UIImageView {
+    var recordingVisible = false {
+        didSet {
+            if self.recordingVisible && !oldValue {
+                self.layer.removeAnimation(forKey: "opacity")
+            }
+            self.updateBlinking()
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: .NSProcessInfoPowerStateDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        if self.window != nil {
+            for name in [Notification.Name.NSProcessInfoPowerStateDidChange, UIAccessibility.reduceMotionStatusDidChangeNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(self.preferencesChanged(_:)), name: name, object: nil)
+            }
+        }
+        self.updateBlinking()
+    }
+
+    @objc private func preferencesChanged(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            self?.updateBlinking()
+        }
+    }
+
+    private func updateBlinking() {
+        guard self.recordingVisible, self.window != nil, !UIAccessibility.isReduceMotionEnabled, !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            self.layer.removeAnimation(forKey: "recording")
+            return
+        }
+        guard self.layer.animation(forKey: "recording") == nil else { return }
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = [1.0, 1.0, 0.0, 0.0]
+        animation.keyTimes = [0.0, 0.4546, 0.9091, 1.0]
+        animation.duration = 0.5
+        animation.autoreverses = true
+        animation.repeatCount = .infinity
+        self.layer.add(animation, forKey: "recording")
+    }
+}
+
 public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDelegate, ChatInputTextNodeDelegate {
     private enum AudioRecordingRemoveAnimationState {
         case recordingToAttachButton
@@ -3451,7 +3495,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 transition.updatePosition(layer: audioRecordingDotView.layer, position: dotFrame.center)
             } else {
                 animateDotAppearing = true
-                audioRecordingDotView = UIImageView()
+                audioRecordingDotView = RecordingDotView()
                 audioRecordingDotView.image = generateStretchableFilledCircleImage(diameter: 10.0, color: UIColor(rgb: 0xFF2D55))
                 
                 self.audioRecordingDotView = audioRecordingDotView
@@ -3465,25 +3509,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             
             audioRecordingDotView.bounds = CGRect(origin: .zero, size: dotFrame.size)
             
-            if UIAccessibility.isReduceMotionEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled {
-                audioRecordingDotView.layer.removeAnimation(forKey: "recording")
-            } else if animateDotAppearing {
-                audioRecordingDotView.layer.animateScale(from: 0.3, to: 1, duration: 0.15, delay: 0, removeOnCompletion: false)
-            
-                audioRecordingDotView.layer.animateAlpha(from: CGFloat(audioRecordingDotView.layer.presentation()?.opacity ?? 0), to: 1, duration: 0.15, delay: 0, completion: { [weak audioRecordingDotView] finished in
-                    if finished && !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled {
-                        let animation = CAKeyframeAnimation(keyPath: "opacity")
-                        animation.values = [1.0 as NSNumber, 1.0 as NSNumber, 0.0 as NSNumber, 0.0 as NSNumber]
-                        animation.keyTimes = [0.0 as NSNumber, 0.4546 as NSNumber, 0.9091 as NSNumber, 1 as NSNumber]
-                        animation.duration = 0.5
-                        animation.autoreverses = true
-                        animation.repeatCount = Float.infinity
-                        
-                        audioRecordingDotView?.layer.add(animation, forKey: "recording")
-                    }
-                })
+            if animateDotAppearing && !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                audioRecordingDotView.layer.animateScale(from: 0.3, to: 1, duration: 0.15)
             }
-            
+            (audioRecordingDotView as? RecordingDotView)?.recordingVisible = !hideInfo
+
             if hideInfo {
                 audioRecordingDotView.layer.removeAllAnimations()
                 audioRecordingDotView.layer.animateAlpha(from: CGFloat(audioRecordingDotView.layer.presentation()?.opacity ?? 1), to: 0, duration: 0.15, delay: 0, removeOnCompletion: false)
@@ -3503,6 +3533,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
             
             if let audioRecordingDotView = self.audioRecordingDotView {
+                (audioRecordingDotView as? RecordingDotView)?.recordingVisible = false
                 self.audioRecordingDotView = nil
                 
                 if let audioRecordingRemoveAnimationState = self.audioRecordingRemoveAnimationState, case .recordingToAttachButton = audioRecordingRemoveAnimationState {

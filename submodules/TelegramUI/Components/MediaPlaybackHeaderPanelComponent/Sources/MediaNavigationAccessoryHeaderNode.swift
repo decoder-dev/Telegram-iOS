@@ -19,6 +19,14 @@ private func normalizeValue(_ value: CGFloat) -> CGFloat {
     return round(value * 10.0) / 10.0
 }
 
+// Reserve the bottom two points for the scrubber. VoiceOver always gets both strings.
+private func mediaHeaderTextLayout(height: CGFloat, titleHeight: CGFloat, subtitleHeight: CGFloat) -> (titleY: CGFloat, showSubtitle: Bool) {
+    let available = max(0.0, height - 2.0)
+    let combined = titleHeight + 1.0 + subtitleHeight
+    let showSubtitle = subtitleHeight > 0.0 && combined <= available
+    return (max(0.0, floor((available - (showSubtitle ? combined : titleHeight)) * 0.5)), showSubtitle)
+}
+
 private class MediaHeaderItemNode: ASDisplayNode {
     private let titleNode: TextNode
     private let subtitleNode: TextNode
@@ -112,11 +120,10 @@ private class MediaHeaderItemNode: ASDisplayNode {
         let _ = titleApply()
         let _ = subtitleApply()
         
-        let gap: CGFloat = subtitleString == nil ? 0.0 : 1.0
-        let textHeight = titleLayout.size.height + gap + subtitleLayout.size.height
-        let titleY = max(0.0, floor((size.height - textHeight) * 0.5))
+        let (titleY, showSubtitle) = mediaHeaderTextLayout(height: size.height, titleHeight: titleLayout.size.height, subtitleHeight: subtitleString == nil ? 0.0 : subtitleLayout.size.height)
+        self.subtitleNode.isHidden = !showSubtitle
         let minimizedTitleFrame = CGRect(origin: CGPoint(x: floor((size.width - titleLayout.size.width) / 2.0), y: titleY), size: titleLayout.size)
-        let minimizedSubtitleFrame = CGRect(origin: CGPoint(x: floor((size.width - subtitleLayout.size.width) / 2.0), y: minimizedTitleFrame.maxY + gap), size: subtitleLayout.size)
+        let minimizedSubtitleFrame = CGRect(origin: CGPoint(x: floor((size.width - subtitleLayout.size.width) / 2.0), y: minimizedTitleFrame.maxY + 1.0), size: subtitleLayout.size)
 
         transition.updateFrame(node: self.titleNode, frame: minimizedTitleFrame)
         transition.updateFrame(node: self.subtitleNode, frame: minimizedSubtitleFrame)

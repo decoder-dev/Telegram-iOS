@@ -38,11 +38,9 @@ extension ChatListV2Screen {
             guard let self else {
                 return
             }
-            let currentTimestamp = CACurrentMediaTime()
-            if let previous = self.previousSearchToggleTimestamp, currentTimestamp < previous + 0.6 {
-                return
-            }
-            self.previousSearchToggleTimestamp = currentTimestamp
+            guard !self.isActivatingSearch else { return }
+            self.isActivatingSearch = true
+            defer { self.isActivatingSearch = false }
 
             if let storyTooltip = self.storyTooltip {
                 storyTooltip.dismiss()
@@ -152,11 +150,6 @@ extension ChatListV2Screen {
         guard let v2SearchDisplayController = self.v2SearchDisplayController else {
             return
         }
-        let currentTimestamp = CACurrentMediaTime()
-        if animated, let previous = self.previousSearchToggleTimestamp, currentTimestamp < previous + 0.6 {
-            return
-        }
-        self.previousSearchToggleTimestamp = currentTimestamp
         // The tags show no selection out of the search.
         self.sideListSelectedTopicIconFileId = nil
 

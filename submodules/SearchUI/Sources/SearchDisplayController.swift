@@ -124,7 +124,8 @@ public final class SearchDisplayController {
         
         self.isSearchingDisposable = (contentNode.isSearching
         |> deliverOnMainQueue).start(next: { [weak self] value in
-            self?.searchBar?.activity = value
+            guard let self, !self.isDeactivating else { return }
+            self.searchBar?.activity = value
         })
         
         if self.contentNode.hasDim {
@@ -352,6 +353,10 @@ public final class SearchDisplayController {
     }
     
     public func deactivate(placeholder: SearchBarPlaceholderNode?, animated: Bool = true, completion: (() -> Void)? = nil) {
+        self.isDeactivating = true
+        self.isSearchingDisposable?.dispose()
+        self.isSearchingDisposable = nil
+        self.searchBar?.activity = false
         let animated = animated && !UIAccessibility.isReduceMotionEnabled
         if let searchBar = self.searchBar {
             searchBar.deactivate(clear: false)

@@ -20,6 +20,38 @@ def declaration(path, marker):
 
 
 class WiringTests(unittest.TestCase):
+    def test_search_reopens_without_a_fixed_timeout(self):
+        for path in ["submodules/ChatListUI/Sources/ChatListController.swift",
+                     "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenSearch.swift"]:
+            source = read(path)
+            self.assertNotIn("previousSearchToggleTimestamp", source)
+            self.assertIn("guard !self.isActivatingSearch", source)
+            self.assertIn("defer { self.isActivatingSearch = false }", source)
+        bar = read("submodules/SearchBarNode/Sources/SearchBarNode.swift")
+        self.assertIn("takenSearchPlaceholderContentView?.superview === owner", bar)
+
+    def test_dismissal_stops_search_activity_before_removing_views(self):
+        source = read("submodules/SearchUI/Sources/SearchDisplayController.swift")
+        dismissal = source[source.index("public func deactivate("):]
+        for action in ["self.isSearchingDisposable?.dispose()", "self.searchBar?.activity = false"]:
+            self.assertLess(dismissal.index(action), dismissal.index("searchBar.deactivate("))
+        self.assertIn("guard let self, !self.isDeactivating", source)
+
+    def test_recording_responds_to_layout_and_preferences(self):
+        root = "submodules/TelegramUI/Components/"
+        camera = read(root + "VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift")
+        self.assertNotIn("if !self.animatingIn", camera)
+        self.assertIn("self.previewContainerView.layer.animatePosition", camera)
+        dot = declaration(root + "Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift", "class RecordingDotView:")
+        self.assertIn("NSProcessInfoPowerStateDidChange", dot)
+        self.assertIn("reduceMotionStatusDidChangeNotification", dot)
+        self.assertIn("guard self.recordingVisible, self.window != nil", dot)
+
+    def test_connection_hint_refreshes_on_language_change(self):
+        title = read("submodules/TelegramUI/Components/ChatListTitleView/Sources/ChatListTitleView.swift")
+        strings = title.split("public var strings: PresentationStrings {", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("self.updateConnectionAccessibility()", strings)
+
     def test_round_permission_and_single_selection(self):
         source = read("submodules/MediaPickerUI/Sources/LegacyMediaPickerGallery.swift")
         self.assertIn("canSendRoundVideo, voiceMessagesAvailable", source)
@@ -84,6 +116,7 @@ class WiringTests(unittest.TestCase):
 
 
 def swift_tests():
+    media = declaration("submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/Sources/MediaNavigationAccessoryHeaderNode.swift", "func mediaHeaderTextLayout(")
     search = declaration("submodules/SearchBarNode/Sources/SearchBarNode.swift", "func searchCancelWidthLimit(")
     composer = declaration("submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputFontMetrics.swift", "func chatInputHeightLimit(")
     prefs = declaration("submodules/TelegramUIPreferences/Sources/MediaInputSettings.swift", "public struct MediaInputSettings:")
@@ -102,6 +135,15 @@ enum ForkExtrasControllerFocus: Equatable {
 }
 '''
     tests = r'''
+for title in 10...32 {
+    for subtitle in 0...26 {
+        let layout = mediaHeaderTextLayout(height: 40, titleHeight: CGFloat(title), subtitleHeight: CGFloat(subtitle))
+        precondition(layout.showSubtitle == (subtitle > 0 && title + 1 + subtitle <= 38))
+        let visible = title + (layout.showSubtitle ? 1 + subtitle : 0)
+        precondition(layout.titleY >= 0 && layout.titleY + CGFloat(visible) <= 38)
+        precondition(abs(2 * layout.titleY + CGFloat(visible) - 38) <= 1)
+    }
+}
 precondition(searchCancelWidthLimit(contentWidth: 160, minimum: 44) == 44)
 precondition(searchCancelWidthLimit(contentWidth: 200, minimum: 44) == 56)
 precondition(searchCancelWidthLimit(contentWidth: 320, minimum: 44) == 128)
@@ -155,7 +197,7 @@ print("Audio settings migration/round trips, navigation-only links, round video 
 '''
     with tempfile.TemporaryDirectory(prefix="banana-additions-") as tmp:
         path = pathlib.Path(tmp) / "main.swift"
-        path.write_text("\n\n".join([fixture, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
+        path.write_text("\n\n".join([fixture, media, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
         subprocess.run(["swift", str(path)], check=True)
         for source in [
             "submodules/SettingsUI/Sources/BananaSettingsLinks.swift",

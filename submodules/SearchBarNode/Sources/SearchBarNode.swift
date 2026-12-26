@@ -1617,8 +1617,12 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
             takenSearchPlaceholderContentView.updatePlaceholderVisibility(isVisible: true)
             takenSearchPlaceholderContentView.updateSearchIconVisibility(isVisible: true)
             
-            transition.setFrame(view: takenSearchPlaceholderContentView, frame: sourceFrame, completion: { [weak node] _ in
-                node?.putBackContents()
+            // A new search can take the same view before this animation finishes.
+            let owner = self.view
+            transition.setFrame(view: takenSearchPlaceholderContentView, frame: sourceFrame, completion: { [weak node, weak owner, weak takenSearchPlaceholderContentView] _ in
+                if let owner, takenSearchPlaceholderContentView?.superview === owner {
+                    node?.putBackContents()
+                }
                 completion()
             })
             

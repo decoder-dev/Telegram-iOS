@@ -1449,29 +1449,21 @@ public class VideoMessageCameraScreen: ViewController {
             }
         }
                 
-        private var animatingIn = false
         func animateIn() {
             if UIAccessibility.isReduceMotionEnabled {
-                self.animatingIn = false
                 self.backgroundView.alpha = 1.0
                 return
             }
-            self.animatingIn = true
             
             self.backgroundView.alpha = 0.0
             UIView.animate(withDuration: 0.4, animations: {
                 self.backgroundView.alpha = 1.0
             })
             
-            let targetPosition = self.previewContainerView.center
-            self.previewContainerView.center = CGPoint(x: targetPosition.x, y: self.frame.height + self.previewContainerView.frame.height / 2.0)
-            
-            UIView.animate(withDuration: 0.5, delay: 0.0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.2, animations: {
-                self.previewContainerView.center = targetPosition
-            }, completion: { [weak self] _ in
-                self?.animatingIn = false
-            })
-            
+            // Keep the model frame current if rotation or the keyboard changes layout mid-flight.
+            let offset = self.frame.height - self.previewContainerView.frame.minY
+            self.previewContainerView.layer.animatePosition(from: CGPoint(x: 0.0, y: offset), to: .zero, duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
+
             if let view = self.componentHost.view {
                 view.layer.animateAlpha(from: 0.1, to: 1.0, duration: 0.25)
             }
@@ -1905,10 +1897,8 @@ public class VideoMessageCameraScreen: ViewController {
                 // iPhone Duo: the folded screen is too short for the phone placement above a keyboard.
                 previewFrame = videoMessageCameraPhonePreviewFrame(size: layout.size, safeInsets: layout.safeInsets, statusBarHeight: layout.statusBarHeight, inputHeight: layout.inputHeight ?? 0.0, panelTop: backgroundFrame.maxY, fitsAbovePanel: videoMessageCameraPreviewFitsAbovePanel(deviceMetrics: layout.deviceMetrics, reservedCorners: layout.reservedCorners))
             }
-            if !self.animatingIn {
-                transition.setFrame(view: self.previewContainerView, frame: previewFrame)
-                transition.setFrame(view: self.previewContainerContentView, frame: CGRect(origin: CGPoint(), size: previewFrame.size))
-            }
+            transition.setFrame(view: self.previewContainerView, frame: previewFrame)
+            transition.setFrame(view: self.previewContainerContentView, frame: CGRect(origin: CGPoint(), size: previewFrame.size))
             transition.setCornerRadius(layer: self.previewContainerContentView.layer, cornerRadius: previewFrame.width / 2.0)
                         
             let previewBounds = CGRect(origin: .zero, size: previewFrame.size)

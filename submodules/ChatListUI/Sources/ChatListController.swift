@@ -4860,18 +4860,16 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         self.activateSearch(filter: filter, query: query)
     }
         
-    private var previousSearchToggleTimestamp: Double?
+    private var isActivatingSearch = false
     func activateSearch(filter: ChatListSearchFilter = .chats, query: String? = nil, skipScrolling: Bool = false, searchContentNode: NavigationBarSearchContentNode?) {
         Task { @MainActor [weak self] in
             guard let self else {
                 return
             }
 
-            let currentTimestamp = CACurrentMediaTime()
-            if let previousSearchActivationTimestamp = self.previousSearchToggleTimestamp, currentTimestamp < previousSearchActivationTimestamp + 0.6 {
-                return
-            }
-            self.previousSearchToggleTimestamp = currentTimestamp
+            guard !self.isActivatingSearch else { return }
+            self.isActivatingSearch = true
+            defer { self.isActivatingSearch = false }
             
             if let storyTooltip = self.storyTooltip {
                 storyTooltip.dismiss()
@@ -4906,6 +4904,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                         if let searchContentNode = self.chatListDisplayNode.searchDisplayController?.contentNode as? ChatListSearchContainerNode {
                             searchContentNode.search(filter: filter, query: query)
                         }
+                    } else {
+                        return
                     }
                     
                     let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.4, curve: .spring)
@@ -4938,11 +4938,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         guard !self.displayNavigationBar else {
             return
         }
-        let currentTimestamp = CACurrentMediaTime()
-        if animated, let previousSearchActivationTimestamp = self.previousSearchToggleTimestamp, currentTimestamp < previousSearchActivationTimestamp + 0.6 {
-            return
-        }
-        self.previousSearchToggleTimestamp = currentTimestamp
         // The tags show no selection out of the search.
         self.sideListSelectedTopicIconFileId = nil
         

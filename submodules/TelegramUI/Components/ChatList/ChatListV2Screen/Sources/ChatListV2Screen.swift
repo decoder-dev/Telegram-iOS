@@ -131,7 +131,7 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     // Search (`ChatListV2ScreenSearch.swift`).
     var v2SearchDisplayController: SearchDisplayController?
     var disappearingSearchController: SearchDisplayController?
-    var previousSearchToggleTimestamp: Double?
+    var isActivatingSearch = false
     public internal(set) var isSearchActive: Bool = false
     let openMessageFromSearchDisposable = MetaDisposable()
     private(set) var currentContainerLayout: ContainerViewLayout?

@@ -15,3 +15,11 @@ Record each gesture with the simulator procedure in [AGENTS.md](../../AGENTS.md)
 - Scroll the chat list, open search and cancel a slow query. Check the original scroll position, loupe and keyboard. Repeat with Reduce Motion, large text and a long localized Cancel label. A query finishing within 200 ms should never flash a spinner.
 - In landscape, reply and edit with a multiline draft. Check that the last visible line clears the keyboard. Lock a recording, background and return, resume and rapidly switch cameras. Verify the preview, duration and saved audio on device.
 - Swipe the mini-player during rotation. Check the track and playback controls with VoiceOver. Compare menus with Reduce Transparency enabled. On hardware, toggle interaction haptics, switch tabs and lock a recording. Record frame timing on 60 Hz and 120 Hz devices with Low Power Mode off and on.
+
+### Interrupted transitions
+
+- On both chat list implementations, start a remote search, cancel before the spinner appears and immediately reopen within 600 ms. Repeat with the spinner visible. Check that the new field stays editable after the previous dismissal completes and that an empty query shows the loupe. Repeat with Reduce Motion.
+- Rotate during the first half-second of round-video capture. Confirm the preview and progress ring settle together inside the new safe area.
+- While recording, toggle Low Power Mode and Reduce Motion independently. The red dot stays solid while either setting is on and resumes pulsing when both are off. Check that the dot stays hidden in editing mode.
+- At the largest text size, check that the player title clears the scrubber and that VoiceOver still reads the artist. Reduce text size and verify the second line returns.
+- While the connection shortcut is available, switch app language between English and Russian. Verify the VoiceOver hint follows the new language.
