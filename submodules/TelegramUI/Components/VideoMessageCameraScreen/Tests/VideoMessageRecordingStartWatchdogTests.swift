@@ -6,6 +6,12 @@ import XCTest
 /// request, the watchdog asks for the audio session again, then gives the recording up; a camera that never gets as far
 /// as the request is given up later, counted from the press.
 final class VideoMessageRecordingStartWatchdogTests: XCTestCase {
+    func testResumedSegmentCountsEarlierMediaExactlyOnce() {
+        XCTAssertTrue(VideoMessageRecordingStartWatchdog.canFinishForSend(displayedDuration: 0.3, writerDuration: 0.3, previousDuration: 0.3))
+        XCTAssertFalse(VideoMessageRecordingStartWatchdog.canFinishForSend(displayedDuration: 0.5, writerDuration: 0.25, previousDuration: 0.25))
+        XCTAssertFalse(VideoMessageRecordingStartWatchdog.canFinishForSend(displayedDuration: 0.4, writerDuration: 0.1, previousDuration: 0.3))
+    }
+
     func testWriterProgressSurvivesDelayedUIUpdates() {
         XCTAssertTrue(VideoMessageRecordingStartWatchdog.canFinishForSend(displayedDuration: 0, writerDuration: 4.334))
         XCTAssertTrue(VideoMessageRecordingStartWatchdog.canFinishForSend(displayedDuration: 0.1, writerDuration: 1.200))

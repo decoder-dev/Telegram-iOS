@@ -485,6 +485,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             controller.lastActionTimestamp = currentTimestamp
         
             let initialDuration = controller.node.previewState?.composition.duration.seconds ?? 0.0
+            controller.previousSegmentsDuration = initialDuration
             let isFirstRecording = initialDuration.isZero
             controller.node.resumeCameraCapture()
             
@@ -2243,7 +2244,7 @@ public class VideoMessageCameraScreen: ViewController {
             // The gesture may end before the main queue delivers the next recording callback.
             let writerDuration = self.camera?.activeRecordingDuration ?? 0.0
             Logger.shared.log("VideoMessageCamera", "send requested, displayedSeconds=\(self.cameraState.duration), writtenSeconds=\(writerDuration)")
-            if VideoMessageRecordingStartWatchdog.canFinishForSend(displayedDuration: self.cameraState.duration, writerDuration: writerDuration) {
+            if VideoMessageRecordingStartWatchdog.canFinishForSend(displayedDuration: self.cameraState.duration, writerDuration: writerDuration, previousDuration: self.previousSegmentsDuration) {
                 if skipAction {
                     return
                 }
@@ -2475,6 +2476,7 @@ public class VideoMessageCameraScreen: ViewController {
     }
     
     /// From a press until its segment's recorder has written something.
+    fileprivate var previousSegmentsDuration: Double = 0.0
     fileprivate var isAwaitingFirstRecordedFrame = false
     public func stopVideoRecording() -> Bool {
         guard !self.didSend, self.pendingResults == nil else {

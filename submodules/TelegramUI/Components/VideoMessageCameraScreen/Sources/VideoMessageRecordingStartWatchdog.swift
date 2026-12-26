@@ -28,8 +28,10 @@ struct VideoMessageRecordingStartWatchdog {
     static let recorderRequestTimeout: Double = 8.0
 
     /// Never infer recorded media from time spent holding the button.
-    static func canFinishForSend(displayedDuration: Double, writerDuration: Double) -> Bool {
-        return (displayedDuration.isFinite && displayedDuration > 0.5) || (writerDuration.isFinite && writerDuration > 0.5)
+    static func canFinishForSend(displayedDuration: Double, writerDuration: Double, previousDuration: Double = 0.0) -> Bool {
+        // The UI already includes earlier segments. Only the writer starts at zero on resume.
+        let totalWritten = writerDuration + (previousDuration.isFinite && previousDuration > 0.0 ? previousDuration : 0.0)
+        return (displayedDuration.isFinite && displayedDuration > 0.5) || (writerDuration >= 0.0 && totalWritten.isFinite && totalWritten > 0.5)
     }
 
     let startTimestamp: Double

@@ -33,6 +33,8 @@ private enum CameraLifecycleState: String {
 /// arrives after the terminal result still receives it, and a stop that races
 /// decoration prepare cannot lose the event.
 private final class RecordingSession {
+    // A late writer callback must only advance its own segment.
+    let duration = Atomic<Double>(value: 0.0)
     let operationId: Int
     private let lock = NSLock()
     private var terminal: VideoCaptureResult?
@@ -261,7 +263,6 @@ final class CameraNeo: NSObject, CameraProtocol {
     private var recorder: VideoRecorder?
     private let recordingActive = Atomic<Bool>(value: false)
     private let recordingStopRequested = Atomic<Bool>(value: false)
-    private let recordingDuration = Atomic<Double>(value: 0.0)
     private let singleCameraSwitchGeneration = Atomic<Int>(value: 0)
     private let recordingSession = Atomic<RecordingSession?>(value: nil)
     private let recordingOperationId = Atomic<Int>(value: 0)
@@ -658,7 +659,7 @@ final class CameraNeo: NSObject, CameraProtocol {
         guard self.recordingActive.with({ $0 }) else {
             return 0.0
         }
-        return self.recordingDuration.with { $0 }
+        return self.recordingSession.with { $0 }?.duration.with { $0 } ?? 0.0
     }
 
     func startRecording() -> Signal<CameraRecordingData, CameraRecordingError> {
@@ -686,7 +687,6 @@ final class CameraNeo: NSObject, CameraProtocol {
         } else {
             orientation = .portrait
         }
-        let _ = self.recordingDuration.modify { _ in 0.0 }
         self.transitionImagePromise.set(nil)
 
         let recordingOpId = self.recordingOperationId.modify { $0 + 1 }
@@ -768,11 +768,8 @@ final class CameraNeo: NSObject, CameraProtocol {
                         mode: self.roundVideoMode,
                         usesMultiCam: self.useMultiCam,
                         log: self.log,
-                        durationUpdated: { [weak self] duration in
-                            guard let self else {
-                                return
-                            }
-                            let _ = self.recordingDuration.modify { _ in duration }
+                        durationUpdated: { duration in
+                            let _ = recordingSession.duration.swap(duration)
                         },
                         transitionImageUpdated: { [weak self] image in
                             self?.transitionImagePromise.set(image)
@@ -819,11 +816,11 @@ final class CameraNeo: NSObject, CameraProtocol {
             RoundVideoDecorationProvider.shared.prepare(completion: beginRecording)
 
             let timer = SwiftSignalKit.Timer(timeout: 0.09, repeat: true, completion: { [weak self] in
-                guard let self, subscriberActive.with({ $0 }), recordingPrepared.with({ $0 }) else {
+                guard let self, self.recordingSession.with({ $0 }) === recordingSession, subscriberActive.with({ $0 }), recordingPrepared.with({ $0 }) else {
                     return
                 }
                 subscriber.putNext(CameraRecordingData(
-                    duration: self.recordingDuration.with { $0 },
+                    duration: recordingSession.duration.with { $0 },
                     filePath: outputUrl.path
                 ))
             }, queue: Queue.mainQueue())
