@@ -393,18 +393,23 @@ def check_connection_title(tree):
     # This offline fixture has three trailing buttons. Measure the title and
     # button targets in the same snapshot, including room for the 22pt spinner.
     nodes = list(descendants(tree))
-    def header_frame(label):
-        for node in nodes:
-            if has_label(label)(node) and frame(node)[2] > 0:
-                return frame(node)
-        raise AssertionError(f"Missing header element {label}")
 
-    edit_x, _, edit_width, _ = header_frame("Edit")
-    proxy_x, _, _, _ = header_frame("Proxy")
-    header_frame("Add Story")
-    x, _, width, _ = header_frame("Connecting...")
+    def header_frame(*labels, row=None):
+        for node in nodes:
+            x, y, width, height = frame(node)
+            if node.get("AXLabel") not in labels or width <= 0 or height <= 0:
+                continue
+            if row is None or y <= row <= y + height:
+                return x, y, width, height
+        raise AssertionError(f"Missing header element {' or '.join(labels)}")
+
+    edit_x, edit_y, edit_width, edit_height = header_frame("Edit")
+    row = edit_y + edit_height / 2
+    proxy_x = header_frame("Proxy", row=row)[0]
+    story_x = header_frame("Add Story", row=row)[0]
+    x, _, width, _ = header_frame("Connecting...", "Updating...", "Waiting for network", row=row)
     left = x - 22 - 6 - (edit_x + edit_width)
-    right = proxy_x - (x + width)
+    right = min(proxy_x, story_x) - (x + width)
     if min(left, right) < 3:
         raise AssertionError(f"Connection title crowded by buttons (left {left:.1f}pt, right {right:.1f}pt)")
 

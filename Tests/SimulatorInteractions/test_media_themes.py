@@ -17,7 +17,15 @@ class MediaAndThemes(unittest.TestCase):
             return {"AXLabel": label, "frame": {"x": x, "y": 64, "width": width, "height": 44}}
 
         buttons = [element("Edit", 16, 55), element("Proxy", 254, 44), element("Add Story", 298, 44)]
-        check_connection_title(buttons + [element("Connecting...", 123, 108)])
+        for label in ("Connecting...", "Updating...", "Waiting for network"):
+            with self.subTest(label=label):
+                check_connection_title(buttons + [element(label, 123, 108)])
+        other_row = element("Updating...", 123, 108)
+        other_row["frame"]["y"] = 200
+        with self.assertRaisesRegex(AssertionError, "Missing header"):
+            check_connection_title(buttons + [other_row])
+        with self.assertRaisesRegex(AssertionError, "crowded"):
+            check_connection_title(buttons[:2] + [element("Add Story", 230, 44), element("Updating...", 123, 108)])
         # QA 42 placed the final 15pt of the text inside Proxy.
         for x in (161, 98):
             with self.subTest(x=x), self.assertRaisesRegex(AssertionError, "crowded"):
