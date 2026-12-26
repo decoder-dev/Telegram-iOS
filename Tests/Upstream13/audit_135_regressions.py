@@ -29,7 +29,9 @@ class Audit135Regressions(unittest.TestCase):
         self.assertNotIn("lastAudioSampleWallTime", camera)
         screen = read("submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift")
         error = screen.split("camera.startRecording()", 1)[1].split("if initialDuration > 0.0", 1)[0]
-        self.assertIn("controller.completion(nil, nil, nil, nil)", error)
+        self.assertIn("self.recordingFailed(", error)
+        self.assertIn("controller.node.restoreRecordedSegments()", screen)
+        self.assertIn("controller.completion(nil, nil, nil, nil)", screen)
         self.assertNotIn("requestDismiss", error)
         watchdog = screen.split("case .giveUp:", 1)[1].split("case .stopWatching:", 1)[0]
         self.assertIn("controller.completion(nil, nil, nil, nil)", watchdog)

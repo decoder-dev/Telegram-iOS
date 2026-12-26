@@ -226,8 +226,7 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
             guard let self else {
                 return EmptyDisposable
             }
-            subscriber.putNext(self.videoPreviewLayer.isPreviewing)
-            let observer = self.videoPreviewLayer.observe(\.isPreviewing, options: [.new], changeHandler: { view, _ in
+            let observer = self.videoPreviewLayer.observe(\.isPreviewing, options: [.initial, .new], changeHandler: { view, _ in
                 subscriber.putNext(view.isPreviewing)
             })
             return ActionDisposable {

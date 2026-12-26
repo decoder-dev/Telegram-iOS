@@ -155,7 +155,7 @@ final class NewsFeedSupportTests: XCTestCase {
 
     func testNewsFollowsTheServerAccessAndPremiumStatus() {
         let cases: [(JSON?, Bool, Bool)] = [
-            (.string("enabled"), true, true),
+            (.string("enabled"), false, true),
             (.string("premium"), false, true),
             (.string("disabled"), false, false),
             (.string("unknown"), false, false),
@@ -166,6 +166,7 @@ final class NewsFeedSupportTests: XCTestCase {
             let config = self.configuration(value)
             XCTAssertEqual(isNewsFeedEnabled(appConfiguration: config, isPremium: false, apiIsAvailable: true), withoutPremium)
             XCTAssertEqual(isNewsFeedEnabled(appConfiguration: config, isPremium: true, apiIsAvailable: true), withPremium)
+            XCTAssertFalse(isNewsFeedEnabled(appConfiguration: config, isPremium: false, apiIsAvailable: false))
             XCTAssertFalse(isNewsFeedEnabled(appConfiguration: config, isPremium: true, apiIsAvailable: false))
         }
     }

@@ -84,8 +84,7 @@ final class CameraPreviewView: UIView, CameraSimplePreviewView {
             guard let self else {
                 return EmptyDisposable
             }
-            subscriber.putNext(self.videoPreviewLayer.isPreviewing)
-            let observer = self.videoPreviewLayer.observe(\.isPreviewing, options: [.new]) { layer, _ in
+            let observer = self.videoPreviewLayer.observe(\.isPreviewing, options: [.initial, .new]) { layer, _ in
                 subscriber.putNext(layer.isPreviewing)
             }
             return ActionDisposable {

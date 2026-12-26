@@ -381,16 +381,13 @@ tab is tapped.
 
 ## Who gets News: `news_feed` and Premium (2026-11-26)
 
-The app config's `news_feed` (a string) says who may use the feed: `enabled` every account, `premium` accounts with
-Telegram Premium, `disabled` none (`newsFeedAccess`, NewsFeedSupport, tested). The server applies the same rule to every
-`feed.*` method: `PREMIUM_ACCOUNT_REQUIRED` for an account without Premium under `premium`, `ACCESS_DENIED` under
-`disabled`. Only those three strings count: a missing key, another type or an unknown string is no `news_feed`, and
-News is off. The old key, `news_feed_enabled` (a bool or a number), is not read, and neither is `dev`: a dev account
-gets News as any other.
+BananaGram requires Telegram Premium for News. The feed API must also be available and the server must allow
+the feature through `news_feed` set to `enabled` or `premium`. All other values hide News. This also applies to
+development accounts.
 
 - **One gate** (`isNewsFeedEnabled`): the tab, Add to News, the channel bar's News states, the title's mute badge,
   Settings' Contacts row, and both feeds, which are always the server's (For you from `feed.getForYou`, Added from
-  `feed.getFeed`). An account without Premium under `premium` gets no tab and no upsell. There is no News without the
+  `feed.getFeed`). An account without Premium gets no tab and no upsell. There is no News without the
   server's feed: the Added page built on the device from the subscribed channels (`AddedFeedSource.localChannels`,
   `LocalChannelsFeedContextImpl`, for dev accounts the server's feed was not offered to) was removed on 2026-11-26.
 - **Premium is read live.** The gate takes `isPremium`. The tab bar follows the account peer's Premium status with the

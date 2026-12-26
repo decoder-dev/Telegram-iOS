@@ -32,19 +32,15 @@ public func newsFeedAccess(appConfiguration: AppConfiguration) -> NewsFeedAccess
     }
 }
 
-/// Whether News is shown (the tab, Add to News) and its feeds (`feed.getFeed`, `feed.getForYou`) are available to this
-/// account. Never while the feed API is parked (`newsFeedApiIsAvailable`); then as `news_feed` says: `enabled` always,
-/// `premium` with Telegram Premium, `disabled` never, and never without a known `news_feed` (missing, another type, an
-/// unknown string). `apiIsAvailable` is a parameter only so tests can pin the app-config rule in either build.
+/// BananaGram requires Premium even when the server allows every account.
+/// A disabled or unknown configuration and an unavailable feed API always hide News.
 public func isNewsFeedEnabled(appConfiguration: AppConfiguration, isPremium: Bool, apiIsAvailable: Bool = newsFeedApiIsAvailable) -> Bool {
-    guard apiIsAvailable else {
+    guard apiIsAvailable, isPremium else {
         return false
     }
     switch newsFeedAccess(appConfiguration: appConfiguration) {
-    case .enabled:
+    case .enabled, .premium:
         return true
-    case .premium:
-        return isPremium
     case .disabled, nil:
         return false
     }

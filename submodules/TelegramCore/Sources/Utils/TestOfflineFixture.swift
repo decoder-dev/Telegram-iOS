@@ -157,7 +157,8 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
     }
     initializedAppSettingsAfterLogin(transaction: transaction, appVersion: appVersion, syncContacts: false)
 
-    let me = fixtureUser(777001, "Анна", "Смирнова", phone: "79991234567")
+    let seedNews = CommandLine.arguments.contains("--ui-test-seed-news")
+    let me = fixtureUser(777001, "Анна", "Смирнова", phone: "79991234567").withUpdatedFlags(seedNews ? [.isPremium] : [])
     // Four high-contrast blocks make the expanded photo's edges visible in recordings.
     let avatarResource = LocalFileMediaResource(fileId: 777301)
     var profilePhoto: [TelegramMediaImageRepresentation] = []
@@ -377,7 +378,7 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
         transaction.putItemCacheEntry(id: cachedRecentPeersEntryId(), entry: entry)
     }
 
-    if CommandLine.arguments.contains("--ui-test-seed-news") {
+    if seedNews || CommandLine.arguments.contains("--ui-test-seed-free-news") {
         updateAppConfiguration(transaction: transaction) { configuration in
             var configuration = configuration
             configuration.data = .dictionary(["news_feed": .string("enabled")])

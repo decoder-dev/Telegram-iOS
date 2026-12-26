@@ -123,7 +123,7 @@ class Simulator:
                 raise RuntimeError(f"{marker.name} did not confirm {expected}")
             time.sleep(1)
 
-    def seed(self, *, news=False, archive_gestures=False, media=False):
+    def seed(self, *, news=False, free_news=False, archive_gestures=False, media=False):
         marker = self.marker("ui-test-login.done")
         arguments = ["--ui-test-fixture"]
         if media:
@@ -133,6 +133,8 @@ class Simulator:
                 (marker.parent / name).write_bytes((fixtures / name).read_bytes())
         if news:
             arguments.append("--ui-test-seed-news")
+        elif free_news:
+            arguments.append("--ui-test-seed-free-news")
         if archive_gestures:
             arguments.append("--ui-test-seed-archive-gestures")
         self.launch(*arguments)
@@ -805,6 +807,12 @@ def local_channel_news(sim):
     sim.wait("local feed restored after navigation", team)
 
 
+def news_hidden_without_premium(sim):
+    sim.wait("free account chat list loaded", MARIA)
+    sim.wait("Chats tab on a free account", has_label("Chats"), bottom=True)
+    sim.wait("News hidden even when the server enables it", has_label("News"), absent=True, timeout=5)
+
+
 def news_feed(sim):
     news_tab = has_label("News")
     deny_permission = has_label("Don’t Allow")
@@ -1130,6 +1138,7 @@ SIGNED_IN_TESTS = (
     (mini_app_navigation, "chat:user:1001:mini-app"),
     (local_channel_news, "local-news"),
     (news_feed, "chats"),
+    (news_hidden_without_premium, "chats"),
     (tab_bar_scroll, "chats"),
     (archive_gestures, "chats"),
     (offline_dictation_prompt, "chat:user:1001:keyboard"),
@@ -1207,6 +1216,8 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
         sim.seed(media=True)
     elif test is news_feed:
         sim.seed(news=True)
+    elif test is news_hidden_without_premium:
+        sim.seed(free_news=True)
     else:
         sim.seed(archive_gestures=test in (tab_bar_scroll, archive_gestures))
     return run_test(sim, test, appearance, screen)
@@ -1281,7 +1292,7 @@ def main():
                 else:
                     sim.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
                     sim.appearance = appearance
-                if any(test not in (news_feed, tab_bar_scroll, archive_gestures) for test, _ in signed_in_tests):
+                if any(test not in (news_feed, news_hidden_without_premium, tab_bar_scroll, archive_gestures) for test, _ in signed_in_tests):
                     sim.seed()
                 for test, screen in signed_in_tests:
                     if disposable:
@@ -1290,6 +1301,8 @@ def main():
                         sim.seed(media=True)
                     elif test is news_feed:
                         sim.seed(news=True)
+                    elif test is news_hidden_without_premium:
+                        sim.seed(free_news=True)
                     elif test in (tab_bar_scroll, archive_gestures):
                         sim.seed(archive_gestures=True)
                     elif test is individual_chat_lock:

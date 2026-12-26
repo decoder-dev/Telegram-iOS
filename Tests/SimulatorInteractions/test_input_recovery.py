@@ -30,7 +30,8 @@ class SimulatorInputTests(unittest.TestCase):
         from tools import simulator_interactions as qa
 
         for test, seed in ((qa.profile_music_playback, {"media": True}), (qa.round_video_playback, {"media": True}),
-                           (qa.news_feed, {"news": True}), (qa.individual_chat_lock, {}),
+                           (qa.news_feed, {"news": True}), (qa.news_hidden_without_premium, {"free_news": True}),
+                           (qa.individual_chat_lock, {}),
                            (qa.tab_bar_scroll, {"archive_gestures": True}), (qa.chat_profile_and_back, {"archive_gestures": False})):
             with self.subTest(test=test), tempfile.TemporaryDirectory() as directory:
                 sim = Mock()

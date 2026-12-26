@@ -704,6 +704,14 @@ final class CameraNeo: NSObject, CameraProtocol {
                         recordingSession.complete(.failed)
                         return
                     }
+                    // Decoration preparation may finish after a stop and a new press.
+                    guard self.recordingSession.with({ $0 }) === recordingSession else {
+                        recordingSession.complete(.failed)
+                        if subscriberActive.swap(false) {
+                            subscriber.putCompletion()
+                        }
+                        return
+                    }
                     if self.recordingStopRequested.with({ $0 }) || !self.recordingActive.with({ $0 }) {
                         let _ = self.recordingActive.modify { _ in false }
                         let _ = self.recordingStopRequested.modify { _ in false }
@@ -769,7 +777,7 @@ final class CameraNeo: NSObject, CameraProtocol {
                             }
                         },
                         completion: { [weak self] result in
-                            if let self {
+                            if let self, self.recordingSession.with({ $0 }) === recordingSession {
                                 self.recorder = nil
                                 let _ = self.recordingActive.modify { _ in false }
                                 let _ = self.recordingStopRequested.modify { _ in false }
@@ -840,7 +848,7 @@ final class CameraNeo: NSObject, CameraProtocol {
         // arrived is delivered immediately, and a later result cannot be lost.
         let resultSignal = recordingSession.signal()
         self.mediaQueue.async { [weak self] in
-            guard let self else {
+            guard let self, self.recordingSession.with({ $0 }) === recordingSession else {
                 recordingSession.complete(.failed)
                 return
             }

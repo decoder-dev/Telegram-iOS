@@ -333,7 +333,7 @@ final class CameraOutput: NSObject {
     }
     
     private var currentMode: RecorderMode = .default
-    private var recordingCompletionPipe = ValuePipe<VideoCaptureResult>()
+    private var recordingCompletion: Promise<VideoCaptureResult>?
     func startRecording(mode: RecorderMode, position: Camera.Position? = nil, orientation: AVCaptureVideoOrientation, additionalOutput: CameraOutput? = nil) -> Signal<CameraRecordingData, CameraRecordingError> {
         guard self.videoRecorder == nil else {
             return .complete()
@@ -387,17 +387,16 @@ final class CameraOutput: NSObject {
         let outputFilePath = NSTemporaryDirectory() + outputFileName + ".mp4"
         let outputFileURL = URL(fileURLWithPath: outputFilePath)
         
+        // The writer can finish before stopRecording's caller subscribes.
+        let completion = Promise<VideoCaptureResult>()
         let videoRecorder = VideoRecorder(
             configuration: VideoRecorder.Configuration(videoSettings: videoSettings, audioSettings: audioSettings),
             ciContext: self.ciContext,
             orientation: orientation,
             fileUrl: outputFileURL,
-            completion: { [weak self] result in
-                guard let self else {
-                    return
-                }
+            completion: { result in
                 if case let .success(transitionImage, duration, positionChangeTimestamps) = result {
-                    self.recordingCompletionPipe.putNext(
+                    completion.set(.single(
                         .finished(
                             main: VideoCaptureResult.Result(
                                 path: outputFilePath,
@@ -410,9 +409,9 @@ final class CameraOutput: NSObject {
                             positionChangeTimestamps: positionChangeTimestamps.map { ($0 == .front, $1) },
                             captureTimestamp: CACurrentMediaTime()
                         )
-                    )
+                    ))
                 } else {
-                    self.recordingCompletionPipe.putNext(.failed)
+                    completion.set(.single(.failed))
                 }
             }
         )
@@ -420,6 +419,7 @@ final class CameraOutput: NSObject {
             return .fail(.videoRecorderInitializationError)
         }
         
+        self.recordingCompletion = completion
         videoRecorder.start()
         self.videoRecorder = videoRecorder
         
@@ -443,18 +443,23 @@ final class CameraOutput: NSObject {
     }
     
     func stopRecording() -> Signal<VideoCaptureResult, NoError> {
-        guard let videoRecorder = self.videoRecorder, videoRecorder.isRecording else {
+        guard let videoRecorder = self.videoRecorder, let completion = self.recordingCompletion else {
             return .complete()
         }
-        videoRecorder.stop()
-        
-        return self.recordingCompletionPipe.signal()
+        if videoRecorder.isRecording {
+            videoRecorder.stop()
+        }
+
+        return completion.get()
         |> take(1)
         |> afterDisposed {
-            self.videoRecorder = nil
+            if self.recordingCompletion === completion {
+                self.recordingCompletion = nil
+                self.videoRecorder = nil
+            }
         }
     }
-    
+
     var transitionImage: UIImage? {
         return self.videoRecorder?.transitionImage
     }

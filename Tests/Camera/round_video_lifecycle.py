@@ -142,6 +142,20 @@ class SourceInvariantTests(unittest.TestCase):
         self.assertIn("guard self.state == .finishing else", finish)
         self.assertIn("fileSize > 0", finish)
 
+    def test_round_video_start_and_completion_are_recoverable(self):
+        screen = read("submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift")
+        self.assertIn("placeholderReadyDisposable", screen)
+        self.assertIn("startInitialRecordingIfReady()", screen)
+        self.assertIn("recordingControlsReady = true", screen)
+        self.assertIn("pendingResults: Promise<[CaptureResult]>?", screen)
+        self.assertIn("resolvePendingResults([])", screen)
+        self.assertIn("alternate: .single(.failed)", screen)
+        legacy = read("submodules/Camera/CameraLegacy/Sources/CameraOutput.swift")
+        self.assertIn("recordingCompletion: Promise<VideoCaptureResult>?", legacy)
+        for implementation in ("CameraNeo", "CameraLegacy"):
+            preview = read(f"submodules/Camera/{implementation}/Sources/CameraPreviewView.swift")
+            self.assertIn("options: [.initial, .new]", preview)
+
     def test_video_message_screen_hygiene(self):
         source = read("submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift")
         self.assertIn("guard !self.isDismissed", source)

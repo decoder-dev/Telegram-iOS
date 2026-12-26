@@ -1012,9 +1012,13 @@ final class LegacyCamera: CameraProtocol {
                 if let context = self.contextRef?.takeUnretainedValue() {
                     disposable.set(context.startRecording(orientation: orientation).start(next: { value in
                         subscriber.putNext(value)
+                    }, error: { error in
+                        subscriber.putError(error)
                     }, completed: {
                         subscriber.putCompletion()
                     }))
+                } else {
+                    subscriber.putError(.videoRecorderInitializationError)
                 }
             }
             return disposable
@@ -1060,6 +1064,8 @@ final class LegacyCamera: CameraProtocol {
                     }, completed: {
                         subscriber.putCompletion()
                     }))
+                } else {
+                    subscriber.putCompletion()
                 }
             }
             return disposable
