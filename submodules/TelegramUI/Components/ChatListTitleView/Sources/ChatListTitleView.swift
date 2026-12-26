@@ -22,6 +22,7 @@ public struct NetworkStatusTitle: Equatable {
     
     public var text: String
     public var activity: Bool
+    public var waitingForNetwork: Bool
     public var hasProxy: Bool
     public var connectsViaProxy: Bool
     public var isPasscodeSet: Bool
@@ -31,6 +32,7 @@ public struct NetworkStatusTitle: Equatable {
     public init(
         text: String,
         activity: Bool,
+        waitingForNetwork: Bool = false,
         hasProxy: Bool,
         connectsViaProxy: Bool,
         isPasscodeSet: Bool,
@@ -39,6 +41,7 @@ public struct NetworkStatusTitle: Equatable {
     ) {
         self.text = text
         self.activity = activity
+        self.waitingForNetwork = waitingForNetwork
         self.hasProxy = hasProxy
         self.connectsViaProxy = connectsViaProxy
         self.isPasscodeSet = isPasscodeSet
@@ -77,6 +80,9 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
     private let lockView: ChatListTitleLockView
     private weak var lockSnapshotView: UIView?
     private let activityIndicator: ActivityIndicator
+    private let offlineIcon = UIImageView(image: UIImage(systemName: "wifi.slash"))
+    private let connectionButton = UIButton(type: .custom)
+    private var connectionDelay: DispatchWorkItem?
     private let buttonView: HighlightTrackingButton
     private let proxyNode: ChatTitleProxyNode
     private let proxyButton: HighlightTrackingButton
@@ -109,7 +115,11 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         if self._title != oldValue {
             self.refreshTitleText()
             self.buttonView.accessibilityLabel = self.title.text
-            self.activityIndicator.isHidden = !self.title.activity
+            self.activityIndicator.isHidden = !title.activity || title.waitingForNetwork
+            self.offlineIcon.isHidden = !title.activity || !title.waitingForNetwork
+            if oldValue.activity != title.activity {
+                self.updateConnectionDelay()
+            }
            
             self.proxyButton.isHidden = !self.title.hasProxy
             if self.title.connectsViaProxy {
@@ -136,8 +146,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
             self.proxyNode.isHidden = !self.title.hasProxy
             
             self.buttonView.isHidden = !self.title.isPasscodeSet
-            // The lock button carries the title as a heading while it shows; otherwise the text itself does.
-            self.titleNode.isAccessibilityElement = !self.title.isPasscodeSet && !self.title.text.isEmpty
+            self.updateConnectionAccessibility()
             self.titleNode.accessibilityLabel = self.title.text
             self.titleNode.accessibilityTraits = .header
             if self.title.isPasscodeSet && !self.title.activity {
@@ -244,6 +253,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
                 
                 self.lockView.updateTheme(self.theme)
                 
+                self.offlineIcon.tintColor = self.theme.rootController.navigationBar.buttonColor
                 self.activityIndicator.type = Self.networkActivityIndicatorType(theme: self.theme)
                 self.proxyNode.theme = self.theme
             }
@@ -309,11 +319,19 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         
         self.isAccessibilityElement = false
         
+        self.offlineIcon.tintColor = theme.rootController.navigationBar.buttonColor
+        self.offlineIcon.contentMode = .scaleAspectFit
+        self.offlineIcon.isHidden = true
+        self.offlineIcon.isAccessibilityElement = false
+        self.addSubview(self.offlineIcon)
         self.addSubnode(self.activityIndicator)
         self.addSubnode(self.titleNode)
         self.addSubnode(self.proxyNode)
         self.addSubview(self.lockView)
         self.addSubview(self.buttonView)
+        self.connectionButton.isHidden = true
+        self.connectionButton.addTarget(self, action: #selector(self.openConnectionSettings), for: .touchUpInside)
+        self.addSubview(self.connectionButton)
         self.addSubview(self.proxyButton)
         
         self.buttonView.highligthedChanged = { [weak self] highlighted in
@@ -399,7 +417,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         var indicatorPadding: CGFloat = 0.0
         let indicatorSize = self.activityIndicator.bounds.size
         
-        if !self.activityIndicator.isHidden {
+        if self.title.activity {
             indicatorPadding = indicatorSize.width + 6.0
         }
         let statusPadding: CGFloat = centerTitle && self.title.peerStatus != nil && !self.title.activity ? 24.0 : 0.0
@@ -422,7 +440,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         if !self.lockView.isHidden {
             contentLeadingWidth = lockLeadingWidth
         }
-        if !self.activityIndicator.isHidden {
+        if self.title.activity {
             contentLeadingWidth = max(contentLeadingWidth, indicatorSize.width + activityIndicatorSpacing)
         }
         let contentTrailingWidth: CGFloat = hasVisibleStatus ? (statusSpacing + statusSize.width) : 0.0
@@ -466,6 +484,11 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         
         let activityIndicatorFrame = CGRect(origin: CGPoint(x: spinnerOnRight ? titleFrame.maxX + activityIndicatorSpacing : titleFrame.minX - indicatorSize.width - activityIndicatorSpacing, y: floorToScreenPixels(titleFrame.midY - indicatorSize.height * 0.5)), size: indicatorSize)
         transition.updateFrame(node: self.activityIndicator, frame: activityIndicatorFrame)
+        transition.updateFrame(view: self.offlineIcon, frame: activityIndicatorFrame)
+        // Keep the text available for the passcode shortcut. Only the indicator
+        // opens diagnostics in that case.
+        let iconTarget = CGRect(x: activityIndicatorFrame.midX - 22.0, y: activityIndicatorFrame.midY - 22.0, width: 44.0, height: 44.0)
+        self.connectionButton.frame = self.title.isPasscodeSet ? iconTarget : iconTarget.union(titleFrame)
         
         if let peerStatus = self.title.peerStatus {
             let statusContent: EmojiStatusComponent.Content
@@ -526,7 +549,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         if !self.lockView.isHidden {
             resultFrame = resultFrame.union(lockFrame)
         }
-        if !self.activityIndicator.isHidden {
+        if self.title.activity {
             resultFrame = resultFrame.union(activityIndicatorFrame)
         }
         if hasVisibleStatus, let titleCredibilityIconView = self.titleCredibilityIconView {
@@ -536,6 +559,40 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         return resultFrame
     }
     
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        self.updateConnectionDelay()
+    }
+
+    private func updateConnectionDelay() {
+        self.connectionDelay?.cancel()
+        self.connectionDelay = nil
+        self.connectionButton.isHidden = true
+        self.updateConnectionAccessibility()
+        guard self.window != nil, self.title.activity else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.title.activity, self.window != nil else { return }
+            self.connectionButton.isHidden = false
+            self.updateConnectionAccessibility()
+        }
+        self.connectionDelay = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: work)
+    }
+
+    private func updateConnectionAccessibility() {
+        self.titleNode.isAccessibilityElement = self.connectionButton.isHidden && !self.title.isPasscodeSet && !self.title.text.isEmpty
+        let label = self.strings.baseLanguageCode.hasPrefix("ru") ? "Проверка подключения" : "Connection Check"
+        self.connectionButton.accessibilityLabel = self.title.isPasscodeSet ? label : self.title.text
+        self.connectionButton.accessibilityHint = self.title.isPasscodeSet ? nil : label
+        self.connectionButton.accessibilityTraits = self.title.isPasscodeSet ? .button : [.button, .header]
+    }
+
+    @objc private func openConnectionSettings() {
+        guard self.title.activity, !self.connectionButton.isHidden else { return }
+        let shared = self.context.sharedContext
+        shared.openExternalUrl(context: self.context, urlContext: .generic, url: "tg://settings/bananagram/network/139", forceExternal: false, presentationData: shared.currentPresentationData.with { $0 }, navigationController: shared.mainWindow?.viewController as? NavigationController, dismissInput: {})
+    }
+
     @objc private func buttonPressed() {
         self.toggleIsLocked?()
     }

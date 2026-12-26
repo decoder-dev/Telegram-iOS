@@ -13,6 +13,10 @@ import ComponentFlow
 import EmojiStatusComponent
 import ComponentDisplayAdapters
 
+private func searchCancelWidthLimit(contentWidth: CGFloat, minimum: CGFloat) -> CGFloat {
+    return max(minimum, min(contentWidth * 0.4, contentWidth - 144.0))
+}
+
 private func generateLoupeIcon(color: UIColor) -> UIImage? {
     return generateTintedImage(image: UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15.0, weight: .regular)) ?? UIImage(bundleImageName: "Components/Search Bar/Loupe"), color: color)
 }
@@ -989,33 +993,42 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         }
     }
     
+    private var activityDelay: DispatchWorkItem?
     public var activity: Bool = false {
         didSet {
-            if self.activity != oldValue {
-                if self.activity {
-                    if self.activityIndicator == nil, let theme = self.theme {
-                        let activityIndicator = ActivityIndicator(type: .custom(theme.inputIcon, 13.0, 1.0, false))
-                        self.activityIndicator = activityIndicator
-                        self.addSubnode(activityIndicator)
-                        if let (boundingSize, leftInset, rightInset) = self.validLayout {
-                            self.updateLayout(boundingSize: boundingSize, leftInset: leftInset, rightInset: rightInset, transition: .immediate)
-                        }
+            guard self.activity != oldValue else { return }
+            self.activityDelay?.cancel()
+            self.activityDelay = nil
+            if self.activity {
+                // Local results frequently arrive within a frame. Keep the loupe
+                // until a query has actually been waiting for a visible interval.
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, self.activity, let theme = self.theme else { return }
+                    let indicator = ActivityIndicator(type: .custom(theme.inputIcon, 13.0, 1.0, false))
+                    self.activityIndicator = indicator
+                    self.addSubnode(indicator)
+                    self.updateActivityIcon()
+                    if let (size, left, right) = self.validLayout {
+                        self.updateLayout(boundingSize: size, leftInset: left, rightInset: right, transition: .immediate)
                     }
-                } else if let activityIndicator = self.activityIndicator {
-                    self.activityIndicator = nil
-                    activityIndicator.removeFromSupernode()
                 }
-                self.iconNode.isHidden = self.activity
-                if let takenSearchPlaceholderContentView = self.takenSearchPlaceholderContentView {
-                    takenSearchPlaceholderContentView.updateSearchIconVisibility(isVisible: !self.activity)
-                }
-                if let inlineSearchPlaceholderContentsView = self.inlineSearchPlaceholderContentsView {
-                    inlineSearchPlaceholderContentsView.updateSearchIconVisibility(isVisible: !self.activity)
-                }
+                self.activityDelay = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+            } else {
+                self.activityIndicator?.removeFromSupernode()
+                self.activityIndicator = nil
+                self.updateActivityIcon()
             }
         }
     }
-    
+
+    private func updateActivityIcon() {
+        let showIcon = self.activityIndicator == nil
+        self.iconNode.isHidden = !showIcon
+        self.takenSearchPlaceholderContentView?.updateSearchIconVisibility(isVisible: showIcon)
+        self.inlineSearchPlaceholderContentsView?.updateSearchIconVisibility(isVisible: showIcon)
+    }
+
     public var hasCancelButton: Bool = true {
         didSet {
             self.cancelButton.isHidden = !self.hasCancelButton
@@ -1228,7 +1241,9 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         case .legacy, .modern:
             verticalOffset = boundingSize.height - 82.0
         }
-        let cancelLabelSize = self.cancelButton.measure(CGSize(width: 100.0, height: CGFloat.infinity))
+        // Preserve room for the query, search icon and clear action at large text sizes.
+        let cancelWidth = searchCancelWidthLimit(contentWidth: contentFrame.width, minimum: PresentationLayoutMetrics.minimumInteractiveSize)
+        let cancelLabelSize = self.cancelButton.measure(CGSize(width: cancelWidth, height: CGFloat.infinity))
         let cancelButtonSize = CGSize(width: max(PresentationLayoutMetrics.minimumInteractiveSize, cancelLabelSize.width), height: max(PresentationLayoutMetrics.minimumInteractiveSize, cancelLabelSize.height))
         transition.updateFrame(node: self.cancelButton, frame: CGRect(origin: CGPoint(x: contentFrame.maxX - 10.0 - cancelButtonSize.width, y: verticalOffset + textBackgroundHeight + floorToScreenPixels((textBackgroundHeight - cancelButtonSize.height) / 2.0)), size: cancelButtonSize))
         
@@ -1239,7 +1254,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         if case .glass = self.fieldStyle {
             textBackgroundFrame.size.width = max(0.0, searchPlaceholderFrame.maxX - 44.0 - 8.0 - textBackgroundFrame.minX)
         } else {
-            textBackgroundFrame.size.width -= padding
+            textBackgroundFrame.size.width = max(0.0, textBackgroundFrame.size.width - padding)
         }
         transition.updateFrame(node: self.textBackgroundNode, frame: textBackgroundFrame)
         
@@ -1284,7 +1299,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                     foregroundColor: theme.inputFill,
                     backgroundColor: self.presentationTheme.rootController.navigationBar.opaqueBackgroundColor,
                     controlColor: self.presentationTheme.chat.inputPanel.panelControlColor,
-                    preferClearGlass: self.preferClearGlass,
+                    preferClearGlass: self.preferClearGlass && !UIAccessibility.isReduceTransparencyEnabled,
                     transition: transition
                 )
                 if self.inlineSearchPlaceholderContentsView == nil {
@@ -1297,7 +1312,6 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                         }
                         self.cancel?()
                     }
-                    inlineSearchPlaceholderContentsView.cancelAccessibilityLabel = self.strings?.Common_Close
                     self.inlineSearchPlaceholderContentsView = inlineSearchPlaceholderContentsView
                     self.view.insertSubview(inlineSearchPlaceholderContentsView, at: 0)
                 }
@@ -1308,7 +1322,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                 
                 if isFirstTime {
                     self.updateIsEmpty(animated: false)
-                    inlineSearchPlaceholderContentsView.updateSearchIconVisibility(isVisible: !self.activity)
+                    inlineSearchPlaceholderContentsView.updateSearchIconVisibility(isVisible: self.activityIndicator == nil)
                 }
             }
         }
@@ -1338,6 +1352,8 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
             return
         }
         
+        self.isAnimatingOut = false
+        self.textField.isHidden = false
         self.inlineSearchPlaceholder.isHidden = true
         
         let takenSearchPlaceholderContentView = node.takeContents()
@@ -1348,7 +1364,6 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
             }
             self.cancel?()
         }
-        takenSearchPlaceholderContentView.cancelAccessibilityLabel = self.strings?.Common_Close
         self.takenSearchPlaceholderContentView = takenSearchPlaceholderContentView
         self.view.insertSubview(takenSearchPlaceholderContentView, at: 0)
         if let inlineSearchPlaceholderContentsView  = self.inlineSearchPlaceholderContentsView {
@@ -1358,14 +1373,14 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         
         let sourceFrame = node.view.convert(node.bounds, to: self.view)
         let targetFrame = CGRect(origin: CGPoint(x: leftInset + 16.0, y: 0.0), size: CGSize(width: max(0.0, boundingSize.width - 16.0 * 2.0 - leftInset - rightInset), height: 44.0))
-        let transition: ContainedViewLayoutTransition = .animated(duration: duration, curve: timingFunction == kCAMediaTimingFunctionSpring ? .spring : .easeInOut)
-        self.animateInEndTimestamp = CACurrentMediaTime() + duration
+        let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: duration, curve: timingFunction == kCAMediaTimingFunctionSpring ? .spring : .easeInOut)
+        self.animateInEndTimestamp = transition.isAnimated ? CACurrentMediaTime() + duration : nil
         takenSearchPlaceholderContentView.frame = sourceFrame
         let backgroundView = node.backgroundView
         let sourceBackgroundFrame = backgroundView.convert(backgroundView.bounds, to: self.view)
         transition.updateFrame(view: takenSearchPlaceholderContentView, frame: targetFrame)
         takenSearchPlaceholderContentView.update(size: targetFrame.size, isActive: true, additionalPlaceholderInset: self.textField.tokensInsetWidth, transition: transition)
-        takenSearchPlaceholderContentView.updateSearchIconVisibility(isVisible: !self.activity)
+        takenSearchPlaceholderContentView.updateSearchIconVisibility(isVisible: self.activityIndicator == nil)
         let targetBackgroundFrame = backgroundView.convert(backgroundView.bounds, to: self.view)
         let verticalOffset = sourceBackgroundFrame.midY - targetBackgroundFrame.midY
 
@@ -1443,6 +1458,9 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
     
     public func transitionOut(to node: SearchBarPlaceholderNode, transition: ContainedViewLayoutTransition, completion: @escaping () -> Void) {
         self.isAnimatingOut = true
+        self.activity = false
+        self.animateInEndTimestamp = nil
+        let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
         
         /*let targetTextBackgroundFrame = node.view.convert(node.backgroundView.frame, to: self.view)
         
@@ -1586,7 +1604,11 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         let cancelButtonFrame = self.cancelButton.frame
         self.cancelButton.layer.animatePosition(from: self.cancelButton.layer.position, to: CGPoint(x: self.bounds.size.width + cancelButtonFrame.size.width / 2.0, y: targetTextBackgroundFrame.midY), duration: duration, timingFunction: timingFunction, removeOnCompletion: false)*/
         
-        if let takenSearchPlaceholderContentView = self.takenSearchPlaceholderContentView {
+        guard let takenSearchPlaceholderContentView = self.takenSearchPlaceholderContentView else {
+            completion()
+            return
+        }
+        do {
             let transition = ComponentTransition(transition)
             let alphaTransition: ComponentTransition = transition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.2)
             
@@ -1698,7 +1720,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         let textIsEmpty = (self.textField.text?.isEmpty ?? true)
         let isEmpty = textIsEmpty && tokensEmpty
         
-        let transition: ContainedViewLayoutTransition = animated ? .animated(duration: 0.3, curve: .spring) : .immediate
+        let transition: ContainedViewLayoutTransition = animated && !UIAccessibility.isReduceMotionEnabled ? .animated(duration: 0.3, curve: .spring) : .immediate
         let placeholderTransition = !isEmpty ? .immediate : transition
         placeholderTransition.updateAlpha(node: self.textField.placeholderLabel, alpha: isEmpty ? 1.0 : 0.0)
         if let takenSearchPlaceholderContentView = self.takenSearchPlaceholderContentView {

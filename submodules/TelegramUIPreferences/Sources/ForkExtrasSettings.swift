@@ -49,6 +49,7 @@ public struct ForkExtrasSettings: Codable, Equatable {
     /// Fork (Donutgram): the island takes the colours of the current app icon instead of the theme's accent.
     public var bananaIslandFollowsIcon: Bool
     public var wideTabBar: Bool
+    public var interactionHaptics: Bool
     public var integratedTabSearch: Bool
     public var tabSearchOnLeft: Bool
     public var bottomChatFoldersEnabled: Bool
@@ -582,6 +583,7 @@ public struct ForkExtrasSettings: Codable, Equatable {
         hideTypingFiles: Bool = false
     ) {
         self.wideTabBar = false
+        self.interactionHaptics = true
         self.integratedTabSearch = false
         self.tabSearchOnLeft = false
         self.bottomChatFoldersEnabled = false
@@ -824,6 +826,7 @@ public struct ForkExtrasSettings: Codable, Equatable {
         self.roundVideoFocusOnTap = try container.decodeIfPresent(Bool.self, forKey: "roundVideoFocusOnTap") ?? false
         self.roundVideoAlwaysResetZoom = try container.decodeIfPresent(Bool.self, forKey: "roundVideoAlwaysResetZoom") ?? false
         self.wideTabBar = try container.decodeIfPresent(Bool.self, forKey: "wideTabBar") ?? false
+        self.interactionHaptics = try container.decodeIfPresent(Bool.self, forKey: "interactionHaptics") ?? true
         self.integratedTabSearch = try container.decodeIfPresent(Bool.self, forKey: "integratedTabSearch") ?? false
         self.tabSearchOnLeft = try container.decodeIfPresent(Bool.self, forKey: "tabSearchOnLeft") ?? false
         self.bottomChatFoldersEnabled = try container.decodeIfPresent(Bool.self, forKey: "bottomChatFoldersEnabled") ?? false
@@ -1083,6 +1086,7 @@ public struct ForkExtrasSettings: Codable, Equatable {
         try container.encode(self.roundVideoAlwaysResetZoom, forKey: "roundVideoAlwaysResetZoom")
         // Legacy: true when full Ghost Mode (5 flags including stories + go-offline) is on.
         try container.encode(self.wideTabBar, forKey: "wideTabBar")
+        try container.encode(self.interactionHaptics, forKey: "interactionHaptics")
         try container.encode(self.integratedTabSearch, forKey: "integratedTabSearch")
         try container.encode(self.tabSearchOnLeft, forKey: "tabSearchOnLeft")
         try container.encode(self.bottomChatFoldersEnabled, forKey: "bottomChatFoldersEnabled")

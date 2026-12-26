@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import AudioToolbox
 import CoreHaptics
+import SwiftSignalKit
 
 public enum ImpactHapticFeedbackStyle: Hashable {
     case light
@@ -126,6 +127,13 @@ private final class HapticFeedbackImpl {
 }
 
 public final class HapticFeedback {
+    /// Optional interface taps and impacts. Notification feedback remains available.
+    private static let interactionFeedback = Atomic<Bool>(value: true)
+    public static var interactionFeedbackEnabled: Bool {
+        get { return interactionFeedback.with { $0 } }
+        set { _ = interactionFeedback.swap(newValue) }
+    }
+
     private var impl: AnyObject?
     
     public init() {
@@ -151,6 +159,7 @@ public final class HapticFeedback {
     }
     
     public func prepareTap() {
+        guard Self.interactionFeedbackEnabled else { return }
         if #available(iOSApplicationExtension 10.0, iOS 10.0, *) {
             self.withImpl { impl in
                 impl.prepareTap()
@@ -159,6 +168,7 @@ public final class HapticFeedback {
     }
     
     public func tap() {
+        guard Self.interactionFeedbackEnabled else { return }
         if #available(iOSApplicationExtension 10.0, iOS 10.0, *) {
             self.withImpl { impl in
                 impl.tap()
@@ -167,6 +177,7 @@ public final class HapticFeedback {
     }
     
     public func prepareImpact(_ style: ImpactHapticFeedbackStyle = .medium) {
+        guard Self.interactionFeedbackEnabled else { return }
         if #available(iOSApplicationExtension 10.0, iOS 10.0, *) {
             self.withImpl { impl in
                 impl.prepareImpact(style)
@@ -175,6 +186,7 @@ public final class HapticFeedback {
     }
     
     public func impact(_ style: ImpactHapticFeedbackStyle = .medium, intensity: CGFloat? = nil) {
+        guard Self.interactionFeedbackEnabled else { return }
         if #available(iOSApplicationExtension 10.0, iOS 10.0, *) {
             self.withImpl { impl in
                 impl.impact(style, intensity: intensity)

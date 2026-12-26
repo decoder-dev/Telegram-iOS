@@ -135,9 +135,9 @@ extension ChatListV2Screen {
                     }
                 }, placeholder: placeholderNode, focus: focusesInput)
                 contentNode.search(filter: filter, query: query)
-                self.headerContentUpdated(transition: .animated(duration: 0.5, curve: .spring))
+                self.headerContentUpdated(transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.5, curve: .spring))
 
-                let transition: ContainedViewLayoutTransition = .animated(duration: 0.4, curve: .spring)
+                let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.4, curve: .spring)
                 (self.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: transition)
                 self.isSearchActive = true
                 self.updateVoiceChatOverlayVisibility()
@@ -148,11 +148,12 @@ extension ChatListV2Screen {
     }
 
     public func deactivateSearch(animated: Bool) {
+        let animated = animated && !UIAccessibility.isReduceMotionEnabled
         guard let v2SearchDisplayController = self.v2SearchDisplayController else {
             return
         }
         let currentTimestamp = CACurrentMediaTime()
-        if let previous = self.previousSearchToggleTimestamp, currentTimestamp < previous + 0.6 {
+        if animated, let previous = self.previousSearchToggleTimestamp, currentTimestamp < previous + 0.6 {
             return
         }
         self.previousSearchToggleTimestamp = currentTimestamp
@@ -165,7 +166,7 @@ extension ChatListV2Screen {
         // The header leaves its search state first; the controller's morph reads the placeholder's frame from that layout
         // (reference 13, "Deactivation reverses it, in this order").
         self.componentView?.activeSearch = nil
-        self.headerContentUpdated(transition: .animated(duration: 0.5, curve: .spring))
+        self.headerContentUpdated(transition: animated ? .animated(duration: 0.5, curve: .spring) : .immediate)
         let placeholderNode = self.componentView?.headerHost?.headerView?.searchContentNode?.placeholderNode
         v2SearchDisplayController.deactivate(placeholder: placeholderNode, animated: animated, completion: { [weak self, weak v2SearchDisplayController] in
             guard let self, let v2SearchDisplayController else {
@@ -176,7 +177,7 @@ extension ChatListV2Screen {
             }
         })
         if let layout = self.currentContainerLayout {
-            v2SearchDisplayController.containerLayoutUpdated(layout, navigationBarHeight: self.componentView?.headerHost?.height ?? 0.0, transition: .animated(duration: 0.4, curve: .spring))
+            v2SearchDisplayController.containerLayoutUpdated(layout, navigationBarHeight: self.componentView?.headerHost?.height ?? 0.0, transition: animated ? .animated(duration: 0.4, curve: .spring) : .immediate)
         }
         let transition: ContainedViewLayoutTransition = animated ? .animated(duration: 0.4, curve: .spring) : .immediate
         (self.parent as? TabBarController)?.updateIsTabBarHidden(false, transition: transition)

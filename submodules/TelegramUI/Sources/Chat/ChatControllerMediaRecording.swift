@@ -580,7 +580,8 @@ extension ChatControllerImpl {
     }
     
     func lockMediaRecorder() {
-        if self.presentationInterfaceState.inputTextPanelState.mediaRecordingState != nil {
+        if let recording = self.presentationInterfaceState.inputTextPanelState.mediaRecordingState, !recording.isLocked {
+            HapticFeedback().impact(.light)
             self.updateChatPresentationInterfaceState(animated: true, interactive: true, {
                 return $0.updatedInputTextPanelState { panelState in
                     return panelState.withUpdatedMediaRecordingState(panelState.mediaRecordingState?.withLocked(true))

@@ -1792,22 +1792,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var isOverflow = false
         if let richTextInputNode = self.richTextInputNode {
             let maxTextWidth = width - textFieldInsets.left - textFieldInsets.right - actualTextInputViewInternalInsets.left - actualTextInputViewInternalInsets.right
-            let measuredHeight = richTextInputNode.textHeightForWidth(maxTextWidth, rightInset: textInputViewRealInsets.right)
+            let measuredHeight = richTextInputNode.textHeightForWidth(max(1.0, maxTextWidth), rightInset: textInputViewRealInsets.right)
             
             let unboundTextFieldHeight = max(textFieldMinHeight, ceil(measuredHeight))
             
-            let maxNumberOfLines = max(1, min(12, (Int(fieldMaxHeight - 11.0) - 33) / 22))
-            
-            // The clamp can never be allowed below the field's own minimum. `lines * 24 + 10` is
-            // stock's formula and its `+ 10` is stock's vertical inset sum; the fork's capsule is
-            // 36pt with insets summing to ~15.7, so the single-line case resolves to 34 — two
-            // points under `textFieldMinHeight`. `min` below then applied it, shrinking the capsule
-            // under the 40pt controls beside it, and since this same comparison decides `isOverflow`
-            // it also drew the overflow separator across an empty composer. Reachable wherever the
-            // panel's budget lands under ~70pt: the `maxHeight - 120.0` caller in ChatControllerNode
-            // does exactly that in landscape with the keyboard up.
-            let updatedMaxHeight = max(textFieldMinHeight, CGFloat(maxNumberOfLines) * (22.0 + 2.0) + 10.0)
-            
+            let updatedMaxHeight = chatInputHeightLimit(
+                minimum: textFieldMinHeight,
+                available: fieldMaxHeight,
+                lineHeight: ceil(Font.regular(chatTextInputBaseFontSize(for: interfaceState.fontSize)).lineHeight)
+            )
+
             textFieldHeight = max(textFieldMinHeight, unboundTextFieldHeight)
             if let floor = self.dictationStorage?.textFieldHeightFloor {
                 // Dictation is typing a new text in: the field keeps its height until the text needs more.
@@ -2122,7 +2116,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let defaultGlassTintColor: GlassBackgroundView.TintColor
         let defaultGlassTintWithInnerColor: GlassBackgroundView.TintColor
-        if case .clear = interfaceState.preferredGlassType {
+        if case .clear = interfaceState.preferredGlassType, !UIAccessibility.isReduceTransparencyEnabled {
             defaultGlassTintColor = .init(kind: .clear)
             defaultGlassTintWithInnerColor = .init(kind: .clear, innerColor: interfaceState.theme.list.itemCheckColors.fillColor)
         } else {
@@ -2142,7 +2136,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.sendActionButtons.customSendColor = self.customSendColor
         self.sendActionButtons.isSendDisabled = self.customSendIsDisabled
     
-        var transition = transition
+        var transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
         var additionalOffset: CGFloat = 0.0
         if let previousAdditionalSideInsets = previousAdditionalSideInsets, previousAdditionalSideInsets.right != additionalSideInsets.right {
             additionalOffset = (previousAdditionalSideInsets.right - additionalSideInsets.right) / 3.0
@@ -3471,13 +3465,15 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             
             audioRecordingDotView.bounds = CGRect(origin: .zero, size: dotFrame.size)
             
-            if animateDotAppearing {
+            if UIAccessibility.isReduceMotionEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled {
+                audioRecordingDotView.layer.removeAnimation(forKey: "recording")
+            } else if animateDotAppearing {
                 audioRecordingDotView.layer.animateScale(from: 0.3, to: 1, duration: 0.15, delay: 0, removeOnCompletion: false)
             
                 audioRecordingDotView.layer.animateAlpha(from: CGFloat(audioRecordingDotView.layer.presentation()?.opacity ?? 0), to: 1, duration: 0.15, delay: 0, completion: { [weak audioRecordingDotView] finished in
-                    if finished {
+                    if finished && !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled {
                         let animation = CAKeyframeAnimation(keyPath: "opacity")
-                        animation.values = [1.0 as NSNumber, 1.0 as NSNumber, 0.0 as NSNumber]
+                        animation.values = [1.0 as NSNumber, 1.0 as NSNumber, 0.0 as NSNumber, 0.0 as NSNumber]
                         animation.keyTimes = [0.0 as NSNumber, 0.4546 as NSNumber, 0.9091 as NSNumber, 1 as NSNumber]
                         animation.duration = 0.5
                         animation.autoreverses = true

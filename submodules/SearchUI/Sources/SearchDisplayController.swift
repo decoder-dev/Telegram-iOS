@@ -284,7 +284,9 @@ public final class SearchDisplayController {
                     let initialTextBackgroundFrame = placeholder.convert(placeholder.backgroundView.frame, to: nil)
                     let contentNodePosition = self.backgroundNode.layer.position
                     if contentNode.animateBackgroundAppearance {
-                        self.backgroundNode.layer.animatePosition(from: CGPoint(x: contentNodePosition.x, y: contentNodePosition.y + (initialTextBackgroundFrame.maxY + 8.0 - contentNavigationBarHeight)), to: contentNodePosition, duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring)
+                        if !UIAccessibility.isReduceMotionEnabled {
+                            self.backgroundNode.layer.animatePosition(from: CGPoint(x: contentNodePosition.x, y: contentNodePosition.y + (initialTextBackgroundFrame.maxY + 8.0 - contentNavigationBarHeight)), to: contentNodePosition, duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring)
+                        }
                     }
                     self.searchBar?.placeholderString = placeholder.placeholderString
                 }
@@ -350,6 +352,7 @@ public final class SearchDisplayController {
     }
     
     public func deactivate(placeholder: SearchBarPlaceholderNode?, animated: Bool = true, completion: (() -> Void)? = nil) {
+        let animated = animated && !UIAccessibility.isReduceMotionEnabled
         if let searchBar = self.searchBar {
             searchBar.deactivate(clear: false)
         }
@@ -366,14 +369,18 @@ public final class SearchDisplayController {
                     searchBar?.removeFromSupernode()
                 })
             } else {
-                if self.closeReplacesScreenButton && animated {
-                    searchBar.animateCloseIcon(isVisible: false)
-                }
-                searchBar.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, removeOnCompletion: false, completion: { [weak searchBar] finished in
-                    if finished {
-                        searchBar?.removeFromSupernode()
+                if !animated {
+                    searchBar.removeFromSupernode()
+                } else {
+                    if self.closeReplacesScreenButton {
+                        searchBar.animateCloseIcon(isVisible: false)
                     }
-                })
+                    searchBar.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, removeOnCompletion: false, completion: { [weak searchBar] finished in
+                        if finished {
+                            searchBar?.removeFromSupernode()
+                        }
+                    })
+                }
             }
         }
         

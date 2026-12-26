@@ -2529,7 +2529,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 }
             }, placeholder: placeholderNode, focus: focus)
             
-            strongSelf.controller?.requestLayout(transition: .animated(duration: 0.5, curve: .spring))
+            strongSelf.controller?.requestLayout(transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.5, curve: .spring))
         })
     }
     
@@ -2555,9 +2555,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     }
                 })
                 
-                searchDisplayController.containerLayoutUpdated(layout, navigationBarHeight: cleanNavigationBarHeight, transition: .animated(duration: 0.4, curve: .spring))
+                searchDisplayController.containerLayoutUpdated(layout, navigationBarHeight: cleanNavigationBarHeight, transition: animated ? .animated(duration: 0.4, curve: .spring) : .immediate)
                 
-                self.controller?.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
+                self.controller?.requestLayout(transition: animated ? .animated(duration: 0.4, curve: .spring) : .immediate)
             }
         } else {
             return nil

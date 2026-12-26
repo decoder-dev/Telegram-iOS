@@ -73,3 +73,11 @@ public func chatTextInputFieldVerticalInsets(for fontSize: PresentationFontSize)
     let extra = chatTextInputFieldCapsuleExtraHeight / 2.0
     return UIEdgeInsets(top: 4.5 + top + extra, left: 0.0, bottom: 5.5 + bottom + extra, right: 0.0)
 }
+
+/// Keep the first line and capsule insets intact, then admit up to eleven
+/// additional complete lines in the space left above the keyboard.
+func chatInputHeightLimit(minimum: CGFloat, available: CGFloat, lineHeight: CGFloat) -> CGFloat {
+    let line = max(1.0, lineHeight)
+    let extraLines = min(11.0, floor(max(0.0, available - minimum) / line))
+    return minimum + extraLines * line
+}

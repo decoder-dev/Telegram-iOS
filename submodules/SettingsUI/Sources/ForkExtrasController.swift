@@ -738,7 +738,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             [1598],
             [1505, 1506]
         ]),
-        (.appearance, [[1618, 1531, 1532, 1553, 1619]]),
+        (.appearance, [[1618, 1531, 1532, 1553, 1619], [1597]]),
         // Scene 38: the input panel opens Messages. Scene 39: round videos and voice open Media, calls follow.
         (.messages, [
             [2200, 2201, 2043],
@@ -1515,6 +1515,7 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .appearanceToggle(1531, russian ? "Показывать бананчик" : "Show Banana Island", settings.bananaIslandEnabled, \.bananaIslandEnabled),
             .appearanceToggle(1532, russian ? "Подпись BananaGram" : "BananaGram Label", settings.bananaIslandShowsName, \.bananaIslandShowsName),
             .appearanceToggle(1553, russian ? "Остров как у иконки" : "Island Matches the App Icon", settings.bananaIslandFollowsIcon, \.bananaIslandFollowsIcon),
+            .appearanceToggle(1597, russian ? "Тактильный отклик интерфейса" : "Interaction Haptics", settings.interactionHaptics, \.interactionHaptics),
             .designFooter(1619, russian ? "Значок над экраном приложения на устройствах с Dynamic Island. Цвета соответствуют теме." : "An app badge on devices with Dynamic Island. Colors follow your theme."),
         ]
     case .messages:

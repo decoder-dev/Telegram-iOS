@@ -516,7 +516,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                             if recordingData.duration > 0.0 {
                                 controller.isAwaitingFirstRecordedFrame = false
                             }
-                            controller.updateCameraState({ $0.updatedDuration(duration) }, transition: .easeInOut(duration: 0.1))
+                            controller.updateRecordingDuration(duration)
                             controller.node.trackRecordedTempPath(recordingData.filePath)
                             if isFirstRecording {
                                 controller.node.setupLiveUpload(filePath: recordingData.filePath)
@@ -925,7 +925,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             
             // The view-once and record-more buttons (40pt circles) share one column, which keeps clear of a corner
             // block that reaches either of them.
-            let trailingButtonSize: CGFloat = 40.0
+            let trailingButtonSize: CGFloat = 44.0
             var trailingColumnRows: (minY: CGFloat, maxY: CGFloat)?
             if showViewOnce {
                 trailingColumnRows = (availableSize.height - 8.0 - viewOnceOffset - trailingButtonSize, availableSize.height - 8.0 - viewOnceOffset)
@@ -964,13 +964,16 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                             ])
                         ),
                         effectAlignment: .center,
+                        minSize: CGSize(width: trailingButtonSize, height: trailingButtonSize),
                         action: { [weak state] in
                             if let state {
                                 state.toggleViewOnce()
                             }
                         },
                         animateAlpha: false,
-                        tag: viewOnceButtonTag
+                        animateScale: !UIAccessibility.isReduceMotionEnabled,
+                        tag: viewOnceButtonTag,
+                        accessibility: ComponentAccessibility(label: environment.strings.MediaPicker_Timer_ViewOnce, traits: component.cameraState.isViewOnceEnabled ? [.button, .selected] : .button)
                     ),
                     availableSize: availableSize,
                     transition: context.transition
@@ -1008,9 +1011,12 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                             ])
                         ),
                         effectAlignment: .center,
+                        minSize: CGSize(width: trailingButtonSize, height: trailingButtonSize),
                         action: { [weak state] in
                             state?.startVideoRecording(pressing: false)
-                        }
+                        },
+                        animateScale: !UIAccessibility.isReduceMotionEnabled,
+                        accessibility: ComponentAccessibility(label: environment.strings.VoiceOver_Recording_RecordMore, traits: .button)
                     ),
                     availableSize: availableSize,
                     transition: context.transition
@@ -1383,9 +1389,10 @@ public class VideoMessageCameraScreen: ViewController {
                 guard let self else {
                     return
                 }
+                let positionChanged = self.cameraState.position != position
                 self.cameraState = self.cameraState.updatedPosition(position).updatedFlashMode(flashMode)
                 
-                if !self.cameraState.isDualCameraEnabled {
+                if positionChanged && !self.cameraState.isDualCameraEnabled && !UIAccessibility.isReduceMotionEnabled {
                     self.animatePositionChange()
                 }
                 
@@ -1444,6 +1451,11 @@ public class VideoMessageCameraScreen: ViewController {
                 
         private var animatingIn = false
         func animateIn() {
+            if UIAccessibility.isReduceMotionEnabled {
+                self.animatingIn = false
+                self.backgroundView.alpha = 1.0
+                return
+            }
             self.animatingIn = true
             
             self.backgroundView.alpha = 0.0
@@ -1478,26 +1490,23 @@ public class VideoMessageCameraScreen: ViewController {
         }
         
         private func animatePositionChange() {
+            self.previewSnapshotView?.removeFromSuperview()
+            self.previewSnapshotView = nil
             if let snapshotView = self.mainPreviewView.snapshotView(afterScreenUpdates: false) {
                 self.previewContainerContentView.insertSubview(snapshotView, belowSubview: self.progressView)
                 self.previewSnapshotView = snapshotView
-                
-                let action = { [weak self] in
-                    guard let self else {
-                        return
-                    }
+                Queue.mainQueue().after(1.0) { [weak self, weak snapshotView] in
+                    guard let self, let snapshotView, self.previewSnapshotView === snapshotView else { return }
                     UIView.animate(withDuration: 0.2, animations: {
-                        self.previewSnapshotView?.alpha = 0.0
+                        snapshotView.alpha = 0.0
                     }, completion: { [weak self] _ in
-                        self?.previewSnapshotView?.removeFromSuperview()
-                        self?.previewSnapshotView = nil
+                        snapshotView.removeFromSuperview()
+                        if self?.previewSnapshotView === snapshotView {
+                            self?.previewSnapshotView = nil
+                        }
                     })
                 }
-                
-                Queue.mainQueue().after(1.0) {
-                    action()
-                }
-                
+
                 self.requestUpdateLayout(transition: .immediate)
             }
         }
@@ -1513,9 +1522,11 @@ public class VideoMessageCameraScreen: ViewController {
         
         func resumeCameraCapture() {
             if !self.mainPreviewView.isEnabled {
-                if let snapshotView = self.resultPreviewView?.snapshotView(afterScreenUpdates: false) {
+                self.previewSnapshotView?.removeFromSuperview()
+                let snapshotView = self.resultPreviewView?.snapshotView(afterScreenUpdates: false)
+                self.previewSnapshotView = snapshotView
+                if let snapshotView {
                     self.previewContainerContentView.insertSubview(snapshotView, belowSubview: self.previewBlurView)
-                    self.previewSnapshotView = snapshotView
                 }
                 self.mainPreviewView.isEnabled = true
                 self.additionalPreviewView.isEnabled = true
@@ -1526,17 +1537,19 @@ public class VideoMessageCameraScreen: ViewController {
                     self.previewBlurView.effect = UIBlurEffect(style: .dark)
                 })
                 
-                let action = { [weak self] in
+                let action = { [weak self, weak snapshotView] in
                     guard let self else {
                         return
                     }
                     UIView.animate(withDuration: 0.4, animations: {
                         self.loadingView.alpha = 0.0
                         self.previewBlurView.effect = nil
-                        self.previewSnapshotView?.alpha = 0.0
+                        snapshotView?.alpha = 0.0
                     }, completion: { [weak self] _ in
-                        self?.previewSnapshotView?.removeFromSuperview()
-                        self?.previewSnapshotView = nil
+                        snapshotView?.removeFromSuperview()
+                        if self?.previewSnapshotView === snapshotView {
+                            self?.previewSnapshotView = nil
+                        }
                     })
                 }
                 self.withReadyCamera(forPlaceholder: true, action)
@@ -1808,6 +1821,12 @@ public class VideoMessageCameraScreen: ViewController {
             }, transition: .easeInOut(duration: 0.2))
         }
         
+        // Writer ticks change the progress ring, not the camera geometry or controls.
+        func updateRecordingDuration(_ duration: Double) {
+            self.cameraState = self.cameraState.updatedDuration(duration)
+            self.progressView.value = CGFloat(duration / 60.0)
+        }
+
         func requestUpdateLayout(transition: ComponentTransition) {
             if let layout = self.validLayout {
                 self.containerLayoutUpdated(layout: layout, forceUpdate: true, transition: transition)
@@ -1818,6 +1837,7 @@ public class VideoMessageCameraScreen: ViewController {
             guard let controller = self.controller else {
                 return
             }
+            let transition: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             let isFirstTime = self.validLayout == nil
             self.validLayout = layout
             
@@ -2042,6 +2062,12 @@ public class VideoMessageCameraScreen: ViewController {
         return self.node.cameraState
     }
     
+    fileprivate func updateRecordingDuration(_ duration: Double) {
+        guard duration.isFinite, duration >= 0.0, duration != self.cameraState.duration else { return }
+        self.node.updateRecordingDuration(duration)
+        self.durationValue.set(duration)
+    }
+
     fileprivate func updateCameraState(_ f: (CameraState) -> CameraState, transition: ComponentTransition) {
         self.node.cameraState = f(self.node.cameraState)
         self.node.requestUpdateLayout(transition: transition)

@@ -1484,6 +1484,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         // Wait for persisted preferences before enabling visual effects on cold launch.
         if applyAppearance {
+            HapticFeedback.interactionFeedbackEnabled = settings.interactionHaptics
             BananaTabBarLayout.current = BananaTabBarLayout(hidden: settings.hideTabBar, contacts: settings.showContactsTab, calls: true, wide: settings.wideTabBar, integratedSearch: settings.integratedTabSearch, searchOnLeft: settings.tabSearchOnLeft)
             ArenaSettings.shared.avatarGlow = settings.avatarGlowEnabled
             BananaSnowSettings.enabled = settings.snowEnabled

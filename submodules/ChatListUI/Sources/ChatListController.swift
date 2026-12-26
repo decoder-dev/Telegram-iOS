@@ -4908,7 +4908,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                         }
                     }
                     
-                    let transition: ContainedViewLayoutTransition = .animated(duration: 0.4, curve: .spring)
+                    let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.4, curve: .spring)
                     self.setDisplayNavigationBar(false, transition: transition)
                     (self.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: transition)
 
@@ -4934,11 +4934,12 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     public func deactivateSearch(animated: Bool) {
+        let animated = animated && !UIAccessibility.isReduceMotionEnabled
         guard !self.displayNavigationBar else {
             return
         }
         let currentTimestamp = CACurrentMediaTime()
-        if let previousSearchActivationTimestamp = self.previousSearchToggleTimestamp, currentTimestamp < previousSearchActivationTimestamp + 0.6 {
+        if animated, let previousSearchActivationTimestamp = self.previousSearchToggleTimestamp, currentTimestamp < previousSearchActivationTimestamp + 0.6 {
             return
         }
         self.previousSearchToggleTimestamp = currentTimestamp
@@ -4964,7 +4965,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         }
         
         self.chatListDisplayNode.tempAllowAvatarExpansion = true
-        self.requestLayout(transition: .animated(duration: 0.5, curve: .spring))
+        self.requestLayout(transition: animated ? .animated(duration: 0.5, curve: .spring) : .immediate)
         self.chatListDisplayNode.tempAllowAvatarExpansion = false
         
         let transition: ContainedViewLayoutTransition = animated ? .animated(duration: 0.4, curve: .spring) : .immediate
@@ -7665,7 +7666,7 @@ private final class ChatListLocationContext {
             
             switch networkState {
             case .waitingForNetwork:
-                titleContent = NetworkStatusTitle(text: presentationData.strings.State_WaitingForNetwork, activity: true, hasProxy: false, connectsViaProxy: connectsViaProxy, isPasscodeSet: false, isManuallyLocked: false, peerStatus: peerStatus)
+                titleContent = NetworkStatusTitle(text: presentationData.strings.State_WaitingForNetwork, activity: true, waitingForNetwork: true, hasProxy: false, connectsViaProxy: connectsViaProxy, isPasscodeSet: false, isManuallyLocked: false, peerStatus: peerStatus)
             case let .connecting(proxy):
                 let text = presentationData.strings.State_Connecting
                 let _ = proxy
@@ -7766,7 +7767,7 @@ private final class ChatListLocationContext {
             var checkProxy = false
             switch networkState {
             case .waitingForNetwork:
-                titleContent = NetworkStatusTitle(text: presentationData.strings.State_WaitingForNetwork, activity: true, hasProxy: false, connectsViaProxy: connectsViaProxy, isPasscodeSet: isRoot && isPasscodeSet, isManuallyLocked: isRoot && isManuallyLocked, peerStatus: peerStatus)
+                titleContent = NetworkStatusTitle(text: presentationData.strings.State_WaitingForNetwork, activity: true, waitingForNetwork: true, hasProxy: false, connectsViaProxy: connectsViaProxy, isPasscodeSet: isRoot && isPasscodeSet, isManuallyLocked: isRoot && isManuallyLocked, peerStatus: peerStatus)
             case let .connecting(proxy):
                 let text = presentationData.strings.State_Connecting
                 if let proxy = proxy, proxy.hasConnectionIssues {

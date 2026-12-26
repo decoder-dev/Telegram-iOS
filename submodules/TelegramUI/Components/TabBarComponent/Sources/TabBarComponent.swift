@@ -669,7 +669,8 @@ public final class TabBarComponent: Component {
         private var selectionGestureState: (start: CGFloat, current: CGFloat, itemLength: CGFloat, itemId: AnyHashable, isOverSearch: Bool)?
         private var isSearchIntegrated: Bool = false
         private var overrideSelectedItemId: AnyHashable?
-        private var pendingDoubleTapItem: (id: AnyHashable, previouslySelectedId: AnyHashable?, timer: Foundation.Timer)?
+        private let selectionFeedback = HapticFeedback()
+        private var pendingDoubleTapItem: (id: AnyHashable, timer: Foundation.Timer)?
 
         public var currentSearchNode: ASDisplayNode? {
             return self.searchView?.searchBarNode
@@ -843,28 +844,20 @@ public final class TabBarComponent: Component {
                         
                         if !handledDoubleTap {
                             if item.doubleTapAction != nil {
-                                let timer = Foundation.Timer.scheduledTimer(withTimeInterval: 0.18, repeats: false, block: { [weak self] timer in
-                                    guard let self else {
-                                        return
+                                // The first tap selects immediately. Expiry only closes the
+                                // double-tap window, otherwise selection is dispatched twice.
+                                let timer = Foundation.Timer.scheduledTimer(withTimeInterval: 0.18, repeats: false) { [weak self] timer in
+                                    if self?.pendingDoubleTapItem?.timer === timer {
+                                        self?.pendingDoubleTapItem = nil
                                     }
-                                    if let pendingDoubleTapItemValue = self.pendingDoubleTapItem, pendingDoubleTapItemValue.timer === timer {
-                                        self.pendingDoubleTapItem = nil
-                                        
-                                        self.overrideSelectedItemId = pendingDoubleTapItemValue.id
-                                        if let item = component.items.first(where: { $0.id == pendingDoubleTapItemValue.id }) {
-                                            item.action(false)
-                                        }
-                                        
-                                        self.state?.updated(transition: .spring(duration: 0.4), isLocal: true)
-                                    }
-                                })
-                                self.overrideSelectedItemId = selectionGestureState.itemId
-                                item.action(false)
-                                self.pendingDoubleTapItem = (selectionGestureState.itemId, self.overrideSelectedItemId, timer)
-                            } else {
-                                self.overrideSelectedItemId = selectionGestureState.itemId
-                                item.action(false)
+                                }
+                                self.pendingDoubleTapItem = (item.id, timer)
                             }
+                            if (self.overrideSelectedItemId ?? component.selectedId) != item.id {
+                                self.selectionFeedback.tap()
+                            }
+                            self.overrideSelectedItemId = item.id
+                            item.action(false)
                         }
                     }
                     self.state?.updated(transition: .spring(duration: 0.4), isLocal: true)
@@ -1448,7 +1441,7 @@ private final class ItemComponent: Component {
         }
 
         func playSelectionAnimation() {
-            guard !UIAccessibility.isReduceMotionEnabled else { return }
+            guard self.window != nil, !UIAccessibility.isReduceMotionEnabled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
             if let animationIconView = self.animationIcon?.view as? LottieComponent.View {
                 animationIconView.playOnce()
             }

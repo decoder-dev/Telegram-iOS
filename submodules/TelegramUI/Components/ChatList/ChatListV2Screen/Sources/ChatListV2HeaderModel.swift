@@ -656,7 +656,7 @@ final class ChatListV2HeaderModel {
             
             switch networkState {
             case .waitingForNetwork:
-                titleContent = NetworkStatusTitle(text: presentationData.strings.State_WaitingForNetwork, activity: true, hasProxy: false, connectsViaProxy: connectsViaProxy, isPasscodeSet: false, isManuallyLocked: false, peerStatus: peerStatus)
+                titleContent = NetworkStatusTitle(text: presentationData.strings.State_WaitingForNetwork, activity: true, waitingForNetwork: true, hasProxy: false, connectsViaProxy: connectsViaProxy, isPasscodeSet: false, isManuallyLocked: false, peerStatus: peerStatus)
             case let .connecting(proxy):
                 let text = presentationData.strings.State_Connecting
                 let _ = proxy
@@ -755,7 +755,7 @@ final class ChatListV2HeaderModel {
             var checkProxy = false
             switch networkState {
             case .waitingForNetwork:
-                titleContent = NetworkStatusTitle(text: presentationData.strings.State_WaitingForNetwork, activity: true, hasProxy: false, connectsViaProxy: connectsViaProxy, isPasscodeSet: isRoot && isPasscodeSet, isManuallyLocked: isRoot && isManuallyLocked, peerStatus: peerStatus)
+                titleContent = NetworkStatusTitle(text: presentationData.strings.State_WaitingForNetwork, activity: true, waitingForNetwork: true, hasProxy: false, connectsViaProxy: connectsViaProxy, isPasscodeSet: isRoot && isPasscodeSet, isManuallyLocked: isRoot && isManuallyLocked, peerStatus: peerStatus)
             case let .connecting(proxy):
                 let text = presentationData.strings.State_Connecting
                 if let proxy = proxy, proxy.hasConnectionIssues {

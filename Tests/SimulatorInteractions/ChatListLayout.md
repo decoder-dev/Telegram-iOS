@@ -8,3 +8,10 @@ Record each gesture with the simulator procedure in [AGENTS.md](../../AGENTS.md)
 4. Toggle Reduce Transparency with the bar visible. Check the opaque background, selected tab contrast and search button in both themes. Turn the setting off and confirm the glass returns without duplicate icons.
 5. Under BananaGram → Tab Bar, toggle Contacts, Calls and the wide layout. Open Tab Bar Search and change placement. Compare both previews to the live bar. Hide the bar on iPhone, then enlarge text. The hidden message must fit and the next section must stay clear. Check that VoiceOver reads the preview as a single summary.
 6. Open the existing settings paths `bananagram/tabbar/1505` and `bananagram/tabbar/1506`. Both should reach Tab Bar Search and highlight the matching switch without changing it.
+
+### Connection, search and recording regressions
+
+- With and without an app passcode, disconnect Wi-Fi and cellular. Look for a stationary offline icon. After five seconds tap the icon to open Connection Check. With a passcode, tapping the text should still lock the app. Restore connectivity before five seconds and verify no stale shortcut appears. Repeat in RTL with a proxy.
+- Scroll the chat list, open search and cancel a slow query. Check the original scroll position, loupe and keyboard. Repeat with Reduce Motion, large text and a long localized Cancel label. A query finishing within 200 ms should never flash a spinner.
+- In landscape, reply and edit with a multiline draft. Check that the last visible line clears the keyboard. Lock a recording, background and return, resume and rapidly switch cameras. Verify the preview, duration and saved audio on device.
+- Swipe the mini-player during rotation. Check the track and playback controls with VoiceOver. Compare menus with Reduce Transparency enabled. On hardware, toggle interaction haptics, switch tabs and lock a recording. Record frame timing on 60 Hz and 120 Hz devices with Low Power Mode off and on.

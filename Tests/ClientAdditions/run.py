@@ -84,6 +84,8 @@ class WiringTests(unittest.TestCase):
 
 
 def swift_tests():
+    search = declaration("submodules/SearchBarNode/Sources/SearchBarNode.swift", "func searchCancelWidthLimit(")
+    composer = declaration("submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputFontMetrics.swift", "func chatInputHeightLimit(")
     prefs = declaration("submodules/TelegramUIPreferences/Sources/MediaInputSettings.swift", "public struct MediaInputSettings:")
     key = read("submodules/TelegramCore/Sources/TelegramEngine/Utils/StringCodingKey.swift")
     geometry = declaration("submodules/MediaPickerUI/Sources/LegacyMediaPickerGallery.swift", "func bananaRoundVideoGeometry(")
@@ -100,6 +102,15 @@ enum ForkExtrasControllerFocus: Equatable {
 }
 '''
     tests = r'''
+precondition(searchCancelWidthLimit(contentWidth: 160, minimum: 44) == 44)
+precondition(searchCancelWidthLimit(contentWidth: 200, minimum: 44) == 56)
+precondition(searchCancelWidthLimit(contentWidth: 320, minimum: 44) == 128)
+for height in 0...900 {
+    let limit = chatInputHeightLimit(minimum: 47, available: CGFloat(height), lineHeight: 32)
+    precondition(limit >= 47 && limit <= max(47, CGFloat(height)))
+    precondition((limit - 47).truncatingRemainder(dividingBy: 32) == 0)
+    precondition(limit == min(399, 47 + CGFloat(max(0, height - 47) / 32) * 32))
+}
 for mask in 0..<8 {
     let saved = MediaInputSettings(enableRaiseToSpeak: false, pauseMusicOnRecording: mask & 1 != 0, pauseMusicOnVoiceRecording: mask & 2 != 0, pauseMusicOnVoicePlayback: mask & 4 != 0)
     let encoded = try JSONEncoder().encode(saved)
@@ -144,7 +155,7 @@ print("Audio settings migration/round trips, navigation-only links, round video 
 '''
     with tempfile.TemporaryDirectory(prefix="banana-additions-") as tmp:
         path = pathlib.Path(tmp) / "main.swift"
-        path.write_text("\n\n".join([fixture, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
+        path.write_text("\n\n".join([fixture, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
         subprocess.run(["swift", str(path)], check=True)
         for source in [
             "submodules/SettingsUI/Sources/BananaSettingsLinks.swift",

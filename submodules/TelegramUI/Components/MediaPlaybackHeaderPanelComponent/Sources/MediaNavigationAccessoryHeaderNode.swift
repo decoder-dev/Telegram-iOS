@@ -106,17 +106,18 @@ private class MediaHeaderItemNode: ASDisplayNode {
             titleSideInset += 52.0
         }
         
-        let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: CGSize(width: size.width - titleSideInset, height: 100.0), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
-        let (subtitleLayout, subtitleApply) = makeSubtitleLayout(TextNodeLayoutArguments(attributedString: subtitleString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: CGSize(width: size.width - titleSideInset, height: 100.0), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+        let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: CGSize(width: max(1.0, size.width - titleSideInset), height: 100.0), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+        let (subtitleLayout, subtitleApply) = makeSubtitleLayout(TextNodeLayoutArguments(attributedString: subtitleString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: CGSize(width: max(1.0, size.width - titleSideInset), height: 100.0), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
         
         let _ = titleApply()
         let _ = subtitleApply()
         
-        let minimizedTitleOffset: CGFloat = subtitleString == nil ? 6.0 : 0.0
-        
-        let minimizedTitleFrame = CGRect(origin: CGPoint(x: floor((size.width - titleLayout.size.width) / 2.0), y: 5.0 + minimizedTitleOffset), size: titleLayout.size)
-        let minimizedSubtitleFrame = CGRect(origin: CGPoint(x: floor((size.width - subtitleLayout.size.width) / 2.0), y: 21.0), size: subtitleLayout.size)
-        
+        let gap: CGFloat = subtitleString == nil ? 0.0 : 1.0
+        let textHeight = titleLayout.size.height + gap + subtitleLayout.size.height
+        let titleY = max(0.0, floor((size.height - textHeight) * 0.5))
+        let minimizedTitleFrame = CGRect(origin: CGPoint(x: floor((size.width - titleLayout.size.width) / 2.0), y: titleY), size: titleLayout.size)
+        let minimizedSubtitleFrame = CGRect(origin: CGPoint(x: floor((size.width - subtitleLayout.size.width) / 2.0), y: minimizedTitleFrame.maxY + gap), size: subtitleLayout.size)
+
         transition.updateFrame(node: self.titleNode, frame: minimizedTitleFrame)
         transition.updateFrame(node: self.subtitleNode, frame: minimizedSubtitleFrame)
         
@@ -429,7 +430,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
     }
     
     private func changeTrack() {
-        guard let initialContentOffset = self.initialContentOffset, abs(initialContentOffset - self.scrollNode.view.contentOffset.x) > self.bounds.width / 2.0 else {
+        guard let initialContentOffset = self.initialContentOffset, abs(initialContentOffset - self.scrollNode.view.contentOffset.x) > self.scrollNode.view.bounds.width / 2.0 else {
             return
         }
         if self.scrollNode.view.contentOffset.x < initialContentOffset {
@@ -444,8 +445,8 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         
         let minHeight = 40.0
         
-        let inset: CGFloat = 45.0 + leftInset
-        let constrainedSize = CGSize(width: size.width - inset * 2.0, height: size.height)
+        let inset: CGFloat = 45.0 + max(leftInset, rightInset)
+        let constrainedSize = CGSize(width: max(1.0, size.width - inset * 2.0), height: size.height)
         let (titleString, subtitleString, rateButtonHidden) = self.currentItemNode.updateLayout(size: constrainedSize, leftInset: leftInset, rightInset: rightInset, theme: self.theme, strings: self.strings, dateTimeFormat: self.dateTimeFormat, nameDisplayOrder: self.nameDisplayOrder, fontSize: self.fontSize, playbackItem: self.playbackItems?.0, transition: transition)
         self.accessibilityAreaNode.accessibilityLabel = "\(titleString?.string ?? ""). \(subtitleString?.string ?? "")"
         self.rateButton.isHidden = rateButtonHidden
@@ -474,7 +475,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.rightMaskNode.transform = CATransform3DMakeScale(-1.0, 1.0, 1.0)
         self.rightMaskNode.frame = CGRect(x: size.width - inset - 12.0, y: 0.0, width: 12.0, height: minHeight)
         
-        if !self.scrollNode.view.isTracking && !self.scrollNode.view.isTracking {
+        if !self.scrollNode.view.isTracking && !self.scrollNode.view.isDecelerating {
             self.scrollNode.view.contentSize = contentSize
             self.scrollNode.view.contentOffset = CGPoint(x: contentOffset, y: 0.0)
             self.initialContentOffset = contentOffset
@@ -490,7 +491,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         transition.updateFrame(node: self.actionButton, frame: CGRect(origin: CGPoint(x: leftInset, y: 0.0), size: CGSize(width: 40.0, height: 40.0)))
         transition.updateFrame(node: self.scrubbingNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 40.0 - 2.0), size: CGSize(width: size.width, height: 2.0)))
         
-        self.accessibilityAreaNode.frame = CGRect(origin: CGPoint(x: self.actionButton.frame.maxX, y: 0.0), size: CGSize(width: self.rateButton.frame.minX - self.actionButton.frame.maxX, height: minHeight))
+        self.accessibilityAreaNode.frame = CGRect(origin: CGPoint(x: self.actionButton.frame.maxX, y: 0.0), size: CGSize(width: max(0.0, (rateButtonHidden ? self.closeButton.frame.minX : self.rateButton.frame.minX) - self.actionButton.frame.maxX), height: minHeight))
     }
     
     @objc public func closeButtonPressed() {

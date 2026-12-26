@@ -14,6 +14,13 @@ import ChatInputTextNode
 /// So typed text scaled on the first keystroke, the placeholder stayed 17pt, and an empty field opened at
 /// the 17pt minimum and then animated up to the scaled height once the text node loaded.
 final class ChatTextInputFontMetricsTests: XCTestCase {
+    func testHeightBudgetForLargeTextAndLandscapeKeyboard() {
+        XCTAssertEqual(chatInputHeightLimit(minimum: 47, available: 30, lineHeight: 32), 47)
+        XCTAssertEqual(chatInputHeightLimit(minimum: 47, available: 78, lineHeight: 32), 47)
+        XCTAssertEqual(chatInputHeightLimit(minimum: 47, available: 79, lineHeight: 32), 79)
+        XCTAssertEqual(chatInputHeightLimit(minimum: 36, available: 1000, lineHeight: 21), 267)
+    }
+
     /// Not pinned: every step is its own display size.
     func testBaseFontSizeFollowsTextSizeAtEveryStep() {
         for step in PresentationFontSize.allCases {
