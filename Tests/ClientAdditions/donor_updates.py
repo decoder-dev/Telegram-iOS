@@ -84,10 +84,10 @@ precondition(accountIdsApplyingOrder(existing: [1, 2, 3], requested: [3, 1]) == 
 precondition(accountIdsApplyingOrder(existing: [1, 2, 3, 4], requested: [3, 99, 3, 1]) == [3, 1, 2, 4])
 precondition(accountIdsApplyingOrder(existing: [Int](), requested: [1]).isEmpty)
 
-let output = VideoMessageExportSettings(sourceSize: CGSize(width: 1920, height: 1080), cropSize: CGSize(width: 1080, height: 1080), rotateSideward: false)
+private let output = VideoMessageExportSettings(sourceSize: CGSize(width: 1920, height: 1080), cropSize: CGSize(width: 1080, height: 1080), rotateSideward: false)
 precondition(output.dimensions.width == 480 && output.dimensions.height == 480)
 precondition(output.bitrateKbps == 1200)
-let small = VideoMessageExportSettings(sourceSize: CGSize(width: 240, height: 240), cropSize: CGSize(width: 240, height: 240), rotateSideward: false)
+private let small = VideoMessageExportSettings(sourceSize: CGSize(width: 240, height: 240), cropSize: CGSize(width: 240, height: 240), rotateSideward: false)
 precondition(small.dimensions.width == small.dimensions.height)
 precondition(small.bitrateKbps == 1000)
 

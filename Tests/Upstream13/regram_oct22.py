@@ -88,7 +88,8 @@ class ChatBehaviours(unittest.TestCase):
         marker = source.index('immediateForkExtrasSettings.stayAtLatestMessageAfterRefresh')
         block = source[marker:marker + 900]
         self.assertIn('updatedScrollPosition == nil', block)
-        self.assertIn('offset <= 0.9', block)
+        self.assertIn('abs(offset) <= 0.9', block)
+        self.assertIn('!strongSelf.isDraggingForOverscrollAction', block)
         self.assertIn('case .Reload, .HoleReload:', block)
         self.assertLess(marker, source.index('var rawTransition = preparedChatHistoryViewTransition(from: previous, to: processedView, reason: reason, reverse: reverse'))
 

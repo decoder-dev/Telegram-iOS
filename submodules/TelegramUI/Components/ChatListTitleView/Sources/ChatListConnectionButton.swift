@@ -2,6 +2,7 @@ import UIKit
 import AccountContext
 import Display
 import TelegramPresentationData
+import TelegramUIPreferences
 import SwiftSignalKit
 
 /// Both header implementations use the same delay. Replacing the status text or
@@ -22,7 +23,7 @@ public final class ChatListConnectionButton: UIButton {
     }
 
     public func update(context: AccountContext, active: Bool, strings: PresentationStrings, title: String?) {
-        let label = strings.baseLanguageCode.hasPrefix("ru") ? "Проверка подключения" : "Connection Check"
+        let label = ForkPresentationLanguage.prefersRussianStrings ? "Проверка подключения" : "Connection Check"
         self.accessibilityLabel = title ?? label
         self.accessibilityHint = title == nil ? nil : label
         self.accessibilityTraits = title == nil ? .button : [.button, .header]
