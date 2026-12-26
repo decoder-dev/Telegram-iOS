@@ -135,6 +135,38 @@ func forumThreadInfoRetryErrorIsTransient(_ error: MTRpcError) -> Bool {
     return false
 }
 
+/// A failed retry leaves the topic missing. New updates for that same topic would otherwise
+/// immediately restart both requests. Only an isolated permanent failure identifies a topic.
+final class ForumThreadInfoCooldown {
+    private struct Key: Hashable {
+        let accountPeerId: PeerId
+        let topic: PeerAndBoundThreadId
+    }
+
+    private let deadlines = Atomic<[Key: Double]>(value: [:])
+
+    func recordFailure(accountPeerId: PeerId, peerId: PeerId, threadIds: [Int64], error: MTRpcError, now: Double = ProcessInfo.processInfo.systemUptime) {
+        guard threadIds.count == 1, let threadId = threadIds.first, forumThreadInfoRetryErrorIsPermanent(error) else {
+            return
+        }
+        let key = Key(accountPeerId: accountPeerId, topic: PeerAndBoundThreadId(peerId: peerId, threadId: threadId))
+        let _ = self.deadlines.modify { current in
+            var deadlines = current.filter { $0.value > now }
+            if deadlines.count < 256 || deadlines[key] != nil {
+                deadlines[key] = now + 60.0
+            }
+            return deadlines
+        }
+    }
+
+    func shouldDefer(accountPeerId: PeerId, topic: PeerAndBoundThreadId, now: Double = ProcessInfo.processInfo.systemUptime) -> Bool {
+        let key = Key(accountPeerId: accountPeerId, topic: topic)
+        return self.deadlines.with { ($0[key] ?? 0.0) > now }
+    }
+}
+
+let forumThreadInfoCooldown = ForumThreadInfoCooldown()
+
 private enum ForumThreadInfoRetryAnswer {
     case success(Peer, [Int64], FetchedForumThreads)
     case failure(Peer, [Int64], MTRpcError)
@@ -244,6 +276,7 @@ private func retryForumThreadInfos(accountPeerId: PeerId, postbox: Postbox, netw
                         }
                     case let .failure(peer, threadIds, error):
                         if forumThreadInfoRetryErrorIsPermanent(error) {
+                            forumThreadInfoCooldown.recordFailure(accountPeerId: accountPeerId, peerId: peer.id, threadIds: threadIds, error: error)
                             Logger.shared.log("State", "forum thread info retry settled permanent error \(error.errorCode)")
                             for threadId in threadIds {
                                 done.insert(PeerAndBoundThreadId(peerId: peer.id, threadId: threadId))

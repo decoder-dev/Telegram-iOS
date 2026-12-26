@@ -82,7 +82,7 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                 } else if let data = state.answerForumTopics[threadId] {
                     // An answer this state was built from carried the topic in full: nothing to request.
                     state.operations.append(.ResetForumTopic(topicId: threadId, data: data, pts: nil))
-                } else {
+                } else if !forumThreadInfoCooldown.shouldDefer(accountPeerId: accountPeerId, topic: threadId) {
                     missingForumThreadIds[threadId.peerId, default: []].append(threadId.threadId)
                 }
             }
@@ -240,7 +240,7 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                     continue
                 }
                 if let _ = transaction.getMessageHistoryThreadInfo(peerId: threadId.peerId, threadId: threadId.threadId) {
-                } else {
+                } else if !forumThreadInfoCooldown.shouldDefer(accountPeerId: accountPeerId, topic: threadId) {
                     missingForumThreadIds[threadId.peerId, default: []].append(threadId.threadId)
                 }
             }
@@ -423,7 +423,7 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                 } else if let data = fetchedChatList.answerThreadInfos[threadId] {
                     // The dialogs answer carried the topic in full: nothing to request.
                     fetchedChatList.threadInfos[threadId] = data
-                } else {
+                } else if !forumThreadInfoCooldown.shouldDefer(accountPeerId: accountPeerId, topic: threadId) {
                     missingForumThreadIds[threadId.peerId, default: []].append(threadId.threadId)
                 }
             }

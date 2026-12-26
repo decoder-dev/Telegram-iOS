@@ -11,6 +11,23 @@ private let getForumTopicsByID = "messages.getForumTopicsByID"
 /// A forum thread whose info request failed (a push, a fill, a page: `resolveForumThreads`) is kept pending and asked
 /// again in the background with the account's backoff until it is answered (M5c, the owner's option 1; both paths).
 final class ForumThreadInfoRetryTests: StateSyncTestCase {
+    func testPermanentFailureCooldownOnlyAffectsTheSameAccountAndTopicForOneMinute() {
+        let cooldown = ForumThreadInfoCooldown()
+        let account = StateSyncFixture.accountPeerId
+        let peer = StateSyncFixture.channelPeerId(420)
+        let topic = PeerAndBoundThreadId(peerId: peer, threadId: 7)
+        let permanent = MTRpcError(errorCode: 400, errorDescription: "TOPIC_ID_INVALID")
+        cooldown.recordFailure(accountPeerId: account, peerId: peer, threadIds: [7, 8], error: permanent, now: 100)
+        cooldown.recordFailure(accountPeerId: account, peerId: peer, threadIds: [7], error: MTRpcError(errorCode: 500, errorDescription: "INTERNAL"), now: 100)
+        cooldown.recordFailure(accountPeerId: account, peerId: peer, threadIds: [7], error: MTRpcError(errorCode: 420, errorDescription: "FLOOD_WAIT_3"), now: 100)
+        XCTAssertFalse(cooldown.shouldDefer(accountPeerId: account, topic: topic, now: 101))
+        cooldown.recordFailure(accountPeerId: account, peerId: peer, threadIds: [7], error: permanent, now: 100)
+        XCTAssertTrue(cooldown.shouldDefer(accountPeerId: account, topic: topic, now: 159))
+        XCTAssertFalse(cooldown.shouldDefer(accountPeerId: peer, topic: topic, now: 159))
+        XCTAssertFalse(cooldown.shouldDefer(accountPeerId: account, topic: PeerAndBoundThreadId(peerId: peer, threadId: 8), now: 159))
+        XCTAssertFalse(cooldown.shouldDefer(accountPeerId: account, topic: topic, now: 160))
+    }
+
     private func pending() -> [PendingForumThreadInfos.Item] {
         return self.fixture.transaction { transaction in
             return transaction.getPreferencesEntry(key: PreferencesKeys.pendingForumThreadInfos)?.get(PendingForumThreadInfos.self)?.items ?? []
