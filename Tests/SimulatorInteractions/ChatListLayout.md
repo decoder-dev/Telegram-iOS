@@ -41,3 +41,9 @@ Record a narrow phone in portrait and landscape. Repeat with Bold Text and the l
 - Open reactions with the keyboard visible. Move across reactions and check for redundant expansion feedback. Update a menu action while the menu is visible and verify its icon, enabled state and VoiceOver traits.
 - Quickly open and close a photo several times. Check for flashing controls and missing thumbnails. With Reduce Motion, expect a fade. Check that long RTL titles leave room for the status icon.
 - On 60 Hz and ProMotion devices, use Instruments Animation Hitches and Allocations for 20 repetitions of the same sequence. Compare hitches and retained gallery, menu and panel instances against the previous build after returning to the chat.
+
+### Search filters and accent contrast
+
+- In Russian, record opening search with the Posts badge visible at 320, 393 and 430 pt. At rest the initial row should end between filters when two fit. Scroll to the last filter, select it, rotate and return. The selected label and badge should stay together. Repeat after the badge disappears and with compact folders enabled.
+- In a dark theme with a pale yellow accent, compare muted and unmuted folder counts before and after a swipe. Digits should remain legible on both backgrounds. Check that the unselected bottom titles match their template icons.
+- Select an attachment, then switch between light and dark appearances. The plane and checkmark should use the foreground paired with the solid send background. Verify that the icon stays centered through the change and does not scale with Reduce Motion.

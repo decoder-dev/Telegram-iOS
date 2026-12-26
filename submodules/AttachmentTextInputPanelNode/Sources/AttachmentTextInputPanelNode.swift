@@ -994,11 +994,12 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
 
             let sendButtonHasApplyIcon = self.isCaption || interfaceState.interfaceState.editMessage != nil
             if updateSendButtonIcon, !self.actionButtons.animatingSendButton {
-                let imageNode = self.actionButtons.sendButton.imageNode
+                let imageNode = self.actionButtons.iconNode
 
-                if transition.isAnimated && !self.actionButtons.sendButton.alpha.isZero && self.actionButtons.sendButton.layer.animation(forKey: "opacity") == nil, let previousImage = imageNode.image {
+                if transition.isAnimated && !UIAccessibility.isReduceMotionEnabled && !imageNode.isHidden && !self.actionButtons.sendButton.alpha.isZero && self.actionButtons.sendButton.layer.animation(forKey: "opacity") == nil, let previousImage = imageNode.image {
                     let tempView = UIImageView(image: previousImage)
-                    self.actionButtons.sendButton.view.addSubview(tempView)
+                    self.actionButtons.backgroundNode.view.addSubview(tempView)
+                    tempView.isUserInteractionEnabled = false
                     tempView.frame = imageNode.frame
                     tempView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak tempView] _ in
                         tempView?.removeFromSuperview()
@@ -1936,7 +1937,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
 
     private func applyUpdateSendButtonIcon() {
         if let interfaceState = self.presentationInterfaceState {
-            let sendButtonHasApplyIcon = interfaceState.interfaceState.editMessage != nil
+            let sendButtonHasApplyIcon = self.isCaption || interfaceState.interfaceState.editMessage != nil
 
             if sendButtonHasApplyIcon != self.actionButtons.sendButtonHasApplyIcon {
                 self.actionButtons.sendButtonHasApplyIcon = sendButtonHasApplyIcon

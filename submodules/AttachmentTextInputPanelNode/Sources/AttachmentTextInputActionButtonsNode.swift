@@ -111,10 +111,12 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
     }
     
     func setImage(_ image: UIImage?) {
-        self.iconNode.image = image
+        // The attachment button has a solid fill even when the chat uses gradient bubbles.
+        self.iconNode.image = generateTintedImage(image: image, color: self.theme.chat.inputPanel.actionControlForegroundColor)
     }
     
     func updateTheme(theme: PresentationTheme, wallpaper: TelegramWallpaper) {
+        self.theme = theme
         self.backgroundNode.backgroundColor = theme.chat.inputPanel.actionControlFillColor
     }
     
@@ -175,7 +177,6 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
         
         transition.updateFrame(node: self.textNode, frame: CGRect(origin: CGPoint(x: floorToScreenPixels((width - textSize.width) / 2.0) + titleOffset, y: floorToScreenPixels((buttonSize.height - textSize.height) / 2.0)), size: textSize))
         transition.updateAlpha(node: self.textNode, alpha: minimized ? 0.0 : 1.0)
-        transition.updateAlpha(node: self.sendButton.imageNode, alpha: minimized ? 1.0 : 0.0)
         
         transition.updateFrame(layer: self.sendButton.layer, frame: CGRect(origin: CGPoint(), size: buttonSize))
         transition.updateFrame(node: self.sendContainerNode, frame: CGRect(origin: CGPoint(), size: buttonSize))

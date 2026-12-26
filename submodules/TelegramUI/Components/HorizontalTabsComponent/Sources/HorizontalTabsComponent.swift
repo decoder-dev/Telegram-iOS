@@ -209,6 +209,26 @@ func horizontalTabsFillSlotWidths(itemWidths: [CGFloat], availableWidth: CGFloat
     return slotWidths
 }
 
+// End the initial search viewport between filters, keeping each title and badge together.
+// Only spend horizontal padding. A single oversized filter must remain scrollable.
+func searchFilterSlotWidths(itemWidths: [CGFloat], availableWidth: CGFloat, compact: Bool) -> [CGFloat]? {
+    guard availableWidth > 0 else { return nil }
+    var count = 0
+    var required: CGFloat = 0
+    for width in itemWidths {
+        let minimum = width - (compact ? 0 : 12)
+        guard required + minimum <= availableWidth else { break }
+        required += minimum
+        count += 1
+    }
+    guard count >= 2, let prefix = horizontalTabsFillSlotWidths(
+        itemWidths: Array(itemWidths.prefix(count)),
+        availableWidth: availableWidth,
+        paddingAllowance: compact ? 0 : CGFloat(count) * 12
+    ) else { return nil }
+    return prefix + Array(itemWidths.dropFirst(count))
+}
+
 public final class HorizontalTabsComponent: Component {
     public final class Tab: Equatable {
         public typealias Id = AnyHashable
@@ -306,6 +326,7 @@ public final class HorizontalTabsComponent: Component {
     public let selectedTab: Tab.Id?
     public let isEditing: Bool
     public let layout: Layout
+    public let alignSearchFilters: Bool
     public let liftWhileSwitching: Bool
     public let listsFontSizeBase: CGFloat
     public let selectionColor: UIColor?
@@ -318,6 +339,7 @@ public final class HorizontalTabsComponent: Component {
         selectedTab: Tab.Id?,
         isEditing: Bool,
         layout: Layout = .fill,
+        alignSearchFilters: Bool = false,
         liftWhileSwitching: Bool = true,
         listsFontSizeBase: CGFloat,
         selectionColor: UIColor? = nil,
@@ -328,6 +350,7 @@ public final class HorizontalTabsComponent: Component {
         self.tabs = tabs
         self.selectedTab = selectedTab
         self.isEditing = isEditing
+        self.alignSearchFilters = alignSearchFilters
         self.layout = layout
         self.liftWhileSwitching = liftWhileSwitching
         self.listsFontSizeBase = listsFontSizeBase
@@ -351,7 +374,7 @@ public final class HorizontalTabsComponent: Component {
         if lhs.listsFontSizeBase != rhs.listsFontSizeBase {
             return false
         }
-        if lhs.layout != rhs.layout {
+        if lhs.layout != rhs.layout || lhs.alignSearchFilters != rhs.alignSearchFilters {
             return false
         }
         if lhs.liftWhileSwitching != rhs.liftWhileSwitching {
@@ -958,7 +981,7 @@ public final class HorizontalTabsComponent: Component {
                 items.append((tabId, itemView, itemSize, itemTransition))
             }
             
-            let fillSlotWidths: [CGFloat]?
+            var fillSlotWidths: [CGFloat]?
             if case .fill = component.layout {
                 // A row up to the border on each side wider than the lens still fills the bar, as it did
                 // while the fit was measured against the whole bar.
@@ -967,6 +990,9 @@ public final class HorizontalTabsComponent: Component {
                 fillSlotWidths = nil
             }
             
+            if fillSlotWidths == nil && component.alignSearchFilters {
+                fillSlotWidths = searchFilterSlotWidths(itemWidths: items.map(\.size.width), availableWidth: availableSize.width - lensInset * 2.0, compact: orderedTabs.contains(where: { $0.isCompact }))
+            }
             let scrollContentWidth: CGFloat
             if let fillSlotWidths {
                 var slotX: CGFloat = sideInset
@@ -984,7 +1010,7 @@ public final class HorizontalTabsComponent: Component {
                     slotX += slotWidth
                 }
                 
-                scrollContentWidth = availableSize.width - lensInset * 2.0
+                scrollContentWidth = slotX + sideInset
             } else {
                 var contentWidth: CGFloat = sideInset
                 for item in items {
@@ -1118,14 +1144,18 @@ public final class HorizontalTabsComponent: Component {
             // filled row 3pt right of its pills.
             let scrollViewFrame = CGRect(origin: CGPoint(), size: lensSize)
             transition.setPosition(view: self.scrollView, position: scrollViewFrame.center)
+            let widthChanged = self.scrollView.bounds.width != scrollViewFrame.width || self.scrollView.contentSize.width != contentSize.width
             if self.scrollView.contentSize != contentSize {
                 self.scrollView.contentSize = contentSize
             }
             
             var scrollViewBounds = CGRect(origin: self.scrollView.bounds.origin, size: scrollViewFrame.size)
+            if component.alignSearchFilters && widthChanged && !self.scrollView.isDragging && !self.scrollView.isDecelerating {
+                shouldFocusOnSelectedTab = true
+            }
             if shouldFocusOnSelectedTab || self.scrollView.bounds.size != scrollViewBounds.size {
                 if shouldFocusOnSelectedTab, let selectedItemFrame {
-                    let scrollLookahead: CGFloat = 100.0
+                    let scrollLookahead = min(100.0, max(0.0, (scrollViewBounds.width - selectedItemFrame.width) * 0.5))
                     
                     if scrollViewBounds.minX + scrollViewBounds.width - scrollLookahead < selectedItemFrame.maxX {
                         scrollViewBounds.origin.x = selectedItemFrame.maxX - scrollViewBounds.width + scrollLookahead
@@ -1451,7 +1481,7 @@ private final class ItemComponent: Component {
                         text: badgeData.title,
                         font: Font.medium(floor(component.listsFontSizeBase * 12.0 / 17.0)),
                         background: badgeData.isAccent ? component.theme.list.itemCheckColors.fillColor : component.theme.chatList.unreadBadgeInactiveBackgroundColor,
-                        foreground: component.theme.list.itemCheckColors.foregroundColor,
+                        foreground: badgeData.isAccent ? component.theme.list.itemCheckColors.foregroundColor : component.theme.chatList.unreadBadgeInactiveTextColor,
                         insets: UIEdgeInsets(top: 1.0, left: 5.0, bottom: 2.0, right: 5.0)
                     )),
                     environment: {},

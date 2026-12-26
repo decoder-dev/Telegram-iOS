@@ -131,6 +131,9 @@ class WiringTests(unittest.TestCase):
 
 
 def swift_tests():
+    tabs_path = "submodules/TelegramUI/Components/HorizontalTabsComponent/Sources/HorizontalTabsComponent.swift"
+    fill_slots = declaration(tabs_path, "func horizontalTabsFillSlotWidths(")
+    search_slots = declaration(tabs_path, "func searchFilterSlotWidths(")
     accessory = declaration("submodules/TelegramUI/Components/Chat/ChatInputAccessoryPanel/Sources/ChatInputAccessoryPanel.swift", "func chatAccessoryHeight(")
     swipe = declaration("submodules/TelegramUI/Components/Chat/ChatMessageSwipeToReplyNode/Sources/ChatMessageSwipeToReplyNode.swift", "func chatReplyThresholdReached(")
     sheet = declaration("submodules/Components/ResizableSheetComponent/Sources/ResizableSheetComponent.swift", "func shouldDismissSheet(")
@@ -154,6 +157,26 @@ enum ForkExtrasControllerFocus: Equatable {
 }
 '''
     tests = r'''
+// Chats, channels, apps, posts + NEW, then media and files.
+let filters: [CGFloat] = [72, 89, 128, 113, 81, 85]
+let slots = searchFilterSlotWidths(itemWidths: filters, availableWidth: 362, compact: false)!
+precondition(slots.prefix(4).reduce(0, +) == 362)
+precondition(slots.suffix(2) == filters.suffix(2))
+precondition(searchFilterSlotWidths(itemWidths: filters, availableWidth: 362, compact: true)!.prefix(3).reduce(0, +) == 362)
+precondition(searchFilterSlotWidths(itemWidths: [420, 50], availableWidth: 320, compact: false) == nil)
+precondition(searchFilterSlotWidths(itemWidths: [], availableWidth: 0, compact: false) == nil)
+for viewport in 260...520 {
+    let widths = searchFilterSlotWidths(itemWidths: filters, availableWidth: CGFloat(viewport), compact: false)!
+    precondition(widths.count == filters.count)
+    var edge: CGFloat = 0
+    var aligned = false
+    for (width, original) in zip(widths, filters) {
+        precondition(width >= original - 13)
+        edge += width
+        if edge == CGFloat(viewport) { aligned = true }
+    }
+    precondition(aligned)
+}
 for threshold: CGFloat in [45, 60] {
     precondition(!chatReplyThresholdReached(translation: -threshold + 0.01, threshold: threshold, bothDirections: false))
     precondition(chatReplyThresholdReached(translation: -threshold, threshold: threshold, bothDirections: false))
@@ -247,7 +270,7 @@ print("Audio settings migration/round trips, navigation-only links, round video 
 '''
     with tempfile.TemporaryDirectory(prefix="banana-additions-") as tmp:
         path = pathlib.Path(tmp) / "main.swift"
-        path.write_text("\n\n".join([fixture, accessory, swipe, sheet, title_layout, media, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
+        path.write_text("\n\n".join([fixture, fill_slots, search_slots, accessory, swipe, sheet, title_layout, media, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
         subprocess.run(["swift", str(path)], check=True)
         for source in [
             "submodules/SettingsUI/Sources/BananaSettingsLinks.swift",
