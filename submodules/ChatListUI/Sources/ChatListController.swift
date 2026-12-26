@@ -7289,34 +7289,7 @@ private final class ChatListLocationContext {
         #else
         let realNetworkState = context.account.networkState
         #endif
-        networkState = Signal { subscriber in
-            let currentValue = Atomic<AccountNetworkState?>(value: nil)
-            let disposable = (realNetworkState
-            |> mapToSignal { value -> Signal<AccountNetworkState, NoError> in
-                let previousValue = currentValue.swap(value)
-                if let previousValue {
-                    switch value {
-                    case .waitingForNetwork, .connecting, .updating:
-                        if case .online = previousValue {
-                            return .single(value) |> delay(0.3, queue: .mainQueue())
-                        } else {
-                            return .single(value)
-                        }
-                    default:
-                        return .single(value)
-                    }
-                } else {
-                    return .single(value)
-                }
-            }
-            |> deliverOnMainQueue).start(next: { value in
-                subscriber.putNext(value)
-            })
-            
-            return ActionDisposable {
-                disposable.dispose()
-            }
-        }
+        networkState = chatListTitleNetworkState(realNetworkState)
         
         switch location {
         case .chatList:

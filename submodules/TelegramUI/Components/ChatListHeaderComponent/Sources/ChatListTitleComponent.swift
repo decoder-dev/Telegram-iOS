@@ -92,13 +92,24 @@ final class ChatListTitleComponent: Component {
 
             titleView.theme = component.theme
             titleView.strings = component.strings
+            let previous = titleView.title
+            if (previous.activity || component.title.activity), previous.text != component.title.text || previous.activity != component.title.activity {
+                // Lay out the new text and spinner together before fading between the two layouts.
+                titleTransition = .immediate
+                if titleView.window != nil && !previous.text.isEmpty && !UIAccessibility.isReduceMotionEnabled {
+                    let fade = CATransition()
+                    fade.type = .fade
+                    fade.duration = 0.15
+                    titleView.layer.add(fade, forKey: "networkStatus")
+                }
+            }
             titleView.setTitle(component.title, animated: false)
             // Centered: the title gets the free space between the buttons rather than a box mirrored from the wider side.
             let titleAreaMinX = leftButtonsExtent + 8.0
             let titleContentSize = component.centered ? CGSize(width: max(1.0, availableSize.width - rightButtonsExtent - 8.0 - titleAreaMinX), height: availableSize.height) : availableSize
             let rightEdge = availableSize.width - rightButtonsExtent
             let bandWidth = StoryPeerListTitleLayout.availableContentWidth(minX: leftButtonsExtent, maxX: rightEdge)
-            let titleContentRect = titleView.updateLayoutInternal(size: titleContentSize, maxContentWidth: max(1.0, bandWidth), transition: transition.containedViewLayoutTransition, centerTitle: component.centered)
+            let titleContentRect = titleView.updateLayoutInternal(size: titleContentSize, maxContentWidth: max(1.0, bandWidth), transition: titleTransition.containedViewLayoutTransition, centerTitle: component.centered)
 
             titleView.openStatusSetup = { [weak self] sourceView in
                 guard let self else {
