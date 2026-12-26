@@ -18,13 +18,17 @@ final class BananaTabBarPreviewItem: ListViewItem, ItemListItem {
     let strings: PresentationStrings
     let sectionId: ItemListSectionId
     let layout: BananaTabBarLayout
+    let hiddenFont: UIFont
+    let hiddenText: String
 
-    init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, sectionId: ItemListSectionId, layout: BananaTabBarLayout) {
+    init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, sectionId: ItemListSectionId, layout: BananaTabBarLayout, fontSize: CGFloat) {
         self.context = context
         self.theme = theme
         self.strings = strings
         self.sectionId = sectionId
         self.layout = layout
+        self.hiddenFont = UIFont.systemFont(ofSize: fontSize)
+        self.hiddenText = ForkPresentationLanguage.prefersRussianStrings ? "Панель вкладок скрыта" : "Tab bar hidden"
     }
 
     func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
@@ -67,10 +71,8 @@ private final class BananaTabBarPreviewItemNode: ListViewItemNode, ItemListItemN
         self.block.addSubview(self.hiddenLabel)
         self.block.isUserInteractionEnabled = false
         self.block.layer.cornerRadius = 22.0
-        self.block.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        self.block.layer.cornerCurve = .continuous
         self.block.clipsToBounds = true
-        self.hiddenLabel.font = UIFont.preferredFont(forTextStyle: .footnote)
-        self.hiddenLabel.adjustsFontForContentSizeCategory = true
         self.hiddenLabel.textAlignment = .center
         self.hiddenLabel.numberOfLines = 0
         self.hiddenLabel.isAccessibilityElement = true
@@ -80,25 +82,29 @@ private final class BananaTabBarPreviewItemNode: ListViewItemNode, ItemListItemN
         // Preview is decorative and does not accept focus actions.
     }
 
-    private var currentTheme: PresentationTheme?
-
     func asyncLayout() -> (BananaTabBarPreviewItem, ListViewItemLayoutParams, ItemListNeighbors) -> (ListViewItemNodeLayout, (ContainedViewLayoutTransition) -> Void) {
         return { item, params, neighbors in
-            let layout = ListViewItemNodeLayout(contentSize: CGSize(width: params.width, height: 112.0), insets: itemListNeighborsGroupedInsets(neighbors, params))
-            return (layout, { [weak self] transition in
-                self?.apply(item: item, params: params, transition: transition)
+            let textWidth = max(1.0, params.width - params.leftInset - params.rightInset - 40.0)
+            let labelHeight = item.layout.hidden ? ceil((item.hiddenText as NSString).boundingRect(
+                with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: item.hiddenFont], context: nil
+            ).height) : 0.0
+            let height = max(64.0, labelHeight) + 48.0
+            let layout = ListViewItemNodeLayout(contentSize: CGSize(width: params.width, height: height), insets: itemListNeighborsGroupedInsets(neighbors, params))
+            return (layout, { [weak self] _ in
+                self?.apply(item: item, params: params, height: height)
             })
         }
     }
 
-    private func apply(item: BananaTabBarPreviewItem, params: ListViewItemLayoutParams, transition: ContainedViewLayoutTransition) {
+    private func apply(item: BananaTabBarPreviewItem, params: ListViewItemLayoutParams, height: CGFloat) {
         let _ = self.view
         let firstLayout = self.tabBar.view == nil
-        let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled || firstLayout ? .immediate : .animated(duration: 0.35, curve: .spring)
-        self.currentTheme = item.theme
+        let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled || firstLayout ? .immediate : .animated(duration: tabBarLayoutAnimationDuration, curve: .spring)
         self.block.backgroundColor = item.theme.list.itemBlocksBackgroundColor
         let width = max(1.0, params.width - params.leftInset - params.rightInset)
-        transition.updateFrame(view: self.block, frame: CGRect(x: params.leftInset, y: 0.0, width: width, height: 112.0))
+        transition.updateFrame(view: self.block, frame: CGRect(x: params.leftInset, y: 0.0, width: width, height: height))
 
         if self.tabs.isEmpty {
             self.tabs = (0 ..< 4).map { _ in UITabBarItem(title: nil, image: nil, selectedImage: nil) }
@@ -138,14 +144,22 @@ private final class BananaTabBarPreviewItemNode: ListViewItemNode, ItemListItemN
         )
         if let tabBarView = self.tabBar.view {
             if tabBarView.superview == nil { self.block.addSubview(tabBarView) }
-            transition.updateFrame(view: tabBarView, frame: CGRect(x: (width - size.width) * 0.5, y: 24.0, width: size.width, height: size.height))
+            transition.updateFrame(view: tabBarView, frame: CGRect(x: (width - size.width) * 0.5, y: floor((height - size.height) * 0.5), width: size.width, height: size.height))
             ComponentTransition(transition).setAlpha(view: tabBarView, alpha: item.layout.hidden ? 0.0 : 1.0)
             tabBarView.accessibilityElementsHidden = true
         }
-        self.hiddenLabel.text = ForkPresentationLanguage.prefersRussianStrings ? "Панель вкладок скрыта" : "Tab bar hidden"
+        self.hiddenLabel.font = item.hiddenFont
+        self.hiddenLabel.text = item.hiddenText
         self.hiddenLabel.textColor = item.theme.list.itemSecondaryTextColor
-        transition.updateFrame(view: self.hiddenLabel, frame: CGRect(x: 20.0, y: 24.0, width: max(1.0, width - 40.0), height: 64.0))
+        transition.updateFrame(view: self.hiddenLabel, frame: CGRect(x: 20.0, y: 24.0, width: max(1.0, width - 40.0), height: height - 48.0))
         ComponentTransition(transition).setAlpha(view: self.hiddenLabel, alpha: item.layout.hidden ? 1.0 : 0.0)
         self.hiddenLabel.accessibilityElementsHidden = !item.layout.hidden
+        self.block.isAccessibilityElement = !item.layout.hidden
+        self.block.accessibilityTraits = .staticText
+        var labels = visibleTabs.compactMap { $0.title }
+        if item.layout.showsSearch(hideChatListSearch: BananaChatListHeader.current.hidesSearch) {
+            labels.insert(item.strings.Common_Search, at: item.layout.searchOnLeft ? 0 : labels.count)
+        }
+        self.block.accessibilityLabel = labels.joined(separator: ", ")
     }
 }

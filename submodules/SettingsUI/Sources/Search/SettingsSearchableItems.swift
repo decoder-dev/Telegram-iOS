@@ -4421,6 +4421,7 @@ func settingsSearchableItems(
             ("bananagram/island", ForkExtrasControllerFocus.appearance.title, [russian ? "Оформление и бананчик" : "Appearance and banana island"], .appearance),
             ("bananagram/chatlist", ForkExtrasControllerFocus.chatList.title, [], .chatList),
             ("bananagram/tabbar", ForkExtrasControllerFocus.tabBar.title, [], .tabBar),
+            ("bananagram/tab-search", ForkExtrasControllerFocus.tabSearch.title, [], .tabSearch),
             ("bananagram/messages", ForkExtrasControllerFocus.messages.title, [], .messages),
             ("bananagram/sending", ForkExtrasControllerFocus.messageSending.title, [], .messageSending),
             ("bananagram/actions", ForkExtrasControllerFocus.messageActions.title, [], .messageActions),

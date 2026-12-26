@@ -1,0 +1,10 @@
+# Chat list and tab bar visual checks
+
+Record each gesture with the simulator procedure in [AGENTS.md](../../AGENTS.md). Compare timestamped frames with the expected motion below. Check light and dark appearances on a narrow phone, a phone with Dynamic Island and a resizable iPad window. Repeat with English, Russian and Arabic, at default and accessibility text sizes.
+
+1. Disconnect and reconnect while Chats is visible. The 22 pt spinner stays 6 pt from the text on its leading side. Where two lines fit, a long status can wrap. The text and spinner fade together over 150 ms. Reverse the connection state mid-transition. Check for duplicate labels, overlap with Edit or Proxy, and stale spinner frames. VoiceOver should read the entire status once.
+2. Scroll down then reverse direction. The floating bar, labels and badges move together over a 300 ms spring. The last row stays under the finger. Turn on VoiceOver or Reduce Motion while collapsed. The bar should expand without another scroll. With Reduce Motion on, check that selecting a tab does not lift the lens or play an icon animation.
+3. Rotate in both directions, resize the iPad window, select chats and open search with a keyboard. Check both ends of the bar and edit toolbar against safe areas. Verify the side strip remains reachable and the keyboard clears the active search field.
+4. Toggle Reduce Transparency with the bar visible. Check the opaque background, selected tab contrast and search button in both themes. Turn the setting off and confirm the glass returns without duplicate icons.
+5. Under BananaGram → Tab Bar, toggle Contacts, Calls and the wide layout. Open Tab Bar Search and change placement. Compare both previews to the live bar. Hide the bar on iPhone, then enlarge text. The hidden message must fit and the next section must stay clear. Check that VoiceOver reads the preview as a single summary.
+6. Open the existing settings paths `bananagram/tabbar/1505` and `bananagram/tabbar/1506`. Both should reach Tab Bar Search and highlight the matching switch without changing it.

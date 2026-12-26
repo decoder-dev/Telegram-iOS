@@ -569,6 +569,7 @@ private enum ForkExtrasLocalizedString {
 }
 
 private enum ForkExtrasDestination: Equatable {
+    case tabSearch
     case proxy
     case security
     case accountOrder
@@ -729,8 +730,13 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         ]),
         (.tabBar, [
             [63, 64],
-            [1502, 1503, 1504, 1505, 1506],
-            [1507]
+            [1507],
+            [1502, 1503],
+            [1504, 1599]
+        ]),
+        (.tabSearch, [
+            [1598],
+            [1505, 1506]
         ]),
         (.appearance, [[1618, 1531, 1532, 1553, 1619]]),
         // Scene 38: the input panel opens Messages. Scene 39: round videos and voice open Media, calls follow.
@@ -854,7 +860,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
     case regexFiltersPatterns(String)
     case textReplacementRules(String)
     case regexFiltersFooter(Int)
-    case tabPreview(BananaTabBarLayout)
+    case tabPreview(Int32, BananaTabBarLayout, CGFloat)
     case callsTab(Bool)
     case appearanceToggle(Int32, String, Bool, WritableKeyPath<ForkExtrasSettings, Bool>)
     /// A plain on/off row for one setting: its id (stable: links, search and the screen's grouping use it), the
@@ -882,7 +888,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             case .accountOrder: return ForkExtrasSection.hubLook.rawValue
             case .connectionCheck: return ForkExtrasSection.proxy.rawValue
             case .callRecordings: return ForkExtrasSection.calls.rawValue
-            case .messageSending, .messageActions, .voiceAndRound, .messagesMore, .profileMore, .messageMenu: return ForkExtrasSection.appearance.rawValue
+            case .messageSending, .messageActions, .voiceAndRound, .messagesMore, .profileMore, .tabSearch, .messageMenu: return ForkExtrasSection.appearance.rawValue
             case .about: return ForkExtrasSection.backup.rawValue
             case .deletedMessages: return ForkExtrasSection.deletedMessages.rawValue
             }
@@ -929,7 +935,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         case let .brandTheme(dark): return dark ? 1611 : 1610
         case .profileV2: return 2469
         case .profileCover: return 2472
-        case .tabPreview: return 1507
+        case let .tabPreview(id, _, _): return id
         case .callsTab: return 1503
         case let .appearanceToggle(id, _, _, _): return id
         case let .settingToggle(id, _, _, _, _): return id
@@ -1049,7 +1055,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             // lead on from inside a page (Proxy, Connection check, the Messages and Media sub-pages) have none.
             case .security: icon = renderSettingsSymbolIcon(systemName: "checkmark.shield.fill", color: .systemGreen); detail = nil
             case .accountOrder: icon = renderSettingsSymbolIcon(systemName: "person.2.fill", color: .systemIndigo); detail = nil
-            case .proxy, .connectionCheck, .messageSending, .messageActions, .voiceAndRound, .messagesMore, .profileMore, .messageMenu: icon = nil; detail = nil
+            case .proxy, .connectionCheck, .messageSending, .messageActions, .voiceAndRound, .messagesMore, .profileMore, .tabSearch, .messageMenu: icon = nil; detail = nil
             case .about: icon = renderSettingsSymbolIcon(systemName: "info.circle.fill", color: .systemGray); detail = nil
             case .deletedMessages, .callRecordings: icon = nil; detail = nil
             }
@@ -1076,8 +1082,8 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ForkPresentationLanguage.prefersRussianStrings ? "Большая обложка" : "Large Profile Cover", value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 GhostSettings.profileCover = value
             }, tag: BananaSettingsItemTag(id: self.stableId))
-        case let .tabPreview(layout):
-            return BananaTabBarPreviewItem(context: arguments.context, theme: presentationData.theme, strings: presentationData.strings, sectionId: self.section, layout: layout)
+        case let .tabPreview(_, layout, fontSize):
+            return BananaTabBarPreviewItem(context: arguments.context, theme: presentationData.theme, strings: presentationData.strings, sectionId: self.section, layout: layout, fontSize: fontSize)
         case let .callsTab(value):
             // The fork's own label next to "Contacts Tab": the language pack's Calls_TabTitle is the bare tab name.
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ForkPresentationLanguage.prefersRussianStrings ? "Вкладка «Звонки»" : "Calls Tab", value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: arguments.updateCallsTab, tag: BananaSettingsItemTag(id: self.stableId))
@@ -1381,7 +1387,7 @@ private func forkIntChoiceLabel(_ options: [(String, Int32)], _ value: Int32) ->
     return options.first(where: { $0.1 == value })?.0 ?? ""
 }
 
-private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetchPublicMtProxy: Bool, showCallsTab: Bool, mediaInputSettings: MediaInputSettings, focus: ForkExtrasControllerFocus, accountPeerId: Int64? = nil, accountRecordId: Int64? = nil, connectionSummary: (viaProxy: Bool, detail: String)? = nil) -> [ForkExtrasEntry] {
+private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetchPublicMtProxy: Bool, showCallsTab: Bool, mediaInputSettings: MediaInputSettings, focus: ForkExtrasControllerFocus, contentSize: CGFloat = 17.0, accountPeerId: Int64? = nil, accountRecordId: Int64? = nil, connectionSummary: (viaProxy: Bool, detail: String)? = nil) -> [ForkExtrasEntry] {
     let category = focus.resolvedCategory
     if category == .top {
         // Keep existing item identifiers so search results and shared links still work.
@@ -1482,20 +1488,27 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .appearanceToggle(2420, russian ? "Закреплять сверх лимита" : "Pin Beyond the Limit", settings.pinBeyondLimit, \.pinBeyondLimit),
             .designFooter(2421, russian ? "Когда лимит закреплённых чатов исчерпан, чат закрепляется только на этом устройстве — под остальными закреплёнными во «Всех чатах»." : "Once Telegram's pinned chat limit is reached, a chat is pinned on this device only, below the other pinned chats in All Chats."),
         ]
-    case .tabBar:
-        entries = []
-        if UIDevice.current.userInterfaceIdiom != .pad {
-            entries.append(.settingToggle(63, .folders, ForkExtrasLocalizedString.hideTabBar, settings.hideTabBar, \.hideTabBar))
-            entries.append(.settingFooter(64, .folders, ForkExtrasLocalizedString.hideTabBarFooter))
+    case .tabBar, .tabSearch:
+        let layout = BananaTabBarLayout(hidden: ForkExtrasHotFlags.hidesTabBar(settings.hideTabBar, isPad: UIDevice.current.userInterfaceIdiom == .pad), contacts: settings.showContactsTab, calls: showCallsTab, wide: settings.wideTabBar, integratedSearch: settings.integratedTabSearch, searchOnLeft: settings.tabSearchOnLeft)
+        if category == .tabSearch {
+            entries = [
+                .tabPreview(1598, layout, contentSize),
+                .appearanceToggle(1505, ForkExtrasLocalizedString.string(forKey: "ForkExtras.integratedTabSearch"), settings.integratedTabSearch, \.integratedTabSearch),
+                .appearanceToggle(1506, ForkExtrasLocalizedString.string(forKey: "ForkExtras.tabSearchOnLeft"), settings.tabSearchOnLeft, \.tabSearchOnLeft),
+            ]
+        } else {
+            entries = [.tabPreview(1507, layout, contentSize)]
+            if UIDevice.current.userInterfaceIdiom != .pad {
+                entries.append(.settingToggle(63, .folders, ForkExtrasLocalizedString.hideTabBar, settings.hideTabBar, \.hideTabBar))
+                entries.append(.settingFooter(64, .folders, ForkExtrasLocalizedString.hideTabBarFooter))
+            }
+            entries.append(contentsOf: [
+                .appearanceToggle(1502, ForkExtrasLocalizedString.string(forKey: "ForkExtras.ContactsTab"), settings.showContactsTab, \.showContactsTab),
+                .callsTab(showCallsTab),
+                .appearanceToggle(1504, ForkExtrasLocalizedString.string(forKey: "ForkExtras.wideTabBar"), settings.wideTabBar, \.wideTabBar),
+                .destination(1599, ForkExtrasControllerFocus.tabSearch.title, .tabSearch)
+            ])
         }
-        entries.append(contentsOf: [
-            .appearanceToggle(1502, ForkExtrasLocalizedString.string(forKey: "ForkExtras.ContactsTab"), settings.showContactsTab, \.showContactsTab),
-            .callsTab(showCallsTab),
-            .appearanceToggle(1504, ForkExtrasLocalizedString.string(forKey: "ForkExtras.wideTabBar"), settings.wideTabBar, \.wideTabBar),
-            .appearanceToggle(1505, ForkExtrasLocalizedString.string(forKey: "ForkExtras.integratedTabSearch"), settings.integratedTabSearch, \.integratedTabSearch),
-            .appearanceToggle(1506, ForkExtrasLocalizedString.string(forKey: "ForkExtras.tabSearchOnLeft"), settings.tabSearchOnLeft, \.tabSearchOnLeft),
-            .tabPreview(BananaTabBarLayout(hidden: ForkExtrasHotFlags.hidesTabBar(settings.hideTabBar, isPad: UIDevice.current.userInterfaceIdiom == .pad), contacts: settings.showContactsTab, calls: showCallsTab, wide: settings.wideTabBar, integratedSearch: settings.integratedTabSearch, searchOnLeft: settings.tabSearchOnLeft)),
-        ])
     case .appearance:
         entries = [
             .designHeader(1618, russian ? "Бананчик наверху" : "Banana island"),
@@ -1815,6 +1828,7 @@ public enum ForkExtrasControllerFocus {
     case privacy
     case chatList
     case tabBar
+    case tabSearch
     case messages
     case messageSending
     case messageActions
@@ -1848,6 +1862,8 @@ public enum ForkExtrasControllerFocus {
             return ForkExtrasLocalizedString.hubPrivacy
         case .chatList:
             return ForkExtrasLocalizedString.hubChatList
+        case .tabSearch:
+            return ForkPresentationLanguage.prefersRussianStrings ? "Поиск на панели" : "Tab Bar Search"
         case .tabBar:
             return ForkExtrasLocalizedString.hubTabBar
         case .messages:
@@ -1878,7 +1894,7 @@ public enum ForkExtrasControllerFocus {
 func forkExtrasSearchableRows(strings: PresentationStrings) -> [(id: Int32, title: String, focus: ForkExtrasControllerFocus)] {
     var result: [(id: Int32, title: String, focus: ForkExtrasControllerFocus)] = []
     var seen = Set<Int32>()
-    let categories: [ForkExtrasControllerFocus] = [.ninja, .ghost, .privacy, .appearance, .chatList, .tabBar, .messages, .messageSending, .messageActions, .messagesMore, .voiceAndRound, .media, .profile, .profileMore, .network]
+    let categories: [ForkExtrasControllerFocus] = [.ninja, .ghost, .privacy, .appearance, .chatList, .tabBar, .tabSearch, .messages, .messageSending, .messageActions, .messagesMore, .voiceAndRound, .media, .profile, .profileMore, .network]
     for focus in categories {
         let entries = forkExtrasControllerEntries(settings: .defaultSettings, autoFetchPublicMtProxy: false, showCallsTab: true, mediaInputSettings: .defaultSettings, focus: focus)
         for entry in entries {
@@ -2130,6 +2146,7 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
             case .proxy: pushControllerImpl?(context.sharedContext.makeProxySettingsController(context: context))
             case .security: pushControllerImpl?(bananaSecurityController(context: context))
             case .accountOrder: pushControllerImpl?(accountOrderController(context: context))
+            case .tabSearch: pushControllerImpl?(forkExtrasController(context: context, focus: .tabSearch))
             case .messageSending: pushControllerImpl?(forkExtrasController(context: context, focus: .messageSending))
             case .messageActions: pushControllerImpl?(forkExtrasController(context: context, focus: .messageActions))
             case .messageMenu: pushControllerImpl?(forkMessageMenuController(context: context))
@@ -2334,13 +2351,15 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
         }
     )
 
+    let previewSize: Signal<CGFloat, NoError> = (focus == .tabBar || focus == .tabSearch) ? systemBodyFontSize() : .single(17.0)
     let signal = combineLatest(
+        previewSize,
         context.sharedContext.presentationData,
         forkExtrasSettings(accountManager: context.sharedContext.accountManager),
         context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.proxySettings, ApplicationSpecificSharedDataKeys.callListSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings])
     )
     |> deliverOnMainQueue
-    |> map { presentationData, settings, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { contentSize, presentationData, settings, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let proxySettings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? .defaultSettings
         // The Network page shows how the app connects: the active proxy's kind and host (no secret, no password).
         let connectionSummary: (viaProxy: Bool, detail: String)
@@ -2360,7 +2379,7 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
         } else {
             connectionSummary = (false, ForkPresentationLanguage.prefersRussianStrings ? "Без прокси" : "No proxy")
         }
-        let entries = forkExtrasControllerEntries(settings: settings, autoFetchPublicMtProxy: proxySettings.autoFetchPublicMtProxy, showCallsTab: (sharedData.entries[ApplicationSpecificSharedDataKeys.callListSettings]?.get(CallListSettings.self) ?? .defaultSettings).showTab, mediaInputSettings: sharedData.entries[ApplicationSpecificSharedDataKeys.mediaInputSettings]?.get(MediaInputSettings.self) ?? .defaultSettings, focus: focus, accountPeerId: context.account.peerId.toInt64(), accountRecordId: context.account.id.int64, connectionSummary: connectionSummary)
+        let entries = forkExtrasControllerEntries(settings: settings, autoFetchPublicMtProxy: proxySettings.autoFetchPublicMtProxy, showCallsTab: (sharedData.entries[ApplicationSpecificSharedDataKeys.callListSettings]?.get(CallListSettings.self) ?? .defaultSettings).showTab, mediaInputSettings: sharedData.entries[ApplicationSpecificSharedDataKeys.mediaInputSettings]?.get(MediaInputSettings.self) ?? .defaultSettings, focus: focus, contentSize: contentSize, accountPeerId: context.account.peerId.toInt64(), accountRecordId: context.account.id.int64, connectionSummary: connectionSummary)
         let focusedSection: ItemListSectionId?
         switch focus {
         case .messageSaving:

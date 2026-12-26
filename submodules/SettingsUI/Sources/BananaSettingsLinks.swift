@@ -25,6 +25,7 @@ func bananaSettingsLinkTarget(_ path: String) -> (ForkExtrasControllerFocus, Int
     case "island": focus = .appearance
     // Pages from before the Extras regrouping; the controller routes an item id to the page that owns it now.
     case "appearance", "chatlist": focus = .chatList
+    case "tab-search": focus = .tabSearch
     case "tabbar": focus = .tabBar
     case "chats", "messages": focus = .messages
     case "sending": focus = .messageSending
@@ -52,6 +53,7 @@ func bananaSettingsPage(_ focus: ForkExtrasControllerFocus) -> String {
     case .privacy: return "privacy"
     case .appearance: return "island"
     case .chatList: return "chatlist"
+    case .tabSearch: return "tab-search"
     case .tabBar: return "tabbar"
     case .messages: return "messages"
     case .messageSending: return "sending"

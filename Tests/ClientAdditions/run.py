@@ -42,7 +42,8 @@ class WiringTests(unittest.TestCase):
     def test_stable_appearance_ids_are_unique(self):
         source = read("submodules/SettingsUI/Sources/ForkExtrasController.swift")
         ids = re.findall(r"\.appearanceToggle\((\d+),", source)
-        ids += re.findall(r"case \.(?:tabPreview|callsTab): return (\d+)", source)
+        ids += re.findall(r"case \.callsTab: return (\d+)", source)
+        ids += re.findall(r"\.tabPreview\((\d+),", source)
         self.assertEqual(len(ids), len(set(ids)), "Duplicate item IDs break list diffs")
 
     def test_audio_rows_follow_stable_merge_order(self):
@@ -90,9 +91,11 @@ def swift_tests():
     page = declaration("submodules/SettingsUI/Sources/BananaSettingsLinks.swift", "func bananaSettingsPage(")
     fixture = r'''
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 enum ForkExtrasControllerFocus: Equatable {
-    case top, ninja, ghost, privacy, appearance, chatList, tabBar, messages, messageSending, messageActions, messagesMore, voiceAndRound, media, profile, profileMore, network, messageSaving, messageFilters
+    case top, ninja, ghost, privacy, appearance, chatList, tabBar, tabSearch, messages, messageSending, messageActions, messagesMore, voiceAndRound, media, profile, profileMore, network, messageSaving, messageFilters
     var resolvedCategory: Self { switch self { case .messageSaving, .messageFilters: return .ninja; default: return self } }
 }
 '''
@@ -114,7 +117,7 @@ let old = try JSONDecoder().decode(MediaInputSettings.self, from: Data(#"{"enabl
 precondition(!old.pauseMusicOnRecording && !old.pauseMusicOnVoiceRecording && old.pauseMusicOnVoicePlayback)
 let oldOn = try JSONDecoder().decode(MediaInputSettings.self, from: Data(#"{"enableRaiseToSpeak":1,"pauseMusicOnRecording_v2":1}"#.utf8))
 precondition(oldOn.pauseMusicOnRecording && oldOn.pauseMusicOnVoiceRecording && oldOn.pauseMusicOnVoicePlayback)
-for focus in [ForkExtrasControllerFocus.top, .ninja, .ghost, .privacy, .chatList, .tabBar, .messages, .messageSending, .messageActions, .messagesMore, .voiceAndRound, .media, .profile, .profileMore, .network] {
+for focus in [ForkExtrasControllerFocus.top, .ninja, .ghost, .privacy, .chatList, .tabBar, .tabSearch, .messages, .messageSending, .messageActions, .messagesMore, .voiceAndRound, .media, .profile, .profileMore, .network] {
     let page = bananaSettingsPage(focus)
     let parsed = bananaSettingsLinkTarget("bananagram/" + page + "/1508")!
     precondition(parsed.0 == focus && parsed.1 == 1508)
