@@ -654,6 +654,13 @@ final class CameraNeo: NSObject, CameraProtocol {
         return .complete()
     }
 
+    var activeRecordingDuration: Double {
+        guard self.recordingActive.with({ $0 }) else {
+            return 0.0
+        }
+        return self.recordingDuration.with { $0 }
+    }
+
     func startRecording() -> Signal<CameraRecordingData, CameraRecordingError> {
         guard self.configuration.isRoundVideo else {
             return .complete()
@@ -846,6 +853,7 @@ final class CameraNeo: NSObject, CameraProtocol {
         }
         // Subscribe before recorder.stop() so a terminal result that already
         // arrived is delivered immediately, and a later result cannot be lost.
+        self.log?("stop requested opId=\(recordingSession.operationId)")
         let resultSignal = recordingSession.signal()
         self.mediaQueue.async { [weak self] in
             guard let self, self.recordingSession.with({ $0 }) === recordingSession else {

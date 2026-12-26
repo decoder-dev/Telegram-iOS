@@ -510,8 +510,8 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                     self.resultDisposable.set((camera.startRecording()
                     |> deliverOnMainQueue).startStrict(next: { [weak self] recordingData in
                         let duration = initialDuration + recordingData.duration
-                        self?.recordingSegmentDuration = recordingData.duration
-                        if let self, let controller = self.getController() {
+                        if let self, self.recordingSegmentId == recordingSegmentId, let controller = self.getController(), !controller.isDismissed {
+                            self.recordingSegmentDuration = recordingData.duration
                             if recordingData.duration > 0.0 {
                                 controller.isAwaitingFirstRecordedFrame = false
                             }
@@ -576,7 +576,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             controller.lastActionTimestamp = CACurrentMediaTime()
             self.recordingSegmentId += 1
             self.stopRecordingStartWatchdog()
-            if controller.isAwaitingFirstRecordedFrame {
+            if controller.isAwaitingFirstRecordedFrame && camera.activeRecordingDuration <= 0.0 {
                 // The segment recorded nothing, and its recorder would deliver no result to wait for (#256). (Up to the
                 // first duration report it may have written a few frames: under half a second, too short to send.)
                 Logger.shared.log("VideoMessageCamera", "stopping a segment that recorded nothing")
@@ -586,6 +586,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                 controller.updateCameraState({ $0.updatedRecording(.none) }, transition: .spring(duration: 0.4))
                 controller.node.restoreRecordedSegments()
             } else {
+                controller.isAwaitingFirstRecordedFrame = false
                 self.resultDisposable.set((camera.stopRecording()
                 |> timeout(15.0, queue: Queue.mainQueue(), alternate: .single(.failed))
                 |> then(.single(.failed))
@@ -660,7 +661,8 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                 return
             }
             let timestamp = CACurrentMediaTime()
-            let action = watchdog.update(timestamp: timestamp, duration: self.recordingSegmentDuration)
+            let recordedDuration = max(self.recordingSegmentDuration, controller.camera?.activeRecordingDuration ?? 0.0)
+            let action = watchdog.update(timestamp: timestamp, duration: recordedDuration)
             self.recordingStartWatchdog = watchdog
             if watchdog.isFinished {
                 self.stopRecordingStartWatchdog()
@@ -2238,7 +2240,10 @@ public class VideoMessageCameraScreen: ViewController {
         
         if case .none = self.cameraState.recording {
         } else {
-            if self.cameraState.duration > 0.5 {
+            // The gesture may end before the main queue delivers the next recording callback.
+            let writerDuration = self.camera?.activeRecordingDuration ?? 0.0
+            Logger.shared.log("VideoMessageCamera", "send requested, displayedSeconds=\(self.cameraState.duration), writtenSeconds=\(writerDuration)")
+            if VideoMessageRecordingStartWatchdog.canFinishForSend(displayedDuration: self.cameraState.duration, writerDuration: writerDuration) {
                 if skipAction {
                     return
                 }
@@ -2483,7 +2488,7 @@ public class VideoMessageCameraScreen: ViewController {
             return true
         }
         
-        if self.isAwaitingFirstRecordedFrame && self.node.results.isEmpty {
+        if self.isAwaitingFirstRecordedFrame && self.node.results.isEmpty && (self.camera?.activeRecordingDuration ?? 0.0) <= 0.0 {
             // Nothing recorded, and its recorder would deliver no result (#256): it closes, as a send of under half a
             // second does, and the chat waits for no recorded data.
             Logger.shared.log("VideoMessageCamera", "stopped before anything was recorded, closing")
@@ -2520,6 +2525,7 @@ public class VideoMessageCameraScreen: ViewController {
     }
     
     public func discardVideo() {
+        Logger.shared.log("VideoMessageCamera", "discardVideo, sending=\(self.didSend), pending=\(self.pendingResults != nil), segments=\(self.node.results.count)")
         self.node.cancelRecording.invoke(Void())
         
         self.requestDismiss(animated: true)

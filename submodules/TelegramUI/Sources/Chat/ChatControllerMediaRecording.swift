@@ -455,17 +455,20 @@ extension ChatControllerImpl {
             }
         } else if let videoRecorderValue = self.videoRecorderValue {
             if case .send = updatedAction {
+                Logger.shared.log("VideoMessageCamera", "chat requested send")
                 self.chatDisplayNode.updateRecordedMediaDeleted(false)
                 videoRecorderValue.sendVideoRecording()
                 self.recorderDataDisposable.set(nil)
             } else {
                 if case .dismiss = updatedAction {
+                    Logger.shared.log("VideoMessageCamera", "chat requested discard")
                     self.chatDisplayNode.updateRecordedMediaDeleted(true)
                     self.recorderDataDisposable.set(nil)
                 }
                 
                 switch updatedAction {
                 case .preview, .pause:
+                    Logger.shared.log("VideoMessageCamera", "chat requested pause or preview")
                     if videoRecorderValue.stopVideoRecording() {
                         self.recorderDataDisposable.set((videoRecorderValue.takenRecordedData()
                         |> deliverOnMainQueue).startStrict(next: { [weak self] data in

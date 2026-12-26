@@ -27,6 +27,11 @@ struct VideoMessageRecordingStartWatchdog {
     /// From the press to the recorder's request: the camera's start-up and its preview.
     static let recorderRequestTimeout: Double = 8.0
 
+    /// Never infer recorded media from time spent holding the button.
+    static func canFinishForSend(displayedDuration: Double, writerDuration: Double) -> Bool {
+        return (displayedDuration.isFinite && displayedDuration > 0.5) || (writerDuration.isFinite && writerDuration > 0.5)
+    }
+
     let startTimestamp: Double
     private let isResumedSegment: Bool
     private(set) var recorderRequestTimestamp: Double?

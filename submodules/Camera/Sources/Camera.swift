@@ -93,6 +93,8 @@ public protocol CameraProtocol: AnyObject {
 
     func setCaptureOrientation(_ orientation: CameraVideoOrientation?)
     func takePhoto() -> Signal<PhotoCaptureResult, NoError>
+    /// Media time already written for the active segment, independent of UI timer delivery.
+    var activeRecordingDuration: Double { get }
     func startRecording() -> Signal<CameraRecordingData, CameraRecordingError>
     func startRecording(captureMode: CameraCaptureMode) -> Signal<CameraRecordingData, CameraRecordingError>
     func stopRecording() -> Signal<VideoCaptureResult, NoError>
@@ -124,6 +126,8 @@ public protocol CameraProtocol: AnyObject {
 }
 
 public extension CameraProtocol {
+    var activeRecordingDuration: Double { return 0.0 }
+
     func stopCapture() {
         self.stopCapture(invalidate: false)
     }
