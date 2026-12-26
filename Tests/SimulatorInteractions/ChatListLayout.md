@@ -31,3 +31,13 @@ Record with stories collapsed and expanded. Disable connectivity, restore it, th
 - Offline should show a stationary Wi-Fi slash. On reconnect the ring takes the same 22 pt slot. Returning directly from offline to online should never flash a rotating ring.
 - Connecting and Updating should crossfade at full text size in about 160 ms, with at most two labels on screen. Under Reduce Motion the new label appears immediately. Check a narrow layout with a passcode and long Russian labels.
 - After five seconds tap the indicator to reach Connection Check. The adjacent lock, stories and navigation buttons should retain their actions. Restoring connectivity should immediately disable the shortcut.
+
+### Interrupted chat transitions
+
+Record a narrow phone in portrait and landscape. Repeat with Bold Text and the largest chat font, then with Reduce Motion and Reduce Transparency.
+
+- Open a reply, switch to editing, and drag the keyboard down and back up mid-transition. Both preview lines should fit without obscuring the composer. VoiceOver should skip the outgoing panel and offer actions on the current preview.
+- Swipe a message, sticker, animated sticker and video note. Release at the first haptic, then repeat just short of it. Only the first gesture should open a reply. Cancel a sheet drag through a system interruption and check that the sheet remains usable. Try the VoiceOver escape gesture.
+- Open reactions with the keyboard visible. Move across reactions and check for redundant expansion feedback. Update a menu action while the menu is visible and verify its icon, enabled state and VoiceOver traits.
+- Quickly open and close a photo several times. Check for flashing controls and missing thumbnails. With Reduce Motion, expect a fade. Check that long RTL titles leave room for the status icon.
+- On 60 Hz and ProMotion devices, use Instruments Animation Hitches and Allocations for 20 repetitions of the same sequence. Compare hitches and retained gallery, menu and panel instances against the previous build after returning to the chat.

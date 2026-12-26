@@ -270,6 +270,24 @@ public final class ChatInputMessageAccessoryPanel: Component {
     }
     
     public final class View: UIView, ChatInputAccessoryPanelView {
+        private final class PreviewElement: UIAccessibilityElement {
+            var activate: (() -> Bool)?
+
+            override func accessibilityActivate() -> Bool {
+                return self.activate?() ?? false
+            }
+        }
+
+        private lazy var previewElement: PreviewElement = {
+            let element = PreviewElement(accessibilityContainer: self)
+            element.activate = { [weak self] in
+                guard let self, let action = self.component?.action else { return false }
+                self.hideOptionsHint(disable: true)
+                action(self)
+                return true
+            }
+            return element
+        }()
         private let closeButton: HighlightTrackingButton
         private let closeButtonIcon: GlassBackgroundView.ContentImageView
         private let longPressGestureRecognizer: UILongPressGestureRecognizer
@@ -365,6 +383,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 return
             }
             if case .ended = recognizer.state {
+                guard !self.closeButton.frame.contains(recognizer.location(in: self)) else { return }
                 if component.action != nil {
                     self.hideOptionsHint(disable: true)
                 }
@@ -432,8 +451,15 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 return
             }
             if case .began = recognizer.state {
+                guard !self.closeButton.frame.contains(recognizer.location(in: self)) else { return }
                 component.longPressAction?(self)
             }
+        }
+
+        @objc private func showOriginalMessage(_ action: UIAccessibilityCustomAction) -> Bool {
+            guard let longPress = self.component?.longPressAction else { return false }
+            longPress(self)
+            return true
         }
 
         @objc private func closeButtonPressed() {
@@ -444,6 +470,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
         }
         
         public func update(component: ChatInputMessageAccessoryPanel, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
+            let transition: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             self.isUpdating = true
             defer {
                 self.isUpdating = false
@@ -469,6 +496,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
             let messageIds = messageIdsFromComponent(component)
             if self.component == nil || self.component.flatMap(messageIdsFromComponent) != messageIds {
                 self.contentDisposable?.dispose()
+                self.contentDisposable = nil
+                self.messages.removeAll()
                 if !messageIds.isEmpty {
                     self.contentDisposable = (component.context.engine.data.subscribe(
                         EngineDataList(messageIds.map { id in
@@ -509,7 +538,10 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 })?.withRenderingMode(.alwaysTemplate).stretchableImage(withLeftCapWidth: 0, topCapHeight: 1)
             }
             
-            let size = CGSize(width: availableSize.width, height: 52.0)
+            let regular14 = environment.boldText ? Font.medium(environment.fontSize) : Font.regular(environment.fontSize)
+            let medium14 = environment.boldText ? Font.semibold(environment.fontSize) : Font.medium(environment.fontSize)
+            let italic14 = environment.boldText ? Font.semiboldItalic(environment.fontSize) : Font.italic(environment.fontSize)
+            let size = CGSize(width: availableSize.width, height: chatAccessoryHeight(lineHeight: regular14.lineHeight))
             
             let containerInsets = UIEdgeInsets(top: 8.0, left: 12.0, bottom: 6.0, right: 0.0)
             
@@ -520,7 +552,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
             
             let closeButtonSize = CGSize(width: 44.0, height: 44.0)
             let closeButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - closeButtonSize.width, y: floor((size.height - closeButtonSize.height) * 0.5)), size: closeButtonSize)
-            self.closeButton.accessibilityLabel = environment.strings.Common_Close
+            self.closeButton.accessibilityLabel = environment.strings.VoiceOver_DiscardPreparedContent
+            self.closeButton.accessibilityTraits = .button
             transition.setFrame(view: self.closeButton, frame: closeButtonFrame)
             
             if let image = self.closeButtonIcon.image {
@@ -529,12 +562,8 @@ public final class ChatInputMessageAccessoryPanel: Component {
             }
             self.closeButtonIcon.tintColor = environment.theme.chat.inputPanel.inputControlColor
             
-            let secondaryTextColor = environment.theme.chat.inputPanel.inputPlaceholderColor
+            let secondaryTextColor = UIAccessibility.isDarkerSystemColorsEnabled ? environment.theme.chat.inputPanel.primaryTextColor : environment.theme.chat.inputPanel.inputPlaceholderColor
             
-            let fontSize = component.context.sharedContext.currentPresentationData.with { $0 }.chatFontSize.baseDisplaySize
-            let regular14 = Font.regular(floor(fontSize * 14.0 / 17.0))
-            let medium14 = Font.medium(floor(fontSize * 14.0 / 17.0))
-            let italic14 = Font.italic(floor(fontSize * 14.0 / 17.0))
             
             var textString: NSAttributedString
             var isPhoto = false
@@ -1025,11 +1054,27 @@ public final class ChatInputMessageAccessoryPanel: Component {
             
             let textInsets = UIEdgeInsets(top: 10.0, left: 8.0 + imageTextInset, bottom: 0.0, right: 44.0)
             
+            let textContainerWidth = max(1.0, availableSize.width - lineFrame.maxX - textInsets.left - textInsets.right)
+            // Expose the action without reading the raw message, which can include spoilers.
+            let previewTitle = titleText.compactMap { part -> String? in
+                if case let .text(value) = part { return value.string }
+                return nil
+            }.joined()
+            self.previewElement.accessibilityLabel = previewTitle
+            if component.longPressAction != nil {
+                self.previewElement.accessibilityCustomActions = [
+                    UIAccessibilityCustomAction(name: environment.strings.MediaPlayer_ContextMenu_ShowInChat, target: self, selector: #selector(self.showOriginalMessage(_:)))
+                ]
+            } else {
+                self.previewElement.accessibilityCustomActions = nil
+            }
+            self.previewElement.accessibilityTraits = component.action == nil ? .staticText : .button
+            self.previewElement.accessibilityFrameInContainerSpace = CGRect(x: 0.0, y: 0.0, width: max(0.0, closeButtonFrame.minX), height: size.height)
+            self.accessibilityElements = previewTitle.isEmpty ? [self.closeButton] : [self.previewElement, self.closeButton]
             self.titleNode.components = titleText
-            let titleSize = self.titleNode.update(constrainedSize: CGSize(width: availableSize.width - lineFrame.maxX - textInsets.left - textInsets.right, height: 100.0))
+            let titleSize = self.titleNode.update(constrainedSize: CGSize(width: textContainerWidth, height: 100.0))
             
             let textRenderInsets = UIEdgeInsets(top: 2.0, left: 2.0, bottom: 2.0, right: 2.0)
-            let textContainerWidth = availableSize.width - lineFrame.maxX - textInsets.left - textInsets.right
             let textSize = self.text.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextWithEntitiesComponent(
@@ -1066,7 +1111,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
             )
             
             let fittingHintString: (String, String) -> String = { full, short in
-                let fullWidth = NSAttributedString(string: full, font: Font.regular(14.0), textColor: .black).boundingRect(with: CGSize(width: 1000.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil).width
+                let fullWidth = NSAttributedString(string: full, font: regular14, textColor: .black).boundingRect(with: CGSize(width: 1000.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil).width
                 return ceil(fullWidth) + textRenderInsets.left + textRenderInsets.right <= textContainerWidth ? full : short
             }
             let hintString: String?
@@ -1087,7 +1132,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                         animationCache: component.context.animationCache,
                         animationRenderer: component.context.animationRenderer,
                         placeholderColor: environment.theme.chat.inputPanel.primaryTextColor.withAlphaComponent(0.1),
-                        text: .plain(NSAttributedString(string: hintString, font: Font.regular(14.0), textColor: secondaryTextColor)),
+                        text: .plain(NSAttributedString(string: hintString, font: regular14, textColor: secondaryTextColor)),
                         insets: textRenderInsets,
                         displaysAsynchronously: false
                     )),
@@ -1101,7 +1146,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                         animationCache: component.context.animationCache,
                         animationRenderer: component.context.animationRenderer,
                         placeholderColor: UIColor.black.withAlphaComponent(0.1),
-                        text: .plain(NSAttributedString(string: hintString, font: Font.regular(14.0), textColor: .black)),
+                        text: .plain(NSAttributedString(string: hintString, font: regular14, textColor: .black)),
                         insets: textRenderInsets,
                         displaysAsynchronously: false
                     )),
@@ -1113,7 +1158,9 @@ public final class ChatInputMessageAccessoryPanel: Component {
             
             let titleTextSpacing: CGFloat = 1.0
             
-            let titleFrame = CGRect(origin: CGPoint(x: lineFrame.maxX + textInsets.left, y: textInsets.top), size: titleSize)
+            let visibleHeight = titleSize.height + titleTextSpacing + max(0.0, textSize.height - textRenderInsets.top - textRenderInsets.bottom)
+            let titleY = max(0.0, floor((size.height - visibleHeight) * 0.5) + 1.0)
+            let titleFrame = CGRect(origin: CGPoint(x: lineFrame.maxX + textInsets.left, y: titleY), size: titleSize)
             let textFrame = CGRect(origin: CGPoint(x: lineFrame.maxX + textInsets.left - textRenderInsets.left, y: titleFrame.maxY + titleTextSpacing - textRenderInsets.top), size: textSize)
             
             transition.setFrame(view: self.titleNode.view, frame: titleFrame)

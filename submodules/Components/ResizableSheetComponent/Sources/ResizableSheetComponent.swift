@@ -8,6 +8,11 @@ import DynamicCornerRadiusView
 import TelegramPresentationData
 import EdgeEffect
 
+private func shouldDismissSheet(ended: Bool, offset: CGFloat, velocity: CGFloat, height: CGFloat) -> Bool {
+    guard ended, height > 0.0 else { return false }
+    return offset > min(180.0, height * 0.25) || velocity > 1000.0
+}
+
 public final class ResizableSheetComponentEnvironment: Equatable {
     public struct BoundsUpdate {
         public let bounds: CGRect
@@ -164,7 +169,7 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
         centeredSize: CGSize? = nil,
         defaultHeight: CGFloat? = nil,
         externalState: ExternalState? = nil,
-        animateOut: ActionSlot<Action<()>>,
+        animateOut: ActionSlot<Action<()>>
     ) {
         self.content = content
         self.titleItem = titleItem
@@ -596,6 +601,12 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
             }
         }
 
+        public override func accessibilityPerformEscape() -> Bool {
+            guard self.environment != nil, self.component?.isEmbedded == false, self.isUserInteractionEnabled else { return false }
+            self.dismissAnimated()
+            return true
+        }
+
         public func dismissAnimated() {
             guard let environment = self.environment else {
                 return
@@ -615,7 +626,7 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
 
         private func resetDismissTranslation(animated: Bool) {
             self.dismissTranslation = 0.0
-            if animated {
+            if animated && !UIAccessibility.isReduceMotionEnabled {
                 let transition: ComponentTransition = .easeInOut(duration: 0.2)
                 transition.setAlpha(view: self.dimView, alpha: 1.0)
                 self.updateScrolling(transition: transition)
@@ -659,15 +670,14 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
                 if self.isDismissingInteractively {
                     let velocityY = recognizer.velocity(in: self).y
                     let currentOffset = self.dismissTranslation
-                    let threshold = min(180.0, self.bounds.height * 0.25)
-                    let shouldDismiss = currentOffset > threshold || velocityY > 1000.0
+                    let shouldDismiss = shouldDismissSheet(ended: recognizer.state == .ended, offset: currentOffset, velocity: velocityY, height: self.bounds.height)
 
                     self.isDismissingInteractively = false
                     self.scrollView.isScrollEnabled = !component.isFullscreen && component.allowsExpansion
 
                     if shouldDismiss {
                         let animateOffset = self.bounds.height - self.containerView.convert(self.backgroundLayer.frame, to: self).minY
-                        let initialVelocity = animateOffset > 0.0 ? max(0.0, velocityY) / animateOffset : 0.0
+                        let initialVelocity = animateOffset > 1.0 ? max(0.0, velocityY) / animateOffset : 0.0
                         self.animateOut(initialVelocity: initialVelocity, completion: { [weak self] in
                             self?.environment?.dismiss(false)
                         })
@@ -877,6 +887,11 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
         func animateIn() {
             self.didPlayAppearanceAnimation = true
             guard self.component?.isEmbedded != true else { return }
+            if UIAccessibility.isReduceMotionEnabled {
+                self.containerView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15)
+                self.dimView.layer.animateAlpha(from: 0.0, to: self.dimView.alpha, duration: 0.15)
+                return
+            }
 
             self.dimView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
             let animateOffset: CGFloat = self.bounds.height - self.containerView.convert(self.backgroundLayer.frame, to: self).minY
@@ -888,13 +903,20 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
                 completion()
                 return
             }
+            self.isUserInteractionEnabled = false
+            if UIAccessibility.isReduceMotionEnabled {
+                let fade = ComponentTransition.easeInOut(duration: 0.15)
+                fade.setAlpha(view: self.dimView, alpha: 0.0)
+                fade.setAlpha(view: self.containerView, alpha: 0.0, completion: { _ in completion() })
+                return
+            }
             let animateOffset: CGFloat = self.bounds.height - self.containerView.convert(self.backgroundLayer.frame, to: self).minY
 
             self.dimView.layer.animateAlpha(from: self.dimView.alpha, to: 0.0, duration: 0.3, removeOnCompletion: false)
             if let initialVelocity = initialVelocity {
                 let transition = ContainedViewLayoutTransition.animated(duration: 0.35, curve: .customSpring(damping: 124.0, initialVelocity: initialVelocity))
 
-                transition.updatePosition(layer: self.containerView.layer, position: CGPoint(x: self.containerView.layer.position.x, y: self.containerView.layer.position.y + animateOffset), completion: { _ in
+                transition.updatePosition(layer: self.containerView.layer, position: CGPoint(x: self.containerView.layer.position.x, y: self.containerView.layer.position.y + animateOffset), beginFromCurrentState: true, completion: { _ in
                     completion()
                 })
             } else {

@@ -3972,6 +3972,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     }
     
     public func expand() {
+        guard !self.isExpanded else { return }
         if self.hapticFeedback == nil {
             self.hapticFeedback = HapticFeedback()
         }
@@ -4005,18 +4006,14 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             self.currentContentHeight = self.emojiContentHeight
         }
         self.isExpanded = true
-        self.isExpandedUpdated(.animated(duration: 0.4, curve: .spring))
+        let transition: ContainedViewLayoutTransition = self.reduceMotion || self.presentationData.reduceMotion || UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.4, curve: .spring)
+        self.isExpandedUpdated(transition)
         if self.usesExternalExpandButton {
-            self.updateOverlayWantsToBeBelowKeyboardIfNeeded(.animated(duration: 0.4, curve: .spring))
+            self.updateOverlayWantsToBeBelowKeyboardIfNeeded(transition)
         }
     }
     
     public func collapse() {
-        if self.hapticFeedback == nil {
-            self.hapticFeedback = HapticFeedback()
-        }
-        self.hapticFeedback?.tap()
-        
         self.view.endEditing(true)
 
         // Non-Tapbacks styles collapse on their way out, and callers (e.g. the sticker peek) rely on
@@ -4029,6 +4026,11 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         guard self.isExpanded else {
             return
         }
+
+        if self.hapticFeedback == nil {
+            self.hapticFeedback = HapticFeedback()
+        }
+        self.hapticFeedback?.tap()
 
         // Tapbacks collapses back to a live pill rather than to a dismissing menu, so the
         // long-press preview has to come back with it; every other style is on its way out.
@@ -4051,9 +4053,10 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         Logger.shared.log("Tapbacks", "collapse")
         self.isExpanded = false
         self.isCollapsing = true
-        self.isExpandedUpdated(.animated(duration: 0.4, curve: .spring))
+        let transition: ContainedViewLayoutTransition = self.reduceMotion || self.presentationData.reduceMotion || UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.4, curve: .spring)
+        self.isExpandedUpdated(transition)
         if self.usesExternalExpandButton {
-            self.updateOverlayWantsToBeBelowKeyboardIfNeeded(.animated(duration: 0.4, curve: .spring))
+            self.updateOverlayWantsToBeBelowKeyboardIfNeeded(transition)
         }
         
         self.emojiSearchDisposable.set(nil)
@@ -4070,7 +4073,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             self.highlightedReaction = highlightedReaction
             self.highlightedByHover = hover && highlightedReaction != nil
             
-            if !hover {
+            if !hover && highlightedReaction != nil {
                 if self.hapticFeedback == nil {
                     self.hapticFeedback = HapticFeedback()
                 }

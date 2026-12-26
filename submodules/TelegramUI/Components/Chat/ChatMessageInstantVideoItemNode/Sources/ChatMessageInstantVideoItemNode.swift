@@ -1207,12 +1207,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                 self.swipeToReplyFeedback = nil
                 
                 let translation = recognizer.translation(in: self.view)
-                let gestureRecognized: Bool
-                if recognizer.allowBothDirections {
-                    gestureRecognized = abs(translation.x) > swipeOffset
-                } else {
-                    gestureRecognized = translation.x < -swipeOffset
-                }
+                let gestureRecognized = chatReplyThresholdReached(translation: translation.x, threshold: swipeOffset, bothDirections: recognizer.allowBothDirections)
                 if case .ended = recognizer.state, gestureRecognized {
                     if let item = self.item {
                         if let currentSwipeAction = currentSwipeAction {
@@ -1229,17 +1224,13 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                 let previousBounds = bounds
                 bounds.origin.x = 0.0
                 self.bounds = bounds
-                self.layer.animateBounds(from: previousBounds, to: bounds, duration: 0.3, timingFunction: kCAMediaTimingFunctionSpring)
-
-                self.updateAttachedAvatarNodeOffset(offset: 0.0, transition: .animated(duration: 0.3, curve: .spring))
-
-                if let swipeToReplyNode = self.swipeToReplyNode {
-                    self.swipeToReplyNode = nil
-                    swipeToReplyNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, removeOnCompletion: false, completion: { [weak swipeToReplyNode] _ in
-                        swipeToReplyNode?.removeFromSupernode()
-                    })
-                    swipeToReplyNode.layer.animateScale(from: 1.0, to: 0.2, duration: 0.3, timingFunction: kCAMediaTimingFunctionSpring, removeOnCompletion: false)
+                let reduceMotion = UIAccessibility.isReduceMotionEnabled
+                if !reduceMotion {
+                    self.layer.animateBounds(from: previousBounds, to: bounds, duration: 0.3, timingFunction: kCAMediaTimingFunctionSpring)
                 }
+                self.updateAttachedAvatarNodeOffset(offset: 0.0, transition: reduceMotion ? .immediate : .animated(duration: 0.3, curve: .spring))
+                self.swipeToReplyNode?.dismissAfterSwipe()
+                self.swipeToReplyNode = nil
             default:
                 break
         }

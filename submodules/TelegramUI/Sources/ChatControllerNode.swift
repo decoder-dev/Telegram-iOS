@@ -2144,7 +2144,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                             return
                         }
                         self.controllerInteraction.openMessageFeeException()
-                    },
+                    }
                 )))
             )
         }
@@ -2644,7 +2644,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 guard let self else {
                     return
                 }
-                if (self.context.sharedContext.currentPresentationData.with({ $0 })).reduceMotion {
+                if UIAccessibility.isReduceMotionEnabled || (self.context.sharedContext.currentPresentationData.with({ $0 })).reduceMotion {
                     return
                 }
                 if self.context.sharedContext.energyUsageSettings.fullTranslucency {
@@ -3329,7 +3329,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 accessoryPanelNode.alpha = 0.0
             }
             
-            transition.updateFrame(node: accessoryPanelNode, frame: accessoryPanelFrame)
+            transition.updateFrame(node: accessoryPanelNode, frame: accessoryPanelFrame, beginWithCurrentState: true)
             transition.updateAlpha(node: accessoryPanelNode, alpha: 1.0)
         }
         
@@ -3402,8 +3402,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 inputPanelNode.alpha = 1.0
                 inputPanelNode.updateAbsoluteRect(apparentInputPanelFrame, within: layout.size, transition: .immediate)
             } else {
-                transition.updateFrame(node: inputPanelNode, frame: apparentInputPanelFrame)
-                transition.updateAlpha(node: inputPanelNode, alpha: 1.0)
+                transition.updateFrame(node: inputPanelNode, frame: apparentInputPanelFrame, beginWithCurrentState: true)
+                transition.updateAlpha(node: inputPanelNode, alpha: 1.0, beginWithCurrentState: true)
                 inputPanelNode.updateAbsoluteRect(apparentInputPanelFrame, within: layout.size, transition: transition)
             }
             
@@ -3411,7 +3411,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 if inputPanelNodeHandlesTransition {
                     viewForOverlayContent.frame = apparentInputPanelFrame
                 } else {
-                    transition.updateFrame(view: viewForOverlayContent, frame: apparentInputPanelFrame)
+                    transition.updateFrame(view: viewForOverlayContent, frame: apparentInputPanelFrame, beginWithCurrentState: true)
                 }
             }
         }
@@ -3486,15 +3486,17 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 transitionTargetY = inputPanelFrame.minY
             }
 
+            dismissedAccessoryPanelNode.isUserInteractionEnabled = false
+            dismissedAccessoryPanelNode.accessibilityElementsHidden = true
             dismissedAccessoryPanelNode.animateOut()
             dismissedAccessoryPanelNode.originalFrameBeforeDismissed = dismissedAccessoryPanelNode.frame
 
-            transition.updateFrame(node: dismissedAccessoryPanelNode, frame: CGRect(origin: CGPoint(x: 0.0, y: transitionTargetY), size: dismissedAccessoryPanelNode.frame.size), completion: { _ in
+            transition.updateFrame(node: dismissedAccessoryPanelNode, frame: CGRect(origin: CGPoint(x: 0.0, y: transitionTargetY), size: dismissedAccessoryPanelNode.frame.size), beginWithCurrentState: true, completion: { _ in
                 frameCompleted = true
                 completed()
             })
             
-            transition.updateAlpha(node: dismissedAccessoryPanelNode, alpha: 0.0, completion: { _ in
+            transition.updateAlpha(node: dismissedAccessoryPanelNode, alpha: 0.0, beginWithCurrentState: true, completion: { _ in
                 alphaCompleted = true
                 completed()
             })
@@ -4089,7 +4091,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         let listBottomInset = self.historyNode.insets.top
         if let previousListBottomInset = previousListBottomInset, listBottomInset != previousListBottomInset {
             if abs(listBottomInset - previousListBottomInset) > 80.0 {
-                if (self.context.sharedContext.currentPresentationData.with({ $0 })).reduceMotion {
+                if UIAccessibility.isReduceMotionEnabled || (self.context.sharedContext.currentPresentationData.with({ $0 })).reduceMotion {
                     return
                 }
                 // A swipe-dismissal is the one inset jump that must NOT drive the wallpaper. The event is
@@ -6347,7 +6349,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     }
 
     var shouldAnimateMessageTransition: Bool {
-        if (self.context.sharedContext.currentPresentationData.with({ $0 })).reduceMotion {
+        if UIAccessibility.isReduceMotionEnabled || (self.context.sharedContext.currentPresentationData.with({ $0 })).reduceMotion {
             return false
         }
         

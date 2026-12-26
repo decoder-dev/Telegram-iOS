@@ -4,7 +4,14 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import GlassBackgroundComponent
 
+public func chatAccessoryHeight(lineHeight: CGFloat) -> CGFloat {
+    // Two single-line labels, one point between them and eight points on either side.
+    return max(52.0, 17.0 + 2.0 * ceil(lineHeight))
+}
+
 public final class ChatInputAccessoryPanelEnvironment: Equatable {
+    public let fontSize: CGFloat
+    public let boldText: Bool
     public let theme: PresentationTheme
     public let strings: PresentationStrings
     public let nameDisplayOrder: PresentationPersonNameOrder
@@ -14,8 +21,12 @@ public final class ChatInputAccessoryPanelEnvironment: Equatable {
         theme: PresentationTheme,
         strings: PresentationStrings,
         nameDisplayOrder: PresentationPersonNameOrder,
-        dateTimeFormat: PresentationDateTimeFormat
+        dateTimeFormat: PresentationDateTimeFormat,
+        fontSize: CGFloat = 14.0,
+        boldText: Bool = UIAccessibility.isBoldTextEnabled
     ) {
+        self.fontSize = fontSize
+        self.boldText = boldText
         self.theme = theme
         self.strings = strings
         self.nameDisplayOrder = nameDisplayOrder
@@ -23,7 +34,7 @@ public final class ChatInputAccessoryPanelEnvironment: Equatable {
     }
 
     public static func ==(lhs: ChatInputAccessoryPanelEnvironment, rhs: ChatInputAccessoryPanelEnvironment) -> Bool {
-        if lhs.theme !== rhs.theme {
+        if lhs.boldText != rhs.boldText || lhs.fontSize != rhs.fontSize || lhs.theme !== rhs.theme {
             return false
         }
         if lhs.strings !== rhs.strings {

@@ -91,7 +91,10 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
         
         self.isAccessibilityElement = true
         self.accessibilityLabel = item.text
-        self.accessibilityTraits = item.accessibilityIsSelected ? [.button, .selected] : [.button]
+        self.accessibilityTraits = item.action == nil ? .staticText : .button
+        if item.accessibilityIsSelected {
+            self.accessibilityTraits.insert(.selected)
+        }
         
         self.addSubnode(self.titleLabelNode)
         self.addSubnode(self.subtitleNode)
@@ -104,7 +107,7 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
             guard let strongSelf = self else {
                 return
             }
-            if highlighted {
+            if highlighted && strongSelf.item.longPressAction != nil {
                 strongSelf.startTimer()
             } else {
                 strongSelf.invalidateTimer()
@@ -115,6 +118,7 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
     }
     
     deinit {
+        self.timer?.invalidate()
         self.iconDisposable?.dispose()
     }
         
@@ -205,9 +209,31 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
     }
     
     public func setItem(item: ContextMenuActionItem) {
+        guard self.item !== item else { return }
+        self.invalidateTimer()
+        self.iconDisposable?.dispose()
+        self.iconDisposable = nil
+        self.iconNode.image = nil
+        self.iconNode.cornerRadius = 0.0
+        self.iconNode.clipsToBounds = false
+        self.iconNode.contentMode = .scaleToFill
+        if self.item.animationName != item.animationName {
+            self.animationNode?.removeFromSupernode()
+            self.animationNode = nil
+        }
+        self.titleLabelNode.tapAttributeAction = nil
+        self.titleLabelNode.highlightAttributeAction = nil
+        self.titleLabelNode.lineSpacing = 0.0
+        self.titleLabelNode.isHidden = false
+        self.balancedTitleLabel.view?.removeFromSuperview()
+        self.currentBadge = nil
         self.item = item
+        self.isEnabled = self.canBeHighlighted()
         self.accessibilityLabel = item.text
-        self.accessibilityTraits = item.accessibilityIsSelected ? [.button, .selected] : [.button]
+        self.accessibilityTraits = item.action == nil ? .staticText : .button
+        if item.accessibilityIsSelected {
+            self.accessibilityTraits.insert(.selected)
+        }
     }
     
     public func update(presentationData: PresentationData, constrainedSize: CGSize) -> (minSize: CGSize, apply: (_ size: CGSize, _ transition: ContainedViewLayoutTransition) -> Void) {
@@ -243,7 +269,7 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
         case .destructive:
             subtitleColor = presentationData.theme.contextMenu.destructiveColor
         default:
-            subtitleColor = presentationData.theme.contextMenu.secondaryColor
+            subtitleColor = UIAccessibility.isDarkerSystemColorsEnabled ? presentationData.theme.contextMenu.primaryColor : presentationData.theme.contextMenu.secondaryColor
         }
         
         if let context = self.context {
@@ -255,7 +281,8 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
                 attemptSynchronous: true
             )
         }
-        self.titleLabelNode.visibility = self.item.enableEntityAnimations
+        let animateIcons = !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        self.titleLabelNode.visibility = self.item.enableEntityAnimations && animateIcons
         
         var subtitle: NSAttributedString?
         switch self.item.textLayout {
@@ -394,7 +421,11 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
         } else if let animationName = self.item.animationName {
             if self.animationNode == nil {
                 let animationNode = AnimationNode(animation: animationName, colors: ["__allcolors__": titleColor], scale: 1.0)
-                animationNode.loop(count: 3)
+                if animateIcons {
+                    animationNode.loop(count: 3)
+                } else {
+                    animationNode.seekToEnd()
+                }
                 self.addSubnode(animationNode)
                 self.animationNode = animationNode
             }
@@ -420,8 +451,8 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
                 component: AnyComponent(LottieComponent(
                     content: LottieComponent.AppBundleContent(name: iconAnimation.name),
                     color: titleColor,
-                    startingPosition: iconAnimation.loop ? .begin : .end,
-                    loop: iconAnimation.loop
+                    startingPosition: iconAnimation.loop && animateIcons ? .begin : .end,
+                    loop: iconAnimation.loop && animateIcons
                 )),
                 environment: {},
                 containerSize: animatedIconSize
@@ -576,8 +607,10 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
             }
         }
         
+        let extraHeight: CGFloat = self.item.action == nil ? 0.0 : max(0.0, 44.0 - minSize.height)
+        minSize.height += extraHeight
         return (minSize: minSize, apply: { size, transition in
-            var titleFrame = CGRect(origin: CGPoint(x: sideInset, y: verticalInset), size: titleSize)
+            var titleFrame = CGRect(origin: CGPoint(x: sideInset, y: verticalInset + floor(extraHeight * 0.5)), size: titleSize)
             if let customTextInsets = self.item.customTextInsets {
                 titleFrame.origin.x = customTextInsets.left
             }
@@ -936,7 +969,7 @@ public final class ContextControllerActionsListStackItem: ContextControllerActio
         func updateItems(items: [ContextMenuItem]) {
             self.items = items
             for i in 0 ..< items.count {
-                if self.itemNodes.count < i {
+                if i >= self.itemNodes.count {
                     break
                 }
                 if case let .action(action) = items[i] {
@@ -969,6 +1002,7 @@ public final class ContextControllerActionsListStackItem: ContextControllerActio
                                 item: action
                             )
                         )
+                        self.items[i] = .action(action)
                         self.itemNodes[i] = addedNode
                         self.addSubnode(addedNode.node)
                         
@@ -1608,10 +1642,11 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
             
             transition.setPosition(view: self.contentContainer, position: CGRect(origin: CGPoint(), size: size).center)
             transition.setBounds(view: self.contentContainer, bounds: CGRect(origin: CGPoint(), size: size))
-            let glassBlurRadius = UIAccessibility.isReduceTransparencyEnabled ? nil : glassBlurRadius
+            let needsContrast = UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled
+            let glassBlurRadius = needsContrast ? nil : glassBlurRadius
             self.backgroundContainer.nativeBlurRadius = glassBlurRadius
             self.contentContainer.nativeBlurRadius = glassBlurRadius
-            self.contentContainer.update(size: size, cornerRadius: min(14.0, size.height * 0.5), isDark: presentationData.theme.overallDarkAppearance, tintColor: GlassBackgroundView.TintColor(kind: usesClearGlass && !UIAccessibility.isReduceTransparencyEnabled ? .custom(style: .clear, color: .clear) : .panel), transition: transition)
+            self.contentContainer.update(size: size, cornerRadius: min(14.0, size.height * 0.5), isDark: presentationData.theme.overallDarkAppearance, tintColor: GlassBackgroundView.TintColor(kind: usesClearGlass && !needsContrast ? .custom(style: .clear, color: .clear) : .panel), transition: transition)
         }
     }
     

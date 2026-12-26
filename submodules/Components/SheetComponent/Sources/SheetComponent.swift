@@ -198,6 +198,7 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
         private var dismiss: ((Bool) -> Void)?
         
         private var keyboardWillShowObserver: AnyObject?
+        private var keyboardScrollReset: DispatchWorkItem?
         
         override init(frame: CGRect) {
             self.dimView = UIView()
@@ -225,12 +226,16 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
             
             self.dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.dimViewTapGesture(_:))))
                         
-            self.keyboardWillShowObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: nil, using: { [weak self] _ in
+            self.keyboardWillShowObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main, using: { [weak self] _ in
                 if let strongSelf = self {
                     strongSelf.scrollView.ignoreScroll = true
-                    Queue.mainQueue().after(0.1, {
-                        strongSelf.scrollView.ignoreScroll = false
-                    })
+                    strongSelf.keyboardScrollReset?.cancel()
+                    let reset = DispatchWorkItem { [weak self] in
+                        self?.scrollView.ignoreScroll = false
+                        self?.keyboardScrollReset = nil
+                    }
+                    strongSelf.keyboardScrollReset = reset
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: reset)
                 }
             })
         }
@@ -240,6 +245,7 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
         }
         
         deinit {
+            self.keyboardScrollReset?.cancel()
             if let keyboardFrameChangeObserver = self.keyboardWillShowObserver {
                 NotificationCenter.default.removeObserver(keyboardFrameChangeObserver)
             }
@@ -251,6 +257,12 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
             }
         }
         
+        public override func accessibilityPerformEscape() -> Bool {
+            guard !self.isAnimatingOut, let dismiss = self.dismiss else { return false }
+            dismiss(true)
+            return true
+        }
+
         public func dismissAnimated() {
             self.dismiss?(true)
         }
@@ -272,6 +284,7 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
         
         private var scrollingOut = false
         public func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+            guard !self.isAnimatingOut, scrollView.contentSize.height > 0.0 else { return }
             let contentOffset = (scrollView.contentOffset.y + scrollView.contentInset.top - scrollView.contentSize.height) * -1.0
 
             // UIKit reports the release velocity in points per millisecond, positive while the content moves up. The
@@ -299,7 +312,7 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
                     if contentOffset < 0.0 {
                         
                     } else {
-                        scrollView.setContentOffset(CGPoint(x: 0.0, y: scrollView.contentSize.height - scrollView.contentInset.top), animated: true)
+                        scrollView.setContentOffset(CGPoint(x: 0.0, y: scrollView.contentSize.height - scrollView.contentInset.top), animated: !UIAccessibility.isReduceMotionEnabled)
                     }
                 } else {
                     self.component?.willDismiss()
@@ -312,7 +325,7 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
                
         private var ignoreScrolling: Bool = false
         public func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            guard !self.ignoreScrolling else {
+            guard !self.ignoreScrolling, !self.isAnimatingOut, scrollView.contentSize.height > 0.0 else {
                 return
             }
             let contentOffset = (scrollView.contentOffset.y + scrollView.contentInset.top - scrollView.contentSize.height) * -1.0
@@ -333,6 +346,13 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
         
         private func animateIn() {
             self.dimView.alpha = self.isDimHidden ? 0.0 : 1.0
+            if UIAccessibility.isReduceMotionEnabled {
+                self.scrollView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15, completion: { [weak self] _ in
+                    guard let self, !self.isAnimatingOut else { return }
+                    self.component?.didAppear()
+                })
+                return
+            }
             if !self.isDimHidden {
                 self.dimView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
             }
@@ -354,7 +374,7 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
             })
             
             if let headerContent = self.headerView {
-                headerContent.view?.layer.animateAlpha(from: 0.1, to: 0.0, duration: 0.15)
+                headerContent.view?.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15)
             }
         }
         
@@ -367,6 +387,12 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
             self.isAnimatingOut = true
             
             self.isUserInteractionEnabled = false
+            if UIAccessibility.isReduceMotionEnabled {
+                let fade = ComponentTransition.easeInOut(duration: 0.15)
+                fade.setAlpha(view: self.dimView, alpha: 0.0)
+                fade.setAlpha(view: self.scrollView, alpha: 0.0, completion: { _ in completion() })
+                return
+            }
             ComponentTransition.easeInOut(duration: 0.3).setAlpha(view: self.dimView, alpha: 0.0)
             
             if let headerContent = self.headerView {
@@ -374,6 +400,7 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
             }
             
             guard let contentView = self.contentView.view else {
+                completion()
                 return
             }
             if let initialVelocity = initialVelocity {
@@ -391,7 +418,7 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
                 let normalizedVelocity = distance > 1.0 ? initialVelocity / distance : 0.0
                 let transition = ContainedViewLayoutTransition.animated(duration: 0.35, curve: .customSpring(damping: 124.0, initialVelocity: normalizedVelocity))
 
-                transition.updatePosition(layer: self.scrollView.layer, position: CGPoint(x: self.scrollView.center.x, y: targetPosition), completion: { _ in
+                transition.updatePosition(layer: self.scrollView.layer, position: CGPoint(x: self.scrollView.center.x, y: targetPosition), beginFromCurrentState: true, completion: { _ in
                     completion()
                 })
             } else {
@@ -457,7 +484,13 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
             
             var backgroundColor: UIColor = .clear
             var blurEffectStyle: UIBlurEffect.Style?
-            switch component.backgroundColor {
+            let surface: SheetComponent<ChildEnvironmentType>.BackgroundColor
+            if case let .blur(style) = component.backgroundColor, UIAccessibility.isReduceTransparencyEnabled {
+                surface = .color(style == .dark ? UIColor(white: 0.11, alpha: 1.0) : .white)
+            } else {
+                surface = component.backgroundColor
+            }
+            switch surface {
             case let .blur(style):
                 blurEffectStyle = style == .dark ? .dark : .light
                 self.backgroundView.isHidden = true
@@ -632,9 +665,8 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
             
             self.currentAvailableSize = availableSize
             
-            if !component.hasDimView {
-                self.dimView.backgroundColor = .clear
-            }
+            let dimAlpha: CGFloat = UIAccessibility.isDarkerSystemColorsEnabled ? 0.55 : 0.4
+            self.dimView.backgroundColor = component.hasDimView ? UIColor(white: 0.0, alpha: dimAlpha) : .clear
             
             if environment[SheetComponentEnvironment.self].value.isDisplaying, !self.previousIsDisplaying, let _ = transition.userData(ViewControllerComponentContainer.AnimateInTransition.self) {
                 self.animateIn()

@@ -131,6 +131,10 @@ class WiringTests(unittest.TestCase):
 
 
 def swift_tests():
+    accessory = declaration("submodules/TelegramUI/Components/Chat/ChatInputAccessoryPanel/Sources/ChatInputAccessoryPanel.swift", "func chatAccessoryHeight(")
+    swipe = declaration("submodules/TelegramUI/Components/Chat/ChatMessageSwipeToReplyNode/Sources/ChatMessageSwipeToReplyNode.swift", "func chatReplyThresholdReached(")
+    sheet = declaration("submodules/Components/ResizableSheetComponent/Sources/ResizableSheetComponent.swift", "func shouldDismissSheet(")
+    title_layout = declaration("submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift", "func largeTitleLayout(")
     media = declaration("submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/Sources/MediaNavigationAccessoryHeaderNode.swift", "func mediaHeaderTextLayout(")
     search = declaration("submodules/SearchBarNode/Sources/SearchBarNode.swift", "func searchCancelWidthLimit(")
     composer = declaration("submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputFontMetrics.swift", "func chatInputHeightLimit(")
@@ -150,6 +154,37 @@ enum ForkExtrasControllerFocus: Equatable {
 }
 '''
     tests = r'''
+for threshold: CGFloat in [45, 60] {
+    precondition(!chatReplyThresholdReached(translation: -threshold + 0.01, threshold: threshold, bothDirections: false))
+    precondition(chatReplyThresholdReached(translation: -threshold, threshold: threshold, bothDirections: false))
+    precondition(!chatReplyThresholdReached(translation: threshold, threshold: threshold, bothDirections: false))
+    precondition(chatReplyThresholdReached(translation: threshold, threshold: threshold, bothDirections: true))
+}
+precondition(!shouldDismissSheet(ended: false, offset: 320, velocity: 1500, height: 640))
+precondition(!shouldDismissSheet(ended: true, offset: 160, velocity: 1000, height: 640))
+precondition(shouldDismissSheet(ended: true, offset: 161, velocity: 0, height: 640))
+precondition(shouldDismissSheet(ended: true, offset: 12, velocity: 1001, height: 840))
+precondition(shouldDismissSheet(ended: true, offset: 181, velocity: 0, height: 1024))
+precondition(!shouldDismissSheet(ended: true, offset: 181, velocity: 0, height: 0))
+precondition(chatAccessoryHeight(lineHeight: 17) == 52)
+for line in 17...40 {
+    let height = chatAccessoryHeight(lineHeight: CGFloat(line) + 0.5)
+    precondition(height >= CGFloat(2 * (line + 1) + 17))
+    let field = chatInputHeightLimit(minimum: 36, available: 180 - height, lineHeight: CGFloat(line))
+    precondition(field + height <= 180)
+}
+for width in 64...440 {
+    let frame = CGRect(x: 16, y: 0, width: width, height: 50)
+    for textWidth: CGFloat in [12, 57.5, 800] {
+        let left = largeTitleLayout(frame: frame, textWidth: textWidth, iconWidth: 36, rtl: false)
+        let right = largeTitleLayout(frame: frame, textWidth: textWidth, iconWidth: 36, rtl: true)
+        precondition(left.label.width == right.label.width && left.label.width > 0)
+        precondition(left.iconX + 36 <= frame.maxX && right.iconX >= frame.minX)
+        precondition(left.iconX - frame.minX == frame.maxX - right.iconX - 36)
+        precondition(left.iconX - left.label.minX >= min(textWidth, left.label.width) + 6)
+    }
+}
+print("Reply thresholds, accessory height, sheet dismissal and bidirectional title layout passed")
 for title in 10...32 {
     for subtitle in 0...26 {
         let layout = mediaHeaderTextLayout(height: 40, titleHeight: CGFloat(title), subtitleHeight: CGFloat(subtitle))
@@ -212,7 +247,7 @@ print("Audio settings migration/round trips, navigation-only links, round video 
 '''
     with tempfile.TemporaryDirectory(prefix="banana-additions-") as tmp:
         path = pathlib.Path(tmp) / "main.swift"
-        path.write_text("\n\n".join([fixture, media, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
+        path.write_text("\n\n".join([fixture, accessory, swipe, sheet, title_layout, media, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
         subprocess.run(["swift", str(path)], check=True)
         for source in [
             "submodules/SettingsUI/Sources/BananaSettingsLinks.swift",

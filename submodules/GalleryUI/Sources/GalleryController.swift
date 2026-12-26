@@ -1569,10 +1569,10 @@ public class GalleryController: ViewController, StandalonePresentableController,
         }
         
         if let chatController = self.baseNavigationController?.topViewController as? ChatController {
-            chatController.updatePushedTransition(0.0, transition: .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
+            chatController.updatePushedTransition(0.0, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
         }
         
-        if let centralItemNode = self.galleryNode.pager.centralItemNode(), let presentationArguments = self.presentationArguments as? GalleryControllerPresentationArguments {
+        if !UIAccessibility.isReduceMotionEnabled, let centralItemNode = self.galleryNode.pager.centralItemNode(), self.entries.indices.contains(centralItemNode.index), let presentationArguments = self.presentationArguments as? GalleryControllerPresentationArguments {
             let entry = self.entries[centralItemNode.index]
             let message = entry.entry.message
             if let selectedMedia = selectedMediaForMessage(message: message, mediaSubject: entry.mediaSubject), let transitionArguments = presentationArguments.transitionArguments(message.id, selectedMedia), !forceAway {
@@ -1635,7 +1635,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
         
         self.galleryNode.transitionDataForCentralItem = { [weak self] in
             if let strongSelf = self {
-                if let centralItemNode = strongSelf.galleryNode.pager.centralItemNode(), let presentationArguments = strongSelf.presentationArguments as? GalleryControllerPresentationArguments {
+                if !UIAccessibility.isReduceMotionEnabled, let centralItemNode = strongSelf.galleryNode.pager.centralItemNode(), strongSelf.entries.indices.contains(centralItemNode.index), let presentationArguments = strongSelf.presentationArguments as? GalleryControllerPresentationArguments {
                     let entry = strongSelf.entries[centralItemNode.index]
                     let message = entry.entry.message
                     if let selectedMedia = selectedMediaForMessage(message: message, mediaSubject: entry.mediaSubject), let transitionArguments = presentationArguments.transitionArguments(message.id, selectedMedia) {
@@ -1666,7 +1666,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
                     let animatedOutNode = animationType != .simpleAnimation
                     
                     if let chatController = strongSelf.baseNavigationController?.topViewController as? ChatController {
-                        chatController.updatePushedTransition(0.0, transition: .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
+                        chatController.updatePushedTransition(0.0, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
                     }
                     
                     strongSelf.galleryNode.animateOut(animateContent: animatedOutNode, completion: {
@@ -1689,7 +1689,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
             
             if isPictureInPicture {
                 if let chatController = self.baseNavigationController?.topViewController as? ChatController {
-                    chatController.updatePushedTransition(0.0, transition: .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
+                    chatController.updatePushedTransition(0.0, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
                 }
             } else {
                 self._hiddenMedia.set(.single(nil))
@@ -1992,7 +1992,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
             if let selectedMedia = selectedMediaForMessage(message: message, mediaSubject: entry.mediaSubject) {
                 if let presentationArguments = self.presentationArguments as? GalleryControllerPresentationArguments, let transitionArguments = presentationArguments.transitionArguments(message.id, selectedMedia) {
                     nodeAnimatesItself = true
-                    if presentationArguments.animated {
+                    if presentationArguments.animated && !UIAccessibility.isReduceMotionEnabled {
                         centralItemNode.animateIn(from: transitionArguments.transitionNode, addToTransitionSurface: transitionArguments.addToTransitionSurface, completion: {})
                     }
                     

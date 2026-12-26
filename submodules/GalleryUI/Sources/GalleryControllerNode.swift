@@ -491,8 +491,9 @@ open class GalleryControllerNode: ASDisplayNode, ASScrollViewDelegate, ASGesture
     
     open func animateIn(animateContent: Bool, useSimpleAnimation: Bool) {
         self.didAnimateIn = true
-        
-        let duration: Double = animateContent ? 0.2 : 0.3
+        let animateContent = animateContent && !UIAccessibility.isReduceMotionEnabled
+        let useSimpleAnimation = useSimpleAnimation || UIAccessibility.isReduceMotionEnabled
+        let duration: Double = UIAccessibility.isReduceMotionEnabled ? 0.15 : (animateContent ? 0.2 : 0.3)
         
         let backgroundColor = self.backgroundNode.backgroundColor ?? .black
         
@@ -531,7 +532,7 @@ open class GalleryControllerNode: ASDisplayNode, ASScrollViewDelegate, ASGesture
         }
         
         if let chatController = self.baseNavigationController()?.topViewController as? ChatController {
-            chatController.updatePushedTransition(1.0, transition: .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
+            chatController.updatePushedTransition(1.0, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
         }
     }
     
@@ -540,7 +541,9 @@ open class GalleryControllerNode: ASDisplayNode, ASScrollViewDelegate, ASGesture
         
         self.pager.isScrollEnabled = false
         
-        var contentAnimationCompleted = true
+        let animateContent = animateContent && !UIAccessibility.isReduceMotionEnabled
+        let fadeContent = self.animateAlpha || UIAccessibility.isReduceMotionEnabled
+        var contentAnimationCompleted = !animateContent && !fadeContent
         var interfaceAnimationCompleted = false
         
         let intermediateCompletion = {
@@ -570,13 +573,13 @@ open class GalleryControllerNode: ASDisplayNode, ASScrollViewDelegate, ASGesture
         self.footerNode.animateOut(transition: .animated(duration: 0.1, curve: .easeInOut))
         
         if animateContent {
-            contentAnimationCompleted = false
             self.scrollView.layer.animateBounds(from: self.scrollView.layer.bounds, to: self.scrollView.layer.bounds.offsetBy(dx: 0.0, dy: -self.scrollView.layer.bounds.size.height), duration: 0.25, timingFunction: CAMediaTimingFunctionName.linear.rawValue, removeOnCompletion: false, completion: { _ in
                 contentAnimationCompleted = true
                 intermediateCompletion()
             })
-        } else if self.animateAlpha {
-            self.scrollView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.25, removeOnCompletion: false, completion: { _ in
+        } else if fadeContent {
+            let fromAlpha = CGFloat(self.scrollView.layer.presentation()?.opacity ?? self.scrollView.layer.opacity)
+            self.scrollView.layer.animateAlpha(from: fromAlpha, to: 0.0, duration: UIAccessibility.isReduceMotionEnabled ? 0.15 : 0.25, removeOnCompletion: false, completion: { _ in
                 contentAnimationCompleted = true
                 intermediateCompletion()
             })
@@ -669,7 +672,7 @@ open class GalleryControllerNode: ASDisplayNode, ASScrollViewDelegate, ASGesture
             }
             
             if let chatController = self.baseNavigationController()?.topViewController as? ChatController {
-                chatController.updatePushedTransition(0.0, transition: .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
+                chatController.updatePushedTransition(0.0, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
             }
             
             if let centralItemNode = self.pager.centralItemNode(), let (transitionNodeForCentralItem, addToTransitionSurface) = self.transitionDataForCentralItem?(), let node = transitionNodeForCentralItem {
@@ -685,7 +688,7 @@ open class GalleryControllerNode: ASDisplayNode, ASScrollViewDelegate, ASGesture
                 completion()
             })
             
-            if contentAnimationCompleted {
+            if contentAnimationCompleted && !UIAccessibility.isReduceMotionEnabled {
                 contentAnimationCompleted = false
                 self.scrollView.layer.animateBounds(from: self.scrollView.layer.bounds, to: self.scrollView.layer.bounds.offsetBy(dx: 0.0, dy: self.scrollView.layer.bounds.size.height * (velocity.y < 0.0 ? -1.0 : 1.0)), duration: 0.2, timingFunction: CAMediaTimingFunctionName.linear.rawValue, removeOnCompletion: false, completion: { _ in
                     contentAnimationCompleted = true
@@ -693,10 +696,10 @@ open class GalleryControllerNode: ASDisplayNode, ASScrollViewDelegate, ASGesture
                 })
             }
         } else {
-            self.scrollView.setContentOffset(CGPoint(x: 0.0, y: self.scrollView.contentSize.height / 3.0), animated: true)
+            self.scrollView.setContentOffset(CGPoint(x: 0.0, y: self.scrollView.contentSize.height / 3.0), animated: !UIAccessibility.isReduceMotionEnabled)
             
             if let chatController = self.baseNavigationController()?.topViewController as? ChatController {
-                chatController.updatePushedTransition(1.0, transition: .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
+                chatController.updatePushedTransition(1.0, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.45, curve: .customSpring(damping: 180.0, initialVelocity: 0.0)))
             }
         }
     }

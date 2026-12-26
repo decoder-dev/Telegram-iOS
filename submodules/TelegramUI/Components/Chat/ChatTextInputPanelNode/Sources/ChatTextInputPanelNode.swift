@@ -362,6 +362,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     /// the same width layout will, exactly as it already does for `leftMenuInset` and
     /// `rightSlowModeInset`.
     var voiceDraftTextWidthDelta: CGFloat = 0.0
+    private var currentAccessoryPanelHeight: CGFloat = 0.0
+    private var laidOutTextFieldHeight: CGFloat?
     private var currentTextFieldInsets = UIEdgeInsets(top: 0.0, left: 8.0, bottom: 0.0, right: 8.0)
     
     private var enableBounceAnimations: Bool = false
@@ -1790,7 +1792,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     private func calculateTextFieldMetrics(width: CGFloat, textFieldInsets: UIEdgeInsets, maxHeight: CGFloat, metrics: LayoutMetrics, bottomInset: CGFloat, interfaceState: ChatPresentationInterfaceState) -> (accessoryButtonsWidth: CGFloat, textFieldHeight: CGFloat, isOverflow: Bool) {
         let maxHeight = max(maxHeight, 40.0)
-        let fieldMaxHeight = self.textFieldMaxHeight(maxHeight, metrics: metrics, bottomInset: bottomInset)
+        let fieldMaxHeight = self.textFieldMaxHeight(maxHeight - self.currentAccessoryPanelHeight, metrics: metrics, bottomInset: bottomInset)
         
         var accessoryButtonsWidth: CGFloat = 0.0
         var firstButton = true
@@ -2160,7 +2162,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let defaultGlassTintColor: GlassBackgroundView.TintColor
         let defaultGlassTintWithInnerColor: GlassBackgroundView.TintColor
-        if case .clear = interfaceState.preferredGlassType, !UIAccessibility.isReduceTransparencyEnabled {
+        if case .clear = interfaceState.preferredGlassType, !UIAccessibility.isReduceTransparencyEnabled, !UIAccessibility.isDarkerSystemColorsEnabled {
             defaultGlassTintColor = .init(kind: .clear)
             defaultGlassTintWithInnerColor = .init(kind: .clear, innerColor: interfaceState.theme.list.itemCheckColors.fillColor)
         } else {
@@ -3245,7 +3247,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.currentTextFieldInsets = textFieldInsets
         
         let baseWidth = width - leftInset - leftMenuInset - rightInset - rightSlowModeInset
+        let accessoryFontSize = floor(interfaceState.fontSize.baseDisplaySize * 14.0 / 17.0)
+        let accessoryBoldText = UIAccessibility.isBoldTextEnabled
+        let accessoryOffset = accessoryPanel == nil ? 0.0 : chatAccessoryHeight(lineHeight: (accessoryBoldText ? Font.medium(accessoryFontSize) : Font.regular(accessoryFontSize)).lineHeight)
+        self.currentAccessoryPanelHeight = accessoryOffset
         let (accessoryButtonsWidth, textFieldHeight, isTextFieldOverflow) = self.calculateTextFieldMetrics(width: baseWidth, textFieldInsets: textFieldInsets, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
+        self.laidOutTextFieldHeight = textFieldHeight
         var panelHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics, bottomInset: bottomInset)
         if displayBotStartButton {
             panelHeight += 27.0
@@ -3256,9 +3263,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             menuButtonOriginY = floorToScreenPixels((minimalHeight - menuButtonHeight) / 2.0)
         } else {
             menuButtonOriginY = panelHeight - minimalHeight + floorToScreenPixels((minimalHeight - menuButtonHeight) / 2.0)
-            if accessoryPanel != nil {
-                menuButtonOriginY += 52.0
-            }
+            menuButtonOriginY += accessoryOffset
         }
         
         let menuButtonFrame = CGRect(x: leftInset + 8.0, y: menuButtonOriginY, width: menuButtonExpanded ? menuButtonWidth : menuCollapsedButtonWidth, height: menuButtonHeight)
@@ -3426,7 +3431,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             let audioRecordingCancelIndicatorFrame = CGRect(
                 origin: CGPoint(
                     x: leftInset + floor((baseWidth - leftInset * 2.0 - 16.0 - audioRecordingCancelIndicator.bounds.size.width - indicatorTranslation) / 2.0),
-                    y: (accessoryPanel != nil ? 52.0 : 0.0) + panelHeight - minimalHeight + floor((minimalHeight - audioRecordingCancelIndicator.bounds.size.height) / 2.0)),
+                    y: accessoryOffset + panelHeight - minimalHeight + floor((minimalHeight - audioRecordingCancelIndicator.bounds.size.height) / 2.0)),
                 size: audioRecordingCancelIndicator.bounds.size)
             audioRecordingCancelIndicator.frame = audioRecordingCancelIndicatorFrame
             if self.mediaActionButtons.micButton.cancelTranslation > cancelTransformThreshold {
@@ -3473,7 +3478,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 size: CGSize(width: baseWidth, height: panelHeight)
             )
             
-            let audioRecordingTimeFrame = CGRect(origin: CGPoint(x: hideOffset.x + leftInset + leftMenuInset + 8.0 + 34.0, y: (accessoryPanel != nil ? 52.0 : 0.0) + panelHeight - minimalHeight + floor((minimalHeight - audioRecordingTimeSize.height) / 2.0) + 1.0 - UIScreenPixel), size: audioRecordingTimeSize)
+            let audioRecordingTimeFrame = CGRect(origin: CGPoint(x: hideOffset.x + leftInset + leftMenuInset + 8.0 + 34.0, y: accessoryOffset + panelHeight - minimalHeight + floor((minimalHeight - audioRecordingTimeSize.height) / 2.0) + 1.0 - UIScreenPixel), size: audioRecordingTimeSize)
             
             if animateTimeSlideIn {
                 var previousAudioRecordingTimeFrame = audioRecordingTimeFrame
@@ -3665,6 +3670,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
             self.accessoryPanel = nil
             if let accessoryPanelView = currentAccessoryPanel.view.view {
+                accessoryPanelView.isUserInteractionEnabled = false
+                accessoryPanelView.accessibilityElementsHidden = true
                 removedAccessoryPanelView = accessoryPanelView
             }
         }
@@ -3694,7 +3701,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                         theme: interfaceState.theme,
                         strings: interfaceState.strings,
                         nameDisplayOrder: interfaceState.nameDisplayOrder,
-                        dateTimeFormat: interfaceState.dateTimeFormat
+                        dateTimeFormat: interfaceState.dateTimeFormat,
+                        fontSize: accessoryFontSize,
+                        boldText: accessoryBoldText
                     )
                 },
                 containerSize: CGSize(width: accessoryPanelWidth, height: 10000.0)
@@ -3707,7 +3716,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     accessoryPanelComponentView.frame = accessoryPanelFrame.offsetBy(dx: 0.0, dy: self.textInputNodeClippingContainer.frame.minY - accessoryPanelFrame.height)
                     accessoryPanelComponentView.alpha = 0.0
                 }
-                transition.updateFrame(view: accessoryPanelComponentView, frame: accessoryPanelFrame)
+                transition.updateFrame(view: accessoryPanelComponentView, frame: accessoryPanelFrame, beginWithCurrentState: true)
                 alphaTransitionIn.updateAlpha(layer: accessoryPanelComponentView.layer, alpha: 1.0)
             }
             
@@ -3840,8 +3849,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let textInputFrame = textInputContainerBackgroundFrame
         
         let accessoryPanelFrame = CGRect(x: textInputContainerBackgroundFrame.minX, y: textInputContainerBackgroundFrame.minY, width: accessoryPanelWidth, height: accessoryPanelHeight)
-        transition.updateFrame(view: self.accessoryPanelContainer, frame: accessoryPanelFrame)
-        transition.updateFrame(view: self.textInputContainerBackgroundView, frame: textInputContainerBackgroundFrame)
+        transition.updateFrame(view: self.accessoryPanelContainer, frame: accessoryPanelFrame, beginWithCurrentState: true)
+        transition.updateFrame(view: self.textInputContainerBackgroundView, frame: textInputContainerBackgroundFrame, beginWithCurrentState: true)
         
         self.updateCounterTextNode(backgroundSize: textInputContainerBackgroundFrame.size, transition: transition)
         
@@ -3864,8 +3873,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.updateAgentToolbar(isAgentLayout: isAgentLayout, isCollapsed: isAgentCollapsed, containerSize: textInputContainerBackgroundFrame.size, interfaceState: interfaceState, glassTintColor: defaultGlassTintColor, isEnabled: isMediaEnabled && !isRecording, alpha: (isRecording ? 0.0 : 1.0) * audioRecordingItemsAlpha, transition: transition)
         
         if let removedAccessoryPanelView {
-            transition.updateFrame(view: removedAccessoryPanelView, frame: CGRect(origin: CGPoint(x: removedAccessoryPanelView.frame.minX, y: -removedAccessoryPanelView.bounds.height), size: removedAccessoryPanelView.bounds.size))
-            alphaTransitionOut.updateAlpha(layer: removedAccessoryPanelView.layer, alpha: 0.0, completion: { [weak removedAccessoryPanelView] _ in
+            transition.updateFrame(view: removedAccessoryPanelView, frame: CGRect(origin: CGPoint(x: removedAccessoryPanelView.frame.minX, y: -removedAccessoryPanelView.bounds.height), size: removedAccessoryPanelView.bounds.size), beginWithCurrentState: true)
+            alphaTransitionOut.updateAlpha(layer: removedAccessoryPanelView.layer, alpha: 0.0, beginWithCurrentState: true, completion: { [weak removedAccessoryPanelView] _ in
                 removedAccessoryPanelView?.removeFromSuperview()
             })
         }
@@ -5809,11 +5818,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     /// The text field's height for the text it holds now, as the panel lays it out.
     func measuredTextFieldHeight() -> CGFloat? {
-        guard let (width, leftInset, rightInset, bottomInset, additionalSideInsets, maxHeight, _, metrics, _, _, deviceMetrics) = self.validLayout, let interfaceState = self.presentationInterfaceState else {
+        guard let (width, leftInset, rightInset, bottomInset, _, maxHeight, _, metrics, _, _, deviceMetrics) = self.validLayout, let interfaceState = self.presentationInterfaceState else {
             return nil
         }
         let compactBottomSideInset = self.compactBottomSideInset(bottomInset: bottomInset, deviceMetrics: deviceMetrics)
-        let baseWidth = width - (leftInset + compactBottomSideInset) - self.leftMenuInset - (rightInset + compactBottomSideInset) - self.rightSlowModeInset - additionalSideInsets.right
+        let baseWidth = width - (leftInset + compactBottomSideInset) - self.leftMenuInset - (rightInset + compactBottomSideInset) - self.rightSlowModeInset
         return self.calculateTextFieldMetrics(width: baseWidth, textFieldInsets: self.currentTextFieldInsets, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState).textFieldHeight
     }
 
@@ -5833,8 +5842,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // as the third that `updateLayout` actually applies rather than the whole of it.
             let baseWidth = width - leftInset - self.leftMenuInset - rightInset - self.rightSlowModeInset
             let (_, textFieldHeight, _) = self.calculateTextFieldMetrics(width: baseWidth, textFieldInsets: self.currentTextFieldInsets, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
-            let panelHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics, bottomInset: bottomInset)
-            if !self.bounds.size.height.isEqual(to: panelHeight) {
+            // The outer panel can also contain a reply, a voice draft or a toolbar.
+            // Compare the editable field with its own last measured height.
+            if self.laidOutTextFieldHeight != textFieldHeight {
                 self.updateHeight(animated)
             } else {
                 if let richTextInputNode = self.richTextInputNode {

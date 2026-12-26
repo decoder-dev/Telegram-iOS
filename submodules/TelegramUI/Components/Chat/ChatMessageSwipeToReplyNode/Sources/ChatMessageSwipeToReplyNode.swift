@@ -8,6 +8,10 @@ import ChatControllerInteraction
 
 private let size = CGSize(width: 33.0, height: 33.0)
 
+public func chatReplyThresholdReached(translation: CGFloat, threshold: CGFloat, bothDirections: Bool) -> Bool {
+    return (bothDirections ? abs(translation) : -translation) >= threshold
+}
+
 public final class ChatMessageSwipeToReplyNode: ASDisplayNode {
     public enum Action {
         case reply
@@ -111,6 +115,7 @@ public final class ChatMessageSwipeToReplyNode: ASDisplayNode {
         
         let path = UIBezierPath(arcCenter: CGPoint(x: self.progressLayer.frame.width / 2.0, y: self.progressLayer.frame.height / 2.0), radius: size.width / 2.0, startAngle: CGFloat(-0.5 * .pi), endAngle: CGFloat(1.5 * .pi), clockwise: true)
         self.progressLayer.path = path.cgPath
+        self.progressLayer.strokeEnd = 0.0
                 
         if backgroundNode?.hasExtraBubbleBackground() == true {
             if let backgroundContent = backgroundNode?.makeBubbleBackground(for: .free) {
@@ -149,8 +154,8 @@ public final class ChatMessageSwipeToReplyNode: ASDisplayNode {
         var scaleProgress = 0.65 + foregroundProgress * 0.35
         
         if !self.animatedWave {
-            let path = UIBezierPath(arcCenter: CGPoint(x: self.progressLayer.frame.width / 2.0, y: self.progressLayer.frame.height / 2.0), radius: size.width / 2.0, startAngle: CGFloat(-0.5 * .pi), endAngle: CGFloat(-0.5 * .pi + progress * 2.0 * .pi), clockwise: true)
-            self.progressLayer.path = path.cgPath
+            // The arc geometry never changes during the drag.
+            self.progressLayer.strokeEnd = progress
         } else {
             foregroundProgress = progress
             scaleProgress = progress
@@ -164,23 +169,37 @@ public final class ChatMessageSwipeToReplyNode: ASDisplayNode {
         self.foregroundNode.alpha = foregroundProgress
         self.foregroundNode.transform = CATransform3DMakeScale(foregroundProgress, foregroundProgress, 1.0)
         
-        if progress == 1.0 {
+        if progress == 1.0 && !UIAccessibility.isReduceMotionEnabled {
             self.playSuccessAnimation()
         }
     }
     
+    public func dismissAfterSwipe() {
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            self.removeFromSupernode()
+            return
+        }
+        let currentScale = self.layer.presentation()?.transform.m11 ?? self.layer.transform.m11
+        self.layer.animateScale(from: currentScale, to: 0.2, duration: 0.3, timingFunction: kCAMediaTimingFunctionSpring, removeOnCompletion: false)
+        self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, removeOnCompletion: false, completion: { [weak self] _ in
+            self?.removeFromSupernode()
+        })
+    }
+
     public func playSuccessAnimation() {
         guard !self.animatedWave else {
             return
         }
         self.layer.transform = CATransform3DMakeScale(1.1, 1.1, 1.0)
-        self.layer.animateScale(from: 1.0, to: 1.1, duration: 0.2, completion: { [weak self] _ in
+        self.layer.animateScale(from: 1.0, to: 1.1, duration: 0.2, completion: { [weak self] finished in
+            guard finished else { return }
             self?.layer.transform = CATransform3DMakeScale(1.0, 1.0, 1.0)
             self?.layer.animateScale(from: 1.1, to: 1.0, duration: 0.15)
         })
         
         self.animatedWave = true
         
+        self.progressLayer.strokeEnd = 1.0
         var lineWidth = self.progressLayer.lineWidth
         self.progressLayer.lineWidth = 0.0
         self.progressLayer.animate(from: lineWidth as NSNumber, to: 0.0 as NSNumber, keyPath: "lineWidth", timingFunction: CAMediaTimingFunctionName.linear.rawValue, duration: 0.3, completion: { _ in

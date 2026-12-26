@@ -2863,7 +2863,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 var forceSynchronous = false
                 
                 if let strongSelf = self {
-                    if !strongSelf.areContentAnimationsEnabled {
+                    if !strongSelf.areContentAnimationsEnabled || strongSelf.context.sharedContext.currentPresentationData.with({ $0 }).reduceMotion {
                         disableAnimations = true
                     }
                 }
@@ -3055,7 +3055,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 
                 // Fork: "Stay at the latest message after a refresh". A reload keeps the previously visible item stationary; when
                 // the list sat at the newest-message edge, keep following the newest message instead.
-                if let strongSelf = self, strongSelf.context.sharedContext.immediateForkExtrasSettings.stayAtLatestMessageAfterRefresh, updatedScrollPosition == nil, mode == .bubbles, case let .known(offset) = strongSelf.visibleContentOffset(), offset <= 0.9 {
+                if let strongSelf = self, strongSelf.context.sharedContext.immediateForkExtrasSettings.stayAtLatestMessageAfterRefresh, updatedScrollPosition == nil, mode == .bubbles, !strongSelf.isDraggingForOverscrollAction, case let .known(offset) = strongSelf.visibleContentOffset(), abs(offset) <= 0.9 {
                     switch reason {
                     case .Reload, .HoleReload:
                         updatedScrollPosition = .index(subject: MessageHistoryScrollToSubject(index: .upperBound, quote: nil), position: .top(0.0), directionHint: .Up, animated: false, highlight: false, displayLink: false, setupReply: false)

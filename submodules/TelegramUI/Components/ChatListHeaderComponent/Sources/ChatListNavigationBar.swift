@@ -15,6 +15,18 @@ import NavigationBarComponent
 import ChatListTitleView
 import EmojiStatusComponent
 
+private func largeTitleLayout(frame: CGRect, textWidth: CGFloat, iconWidth: CGFloat, rtl: Bool) -> (label: CGRect, iconX: CGFloat) {
+    let width = max(1.0, frame.width - iconWidth - 6.0)
+    var label = frame
+    label.size.width = width
+    if rtl {
+        label.origin.x = frame.maxX - width
+    }
+    let visibleWidth = min(width, max(0.0, ceil(textWidth)))
+    let iconX = rtl ? frame.maxX - visibleWidth - 6.0 - iconWidth : frame.minX + visibleWidth + 6.0
+    return (label, iconX)
+}
+
 private func searchScrollHeightValue() -> CGFloat {
     return 54.0
 }
@@ -263,6 +275,7 @@ public final class ChatListNavigationBar: Component {
         private let largeTitleLabel = UILabel()
         /// The account's status sticker beside the large title; the small title's own fades out meanwhile.
         private var largeTitleStatus: ComponentView<Empty>?
+        private var largeTitleStatusVisible = false
         private var largeTitleStatusValue: NetworkStatusTitle.Status?
         private var largeTitleHeight: CGFloat = 0.0
         private var fullLargeTitleHeight: CGFloat = 0.0
@@ -406,7 +419,7 @@ public final class ChatListNavigationBar: Component {
         }
         
         override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-            if self.alpha.isZero || self.isContentLifted {
+            if self.alpha < 0.01 || self.isHidden || !self.isUserInteractionEnabled || self.isContentLifted {
                 return nil
             }
             if self.glassHold.isHeld, event.flatMap({ $0.type == .touches }) ?? true {
@@ -427,9 +440,12 @@ public final class ChatListNavigationBar: Component {
                     return result
                 }
             }
-            if self.largeTitleContainer.alpha > 0.0 && self.largeTitleContainer.frame.contains(point) {
-                if let statusView = self.largeTitleStatus?.view, statusView.superview != nil, statusView.frame.contains(self.convert(point, to: self.largeTitleContainer)) {
-                    return statusView.hitTest(self.convert(point, to: statusView), with: event) ?? statusView
+            if self.largeTitleContainer.alpha >= 0.01 && self.largeTitleContainer.frame.contains(point) {
+                if self.largeTitleStatusVisible, let statusView = self.largeTitleStatus?.view, statusView.superview != nil {
+                    let hitArea = CGRect(x: statusView.center.x - 22.0, y: statusView.center.y - 22.0, width: 44.0, height: 44.0)
+                    if hitArea.contains(self.convert(point, to: self.largeTitleContainer)) {
+                        return statusView.hitTest(CGPoint(x: statusView.bounds.midX, y: statusView.bounds.midY), with: event)
+                    }
                 }
                 return nil
             }
@@ -863,10 +879,10 @@ public final class ChatListNavigationBar: Component {
             transition.setFrame(view: self.largeTitleContainer, frame: CGRect(x: component.leftInset + 16.0, y: headerContentFrame.maxY, width: titleWidth, height: visibleTitleHeight))
             let labelHeight = ceil(self.largeTitleLabel.font.lineHeight)
             let largeTitleLabelFrame = CGRect(x: 0.0, y: floor((self.largeTitleHeight - labelHeight) * 0.5) - geometry.titleOffset, width: titleWidth, height: labelHeight)
-            transition.setFrame(view: self.largeTitleLabel, frame: largeTitleLabelFrame)
-            self.updateLargeTitleStatus(component: component, labelFrame: largeTitleLabelFrame, transition: transition)
             let storiesTitleFraction = component.storySubscriptions == nil ? 0.0 : min(1.0, storiesOffsetFraction)
             let largeTitleAlpha = geometry.titleFraction * max(0.0, min(1.0, 1.0 - component.secondaryTransition)) * (1.0 - storiesTitleFraction)
+            self.largeTitleStatusVisible = largeTitleAlpha > 0.01 && visibleTitleHeight > 0.0 && component.activeSearch == nil
+            self.updateLargeTitleStatus(component: component, labelFrame: largeTitleLabelFrame, transition: transition)
             transition.setAlpha(view: self.largeTitleContainer, alpha: largeTitleAlpha)
             self.largeTitleLabel.isAccessibilityElement = largeTitleAlpha > 0.5
             (self.headerContent.view as? ChatListHeaderComponent.View)?.updateTitleTextAlpha(max(1.0 - geometry.titleFraction, storiesTitleFraction))
@@ -1001,7 +1017,8 @@ public final class ChatListNavigationBar: Component {
         
         private func updateLargeTitleStatus(component: ChatListNavigationBar, labelFrame: CGRect, transition: ComponentTransition) {
             let status = component.largeTitle == nil ? nil : component.primaryContent?.chatListTitle?.peerStatus
-            guard let status else {
+            guard let status, labelFrame.width >= 64.0 else {
+                transition.setFrame(view: self.largeTitleLabel, frame: labelFrame)
                 if let largeTitleStatus = self.largeTitleStatus {
                     self.largeTitleStatus = nil
                     self.largeTitleStatusValue = nil
@@ -1022,10 +1039,10 @@ public final class ChatListNavigationBar: Component {
                 }
             }
             let statusView: ComponentView<Empty>
-            var statusTransition = transition
+            var statusTransition: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             if let current = self.largeTitleStatus {
                 statusView = current
-                if self.largeTitleStatusValue != status {
+                if self.largeTitleStatusValue != status && !UIAccessibility.isReduceMotionEnabled {
                     statusTransition = ComponentTransition(animation: .curve(duration: 0.2, curve: .easeInOut))
                 }
             } else {
@@ -1034,7 +1051,7 @@ public final class ChatListNavigationBar: Component {
                 statusTransition = .immediate
             }
             self.largeTitleStatusValue = status
-            let iconSide = floor(labelFrame.height * 0.72)
+            let iconSide = min(36.0, floor(labelFrame.height * 0.72))
             let iconSize = statusView.update(
                 transition: statusTransition,
                 component: AnyComponent(EmojiStatusComponent(
@@ -1043,7 +1060,7 @@ public final class ChatListNavigationBar: Component {
                     animationRenderer: component.context.animationRenderer,
                     content: content,
                     particleColor: particleColor,
-                    isVisibleForAnimations: true,
+                    isVisibleForAnimations: self.largeTitleStatusVisible && !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled,
                     action: { [weak self] in
                         self?.openEmojiStatusSetup()
                     }
@@ -1052,14 +1069,19 @@ public final class ChatListNavigationBar: Component {
                 containerSize: CGSize(width: iconSide, height: iconSide)
             )
             guard let view = statusView.view else {
+                transition.setFrame(view: self.largeTitleLabel, frame: labelFrame)
                 return
             }
             if view.superview == nil {
                 self.largeTitleContainer.addSubview(view)
             }
-            let textWidth = min(labelFrame.width - iconSize.width - 6.0, ceil(self.largeTitleLabel.sizeThatFits(CGSize(width: labelFrame.width, height: labelFrame.height)).width))
-            let isRightToLeft = self.effectiveUserInterfaceLayoutDirection == .rightToLeft
-            let x = isRightToLeft ? labelFrame.maxX - textWidth - 6.0 - iconSize.width : labelFrame.minX + textWidth + 6.0
+            let (textFrame, x) = largeTitleLayout(
+                frame: labelFrame,
+                textWidth: self.largeTitleLabel.intrinsicContentSize.width,
+                iconWidth: iconSize.width,
+                rtl: self.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            )
+            transition.setFrame(view: self.largeTitleLabel, frame: textFrame)
             transition.setFrame(view: view, frame: CGRect(origin: CGPoint(x: x, y: floorToScreenPixels(labelFrame.midY - iconSize.height * 0.5)), size: iconSize))
         }
 
