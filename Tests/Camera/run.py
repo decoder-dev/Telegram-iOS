@@ -90,7 +90,7 @@ subprocess.run([sys.executable, str(root / 'Tests/Camera/permissions.py')], chec
 
 legacy = (root / 'submodules/Camera/CameraLegacy/Sources/LegacyCamera.swift').read_text(encoding='utf-8')
 start_stop = legacy[legacy.index('    private var wantsCapture ='):legacy.index('    func focus(at point:')]
-recovery = legacy[legacy.index('    @objc private func sessionRuntimeError('):legacy.index('    private static func describe(')]
+recovery = legacy[legacy.index('    @objc private func sessionRuntimeError('):legacy.index('\n}\n\nfinal class LegacyCamera:')]
 fixture = '''
 import Foundation
 
@@ -154,6 +154,8 @@ let initialFailure = Camera()
 initialFailure.session.session.errorsRemaining = 1
 initialFailure.startCapture()
 precondition(initialFailure.session.session.startAttempts == 1)
+initialFailure.startCapture()
+precondition(initialFailure.session.session.startAttempts == 1)
 initialFailure.queue.flush()
 precondition(initialFailure.session.session.startAttempts == 2 && initialFailure.session.session.isRunning)
 
@@ -162,6 +164,10 @@ persistentFailure.session.session.errorsRemaining = 10
 persistentFailure.startCapture()
 persistentFailure.queue.flush()
 precondition(persistentFailure.session.session.startAttempts == 2 && !persistentFailure.session.session.isRunning)
+
+persistentFailure.session.session.errorsRemaining = 0
+persistentFailure.startCapture()
+precondition(persistentFailure.session.session.startAttempts == 3 && persistentFailure.session.session.isRunning)
 
 let stopped = Camera()
 stopped.session.session.errorsRemaining = 1

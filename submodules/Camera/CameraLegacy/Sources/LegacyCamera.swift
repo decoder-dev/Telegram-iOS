@@ -180,17 +180,17 @@ private final class CameraContext {
         self.positionValue = configuration.position
         self._positionPromise = ValuePromise<Camera.Position>(configuration.position)
         
-#if targetEnvironment(simulator)
-#else
-        self.setDualCameraEnabled(configuration.isDualEnabled, change: false)
-#endif
-        
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(self.sessionRuntimeError),
             name: .AVCaptureSessionRuntimeError,
             object: self.session.session
         )
+
+#if !targetEnvironment(simulator)
+        self.wantsCapture = true
+        self.setDualCameraEnabled(configuration.isDualEnabled, change: false)
+#endif
     }
     
     deinit {
@@ -198,30 +198,50 @@ private final class CameraContext {
         NotificationCenter.default.removeObserver(self)
     }
         
-    private var isSessionRunning = false
+    private var wantsCapture = false
+    private var captureGeneration: UInt64 = 0
+    private var didScheduleRuntimeRecovery = false
+    private var recoveryPending = false
+
     func startCapture() {
-        guard !self.session.session.isRunning else {
+        guard !self.invalidated else {
+            return
+        }
+        self.wantsCapture = true
+        guard !self.session.session.isRunning, !self.recoveryPending else {
             return
         }
         Logger.shared.log("CameraContext", "startCapture")
-        self.session.session.startRunning()
-        self.isSessionRunning = self.session.session.isRunning
+        self.startSession()
     }
-    
+
     func stopCapture(invalidate: Bool = false) {
-        Logger.shared.log("CameraContext", "stopCapture(invalidate: \(invalidate))")
+        self.wantsCapture = false
+        self.captureGeneration &+= 1
+        self.didScheduleRuntimeRecovery = false
+        self.recoveryPending = false
+        // Mirrors startCapture's guard. AVCaptureSession.stopRunning() is a synchronous, expensive
+        // call, and callers driven by layout/scroll can reach here on every frame — MediaPicker's
+        // visibleItemsUpdated did exactly that, logging ~120 no-op stops per second while the
+        // camera cell was scrolled out of view. An invalidate still has to run its teardown.
+        guard !self.invalidated, self.session.session.isRunning || invalidate else {
+            return
+        }
+        if ForkInstrumentation.isEnabled {
+            Logger.shared.log("CameraContext", "stopCapture(invalidate: \(invalidate))")
+        }
         if invalidate {
+            self.invalidated = true
             self.mainDeviceContext?.device.resetZoom()
-            
+
             self.configure {
                 self.mainDeviceContext?.invalidate()
             }
         }
-        
+
         self.session.session.stopRunning()
-        self.isSessionRunning = false
     }
-    
+
     func focus(at point: CGPoint, autoFocus: Bool) {
         let focusMode: AVCaptureDevice.FocusMode
         let exposureMode: AVCaptureDevice.ExposureMode
@@ -254,7 +274,7 @@ private final class CameraContext {
     
     private var positionValue: Camera.Position = .back
     func togglePosition() {
-        guard let mainDeviceContext = self.mainDeviceContext else {
+        guard !self.invalidated, let mainDeviceContext = self.mainDeviceContext else {
             return
         }
         if self.isDualCameraEnabled == true {
@@ -296,11 +316,12 @@ private final class CameraContext {
                     self.modeChange = .none
                 }
             }
-            self.session.session.startRunning()
+            if self.wantsCapture { self.startSession() }
         }
     }
     
     func setPosition(_ position: Camera.Position) {
+        guard !self.invalidated else { return }
         self.configure {
             self.mainDeviceContext?.invalidate()
             
@@ -325,7 +346,7 @@ private final class CameraContext {
     private var isDualCameraEnabled: Bool?
     func setDualCameraEnabled(_ enabled: Bool, change: Bool = true) {
         let enabled = enabled && (self.initialConfiguration.captureMode == nil || self.session.supportsDualCam)
-        guard enabled != self.isDualCameraEnabled else {
+        guard !self.invalidated, enabled != self.isDualCameraEnabled else {
             return
         }
         self.isDualCameraEnabled = enabled
@@ -459,7 +480,7 @@ private final class CameraContext {
                 self?.detectedCodesPipe.putNext(codes)
             }
         }
-        self.session.session.startRunning()
+        if self.wantsCapture { self.startSession() }
         
         if change {
             if #available(iOS 13.0, *), let previewView = self.simplePreviewView {
@@ -795,24 +816,53 @@ private final class CameraContext {
         return .single(self.mainDeviceContext?.output.transitionImage)
     }
     
-    @objc private func sessionInterruptionEnded(notification: NSNotification) {
-    }
-    
     @objc private func sessionRuntimeError(notification: NSNotification) {
         guard let errorValue = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError else {
             return
         }
-        
+
         let error = AVError(_nsError: errorValue)
         Logger.shared.log("Camera", "Runtime error: \(error)")
-    
-        if error.code == .mediaServicesWereReset {
-            self.queue.async {
-                if self.isSessionRunning {
-                    self.session.session.startRunning()
-                    self.isSessionRunning = self.session.session.isRunning
-                }
+
+        self.queue.async { [weak self] in
+            guard let self, self.wantsCapture, !self.didScheduleRuntimeRecovery else {
+                return
             }
+            // A runtime error can arrive inside startRunning(), including on the first start.
+            // Wait for it to return and retry once until the session starts or capture stops.
+            self.didScheduleRuntimeRecovery = true
+            self.recoveryPending = true
+            let generation = self.captureGeneration
+            self.queue.after(0.5, { [weak self] in
+                guard let self, self.captureGeneration == generation else {
+                    return
+                }
+                self.recoveryPending = false
+                self.restartSessionIfNeeded()
+            })
+        }
+    }
+
+    private var canRecoverCapture: Bool {
+        return self.wantsCapture && !self.session.session.isInterrupted && AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+    }
+
+    private func startSession() {
+        self.session.session.startRunning()
+        if self.session.session.isRunning {
+            self.didScheduleRuntimeRecovery = false
+        }
+    }
+
+    private func restartSessionIfNeeded() {
+        guard self.canRecoverCapture, !self.session.session.isRunning else {
+            self.didScheduleRuntimeRecovery = false
+            return
+        }
+        Logger.shared.log("CameraContext", "restarting capture session")
+        self.startSession()
+        if !self.session.session.isRunning {
+            Logger.shared.log("CameraContext", "session did not restart")
         }
     }
 }
