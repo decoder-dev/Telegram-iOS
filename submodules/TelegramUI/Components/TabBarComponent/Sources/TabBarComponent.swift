@@ -15,6 +15,9 @@ import SearchBarNode
 import TabSelectionRecognizer
 import TabBarLayout
 
+/// Shared by the live bar and the settings preview.
+public let tabBarLayoutAnimationDuration: Double = 0.3
+
 /// The items VoiceOver may reach: while search is active every item but the selected one is faded out.
 func tabBarAccessibleItemIds<Id: Hashable>(ids: [Id], selectedId: Id?, isSearchActive: Bool) -> [Id] {
     if !isSearchActive {
@@ -679,6 +682,8 @@ public final class TabBarComponent: Component {
             self.contextGestureContainerView.isGestureEnabled = true
             
             super.init(frame: frame)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshAccessibilityAppearance(_:)), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshAccessibilityAppearance(_:)), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
             
             if #available(iOS 17.0, *) {
                 self.traitOverrides.verticalSizeClass = .compact
@@ -964,6 +969,10 @@ public final class TabBarComponent: Component {
             }
         }
 
+        @objc private func refreshAccessibilityAppearance(_ notification: Notification) {
+            self.state?.updated(transition: .immediate, isLocal: true)
+        }
+
         public override func didMoveToWindow() {
             super.didMoveToWindow()
             
@@ -971,7 +980,8 @@ public final class TabBarComponent: Component {
         }
         
         func update(component: TabBarComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            let usesClassicAppearance = component.usesClassicAppearance
+            let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
+            let usesClassicAppearance = component.usesClassicAppearance || reduceTransparency
             if usesClassicAppearance {
                 if let lens = self.liquidLensView {
                     self.liquidLensView = nil
@@ -1005,7 +1015,7 @@ public final class TabBarComponent: Component {
             // An axis or system-layout change is applied without animation, so the capsule does not
             // morph through intermediate shapes. Compact mode (chat-list scroll) keeps the caller's
             // transition so the bar, items, titles and glass share one layout animation.
-            var transition = transition
+            var transition: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             if let previousComponent, previousComponent.axis != component.axis || previousComponent.usesSystemLayout != component.usesSystemLayout {
                 transition = .immediate
             }
@@ -1078,12 +1088,15 @@ public final class TabBarComponent: Component {
             }
             tabsSize.width = min(availableSize.width, tabsSize.width)
 
+            let canLift = component.isLiftedStateEnabled && !UIAccessibility.isReduceMotionEnabled
             var selectedItemFrame: CGRect?
             for index in 0 ..< component.items.count {
                 let item = component.items[index]
                 
                 var itemFrame = itemsLayout.itemFrames[index]
-                if component.isCompact && component.axis == .horizontal && itemFrame.height < 44.0 {
+                if component.isCompact && component.axis == .vertical && itemFrame.width < 44.0 {
+                    itemFrame = itemFrame.insetBy(dx: (itemFrame.width - 44.0) / 2.0, dy: 0.0)
+                } else if component.isCompact && component.axis == .horizontal && itemFrame.height < 44.0 {
                     // The compact bar has a 4 pt inset. Use half of it on either
                     // side without moving the icon or changing the bar height.
                     itemFrame = itemFrame.insetBy(dx: 0.0, dy: (itemFrame.height - 44.0) / 2.0)
@@ -1189,7 +1202,7 @@ public final class TabBarComponent: Component {
                         itemAlphaTransition.setBlur(layer: selectedItemComponentView.layer, radius: itemBlur)
                         itemTransition.setPosition(view: selectedItemComponentView, position: itemFrame.center)
                         itemTransition.setBounds(view: selectedItemComponentView, bounds: CGRect(origin: CGPoint(), size: itemFrame.size))
-                        itemTransition.setScale(view: selectedItemComponentView, scale: (self.selectionGestureState != nil && component.isLiftedStateEnabled) ? 1.15 : 1.0)
+                        itemTransition.setScale(view: selectedItemComponentView, scale: (self.selectionGestureState != nil && canLift) ? 1.15 : 1.0)
                         if shouldPlaySelectionAnimation {
                             selectedItemComponentView.playSelectionAnimation()
                         }
@@ -1237,7 +1250,7 @@ public final class TabBarComponent: Component {
                 }
 
                 // With the search inside the bar the dragged selection reaches the search button too: releasing it there opens the search.
-                liquidLensView.update(size: lensSize, cornerRadius: component.axis == .vertical ? lensSize.width * 0.5 : nil, selectionOrigin: lensSelectionFrame.origin, selectionSize: lensSelectionFrame.size, inset: 4.0, isDark: component.theme.overallDarkAppearance, isLifted: self.selectionGestureState != nil && component.isLiftedStateEnabled, isCollapsed: isLensCollapsed, transition: transition)
+                liquidLensView.update(size: lensSize, cornerRadius: component.axis == .vertical ? lensSize.width * 0.5 : nil, selectionOrigin: lensSelectionFrame.origin, selectionSize: lensSelectionFrame.size, inset: 4.0, isDark: component.theme.overallDarkAppearance, isLifted: self.selectionGestureState != nil && canLift, isCollapsed: isLensCollapsed, transition: transition)
             }
 
             var size = tabsSize
@@ -1304,7 +1317,7 @@ public final class TabBarComponent: Component {
                     frame = CGRect(origin: .zero, size: size)
                 }
                 let classicTransition = transition.containedViewLayoutTransition
-                classicBackground.node.updateColor(color: tabBarTheme.backgroundColor, transition: classicTransition)
+                classicBackground.node.updateColor(color: reduceTransparency ? tabBarTheme.backgroundColor.withAlphaComponent(1.0) : tabBarTheme.backgroundColor, transition: classicTransition)
                 classicTransition.updateFrame(node: classicBackground.node, frame: frame)
                 classicBackground.node.update(size: frame.size, transition: classicTransition)
                 classicBackground.separator.backgroundColor = tabBarTheme.separatorColor
@@ -1435,6 +1448,7 @@ private final class ItemComponent: Component {
         }
 
         func playSelectionAnimation() {
+            guard !UIAccessibility.isReduceMotionEnabled else { return }
             if let animationIconView = self.animationIcon?.view as? LottieComponent.View {
                 animationIconView.playOnce()
             }

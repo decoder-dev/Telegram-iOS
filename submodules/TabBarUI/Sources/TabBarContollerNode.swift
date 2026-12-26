@@ -164,10 +164,18 @@ final class TabBarControllerNode: ASDisplayNode {
         for name in [BananaTabBarLayout.didChangeNotification, BananaChatListHeader.didChangeNotification] {
             self.tabSettingsObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 guard let self, let result = self.layoutResult else { return }
-                let _ = self.containerLayoutUpdated(result.params.layout, toolbar: result.params.toolbar, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.26, curve: .spring))
+                let _ = self.containerLayoutUpdated(result.params.layout, toolbar: result.params.toolbar, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: tabBarLayoutAnimationDuration, curve: .spring))
             })
         }
         
+        for name in [UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.reduceMotionStatusDidChangeNotification, UIContentSizeCategory.didChangeNotification] {
+            self.tabSettingsObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.compactForScrolling else { return }
+                // These changes do not invalidate the cached container parameters.
+                self.setCompactForScrolling(false)
+            })
+        }
+
         self.setViewBlock({
             return View(frame: CGRect())
         })
@@ -242,7 +250,7 @@ final class TabBarControllerNode: ASDisplayNode {
         // Drive the compact/expanded layout through `updateImpl` so the glass bar,
         // items, badges and height share one transition instead of a mid-drag
         // snapshot of the live glass.
-        let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.3, curve: .spring)
+        let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: tabBarLayoutAnimationDuration, curve: .spring)
         let _ = self.updateImpl(params: params, transition: transition)
     }
 
@@ -322,12 +330,17 @@ final class TabBarControllerNode: ASDisplayNode {
             tabBarSideInset = sideInset
         }
 
+        // A floating bar stays centred even with asymmetric cutouts. The background
+        // can extend to the screen edge, but the controls stay in the safe area.
+        let safeSide = max(params.layout.safeInsets.left, params.layout.safeInsets.right)
+        let horizontalInset = sidePlacement == nil ? max(tabBarSideInset, safeSide) : tabBarSideInset
+
         let previousAppliedPlacement = self.tabBarView.view == nil ? nil : self.appliedPlacement
         let appliedPlacement = TabBarAppliedPlacement(placement: sidePlacement, containerSize: params.layout.size, isHidden: self.tabBarHidden)
         self.appliedPlacement = appliedPlacement
         // Folding or unfolding switches the axis without animation. A rotation that moves the vertical bar
         // fades it from its old place to its new one instead of moving it across the screen.
-        var transition = transition
+        var transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
         var tabBarFrameTransition = transition
         var crossfadeDuration: Double?
         switch tabBarPlacementChange(from: previousAppliedPlacement, to: appliedPlacement) {
@@ -350,7 +363,7 @@ final class TabBarControllerNode: ASDisplayNode {
         var tabBarTransition = ComponentTransition(transition)
         if self.isChangingSelectedIndex {
             self.isChangingSelectedIndex = false
-            tabBarTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .spring(duration: 0.3)
+            tabBarTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .spring(duration: tabBarLayoutAnimationDuration)
         }
         if self.tabBarView.view == nil {
             tabBarTransition = .immediate
@@ -412,14 +425,14 @@ final class TabBarControllerNode: ASDisplayNode {
                     )
                 },
                 selectedId: selectedId,
-                outerInsets: UIEdgeInsets(top: 0.0, left: tabBarSideInset, bottom: tabBarBottomInset, right: tabBarSideInset),
+                outerInsets: UIEdgeInsets(top: 0.0, left: horizontalInset, bottom: tabBarBottomInset, right: horizontalInset),
                 axis: sidePlacement == nil ? .horizontal : .vertical,
                 isCompact: isCompact,
                 layout: params.tabBarLayout,
                 usesClassicAppearance: false
             )),
             environment: {},
-            containerSize: sidePlacement?.frame.size ?? CGSize(width: params.layout.size.width - tabBarSideInset * 2.0, height: 100.0)
+            containerSize: sidePlacement?.frame.size ?? CGSize(width: max(1.0, params.layout.size.width - horizontalInset * 2.0), height: 100.0)
         )
         let tabBarFrame: CGRect
         if let sidePlacement {
@@ -465,7 +478,8 @@ final class TabBarControllerNode: ASDisplayNode {
         if sidePlacement != nil {
             toolbarFrame = tabBarSideToolbarFrame(layout: params.layout, sideMargin: sideInset, bottomInset: panelsBottomInset, height: toolbarHeight)
         } else {
-            toolbarFrame = CGRect(origin: CGPoint(x: sideInset, y: params.layout.size.height - panelsBottomInset - toolbarHeight), size: CGSize(width: params.layout.size.width - sideInset * 2.0, height: toolbarHeight))
+            let toolbarInset = max(sideInset, safeSide)
+            toolbarFrame = CGRect(origin: CGPoint(x: toolbarInset, y: params.layout.size.height - panelsBottomInset - toolbarHeight), size: CGSize(width: max(1.0, params.layout.size.width - toolbarInset * 2.0), height: toolbarHeight))
         }
 
         if let toolbarData = params.toolbar {

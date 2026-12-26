@@ -44,16 +44,23 @@ public func tabBarItemsLayout(axis: TabBarAxis, isCompact: Bool, unboundItemWidt
 
     let lengths: [CGFloat]
     if axis == .horizontal && !isCompact && count != 0 {
-        let availableItemsLength = availableLength - tabBarInnerInset * 2.0
+        let availableItemsLength = max(0.0, availableLength - tabBarInnerInset * 2.0)
         let equalLength = floorToScreenPixels(availableItemsLength / CGFloat(count))
         if unboundItemWidths.allSatisfy({ $0 <= equalLength }) {
             lengths = Array(repeating: equalLength, count: count)
         } else {
             let weight = availableItemsLength / unboundItemWidths.reduce(0.0, +)
-            lengths = unboundItemWidths.map { floorToScreenPixels($0 * weight) }
+            let weighted = unboundItemWidths.map { floorToScreenPixels($0 * weight) }
+            // Long translations must not consume a neighbouring tab's touch target.
+            // If even equal shares are below 44 pt, use the largest common width.
+            if weighted.contains(where: { $0 < 44.0 }) {
+                lengths = Array(repeating: equalLength, count: count)
+            } else {
+                lengths = weighted
+            }
         }
     } else if axis == .horizontal && isCompact && count != 0 && availableLength - (CGFloat(count) * tabBarItemLength + tabBarInnerInset * 2.0) < tabBarCompactFillThreshold {
-        let equalLength = floorToScreenPixels((availableLength - tabBarInnerInset * 2.0) / CGFloat(count))
+        let equalLength = floorToScreenPixels(max(0.0, availableLength - tabBarInnerInset * 2.0) / CGFloat(count))
         lengths = Array(repeating: equalLength, count: count)
     } else {
         lengths = Array(repeating: tabBarItemLength, count: count)

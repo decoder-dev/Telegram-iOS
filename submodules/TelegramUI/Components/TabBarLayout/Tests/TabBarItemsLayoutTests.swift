@@ -4,6 +4,26 @@ import Display
 import TabBarLayout
 
 final class TabBarItemsLayoutTests: XCTestCase {
+    func testLongLocalizedTitlePreservesTargetsWhenTheyFit() {
+        for width in [184.0, 206.0, 278.0, 360.0, 500.0] {
+            let layout = tabBarItemsLayout(axis: .horizontal, isCompact: false, unboundItemWidths: [28, 180, 40, 35], availableLength: width)
+            XCTAssertTrue(layout.itemFrames.allSatisfy { $0.width >= 44.0 })
+            XCTAssertLessThanOrEqual(layout.size.width, width)
+            for (prev, next) in zip(layout.itemFrames, layout.itemFrames.dropFirst()) {
+                XCTAssertEqual(prev.maxX, next.minX, accuracy: 0.001)
+            }
+        }
+    }
+
+    func testInsufficientSpaceDuringResize() {
+        for compact in [false, true] {
+            let layout = tabBarItemsLayout(axis: .horizontal, isCompact: compact, unboundItemWidths: [28, 160, 40, 35], availableLength: 160)
+            XCTAssertEqual(layout.itemFrames.map { $0.width }, [38, 38, 38, 38])
+            let collapsed = tabBarItemsLayout(axis: .horizontal, isCompact: compact, unboundItemWidths: [20, 50], availableLength: 1)
+            XCTAssertEqual(collapsed.itemFrames.map { $0.size.width }, [0, 0])
+        }
+    }
+
     // Horizontal regular: today's algorithm, pinned before TabBarComponent switches to it.
 
     func test_horizontalRegular_equalLengthsWhenEveryItemFits() {
