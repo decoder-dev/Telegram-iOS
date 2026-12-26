@@ -18,16 +18,27 @@ public enum GetMessagesError {
     case privateChannel
 }
 
+// UpdateCachedPeerData removes cloud messages through the boundary, inclusive.
+// A selection can span channels with independent histories.
+func availableMessageIdsForLoading(_ ids: [MessageId], boundary: (PeerId) -> MessageId?) -> [MessageId] {
+    var limits: [PeerId: MessageId] = [:]
+    for peerId in Set(ids.map { $0.peerId }) where peerId.namespace == Namespaces.Peer.CloudChannel {
+        limits[peerId] = boundary(peerId)
+    }
+    return ids.filter { id in
+        guard let limit = limits[id.peerId], id.namespace == limit.namespace else {
+            return true
+        }
+        return id.id > limit.id
+    }
+}
+
 func _internal_getMessagesLoadIfNecessary(_ messageIds: [MessageId], postbox: Postbox, network: Network, accountPeerId: PeerId, strategy: GetMessagesStrategy = .cloud(skipLocal: false)) -> Signal<GetMessagesResult, GetMessagesError> {
     let postboxSignal = postbox.transaction { transaction -> ([Message], Set<MessageId>, SimpleDictionary<PeerId, Peer>) in
-        var ids = messageIds
-        
-        if let cachedData = transaction.getPeerCachedData(peerId: messageIds[0].peerId) as? CachedChannelData {
-            if let minAvailableMessageId = cachedData.minAvailableMessageId {
-                ids = ids.filter({$0 < minAvailableMessageId})
-            }
+        let ids = availableMessageIdsForLoading(messageIds) { peerId in
+            return (transaction.getPeerCachedData(peerId: peerId) as? CachedChannelData)?.minAvailableMessageId
         }
-        
+
         var messages:[Message] = []
         var missingMessageIds:Set<MessageId> = Set()
         var supportPeers: SimpleDictionary<PeerId, Peer> = SimpleDictionary()
