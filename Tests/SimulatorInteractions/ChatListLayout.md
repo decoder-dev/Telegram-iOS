@@ -47,3 +47,10 @@ Record a narrow phone in portrait and landscape. Repeat with Bold Text and the l
 - In Russian, record opening search with the Posts badge visible at 320, 393 and 430 pt. At rest the initial row should end between filters when two fit. Scroll to the last filter, select it, rotate and return. The selected label and badge should stay together. Repeat after the badge disappears and with compact folders enabled.
 - In a dark theme with a pale yellow accent, compare muted and unmuted folder counts before and after a swipe. Digits should remain legible on both backgrounds. Check that the unselected bottom titles match their template icons.
 - Select an attachment, then switch between light and dark appearances. The plane and checkmark should use the foreground paired with the solid send background. Verify that the icon stays centered through the change and does not scale with Reduce Motion.
+
+### Caption and forwarding checks before release
+
+- With a hardware keyboard attached, deselect all recipients and press Return. Verify that forwarding stays disabled and VoiceOver announces the disabled state. Select a recipient and check that Return submits once.
+- Place the caption above and below a photo. Record typing through a line break and swapping emoji and text keyboards on a narrow phone. The send control, counter and field should move together without jumping to the top. Repeat with a star price.
+- Try the exact caption limit and one character beyond it, including a multi-scalar emoji. Check normal, silent, scheduled and when-online delivery in a test chat. Over-limit text must remain editable without submission. Under Reduce Motion the field should not shake.
+- Swipe VoiceOver focus through folders and horizontally scrolling search results. The focus frame should track the full tappable slot, including its badge, as the row scrolls.

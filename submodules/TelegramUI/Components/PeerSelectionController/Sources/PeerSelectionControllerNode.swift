@@ -1033,7 +1033,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                     }
                 )
                 textInputPanelNode.interfaceInteraction = self.interfaceInteraction
-                textInputPanelNode.sendMessage = { [weak self] mode, messageEffect in
+                textInputPanelNode.onSendMessage = { [weak self] mode, messageEffect in
                     guard let strongSelf = self else {
                         return
                     }

@@ -26,6 +26,12 @@ import TextNodeWithEntities
 import ChatInputTextNode
 import ChatEntityKeyboardInputNode
 
+// Measure the same width that the text view receives, including the price of a paid send.
+private func attachmentTextWidths(base: CGFloat, fieldInsets: CGFloat, paidInset: CGFloat, internalInsets: CGFloat) -> (container: CGFloat, text: CGFloat) {
+    let container = max(0.0, base - fieldInsets - paidInset)
+    return (container, max(1.0, container - internalInsets))
+}
+
 private let counterFont = Font.with(size: 14.0, design: .regular, traits: [.monospacedNumbers])
 private let minInputFontSize: CGFloat = 5.0
 
@@ -296,7 +302,9 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
     private var currentContainerBottomInset: CGFloat = 0.0
     private var usesContainerLayout = false
     private var currentIsCaptionAbove = false
-    private var currentHeight: CGFloat?
+    private var currentPanelHeight: CGFloat?
+    private var currentPanelOriginY: CGFloat = 0.0
+    private var currentPaidButtonInset: CGFloat = 0.0
     private var isTransitioningToTextKeyboard = false
 
     private let inputMediaNodeDataPromise = Promise<ChatEntityKeyboardInputNode.InputData>()
@@ -306,7 +314,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
     private var inputMediaInteraction: ChatEntityKeyboardInputNode.Interaction?
     private var inputMediaNode: ChatEntityKeyboardInputNode?
 
-    public var sendMessage: (AttachmentTextInputPanelSendMode, ChatSendMessageActionSheetController.SendParameters?) -> Void = { _, _ in }
+    public var onSendMessage: (AttachmentTextInputPanelSendMode, ChatSendMessageActionSheetController.SendParameters?) -> Void = { _, _ in }
     public var invokeAICompose: (() -> Void)?
     public var updateHeight: (Bool) -> Void = { _ in }
 
@@ -359,6 +367,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
 
     public func updateSendButtonEnabled(_ enabled: Bool, animated: Bool) {
         self.actionButtons.isUserInteractionEnabled = enabled
+        self.actionButtons.updateAccessibility()
 
         let transition: ContainedViewLayoutTransition = animated ? .animated(duration: 0.2, curve: .easeInOut) : .immediate
         transition.updateAlpha(node: self.actionButtons, alpha: enabled ? 1.0 : 0.3)
@@ -544,7 +553,11 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
                 }
             }
             |> deliverOnMainQueue).startStandalone(next: { [weak self] maxCaptionLength in
-                self?.maxCaptionLength = maxCaptionLength
+                guard let self else { return }
+                self.maxCaptionLength = maxCaptionLength
+                if self.validLayout != nil {
+                    self.requestRelayout(animated: false)
+                }
             })
         }
 
@@ -795,10 +808,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
     }
 
     private func calculateTextFieldMetrics(width: CGFloat, maxHeight: CGFloat, metrics: LayoutMetrics) -> (accessoryButtonsWidth: CGFloat, textFieldHeight: CGFloat) {
-        var textFieldInsets = self.textFieldInsets(metrics: metrics)
-        if self.actionButtons.frame.width > 44.0 {
-            textFieldInsets.right = self.actionButtons.frame.width - 6.0
-        }
+        let textFieldInsets = self.textFieldInsets(metrics: metrics)
         let fieldMaxHeight = textFieldMaxHeight(maxHeight, metrics: metrics)
 
         var textFieldMinHeight: CGFloat = 35.0
@@ -810,7 +820,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
 
         let textFieldHeight: CGFloat
         if let textInputNode = self.textInputNode {
-            let maxTextWidth = width - textFieldInsets.left - textFieldInsets.right - self.textInputViewInternalInsets.left - self.textInputViewInternalInsets.right
+            let maxTextWidth = attachmentTextWidths(base: width, fieldInsets: textFieldInsets.left + textFieldInsets.right, paidInset: self.currentPaidButtonInset, internalInsets: self.textInputViewInternalInsets.left + self.textInputViewInternalInsets.right).text
 
             let measuredHeight = textInputNode.textHeightForWidth(maxTextWidth, rightInset: textFieldRealInsets.right)
             let unboundTextFieldHeight = max(textFieldMinHeight, ceil(measuredHeight))
@@ -838,6 +848,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
             insets.top += 1.0
             insets.bottom += 1.0
         }
+        insets.right += max(0.0, self.validLayout?.additionalSideInsets.right ?? 0.0) / 3.0
         return insets
     }
 
@@ -897,7 +908,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
         let rightInset = rightInset + 8.0
 
         var transition = transition
-        if keyboardHeight.isZero, let previousKeyboardHeight = previousLayout?.keyboardHeight, previousKeyboardHeight > 0.0, !transition.isAnimated {
+        if !UIAccessibility.isReduceMotionEnabled, keyboardHeight.isZero, let previousKeyboardHeight = previousLayout?.keyboardHeight, previousKeyboardHeight > 0.0, !transition.isAnimated {
             transition = .animated(duration: 0.4, curve: .spring)
         }
         if let previousAdditionalSideInsets, previousAdditionalSideInsets.right != additionalSideInsets.right {
@@ -1032,18 +1043,16 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
         let minimalHeight: CGFloat = 14.0 + textFieldMinHeight
 
         let baseWidth = width - leftInset - rightInset
-        let (_, textFieldHeight) = self.calculateTextFieldMetrics(width: baseWidth, maxHeight: textFieldMaxHeight, metrics: metrics)
-        var panelContentHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics)
-
         var inputHasText = false
         if let textInputNode = self.textInputNode, let attributedText = textInputNode.attributedText, attributedText.length != 0 {
             inputHasText = true
         }
 
-        var textFieldInsets = self.textFieldInsets(metrics: metrics)
-        if additionalSideInsets.right > 0.0 {
-            textFieldInsets.right += additionalSideInsets.right / 3.0
-        }
+        let actionButtonsSize = self.measureActionButtons(inputHasText: inputHasText, minimalHeight: minimalHeight, transition: transition)
+        let (_, textFieldHeight) = self.calculateTextFieldMetrics(width: baseWidth, maxHeight: textFieldMaxHeight, metrics: metrics)
+        var panelContentHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics)
+
+        let textFieldInsets = self.textFieldInsets(metrics: metrics)
 
         var textInputViewRealInsets = UIEdgeInsets()
         if let presentationInterfaceState = self.presentationInterfaceState {
@@ -1249,20 +1258,22 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
             width: baseWidth - textFieldInsets.left - textFieldInsets.right,
             height: panelContentHeight - textFieldInsets.top - textFieldInsets.bottom
         )
-        let additionalRightInset = self.updateFieldAndButtonsLayout(inputHasText: inputHasText, panelHeight: panelContentHeight, panelOriginY: panelOriginY, textInputFrame: textInputFrame, transition: transition)
+        let additionalRightInset = self.updateFieldAndButtonsLayout(actionButtonsSize: actionButtonsSize, inputHasText: inputHasText, panelHeight: panelContentHeight, panelOriginY: panelOriginY, textInputFrame: textInputFrame, transition: transition)
+        let widths = attachmentTextWidths(base: baseWidth, fieldInsets: textFieldInsets.left + textFieldInsets.right, paidInset: additionalRightInset, internalInsets: self.textInputViewInternalInsets.left + self.textInputViewInternalInsets.right)
         let updatedTextInputFrame = CGRect(
             x: textInputFrame.minX,
             y: textInputFrame.minY,
-            width: baseWidth - textFieldInsets.left - textFieldInsets.right - additionalRightInset,
+            width: widths.container,
             height: textInputFrame.height
         )
+        self.currentPanelOriginY = panelOriginY
         transition.updateFrame(node: self.textInputContainer, frame: updatedTextInputFrame)
 
         if let textInputNode = self.textInputNode {
             let textFieldFrame = CGRect(
                 origin: CGPoint(x: self.textInputViewInternalInsets.left, y: self.textInputViewInternalInsets.top),
                 size: CGSize(
-                    width: updatedTextInputFrame.size.width - (self.textInputViewInternalInsets.left + self.textInputViewInternalInsets.right),
+                    width: widths.text,
                     height: updatedTextInputFrame.size.height - self.textInputViewInternalInsets.top - self.textInputViewInternalInsets.bottom
                 )
             )
@@ -1289,11 +1300,38 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
             transition.updateFrame(view: inputMediaNode.view, frame: inputMediaFrame)
         }
 
-        self.currentHeight = totalHeight
+        self.currentPanelHeight = panelContentHeight
         return totalHeight
     }
 
-    private func updateFieldAndButtonsLayout(inputHasText: Bool, panelHeight: CGFloat, panelOriginY: CGFloat, textInputFrame: CGRect, transition: ContainedViewLayoutTransition) -> CGFloat {
+    private func measureActionButtons(inputHasText: Bool, minimalHeight: CGFloat, transition: ContainedViewLayoutTransition) -> CGSize {
+        var isPaidMessage = false
+        var textBackgroundInset: CGFloat = 0.0
+        let actionButtonsSize: CGSize
+        if let presentationInterfaceState = self.presentationInterfaceState {
+            let isMinimized: Bool
+            let text: String
+            if let sendPaidMessageStars = presentationInterfaceState.sendPaidMessageStars {
+                isMinimized = false
+                let count = max(1, presentationInterfaceState.interfaceState.forwardMessageIds?.count ?? 1)
+                text = "⭐️\(sendPaidMessageStars.value * Int64(count))"
+                isPaidMessage = true
+            } else {
+                isMinimized = !self.isAttachment || inputHasText || self.glass
+                text = presentationInterfaceState.strings.MediaPicker_Send
+            }
+            let actionButtonSide: CGFloat = self.glass ? 40.0 : 44.0
+            actionButtonsSize = self.actionButtons.updateLayout(size: CGSize(width: actionButtonSide, height: self.glass ? 40.0 : minimalHeight), transition: transition, minimized: isMinimized, text: text, interfaceState: presentationInterfaceState)
+            textBackgroundInset = actionButtonsSize.width - actionButtonSide
+        } else {
+            actionButtonsSize = CGSize(width: self.glass ? 40.0 : 44.0, height: self.glass ? 40.0 : minimalHeight)
+        }
+
+        self.currentPaidButtonInset = isPaidMessage ? max(0.0, textBackgroundInset) : 0.0
+        return actionButtonsSize
+    }
+
+    private func updateFieldAndButtonsLayout(actionButtonsSize: CGSize, inputHasText: Bool, panelHeight: CGFloat, panelOriginY: CGFloat, textInputFrame: CGRect, transition: ContainedViewLayoutTransition) -> CGFloat {
         guard let layout = self.validLayout else {
             return 0.0
         }
@@ -1324,44 +1362,20 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
 
         let baseWidth = width - leftInset - rightInset
 
-        var textFieldInsets = self.textFieldInsets(metrics: layout.metrics)
-        if layout.additionalSideInsets.right > 0.0 {
-            textFieldInsets.right += layout.additionalSideInsets.right / 3.0
-        }
+        let textFieldInsets = self.textFieldInsets(metrics: layout.metrics)
 
-        var isPaidMessage = false
-        var textBackgroundInset: CGFloat = 0.0
-        let actionButtonsSize: CGSize
-        if let presentationInterfaceState = self.presentationInterfaceState {
-            let isMinimized: Bool
-            let text: String
-            if let sendPaidMessageStars = presentationInterfaceState.sendPaidMessageStars {
-                isMinimized = false
-                let count = max(1, presentationInterfaceState.interfaceState.forwardMessageIds?.count ?? 1)
-                text = "⭐️\(sendPaidMessageStars.value * Int64(count))"
-                isPaidMessage = true
-            } else {
-                isMinimized = !self.isAttachment || inputHasText || self.glass
-                text = presentationInterfaceState.strings.MediaPicker_Send
-            }
-            let actionButtonSide: CGFloat = self.glass ? 40.0 : 44.0
-            actionButtonsSize = self.actionButtons.updateLayout(size: CGSize(width: actionButtonSide, height: self.glass ? 40.0 : minimalHeight), transition: transition, minimized: isMinimized, text: text, interfaceState: presentationInterfaceState)
-            textBackgroundInset = actionButtonsSize.width - actionButtonSide
-        } else {
-            actionButtonsSize = CGSize(width: self.glass ? 40.0 : 44.0, height: self.glass ? 40.0 : minimalHeight)
-        }
-
+        let textBackgroundInset = actionButtonsSize.width - (self.glass ? 40.0 : 44.0)
         let actionButtonsOriginOffset: CGFloat = self.glass ? -6.0 : 0.0
         let actionButtonsYOffset: CGFloat = self.glass ? 0.0 : -1.0
         let actionButtonsFrame = CGRect(origin: CGPoint(x: width - rightInset - actionButtonsSize.width + 1.0 - UIScreenPixel + composeButtonsOffset + actionButtonsOriginOffset, y: panelOriginY + panelHeight - minimalHeight + actionButtonsYOffset), size: actionButtonsSize)
         transition.updateFrame(node: self.actionButtons, frame: actionButtonsFrame)
 
         let textInputHeight = panelHeight - textFieldInsets.top - textFieldInsets.bottom
-        let textInputBackgroundFrame = CGRect(origin: CGPoint(), size: CGSize(width: baseWidth - textFieldInsets.left - textFieldInsets.right + composeButtonsOffset - textBackgroundInset, height: textInputHeight))
+        let textInputBackgroundFrame = CGRect(origin: CGPoint(), size: CGSize(width: max(0.0, baseWidth - textFieldInsets.left - textFieldInsets.right + composeButtonsOffset - textBackgroundInset), height: textInputHeight))
         transition.updateFrame(node: self.textInputContainerBackgroundNode, frame: textInputBackgroundFrame)
 
-        transition.updateFrame(layer: self.textInputBackgroundNode.layer, frame: CGRect(x: leftInset + textFieldInsets.left, y: panelOriginY + textFieldInsets.top, width: baseWidth - textFieldInsets.left - textFieldInsets.right + composeButtonsOffset - textBackgroundInset, height: panelHeight - textFieldInsets.top - textFieldInsets.bottom))
-        transition.updateFrame(layer: self.textInputBackgroundImageNode.layer, frame: CGRect(x: 0.0, y: 0.0, width: baseWidth - textFieldInsets.left - textFieldInsets.right + composeButtonsOffset - textBackgroundInset, height: panelHeight - textFieldInsets.top - textFieldInsets.bottom))
+        transition.updateFrame(layer: self.textInputBackgroundNode.layer, frame: CGRect(x: leftInset + textFieldInsets.left, y: panelOriginY + textFieldInsets.top, width: textInputBackgroundFrame.width, height: textInputHeight))
+        transition.updateFrame(layer: self.textInputBackgroundImageNode.layer, frame: CGRect(x: 0.0, y: 0.0, width: textInputBackgroundFrame.width, height: textInputHeight))
 
         if self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton {
             let aiButton: (button: HighlightTrackingButton, icon: UIImageView)
@@ -1463,7 +1477,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
         }
         transition.updateFrame(node: self.textPlaceholderNode, frame: placeholderFrame)
 
-        return isPaidMessage ? textBackgroundInset : 0.0
+        return self.currentPaidButtonInset
     }
 
     private var skipUpdate = false
@@ -1700,13 +1714,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
     }
 
     private func updateCounterTextNode(transition: ContainedViewLayoutTransition, panelHeight: CGFloat, panelOriginY: CGFloat) {
-        let inputTextMaxLength: Int32?
-        if let maxCaptionLength = self.maxCaptionLength {
-            inputTextMaxLength = maxCaptionLength
-        } else {
-            inputTextMaxLength = nil
-        }
-        if let textInputNode = self.textInputNode, let presentationInterfaceState = self.presentationInterfaceState, let inputTextMaxLength = inputTextMaxLength {
+        if let textInputNode = self.textInputNode, let presentationInterfaceState = self.presentationInterfaceState, let inputTextMaxLength = self.maxCaptionLength {
             let textCount = Int32(textInputNode.textView.text.count)
             let counterColor: UIColor = textCount > inputTextMaxLength ? presentationInterfaceState.theme.chat.inputPanel.panelControlDestructiveColor : presentationInterfaceState.theme.chat.inputPanel.panelControlColor
 
@@ -1858,15 +1866,12 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
         }
 
         let panelHeight = self.updateTextHeight(animated: animated)
-        if self.isAttachment, let panelHeight = panelHeight, let layout = self.validLayout {
+        if self.isAttachment, let panelHeight, let layout = self.validLayout, let interfaceState = self.presentationInterfaceState {
             let leftInset = layout.leftInset + 8.0
             let rightInset = layout.rightInset + 8.0
             let baseWidth = layout.width - leftInset - rightInset
 
-            var textFieldInsets = self.textFieldInsets(metrics: layout.metrics)
-            if layout.additionalSideInsets.right > 0.0 {
-                textFieldInsets.right += layout.additionalSideInsets.right / 3.0
-            }
+            let textFieldInsets = self.textFieldInsets(metrics: layout.metrics)
 
             let textInputFrame = CGRect(
                 x: leftInset + textFieldInsets.left,
@@ -1874,13 +1879,17 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
                 width: baseWidth - textFieldInsets.left - textFieldInsets.right,
                 height: panelHeight - textFieldInsets.top - textFieldInsets.bottom
             )
+            let transition: ContainedViewLayoutTransition = animated ? .animated(duration: 0.2, curve: .easeInOut) : .immediate
+            let buttons = self.measureActionButtons(inputHasText: inputHasText, minimalHeight: self.glass ? 40.0 : 14.0 + calclulateTextFieldMinHeight(interfaceState, glass: false, metrics: layout.metrics), transition: transition)
             let _ = self.updateFieldAndButtonsLayout(
+                actionButtonsSize: buttons,
                 inputHasText: inputHasText,
                 panelHeight: panelHeight,
-                panelOriginY: 0.0,
+                panelOriginY: self.currentPanelOriginY,
                 textInputFrame: textInputFrame,
-                transition: .animated(duration: 0.2, curve: .easeInOut)
+                transition: transition
             )
+            self.updateCounterTextNode(transition: transition, panelHeight: panelHeight, panelOriginY: self.currentPanelOriginY)
         }
     }
 
@@ -1911,12 +1920,11 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
             let leftInset = layout.leftInset + 8.0
             let rightInset = layout.rightInset + 8.0
 
-            let (_, textFieldHeight) = self.calculateTextFieldMetrics(width: layout.width - leftInset - rightInset - layout.additionalSideInsets.right, maxHeight: layout.textFieldMaxHeight, metrics: layout.metrics)
+            let (_, textFieldHeight) = self.calculateTextFieldMetrics(width: layout.width - leftInset - rightInset, maxHeight: layout.textFieldMaxHeight, metrics: layout.metrics)
             let panelContentHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: layout.metrics)
-            let totalHeight = panelContentHeight + self.inputPanelBottomSpacing + self.currentAdditionalInputHeight
-            if self.currentHeight != totalHeight {
-                self.updateHeight(animated)
-                self.heightUpdated?(animated)
+            if self.currentPanelHeight != panelContentHeight {
+                self.requestRelayout(animated: animated)
+                return nil
             }
             return panelContentHeight
         } else {
@@ -1925,7 +1933,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
     }
 
     public func chatInputTextNodeShouldReturn(modifierFlags: UIKeyModifierFlags) -> Bool {
-        if self.actionButtons.sendButton.supernode != nil && !self.actionButtons.sendButton.isHidden && !self.actionButtons.sendButton.alpha.isZero {
+        if !self.actionButtons.isHidden, self.actionButtons.alpha > 0.0, !self.actionButtons.sendButton.isHidden, self.actionButtons.sendButton.alpha > 0.0 {
             self.sendButtonPressed()
         }
         return false
@@ -2349,30 +2357,33 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
         self.invokeAICompose?()
     }
 
-    @objc func sendButtonPressed() {
-        let inputTextMaxLength: Int32?
-        if let maxCaptionLength = self.maxCaptionLength {
-            inputTextMaxLength = maxCaptionLength
-        } else {
-            inputTextMaxLength = nil
-        }
-        if let textInputNode = self.textInputNode, let inputTextMaxLength = inputTextMaxLength {
-            let textCount = Int32(textInputNode.textView.text.count)
-            let remainingCount = inputTextMaxLength - textCount
-
-            if remainingCount < 0 {
+    private func validateSend() -> Bool {
+        guard self.actionButtons.isUserInteractionEnabled else { return false }
+        if let limit = self.maxCaptionLength, let textInputNode = self.textInputNode, textInputNode.textView.text.count > Int(limit) {
+            if !UIAccessibility.isReduceMotionEnabled {
                 textInputNode.layer.addShakeAnimation()
-                self.hapticFeedback.error()
-                return
             }
+            self.hapticFeedback.error()
+            return false
         }
+        return true
+    }
+
+    // Menu actions may outlive the selection or caption they were opened for.
+    public func sendMessage(_ mode: AttachmentTextInputPanelSendMode, _ parameters: ChatSendMessageActionSheetController.SendParameters?) {
+        guard self.validateSend() else { return }
+        self.onSendMessage(mode, parameters)
+    }
+
+    @objc func sendButtonPressed() {
+        guard self.validateSend() else { return }
         if let sendPressed = self.sendPressed, let presentationInterfaceState = self.effectivePresentationInterfaceState?() {
             let _ = self.dismissInput()
             let effectiveInputText = presentationInterfaceState.interfaceState.composeInputState.inputText
             sendPressed(effectiveInputText)
             return
         }
-        self.sendMessage(.generic, nil)
+        self.onSendMessage(.generic, nil)
     }
 
     @objc func textInputBackgroundViewTap(_ recognizer: UITapGestureRecognizer) {

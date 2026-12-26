@@ -20,7 +20,7 @@ final class HorizontalTabsAccessibilityTests: XCTestCase {
         let componentView = ComponentView<Empty>()
         let _ = componentView.update(
             transition: .immediate,
-            component: AnyComponent(HorizontalTabsComponent(context: nil, theme: defaultDarkPresentationTheme, tabs: tabs, selectedTab: AnyHashable(selectedIndex), isEditing: false)),
+            component: AnyComponent(HorizontalTabsComponent(context: nil, theme: defaultDarkPresentationTheme, tabs: tabs, selectedTab: AnyHashable(selectedIndex), isEditing: false, listsFontSizeBase: 17.0)),
             environment: {},
             containerSize: CGSize(width: 370.0, height: 44.0)
         )
@@ -52,6 +52,21 @@ final class HorizontalTabsAccessibilityTests: XCTestCase {
         }
     }
     
+    func testVoiceOverFramesCoverTheSameSlotsAsTaps() {
+        let (host, view) = self.makeView(titles: ["A", "B", "C"], selectedIndex: 1)
+        withExtendedLifetime(host) {
+            let elements = (view.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+            XCTAssertEqual(elements.count, 3)
+            for (index, element) in elements.enumerated() {
+                let frame = element.accessibilityFrameInContainerSpace
+                XCTAssertGreaterThan(frame.width, 100.0)
+                for x in [frame.minX + 1, frame.midX, frame.maxX - 1] {
+                    XCTAssertEqual(view.tabId(at: CGPoint(x: x, y: frame.midY)), AnyHashable(index))
+                }
+            }
+        }
+    }
+
     func testActivationRunsTheTabAction() {
         var activated: [Int] = []
         let (host, view) = self.makeView(titles: ["All", "Forums", "Unread"], selectedIndex: 0, actions: [{ activated.append(0) }, { activated.append(1) }, { activated.append(2) }])
@@ -77,7 +92,7 @@ final class HorizontalTabsAccessibilityTests: XCTestCase {
             accessibilityValue: "267 unread messages"
         )
         let componentView = ComponentView<Empty>()
-        let _ = componentView.update(transition: .immediate, component: AnyComponent(HorizontalTabsComponent(context: nil, theme: defaultDarkPresentationTheme, tabs: [tab], selectedTab: nil, isEditing: false)), environment: {}, containerSize: CGSize(width: 370.0, height: 44.0))
+        let _ = componentView.update(transition: .immediate, component: AnyComponent(HorizontalTabsComponent(context: nil, theme: defaultDarkPresentationTheme, tabs: [tab], selectedTab: nil, isEditing: false, listsFontSizeBase: 17.0)), environment: {}, containerSize: CGSize(width: 370.0, height: 44.0))
         let described = (componentView.view!.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
         XCTAssertEqual(described.map { $0.accessibilityValue }, ["267 unread messages"])
     }
@@ -90,7 +105,7 @@ final class HorizontalTabsAccessibilityTests: XCTestCase {
             HorizontalTabsComponent.Tab(id: AnyHashable(1), content: .title(HorizontalTabsComponent.Tab.Title(text: "Forums", entities: [], enableAnimations: false)), badge: nil, action: {}, deleteAction: { deleted += 1 }, deleteAccessibilityLabel: "Delete")
         ]
         let componentView = ComponentView<Empty>()
-        let _ = componentView.update(transition: .immediate, component: AnyComponent(HorizontalTabsComponent(context: nil, theme: defaultDarkPresentationTheme, tabs: tabs, selectedTab: AnyHashable(0), isEditing: true)), environment: {}, containerSize: CGSize(width: 370.0, height: 44.0))
+        let _ = componentView.update(transition: .immediate, component: AnyComponent(HorizontalTabsComponent(context: nil, theme: defaultDarkPresentationTheme, tabs: tabs, selectedTab: AnyHashable(0), isEditing: true, listsFontSizeBase: 17.0)), environment: {}, containerSize: CGSize(width: 370.0, height: 44.0))
         let view = componentView.view as! HorizontalTabsComponent.View
         let elements = (view.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
         XCTAssertEqual(elements.count, 2)
@@ -109,7 +124,7 @@ final class HorizontalTabsAccessibilityTests: XCTestCase {
             HorizontalTabsComponent.Tab(id: AnyHashable(1), content: .title(HorizontalTabsComponent.Tab.Title(text: "Forums", entities: [], enableAnimations: false)), badge: nil, action: {})
         ]
         let componentView = ComponentView<Empty>()
-        let _ = componentView.update(transition: .immediate, component: AnyComponent(HorizontalTabsComponent(context: nil, theme: defaultDarkPresentationTheme, tabs: tabs, selectedTab: AnyHashable(0), isEditing: false)), environment: {}, containerSize: CGSize(width: 370.0, height: 44.0))
+        let _ = componentView.update(transition: .immediate, component: AnyComponent(HorizontalTabsComponent(context: nil, theme: defaultDarkPresentationTheme, tabs: tabs, selectedTab: AnyHashable(0), isEditing: false, listsFontSizeBase: 17.0)), environment: {}, containerSize: CGSize(width: 370.0, height: 44.0))
         let view = componentView.view as! HorizontalTabsComponent.View
         let elements = (view.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
         XCTAssertEqual(elements.count, 2)

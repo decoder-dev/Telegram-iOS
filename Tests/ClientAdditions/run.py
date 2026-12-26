@@ -131,6 +131,11 @@ class WiringTests(unittest.TestCase):
 
 
 def swift_tests():
+    panel = "submodules/AttachmentTextInputPanelNode/Sources/AttachmentTextInputPanelNode.swift"
+    caption_widths = declaration(panel, "func attachmentTextWidths(")
+    panel_source = read(panel)
+    validation = panel_source[panel_source.index("    private func validateSend()"):panel_source.index("    @objc func sendButtonPressed()")]
+    modes = declaration("submodules/AccountContext/Sources/PeerSelectionController.swift", "public enum AttachmentTextInputPanelSendMode")
     tabs_path = "submodules/TelegramUI/Components/HorizontalTabsComponent/Sources/HorizontalTabsComponent.swift"
     fill_slots = declaration(tabs_path, "func horizontalTabsFillSlotWidths(")
     search_slots = declaration(tabs_path, "func searchFilterSlotWidths(")
@@ -157,6 +162,50 @@ enum ForkExtrasControllerFocus: Equatable {
 }
 '''
     tests = r'''
+for width: CGFloat in [280, 320, 393, 430] {
+    for price: CGFloat in [0, 40, 100] {
+        let field = attachmentTextWidths(base: width - 16, fieldInsets: 53 + 6, paidInset: price, internalInsets: 26)
+        precondition(field.container == width - 75 - price)
+        precondition(field.text == field.container - 26)
+    }
+}
+precondition(attachmentTextWidths(base: 44, fieldInsets: 53, paidInset: 52, internalInsets: 26).text == 1)
+enum UIAccessibility { static var isReduceMotionEnabled = false }
+enum ChatSendMessageActionSheetController { typealias SendParameters = Int }
+final class CaptionHarness {
+    var isUserInteractionEnabled = true
+    var actionButtons: CaptionHarness { self }
+    var textInputNode: CaptionHarness? { self }
+    var textView: CaptionHarness { self }
+    var layer: CaptionHarness { self }
+    var hapticFeedback: CaptionHarness { self }
+    var maxCaptionLength: Int32? = 2
+    var text = "🇷🇺👍🏽"
+    var shakes = 0, errors = 0, sent = 0
+    func error() { errors += 1 }
+    func addShakeAnimation() { shakes += 1 }
+    func onSendMessage(_ mode: AttachmentTextInputPanelSendMode, _ parameters: Int?) {
+        precondition(parameters == 42)
+        sent += 1
+    }
+''' + validation + r'''
+}
+for mode: AttachmentTextInputPanelSendMode in [.generic, .silent, .schedule, .whenOnline] {
+    let harness = CaptionHarness()
+    harness.isUserInteractionEnabled = false
+    harness.sendMessage(mode, 42)
+    precondition(harness.sent == 0)
+    harness.isUserInteractionEnabled = true
+    harness.sendMessage(mode, 42)
+    precondition(harness.sent == 1)
+    harness.text += "!"
+    for reduced in [false, true] {
+        UIAccessibility.isReduceMotionEnabled = reduced
+        harness.sendMessage(mode, 42)
+    }
+    precondition(harness.sent == 1 && harness.shakes == 1 && harness.errors == 2)
+}
+print("Attachment width, disabled selection and four send modes passed")
 // Chats, channels, apps, posts + NEW, then media and files.
 let filters: [CGFloat] = [72, 89, 128, 113, 81, 85]
 let slots = searchFilterSlotWidths(itemWidths: filters, availableWidth: 362, compact: false)!
@@ -270,7 +319,7 @@ print("Audio settings migration/round trips, navigation-only links, round video 
 '''
     with tempfile.TemporaryDirectory(prefix="banana-additions-") as tmp:
         path = pathlib.Path(tmp) / "main.swift"
-        path.write_text("\n\n".join([fixture, fill_slots, search_slots, accessory, swipe, sheet, title_layout, media, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
+        path.write_text("\n\n".join([fixture, caption_widths, modes, fill_slots, search_slots, accessory, swipe, sheet, title_layout, media, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
         subprocess.run(["swift", str(path)], check=True)
         for source in [
             "submodules/SettingsUI/Sources/BananaSettingsLinks.swift",

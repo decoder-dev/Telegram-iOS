@@ -2439,7 +2439,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
                 textInputPanelNode.isAIEnabled = true
             }
             textInputPanelNode.interfaceInteraction = self.interfaceInteraction
-            textInputPanelNode.sendMessage = { [weak self] mode, messageEffect in
+            textInputPanelNode.onSendMessage = { [weak self] mode, messageEffect in
                 if let strongSelf = self {
                     strongSelf.sendMessagePressed(mode, messageEffect)
                 }

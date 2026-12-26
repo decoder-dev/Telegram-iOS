@@ -126,6 +126,7 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
     }
     
     public func animateIn(transition: ContainedViewLayoutTransition) {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
         transition.animatePositionAdditive(layer: self.iconNode.layer, offset: CGPoint(x: -22.0, y: 18.0))
     }
     
@@ -193,7 +194,7 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
     }
     
     func updateAccessibility() {
-        self.accessibilityTraits = .button
+        self.accessibilityTraits = self.isUserInteractionEnabled ? .button : [.button, .notEnabled]
         self.accessibilityLabel = self.strings.MediaPicker_Send
         self.accessibilityHint = nil
     }

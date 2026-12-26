@@ -741,6 +741,13 @@ public final class HorizontalTabsComponent: Component {
             tab.action()
         }
         
+        private func tabAccessibilityFrame(for itemView: ItemView, id: Tab.Id) -> CGRect {
+            if id == self.reorderingItem {
+                return itemView.selectionFrame
+            }
+            return self.scrollView.convert(itemView.selectionFrame, to: self)
+        }
+
         override public var accessibilityElements: [Any]? {
             get {
                 guard let component = self.component else {
@@ -771,7 +778,7 @@ public final class HorizontalTabsComponent: Component {
                     element.accessibilityLabel = label
                     element.accessibilityValue = tab.accessibilityValue ?? tab.badge?.title
                     element.accessibilityTraits = tab.id == component.selectedTab ? [.button, .selected] : [.button]
-                    element.accessibilityFrameInContainerSpace = regularView.convert(regularView.bounds, to: self)
+                    element.accessibilityFrameInContainerSpace = self.tabAccessibilityFrame(for: itemView, id: tab.id)
                     element.activate = { [weak self] in
                         self?.select(tab: tab)
                     }
@@ -779,7 +786,9 @@ public final class HorizontalTabsComponent: Component {
                         guard let self, let regularView, regularView.isDescendant(of: self.scrollView) else {
                             return
                         }
-                        self.scrollView.scrollRectToVisible(regularView.convert(regularView.bounds, to: self.scrollView).insetBy(dx: -16.0, dy: 0.0), animated: true)
+                        guard let frame = self.itemViews[tab.id]?.selectionFrame else { return }
+                        let margin = min(16.0, max(0.0, (self.scrollView.bounds.width - frame.width) * 0.5))
+                        self.scrollView.scrollRectToVisible(frame.insetBy(dx: -margin, dy: 0.0), animated: !UIAccessibility.isReduceMotionEnabled)
                     }
                     var customActions: [UIAccessibilityCustomAction] = []
                     if let deleteAction = tab.deleteAction, let deleteAccessibilityLabel = tab.deleteAccessibilityLabel {
@@ -844,6 +853,16 @@ public final class HorizontalTabsComponent: Component {
         private func updateScrolling(transition: ComponentTransition) {
             guard let component = self.component, let layoutData = self.layoutData else {
                 return
+            }
+            // The label may be much narrower than its tap target, and VoiceOver caches elements while scrolling.
+            for (id, element) in self.accessibilityTabElements {
+                if let item = self.itemViews[id] {
+                    element.accessibilityFrameInContainerSpace = self.tabAccessibilityFrame(for: item, id: id)
+                } else {
+                    element.activate = nil
+                    element.didBecomeFocused = nil
+                    element.accessibilityCustomActions = nil
+                }
             }
             var isLifted = self.temporaryLiftTimer != nil
             if !component.liftWhileSwitching || layoutData.isSelectionHidden {
