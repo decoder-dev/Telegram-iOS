@@ -47,6 +47,21 @@ class WiringTests(unittest.TestCase):
         self.assertIn("reduceMotionStatusDidChangeNotification", dot)
         self.assertIn("guard self.recordingVisible, self.window != nil", dot)
 
+    def test_story_header_forwards_offline_state_and_shares_diagnostics(self):
+        root = "submodules/TelegramUI/Components/"
+        header = read(root + "ChatListHeaderComponent/Sources/ChatListHeaderComponent.swift")
+        stories = read(root + "Stories/StoryPeerListComponent/Sources/StoryPeerListComponent.swift")
+        indicator = read(root + "Stories/StoryPeerListComponent/Sources/TitleActivityIndicatorComponent.swift")
+        self.assertIn("chatListTitle?.waitingForNetwork", header)
+        self.assertIn("lhs.waitingForNetwork != rhs.waitingForNetwork", stories)
+        self.assertIn("self.indicatorIsOffline = component.waitingForNetwork", stories)
+        self.assertIn("waitingForNetwork: self.indicatorIsOffline", stories)
+        self.assertIn("self.indicator.isHidden = component.waitingForNetwork", indicator)
+        self.assertIn("self.offlineIcon.isHidden = !component.waitingForNetwork", indicator)
+        for source in [stories, read(root + "ChatListTitleView/Sources/ChatListTitleView.swift")]:
+            self.assertIn("ChatListConnectionButton(frame:", source)
+            self.assertIn("self.connectionButton.update(", source)
+
     def test_connection_hint_refreshes_on_language_change(self):
         title = read("submodules/TelegramUI/Components/ChatListTitleView/Sources/ChatListTitleView.swift")
         strings = title.split("public var strings: PresentationStrings {", 1)[1].split("\n    }", 1)[0]

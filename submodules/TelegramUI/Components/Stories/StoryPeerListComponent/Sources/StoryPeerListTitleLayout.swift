@@ -40,6 +40,21 @@ public enum StoryPeerListTitleLayout {
         return StoryPeerListTitleLayout.contentOrigin(containerWidth: containerWidth, contentWidth: titleWidth, minX: minX, maxX: maxX)
     }
 
+    /// Reserve the same space for the offline glyph and spinner. Include both
+    /// margins and the lock before truncating, so the final fit check agrees.
+    static func networkTextWidth(minX: CGFloat, maxX: CGFloat, hasLock: Bool) -> CGFloat {
+        let available = availableContentWidth(minX: minX, maxX: maxX)
+        return max(1.0, floor(available - 22.0 - 6.0 - (hasLock ? 20.0 : 0.0)))
+    }
+
+    static func networkHitFrame(indicator: CGRect, minX: CGFloat, maxX: CGFloat, hasLock: Bool) -> CGRect {
+        // Leave a two-point gap before the lock button.
+        let limit = hasLock ? min(maxX, indicator.maxX + 2.0) : maxX
+        let width = min(44.0, max(0.0, limit - minX))
+        let x = max(minX, min(indicator.midX - width * 0.5, limit - width))
+        return CGRect(x: x, y: indicator.midY - 22.0, width: width, height: 44.0)
+    }
+
     /// Whether the title's text fits, given the content's width with it.
     static func showsTitleText(contentWidth: CGFloat, minX: CGFloat, maxX: CGFloat) -> Bool {
         return contentWidth <= StoryPeerListTitleLayout.availableContentWidth(minX: minX, maxX: maxX)

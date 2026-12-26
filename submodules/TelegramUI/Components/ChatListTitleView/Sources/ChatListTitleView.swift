@@ -81,8 +81,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
     private weak var lockSnapshotView: UIView?
     private let activityIndicator: ActivityIndicator
     private let offlineIcon = UIImageView(image: UIImage(systemName: "wifi.slash"))
-    private let connectionButton = UIButton(type: .custom)
-    private var connectionDelay: DispatchWorkItem?
+    private let connectionButton = ChatListConnectionButton(frame: .zero)
     private let buttonView: HighlightTrackingButton
     private let proxyNode: ChatTitleProxyNode
     private let proxyButton: HighlightTrackingButton
@@ -117,9 +116,6 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
             self.buttonView.accessibilityLabel = self.title.text
             self.activityIndicator.isHidden = !title.activity || title.waitingForNetwork
             self.offlineIcon.isHidden = !title.activity || !title.waitingForNetwork
-            if oldValue.activity != title.activity {
-                self.updateConnectionDelay()
-            }
            
             self.proxyButton.isHidden = !self.title.hasProxy
             if self.title.connectsViaProxy {
@@ -330,8 +326,9 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         self.addSubnode(self.proxyNode)
         self.addSubview(self.lockView)
         self.addSubview(self.buttonView)
-        self.connectionButton.isHidden = true
-        self.connectionButton.addTarget(self, action: #selector(self.openConnectionSettings), for: .touchUpInside)
+        self.connectionButton.visibilityChanged = { [weak self] in
+            self?.updateTitleAccessibility()
+        }
         self.addSubview(self.connectionButton)
         self.addSubview(self.proxyButton)
         
@@ -560,38 +557,13 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         return resultFrame
     }
     
-    public override func didMoveToWindow() {
-        super.didMoveToWindow()
-        self.updateConnectionDelay()
-    }
-
-    private func updateConnectionDelay() {
-        self.connectionDelay?.cancel()
-        self.connectionDelay = nil
-        self.connectionButton.isHidden = true
-        self.updateConnectionAccessibility()
-        guard self.window != nil, self.title.activity else { return }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.title.activity, self.window != nil else { return }
-            self.connectionButton.isHidden = false
-            self.updateConnectionAccessibility()
-        }
-        self.connectionDelay = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: work)
-    }
-
     private func updateConnectionAccessibility() {
-        self.titleNode.isAccessibilityElement = self.connectionButton.isHidden && !self.title.isPasscodeSet && !self.title.text.isEmpty
-        let label = self.strings.baseLanguageCode.hasPrefix("ru") ? "Проверка подключения" : "Connection Check"
-        self.connectionButton.accessibilityLabel = self.title.isPasscodeSet ? label : self.title.text
-        self.connectionButton.accessibilityHint = self.title.isPasscodeSet ? nil : label
-        self.connectionButton.accessibilityTraits = self.title.isPasscodeSet ? .button : [.button, .header]
+        self.connectionButton.update(context: self.context, active: self.title.activity, strings: self.strings, title: self.title.isPasscodeSet ? nil : self.title.text)
+        self.updateTitleAccessibility()
     }
 
-    @objc private func openConnectionSettings() {
-        guard self.title.activity, !self.connectionButton.isHidden else { return }
-        let shared = self.context.sharedContext
-        shared.openExternalUrl(context: self.context, urlContext: .generic, url: "tg://settings/bananagram/network/139", forceExternal: false, presentationData: shared.currentPresentationData.with { $0 }, navigationController: shared.mainWindow?.viewController as? NavigationController, dismissInput: {})
+    private func updateTitleAccessibility() {
+        self.titleNode.isAccessibilityElement = self.connectionButton.isHidden && !self.title.isPasscodeSet && !self.title.text.isEmpty
     }
 
     @objc private func buttonPressed() {

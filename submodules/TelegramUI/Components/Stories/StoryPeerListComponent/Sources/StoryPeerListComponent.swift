@@ -49,6 +49,7 @@ public final class StoryPeerListComponent: Component {
     public let title: String
     public let titleHasLock: Bool
     public let titleHasActivity: Bool
+    public let waitingForNetwork: Bool
     public let titlePeerStatus: PeerStatus?
     public let centeredTitle: Bool
     public let minTitleX: CGFloat
@@ -74,6 +75,7 @@ public final class StoryPeerListComponent: Component {
         title: String,
         titleHasLock: Bool,
         titleHasActivity: Bool,
+        waitingForNetwork: Bool = false,
         titlePeerStatus: PeerStatus?,
         centeredTitle: Bool = false,
         minTitleX: CGFloat,
@@ -98,6 +100,7 @@ public final class StoryPeerListComponent: Component {
         self.title = title
         self.titleHasLock = titleHasLock
         self.titleHasActivity = titleHasActivity
+        self.waitingForNetwork = waitingForNetwork
         self.titlePeerStatus = titlePeerStatus
         self.centeredTitle = centeredTitle
         self.minTitleX = minTitleX
@@ -136,7 +139,7 @@ public final class StoryPeerListComponent: Component {
         if lhs.titleHasLock != rhs.titleHasLock {
             return false
         }
-        if lhs.titleHasActivity != rhs.titleHasActivity {
+        if lhs.titleHasActivity != rhs.titleHasActivity || lhs.waitingForNetwork != rhs.waitingForNetwork {
             return false
         }
         if lhs.titlePeerStatus != rhs.titlePeerStatus {
@@ -240,25 +243,28 @@ public final class StoryPeerListComponent: Component {
         let fromFraction: CGFloat
         let toFraction: CGFloat
         let imageView: UIImageView
+        let fadeOnly: Bool
         
         init(
             duration: Double,
             startTime: Double,
             fromFraction: CGFloat,
             toFraction: CGFloat,
-            imageView: UIImageView
+            imageView: UIImageView,
+            fadeOnly: Bool = false
         ) {
             self.duration = duration
             self.startTime = startTime
             self.fromFraction = fromFraction
             self.toFraction = toFraction
             self.imageView = imageView
+            self.fadeOnly = fadeOnly
         }
         
         func interpolatedFraction(at timestamp: Double, effectiveFromFraction: CGFloat, toFraction: CGFloat) -> CGFloat {
             var rawProgress = CGFloat((timestamp - self.startTime) / self.duration)
             rawProgress = max(0.0, min(1.0, rawProgress))
-            let progress = listViewAnimationCurveSystem(rawProgress)
+            let progress = self.fadeOnly ? rawProgress * rawProgress * (3.0 - 2.0 * rawProgress) : listViewAnimationCurveSystem(rawProgress)
             
             return effectiveFromFraction * (1.0 - progress) + toFraction * progress
         }
@@ -322,13 +328,10 @@ public final class StoryPeerListComponent: Component {
     }
     
     private struct TitleState: Equatable {
-        var text: String
-        var color: UIColor
-        
-        init(text: String, color: UIColor) {
-            self.text = text
-            self.color = color
-        }
+        let text: String
+        let color: UIColor
+        let width: CGFloat
+        let fontSize: CGFloat
     }
     
     public final class View: UIView, UIScrollViewDelegate {
@@ -344,6 +347,8 @@ public final class StoryPeerListComponent: Component {
         private var visibleItems: [EnginePeer.Id: VisibleItem] = [:]
         private var visibleCollapsableItems: [EnginePeer.Id: VisibleItem] = [:]
         
+        private let connectionButton = ChatListConnectionButton(frame: .zero)
+        private var indicatorIsOffline = false
         private var titleIndicatorView: ComponentView<Empty>?
         
         private var titleLockView: ChatListTitleLockView?
@@ -447,6 +452,7 @@ public final class StoryPeerListComponent: Component {
             self.addSubview(self.scrollView)
             self.addSubview(self.scrollContainerView)
             self.addSubview(self.collapsedButton)
+            self.addSubview(self.connectionButton)
             self.titleTextContainer.isUserInteractionEnabled = false
             self.addSubview(self.titleTextContainer)
             self.titleTextContainer.addSubview(self.titleView)
@@ -818,7 +824,7 @@ public final class StoryPeerListComponent: Component {
                         animationRenderer: component.context.animationRenderer,
                         content: statusContent,
                         particleColor: particleColor,
-                        isVisibleForAnimations: true,
+                        isVisibleForAnimations: !component.titleHasActivity && !UIAccessibility.isReduceMotionEnabled,
                         action: { [weak self] in
                             guard let self, let component = self.component, let titleIconView = self.titleIconView?.view else {
                                 return
@@ -1546,6 +1552,10 @@ public final class StoryPeerListComponent: Component {
                 titleContentOffset = centeredTitleOffset
             }
             
+            // Preserve the outgoing glyph until its fade ends, including offline → online.
+            if component.titleHasActivity {
+                self.indicatorIsOffline = component.waitingForNetwork
+            }
             var titleIndicatorSize: CGSize?
             if collapsedState.activityFraction != 0.0 {
                 let titleIndicatorView: ComponentView<Empty>
@@ -1558,7 +1568,8 @@ public final class StoryPeerListComponent: Component {
                 let titleIndicatorSizeValue = titleIndicatorView.update(
                     transition: .immediate,
                     component: AnyComponent(TitleActivityIndicatorComponent(
-                        color: component.theme.rootController.navigationBar.buttonColor
+                        color: component.theme.rootController.navigationBar.buttonColor,
+                        waitingForNetwork: self.indicatorIsOffline
                     )),
                     environment: {},
                     containerSize: CGSize(width: collapsedItemWidth, height: collapsedItemWidth)
@@ -1574,6 +1585,8 @@ public final class StoryPeerListComponent: Component {
                 if titleIndicatorView.superview == nil {
                     self.addSubview(titleIndicatorView)
                 }
+                // Only the indicator opens diagnostics. The title still opens stories or locks the app.
+                self.connectionButton.frame = StoryPeerListTitleLayout.networkHitFrame(indicator: titleIndicatorFrame, minX: component.minTitleX, maxX: component.maxTitleX, hasLock: component.titleHasLock)
                 titleIndicatorView.center = titleIndicatorFrame.center
                 titleIndicatorView.bounds = CGRect(origin: CGPoint(), size: titleIndicatorFrame.size)
                 
@@ -1602,7 +1615,7 @@ public final class StoryPeerListComponent: Component {
                 
                 self.titleView.alpha = titleFraction * titleTextFraction
                 
-                let titleScale: CGFloat = titleFraction * 1.0 + (1.0 - titleFraction) * 0.3
+                let titleScale: CGFloat = self.titleViewAnimation?.fadeOnly == true ? 1.0 : 0.3 + titleFraction * 0.7
                 self.titleView.layer.transform = CATransform3DMakeScale(titleScale, titleScale, 1.0)
             }
             
@@ -1631,7 +1644,9 @@ public final class StoryPeerListComponent: Component {
                     self.addSubview(titleLockButton)
                     titleLockButton.addTarget(self, action: #selector(self.titleLockButtonPressed), for: .touchUpInside)
                 }
-                titleLockButton.frame = CGRect(origin: CGPoint(x: lockFrame.minX - 4.0, y: titleFrame.minY - 4.0), size: CGSize(width: titleFrame.minX + titleFrame.width * titleTextFraction - lockFrame.minX + 4.0, height: titleFrame.height + 8.0))
+                let lockHitX = max(component.minTitleX, lockFrame.minX - 4.0)
+                let lockHitEnd = min(component.maxTitleX, titleFrame.minX + titleFrame.width * titleTextFraction)
+                titleLockButton.frame = CGRect(x: lockHitX, y: titleFrame.midY - 22.0, width: max(0.0, lockHitEnd - lockHitX), height: 44.0)
             } else if let titleLockView = self.titleLockView {
                 self.titleLockView = nil
                 titleLockView.removeFromSuperview()
@@ -1649,7 +1664,7 @@ public final class StoryPeerListComponent: Component {
                     
                     disappearingTitleView.imageView.alpha = titleFraction * titleTextFraction
                     
-                    let titleScale: CGFloat = titleFraction * 1.0 + (1.0 - titleFraction) * 0.3
+                    let titleScale: CGFloat = disappearingTitleView.fadeOnly ? 1.0 : 0.3 + titleFraction * 0.7
                     disappearingTitleView.imageView.layer.transform = CATransform3DMakeScale(titleScale, titleScale, 1.0)
                 }
             }
@@ -1679,7 +1694,7 @@ public final class StoryPeerListComponent: Component {
         }
         
         override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-            if self.alpha.isZero {
+            if self.alpha < 0.01 || self.isHidden || !self.isUserInteractionEnabled {
                 return nil
             }
             
@@ -1695,6 +1710,10 @@ public final class StoryPeerListComponent: Component {
                 }
             }
             
+            if let result = self.connectionButton.hitTest(self.convert(point, to: self.connectionButton), with: event) {
+                return result
+            }
+
             var result: UIView?
             for view in self.subviews.reversed() {
                 if let resultValue = view.hitTest(self.convert(point, to: view), with: event), resultValue.isUserInteractionEnabled {
@@ -1781,18 +1800,29 @@ public final class StoryPeerListComponent: Component {
                 useAnimation = true
             }
             
-            if let animationHint, animationHint.disableAnimations {
+            if UIAccessibility.isReduceMotionEnabled || animationHint?.disableAnimations == true || animationHint?.duration == 0.0 {
+                self.titleViewAnimation = nil
+                self.titleTextAnimation = nil
+                self.showsTitleText = nil
+                self.titleOriginOffsetCurve = nil
+                self.expandedTitleOriginOffsetCurve = nil
+                for outgoing in self.disappearingTitleViews {
+                    outgoing.imageView.removeFromSuperview()
+                }
+                self.disappearingTitleViews.removeAll()
                 useAnimation = false
                 self.animationState = nil
             }
             
             let timestamp = CACurrentMediaTime()
             if let previousComponent = self.component, useAnimation {
+                let networkChange = (component.titleHasActivity || previousComponent.titleHasActivity) && component.title != previousComponent.title
                 let duration: Double
-                if let durationValue = animationHint?.duration {
-                    duration = durationValue
-                } else if component.titleHasActivity && previousComponent.titleHasActivity && component.title != previousComponent.title && component.unlocked == previousComponent.unlocked {
+                if networkChange && component.titleHasActivity && previousComponent.titleHasActivity && component.unlocked == previousComponent.unlocked && animationHint?.allowAvatarsExpansionUpdated != true {
+                    // A change of status should not inherit a long navigation spring.
                     duration = 0.16
+                } else if let durationValue = animationHint?.duration, durationValue > 0.0 {
+                    duration = durationValue
                 } else if component.unlocked {
                     duration = 0.35
                 } else {
@@ -1809,6 +1839,13 @@ public final class StoryPeerListComponent: Component {
                         )
                     }
                     
+                    if networkChange {
+                        // A burst of state updates should never stack three labels on top of each other.
+                        for outgoing in self.disappearingTitleViews {
+                            outgoing.imageView.removeFromSuperview()
+                        }
+                        self.disappearingTitleViews.removeAll()
+                    }
                     if let previousImage = self.titleView.image {
                         let previousImageView = UIImageView(image: previousImage)
                         previousImageView.layer.anchorPoint = self.titleView.layer.anchorPoint
@@ -1817,7 +1854,8 @@ public final class StoryPeerListComponent: Component {
                             startTime: timestamp,
                             fromFraction: fromFraction,
                             toFraction: 0.0,
-                            imageView: previousImageView
+                            imageView: previousImageView,
+                            fadeOnly: networkChange
                         ))
                         self.titleTextContainer.insertSubview(previousImageView, belowSubview: self.titleView)
                     }
@@ -1827,7 +1865,8 @@ public final class StoryPeerListComponent: Component {
                         startTime: timestamp,
                         fromFraction: 0.0,
                         toFraction: 1.0,
-                        imageView: self.titleView
+                        imageView: self.titleView,
+                        fadeOnly: networkChange
                     )
                 }
                 
@@ -1877,16 +1916,27 @@ public final class StoryPeerListComponent: Component {
             self.component = component
             self.state = state
             
-            let updatedTitleState = TitleState(text: component.title, color: component.theme.rootController.navigationBar.primaryTextColor)
-            if self.titleState != updatedTitleState || previousComponent?.centeredTitle != component.centeredTitle || previousComponent?.minTitleX != component.minTitleX || previousComponent?.maxTitleX != component.maxTitleX || previousComponent?.titlePeerStatus != component.titlePeerStatus {
+            if previousComponent?.titleHasActivity != component.titleHasActivity || previousComponent?.strings !== component.strings || previousComponent?.context !== component.context {
+                self.connectionButton.update(context: component.context, active: component.titleHasActivity, strings: component.strings, title: nil)
+            }
+
+            let textWidth = component.titleHasActivity
+                ? StoryPeerListTitleLayout.networkTextWidth(minX: component.minTitleX, maxX: component.maxTitleX, hasLock: component.titleHasLock)
+                : max(1.0, component.maxTitleX - component.minTitleX - 46.0)
+            let updatedTitleState = TitleState(
+                text: component.title,
+                color: component.theme.rootController.navigationBar.primaryTextColor,
+                width: textWidth,
+                fontSize: component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize
+            )
+            if self.titleState != updatedTitleState {
                 self.titleState = updatedTitleState
-                
                 let attributedText = NSAttributedString(string: updatedTitleState.text, attributes: [
-                    NSAttributedString.Key.font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize),
-                    NSAttributedString.Key.foregroundColor: component.theme.rootController.navigationBar.primaryTextColor
+                    NSAttributedString.Key.font: Font.semibold(updatedTitleState.fontSize),
+                    NSAttributedString.Key.foregroundColor: updatedTitleState.color
                 ])
-                
-                let cachedLayout = TextNode.calculateLayout(attributedString: attributedText, minimumNumberOfLines: 1, maximumNumberOfLines: 1, truncationType: .end, backgroundColor: nil, constrainedSize: CGSize(width: max(0.0, component.maxTitleX - component.minTitleX - 46.0), height: 100.0), alignment: .left, verticalAlignment: .middle, lineSpacingFactor: 0.0, cutout: nil, insets: UIEdgeInsets(), lineColor: nil, textShadowColor: nil, textShadowBlur: nil, textStroke: nil, displaySpoilers: false, displayEmbeddedItemsUnderSpoilers: false, customTruncationToken: nil)
+
+                let cachedLayout = TextNode.calculateLayout(attributedString: attributedText, minimumNumberOfLines: 1, maximumNumberOfLines: 1, truncationType: .end, backgroundColor: nil, constrainedSize: CGSize(width: textWidth, height: 100.0), alignment: .left, verticalAlignment: .middle, lineSpacingFactor: 0.0, cutout: nil, insets: UIEdgeInsets(), lineColor: nil, textShadowColor: nil, textShadowBlur: nil, textStroke: nil, displaySpoilers: false, displayEmbeddedItemsUnderSpoilers: false, customTruncationToken: nil)
 
                 let renderer = UIGraphicsImageRenderer(bounds: CGRect(origin: CGPoint(), size: cachedLayout.size))
                 let image = renderer.image { context in

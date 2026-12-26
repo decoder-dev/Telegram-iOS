@@ -510,6 +510,7 @@ public final class ChatListHeaderComponent: Component {
                         title: primaryTitle,
                         titleHasLock: primaryTitleHasLock,
                         titleHasActivity: primaryTitleHasActivity,
+                        waitingForNetwork: component.primaryContent?.chatListTitle?.waitingForNetwork ?? false,
                         titlePeerStatus: primaryTitlePeerStatus,
                         minTitleX: navigationBarView.primaryCenterContentInsets.left,
                         maxTitleX: centeredContentFrame.width - navigationBarView.primaryCenterContentInsets.right,

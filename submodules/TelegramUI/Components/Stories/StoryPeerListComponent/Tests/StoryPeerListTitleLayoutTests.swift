@@ -3,6 +3,32 @@ import CoreGraphics
 
 /// The chat list header's collapsed content (stories or spinner, then the title) between the bar's buttons.
 final class StoryPeerListTitleLayoutTests: XCTestCase {
+    func testNetworkTitleReservesIndicatorAndLockBeforeTruncating() {
+        for width in 64 ... 390 {
+            let right = narrowMinX + CGFloat(width)
+            for locked in [false, true] {
+                let textWidth = StoryPeerListTitleLayout.networkTextWidth(minX: narrowMinX, maxX: right, hasLock: locked)
+                let content = textWidth + 28.0 + (locked ? 20.0 : 0.0)
+                XCTAssertTrue(StoryPeerListTitleLayout.showsTitleText(contentWidth: content, minX: narrowMinX, maxX: right))
+                XCTAssertFalse(StoryPeerListTitleLayout.showsTitleText(contentWidth: content + 1.0, minX: narrowMinX, maxX: right))
+            }
+        }
+    }
+
+    func testNetworkTapStaysBetweenActionsAndClearOfLock() {
+        for offset in 4 ... 115 {
+            let indicator = CGRect(x: narrowMinX + CGFloat(offset), y: -42, width: 22, height: 22)
+            for locked in [false, true] {
+                let hit = StoryPeerListTitleLayout.networkHitFrame(indicator: indicator, minX: narrowMinX, maxX: narrowMaxX, hasLock: locked)
+                XCTAssertTrue(hit.contains(indicator))
+                XCTAssertGreaterThanOrEqual(hit.minX, narrowMinX)
+                XCTAssertLessThanOrEqual(hit.maxX, locked ? indicator.maxX + 2 : narrowMaxX)
+                XCTAssertEqual(hit.height, 44)
+                if !locked { XCTAssertEqual(hit.width, 44) }
+            }
+        }
+    }
+
     func testCollapsedAvatarsFitAWindowControlsAndActionsBand() {
         for (width, expected) in [(52, 3), (51, 2), (38, 2), (37, 1), (24, 1), (0, 1)] {
             XCTAssertEqual(StoryPeerListTitleLayout.collapsedAvatarCount(itemCount: 3, availableWidth: CGFloat(width), itemWidth: 24.0, itemDistance: 14.0), expected)

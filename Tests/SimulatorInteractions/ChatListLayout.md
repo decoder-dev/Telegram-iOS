@@ -23,3 +23,11 @@ Record each gesture with the simulator procedure in [AGENTS.md](../../AGENTS.md)
 - While recording, toggle Low Power Mode and Reduce Motion independently. The red dot stays solid while either setting is on and resumes pulsing when both are off. Check that the dot stays hidden in editing mode.
 - At the largest text size, check that the player title clears the scrubber and that VoiceOver still reads the artist. Reduce text size and verify the second line returns.
 - While the connection shortcut is available, switch app language between English and Russian. Verify the VoiceOver hint follows the new language.
+
+### Network status with stories
+
+Record with stories collapsed and expanded. Disable connectivity, restore it, then repeat while scrolling. Compare with a list without stories.
+
+- Offline should show a stationary Wi-Fi slash. On reconnect the ring takes the same 22 pt slot. Returning directly from offline to online should never flash a rotating ring.
+- Connecting and Updating should crossfade at full text size in about 160 ms, with at most two labels on screen. Under Reduce Motion the new label appears immediately. Check a narrow layout with a passcode and long Russian labels.
+- After five seconds tap the indicator to reach Connection Check. The adjacent lock, stories and navigation buttons should retain their actions. Restoring connectivity should immediately disable the shortcut.
