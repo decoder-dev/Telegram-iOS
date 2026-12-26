@@ -389,7 +389,7 @@ def change_phone_payment_required(sim):
     sim.wait("existing account still shows its chats", MARIA)
 
 
-def check_connection_title(tree):
+def check_connection_title(tree, *, rtl=False, labels=("Edit", "Proxy", "Add Story"), statuses=("Connecting...", "Updating...", "Waiting for network")):
     # This offline fixture has three trailing buttons. Measure the title and
     # button targets in the same snapshot, including room for the 22pt spinner.
     nodes = list(descendants(tree))
@@ -403,13 +403,17 @@ def check_connection_title(tree):
                 return x, y, width, height
         raise AssertionError(f"Missing header element {' or '.join(labels)}")
 
-    edit_x, edit_y, edit_width, edit_height = header_frame("Edit")
-    row = edit_y + edit_height / 2
-    proxy_x = header_frame("Proxy", row=row)[0]
-    story_x = header_frame("Add Story", row=row)[0]
-    x, _, width, _ = header_frame("Connecting...", "Updating...", "Waiting for network", row=row)
-    left = x - 22 - 6 - (edit_x + edit_width)
-    right = min(proxy_x, story_x) - (x + width)
+    edit = header_frame(labels[0])
+    row = edit[1] + edit[3] / 2
+    actions = [header_frame(label, row=row) for label in labels[1:]]
+    x, _, width, _ = header_frame(*statuses, row=row)
+    left_group, right_group = (actions, [edit]) if rtl else ([edit], actions)
+    left = x - max(button[0] + button[2] for button in left_group)
+    right = min(button[0] for button in right_group) - (x + width)
+    if rtl:
+        right -= 22 + 6
+    else:
+        left -= 22 + 6
     if min(left, right) < 3:
         raise AssertionError(f"Connection title crowded by buttons (left {left:.1f}pt, right {right:.1f}pt)")
 

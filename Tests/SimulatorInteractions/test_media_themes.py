@@ -31,6 +31,20 @@ class MediaAndThemes(unittest.TestCase):
             with self.subTest(x=x), self.assertRaisesRegex(AssertionError, "crowded"):
                 check_connection_title(buttons + [element("Connecting...", x, 108)])
 
+    def test_connection_title_mirrors_spinner_and_actions(self):
+        from tools.simulator_interactions import check_connection_title
+
+        def element(label, x, width):
+            return {"AXLabel": label, "frame": {"x": x, "y": 64, "width": width, "height": 44}}
+
+        labels = ("تعديل", "الوكيل", "إضافة قصة")
+        controls = [element(labels[0], 275, 60), element(labels[1], 70, 44), element(labels[2], 26, 44)]
+        status = "جارٍ الاتصال"
+        check_connection_title(controls + [element(status, 118, 120)], rtl=True, labels=labels, statuses=(status,))
+        for x in (112, 130):
+            with self.assertRaisesRegex(AssertionError, "crowded"):
+                check_connection_title(controls + [element(status, x, 120)], rtl=True, labels=labels, statuses=(status,))
+
     def test_wakeup_manager_only_releases_paused_background_audio(self):
         manager = source("submodules/TelegramUI/Sources/SharedWakeupManager.swift")
         policy = manager.split("self.managedPausedInBackgroundPlayer =", 1)[1].split("mediaManager.audioSession.dropAll()", 1)[0]

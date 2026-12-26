@@ -78,7 +78,7 @@ final class ChatListTitleComponent: Component {
             let leftButtonsExtent = titleEnvironment.leftButtonsExtent
             let rightButtonsExtent = titleEnvironment.rightButtonsExtent
 
-            var titleTransition = transition
+            var titleTransition: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             let titleView: ChatListTitleView
             if let current = self.titleView {
                 titleView = current
@@ -90,12 +90,16 @@ final class ChatListTitleComponent: Component {
                 self.addSubview(titleView)
             }
 
+            titleView.requestUpdate = { [weak state] _ in
+                state?.updated(transition: .immediate, isLocal: true)
+            }
             titleView.theme = component.theme
             titleView.strings = component.strings
             let previous = titleView.title
             if (previous.activity || component.title.activity), previous.text != component.title.text || previous.activity != component.title.activity {
                 // Lay out the new text and spinner together before fading between the two layouts.
                 titleTransition = .immediate
+                titleView.layer.removeAnimation(forKey: "networkStatus")
                 if titleView.window != nil && !previous.text.isEmpty && !UIAccessibility.isReduceMotionEnabled {
                     let fade = CATransition()
                     fade.type = .fade

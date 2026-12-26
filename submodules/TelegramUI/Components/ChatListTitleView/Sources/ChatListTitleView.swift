@@ -12,7 +12,7 @@ import TelegramCore
 import ComponentDisplayAdapters
 import AccountContext
 
-private let titleFont = Font.with(size: 17.0, design: .regular, weight: .semibold, traits: [.monospacedNumbers])
+private let baseTitleFont = Font.with(size: 17.0, design: .regular, weight: .semibold, traits: [.monospacedNumbers])
 
 public struct NetworkStatusTitle: Equatable {
     public enum Status: Equatable {
@@ -49,6 +49,23 @@ public struct NetworkStatusTitle: Equatable {
 
 public final class ChatListTitleView: UIView, NavigationBarTitleView, NavigationBarTitleTransitionNode {
     private let context: AccountContext
+    private var titleFont = baseTitleFont
+
+    private func refreshTitleText() {
+        // Scale when the text or traits change, outside the per-frame scroll layout.
+        self.titleFont = UIFontMetrics(forTextStyle: .headline).scaledFont(for: baseTitleFont, maximumPointSize: 22.0, compatibleWith: self.traitCollection)
+        self.titleNode.attributedText = NSAttributedString(string: self.title.text, font: self.titleFont, textColor: self.theme.rootController.navigationBar.primaryTextColor)
+    }
+
+    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != self.traitCollection.preferredContentSizeCategory || previousTraitCollection?.layoutDirection != self.traitCollection.layoutDirection {
+            self.refreshTitleText()
+            self.setNeedsLayout()
+            self.requestUpdate?(.immediate)
+        }
+    }
+
     public let titleNode: ImmediateTextNode
     public var titleTextAlpha: CGFloat = 1.0 {
         didSet {
@@ -85,11 +102,12 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
     }
     
     public func setTitle(_ title: NetworkStatusTitle, animated: Bool) {
+        let animated = animated && !UIAccessibility.isReduceMotionEnabled
         let oldValue = self._title
         self._title = title
         
         if self._title != oldValue {
-            self.titleNode.attributedText = NSAttributedString(string: self.title.text, font: titleFont, textColor: self.theme.rootController.navigationBar.primaryTextColor)
+            self.refreshTitleText()
             self.buttonView.accessibilityLabel = self.title.text
             self.activityIndicator.isHidden = !self.title.activity
            
@@ -102,7 +120,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
             
             let proxyIsHidden = !self.title.hasProxy
             let previousProxyIsHidden = self.proxyNode.isHidden
-            if proxyIsHidden != previousProxyIsHidden {
+            if proxyIsHidden != previousProxyIsHidden && !UIAccessibility.isReduceMotionEnabled {
                 if proxyIsHidden {
                     if let snapshotView = self.proxyNode.view.snapshotContentTree() {
                         snapshotView.frame = self.proxyNode.frame
@@ -142,7 +160,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
             }
             self.lockView.updateTheme(self.theme)
             
-            let animateStatusTransition = !oldValue.text.isEmpty && oldValue.peerStatus != title.peerStatus
+            let animateStatusTransition = !UIAccessibility.isReduceMotionEnabled && !oldValue.text.isEmpty && oldValue.peerStatus != title.peerStatus
             
             if let peerStatus = title.peerStatus {
                 let statusContent: EmojiStatusComponent.Content
@@ -181,7 +199,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
                         animationRenderer: self.animationRenderer,
                         content: statusContent,
                         particleColor: statusParticleColor,
-                        isVisibleForAnimations: true,
+                        isVisibleForAnimations: !UIAccessibility.isReduceMotionEnabled,
                         action: { [weak self] in
                             guard let self else {
                                 return
@@ -222,7 +240,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
     public var theme: PresentationTheme {
         didSet {
             if self.theme !== oldValue {
-                self.titleNode.attributedText = NSAttributedString(string: self.title.text, font: titleFont, textColor: self.theme.rootController.navigationBar.primaryTextColor)
+                self.refreshTitleText()
                 
                 self.lockView.updateTheme(self.theme)
                 
@@ -257,6 +275,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         self.titleNode = ImmediateTextNode()
         self.titleNode.displaysAsynchronously = false
         self.titleNode.maximumNumberOfLines = 1
+        self.titleNode.textAlignment = .center
         self.titleNode.truncationType = .end
         self.titleNode.isOpaque = false
         self.titleNode.isUserInteractionEnabled = false
@@ -286,6 +305,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         self.proxyButton.accessibilityTraits = .button
         
         super.init(frame: CGRect())
+        NotificationCenter.default.addObserver(self, selector: #selector(self.motionPreferenceChanged(_:)), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         
         self.isAccessibilityElement = false
         
@@ -335,6 +355,12 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         self.proxyButton.addTarget(self, action: #selector(self.proxyButtonPressed), for: .touchUpInside)
     }
     
+    @objc private func motionPreferenceChanged(_ notification: Notification) {
+        self.layer.removeAnimation(forKey: "networkStatus")
+        self.setNeedsLayout()
+        self.requestUpdate?(.immediate)
+    }
+
     required public init?(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
@@ -361,6 +387,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
     
     public func updateLayoutInternal(size: CGSize, maxContentWidth: CGFloat = .greatestFiniteMagnitude, transition: ContainedViewLayoutTransition, centerTitle: Bool = false) -> CGRect {
         self.validLayout = size
+        let transition: ContainedViewLayoutTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
         
         let lockLeadingWidth: CGFloat = 6.0 + 12.0
         let activityIndicatorSpacing: CGFloat = 6.0
@@ -381,8 +408,9 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         var maxTitleWidth = size.width - indicatorPadding - lockPadding - statusPadding
         var proxyPadding: CGFloat = 0.0
         if !self.proxyNode.isHidden {
-            maxTitleWidth -= 25.0
-            proxyPadding += 39.0
+            // The 30 pt icon is inset 9 pt. Reserve the entire 44 pt hit area plus spacing.
+            proxyPadding = 9.0 + self.proxyNode.bounds.width * 0.5 + 22.0 + 4.0
+            maxTitleWidth -= proxyPadding
         }
         if !self.lockView.isHidden && !centerTitle {
             maxTitleWidth -= 10.0
@@ -400,13 +428,17 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         let contentTrailingWidth: CGFloat = hasVisibleStatus ? (statusSpacing + statusSize.width) : 0.0
         maxTitleWidth = min(maxTitleWidth, maxContentWidth - contentLeadingWidth - contentTrailingWidth)
         
+        // Long network states may wrap when both lines fit. Keep the full
+        // accessibility label even when the available band forces truncation.
+        let spinnerOnRight = self.title.activity && self.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        self.titleNode.maximumNumberOfLines = self.title.activity && ceil(self.titleFont.lineHeight) * 2.0 <= size.height ? 2 : 1
         let titleSize = self.titleNode.updateLayout(CGSize(width: max(1.0, maxTitleWidth), height: size.height))
         
         let combinedHeight = titleSize.height
         
         let combinedWidth = lockPadding + titleSize.width + statusPadding
         
-        var titleContentRect = CGRect(origin: CGPoint(x: indicatorPadding + lockPadding + floor((size.width - combinedWidth - indicatorPadding) / 2.0), y: floor((size.height - combinedHeight) / 2.0)), size: titleSize)
+        var titleContentRect = CGRect(origin: CGPoint(x: (spinnerOnRight ? 0.0 : indicatorPadding) + lockPadding + floor((size.width - combinedWidth - indicatorPadding) / 2.0), y: floor((size.height - combinedHeight) / 2.0)), size: titleSize)
         
         titleContentRect.origin.x = min(titleContentRect.origin.x, size.width - proxyPadding - titleContentRect.width)
         
@@ -420,18 +452,19 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         let proxyFrame = CGRect(origin: CGPoint(x: size.width - 9.0 - self.proxyNode.bounds.width, y: floor((size.height - self.proxyNode.bounds.height) / 2.0)), size: self.proxyNode.bounds.size)
         self.proxyNode.frame = proxyFrame
         
-        self.proxyButton.frame = proxyFrame.insetBy(dx: -2.0, dy: -2.0)
+        self.proxyButton.frame = CGRect(x: proxyFrame.midX - 22.0, y: proxyFrame.midY - 22.0, width: 44.0, height: 44.0)
         
-        let buttonX = max(0.0, titleFrame.minX - 10.0)
-        self.buttonView.frame = CGRect(origin: CGPoint(x: buttonX, y: 0.0), size: CGSize(width: min(titleFrame.maxX + 28.0, size.width) - buttonX, height: size.height))
+        let buttonX = max(0.0, titleFrame.minX - lockLeadingWidth)
+        let buttonLimit = self.proxyButton.isHidden ? size.width : self.proxyButton.frame.minX
+        self.buttonView.frame = CGRect(x: buttonX, y: 0.0, width: max(0.0, min(titleFrame.maxX + 28.0, buttonLimit) - buttonX), height: size.height)
         
-        let lockFrame = CGRect(x: titleFrame.minX - lockLeadingWidth, y: titleFrame.minY + 2.0, width: 2.0, height: 2.0)
+        let lockFrame = CGRect(x: titleFrame.minX - lockLeadingWidth, y: floorToScreenPixels(titleFrame.midY - 7.0), width: 2.0, height: 2.0)
         transition.updateFrame(view: self.lockView, frame: lockFrame)
         if let lockSnapshotView = self.lockSnapshotView {
             transition.updateFrame(view: lockSnapshotView, frame: lockFrame)
         }
         
-        let activityIndicatorFrame = CGRect(origin: CGPoint(x: titleFrame.minX - indicatorSize.width - activityIndicatorSpacing, y: floorToScreenPixels(titleFrame.midY - indicatorSize.height * 0.5)), size: indicatorSize)
+        let activityIndicatorFrame = CGRect(origin: CGPoint(x: spinnerOnRight ? titleFrame.maxX + activityIndicatorSpacing : titleFrame.minX - indicatorSize.width - activityIndicatorSpacing, y: floorToScreenPixels(titleFrame.midY - indicatorSize.height * 0.5)), size: indicatorSize)
         transition.updateFrame(node: self.activityIndicator, frame: activityIndicatorFrame)
         
         if let peerStatus = self.title.peerStatus {
@@ -461,7 +494,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
                     animationCache: self.animationCache,
                     animationRenderer: self.animationRenderer,
                     content: statusContent,
-                    isVisibleForAnimations: true,
+                    isVisibleForAnimations: !UIAccessibility.isReduceMotionEnabled,
                     action: { [weak self] in
                         guard let self else {
                             return
@@ -539,7 +572,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
     
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let titleCredibilityIconView = self.titleCredibilityIconView, !titleCredibilityIconView.isHidden, titleCredibilityIconView.alpha != 0.0 {
-            if titleCredibilityIconView.bounds.insetBy(dx: -8.0, dy: -8.0).contains(self.convert(point, to: titleCredibilityIconView)) {
+            if titleCredibilityIconView.bounds.insetBy(dx: -11.0, dy: -11.0).contains(self.convert(point, to: titleCredibilityIconView)) {
                 if let result = titleCredibilityIconView.hitTest(titleCredibilityIconView.bounds.center, with: event) {
                     return result
                 }
