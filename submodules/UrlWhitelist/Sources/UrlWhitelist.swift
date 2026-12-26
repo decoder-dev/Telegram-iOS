@@ -55,6 +55,36 @@ public func canonicalExternalUrl(from url: String) -> URL? {
 
 private let telegramLinkHosts = ["t.me", "telegram.me", "telegram.dog"]
 
+private func normalizedTelegramHost(_ host: String) -> String {
+    let lower = host.lowercased()
+    return lower.hasSuffix(".") ? String(lower.dropLast()) : lower
+}
+
+/// Normalize only the routing fields after the login-part confirmation. Paths,
+/// invite tokens and query values are case-sensitive. Subdomains use a separate route.
+public func telegramRoutingUrl(_ url: URL) -> URL {
+    guard let scheme = url.scheme?.lowercased(), let host = url.host else {
+        return url
+    }
+    let routeHost: String
+    if scheme == "tg" {
+        routeHost = host.lowercased()
+    } else if scheme == "http" || scheme == "https" {
+        routeHost = normalizedTelegramHost(host)
+        guard telegramLinkHosts.contains(routeHost) else {
+            return url
+        }
+    } else {
+        return url
+    }
+    guard scheme != url.scheme || routeHost != host, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+        return url
+    }
+    parts.scheme = scheme
+    parts.host = routeHost
+    return parts.url ?? url
+}
+
 /// Whether `url` opens inside Telegram: a `tg:` link, or a web link on t.me, telegram.me or telegram.dog,
 /// subdomains included (`username.t.me`). The address is parsed as the external-URL opener parses it, so a link
 /// written without a scheme (`t.me/durov`) counts too, and one whose login part hides another host does not.
@@ -64,12 +94,10 @@ public func isTelegramLinkUrl(_ url: String) -> Bool {
     }
     guard let parsedUrl = canonicalExternalUrl(from: url),
           let scheme = parsedUrl.scheme?.lowercased(), scheme == "http" || scheme == "https",
-          var host = parsedUrl.host?.lowercased() else {
+          let rawHost = parsedUrl.host else {
         return false
     }
-    if host.hasSuffix(".") {
-        host.removeLast()
-    }
+    let host = normalizedTelegramHost(rawHost)
     return telegramLinkHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) })
 }
 

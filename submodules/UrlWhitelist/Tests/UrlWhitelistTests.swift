@@ -3,6 +3,26 @@ import XCTest
 import UrlWhitelist
 
 final class UrlWhitelistTests: XCTestCase {
+    func testTelegramRoutingPreservesPayload() throws {
+        for (input, expected) in [
+            ("HTTPS://T.ME/+AbC%2Fd?start=XyZ#Top", "https://t.me/+AbC%2Fd?start=XyZ#Top"),
+            ("https://Telegram.Me./User", "https://telegram.me/User"),
+            ("TELEGRAM.DOG./Name", "http://telegram.dog/Name"),
+            ("TG://RESOLVE?domain=AbC", "tg://resolve?domain=AbC")
+        ] {
+            let url = try XCTUnwrap(canonicalExternalUrl(from: input))
+            XCTAssertTrue(isTelegramLinkUrl(input))
+            XCTAssertEqual(telegramRoutingUrl(url).absoluteString, expected)
+        }
+    }
+
+    func testRoutingDoesNotExpandExactHostMatches() throws {
+        for input in ["https://T.ME@evil.org", "https://evilT.ME/", "https://User.T.ME/", "https://T.ME../", "ftp://T.ME/"] {
+            let url = try XCTUnwrap(canonicalExternalUrl(from: input))
+            XCTAssertEqual(telegramRoutingUrl(url).absoluteString, url.absoluteString)
+        }
+    }
+
     // Each of these opens evil.org while reading as a link to telegram.org or t.me.
     func testLoginPartInFrontOfTheHostIsDetected() {
         let urls = [
