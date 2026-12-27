@@ -258,9 +258,18 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
     }
     
     private var theme: PresentationTheme?
+    private var lastPanelFontSize: CGFloat?
+
+    // Both the loaded preview and its placeholder reserve the same two lines.
+    private static func panelHeight(lineHeight: CGFloat) -> CGFloat {
+        return max(50.0, 2.0 * ceil(lineHeight) + 14.0)
+    }
     
     override func updateLayout(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition, interfaceState: ChatPresentationInterfaceState) -> LayoutResult {
-        let panelHeight: CGFloat = 50.0
+        let fontSize = interfaceState.fontSize.baseDisplaySize
+        let fontChanged = self.lastPanelFontSize != fontSize
+        self.lastPanelFontSize = fontSize
+        let panelHeight = Self.panelHeight(lineHeight: Font.medium(floor(fontSize * 15.0 / 17.0)).lineHeight)
         var themeUpdated = false
         
         self.contextContainer.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: panelHeight))
@@ -562,7 +571,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
             }
         }
         
-        transition.updateFrame(node: self.closeButton, frame: CGRect(origin: CGPoint(x: buttonsContainerSize.width - closeButtonSize.width + 1.0, y: 19.0), size: closeButtonSize))
+        transition.updateFrame(node: self.closeButton, frame: CGRect(origin: CGPoint(x: buttonsContainerSize.width - closeButtonSize.width + 1.0, y: floor((panelHeight - closeButtonSize.height) * 0.5)), size: closeButtonSize))
         // closePressed unpins for a member who can manage pins, and hides the panel for everyone else.
         if let controller = self.interfaceInteraction?.chatController() as? ChatControllerImpl, controller.canManagePin() {
             self.closeButton.accessibilityLabel = interfaceState.strings.Conversation_Unpin
@@ -574,10 +583,10 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         self.listButton.accessibilityTraits = [.button]
         
         let listButtonSize = self.listButton.measure(CGSize(width: 100.0, height: 100.0))
-        transition.updateFrame(node: self.listButton, frame: CGRect(origin: CGPoint(x: buttonsContainerSize.width - listButtonSize.width + 4.0, y: 13.0), size: listButtonSize))
+        transition.updateFrame(node: self.listButton, frame: CGRect(origin: CGPoint(x: buttonsContainerSize.width - listButtonSize.width + 4.0, y: floor((panelHeight - listButtonSize.height) * 0.5)), size: listButtonSize))
         
         let indicatorSize = CGSize(width: 22.0, height: 22.0)
-        transition.updateFrame(node: self.activityIndicatorContainer, frame: CGRect(origin: CGPoint(x: width - rightInset - indicatorSize.width + 5.0, y: 15.0), size: indicatorSize))
+        transition.updateFrame(node: self.activityIndicatorContainer, frame: CGRect(origin: CGPoint(x: width - rightInset - indicatorSize.width + 5.0, y: floor((panelHeight - indicatorSize.height) * 0.5)), size: indicatorSize))
         transition.updateFrame(node: self.activityIndicator, frame: CGRect(origin: CGPoint(), size: indicatorSize))
         
         self.tapButton.frame = CGRect(origin: CGPoint(), size: CGSize(width: width - tapButtonRightInset, height: panelHeight))
@@ -603,7 +612,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
             }
         }
         
-        if self.currentLayout?.0 != width || self.currentLayout?.1 != leftInset || self.currentLayout?.2 != rightInset || messageUpdated || themeUpdated || currentTranslateToLanguageUpdated || isSkeleton != wasSkeleton {
+        if self.currentLayout?.0 != width || self.currentLayout?.1 != leftInset || self.currentLayout?.2 != rightInset || messageUpdated || themeUpdated || currentTranslateToLanguageUpdated || isSkeleton != wasSkeleton || fontChanged {
             self.currentLayout = (width, leftInset, rightInset)
             
             let messageUpdated = self.currentMessage?.message.id != interfaceState.pinnedMessage?.message.id
@@ -651,9 +660,9 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         self.contentTextContainer.frame = CGRect(origin: CGPoint(x: contentLeftInset + textLineInset, y: 0.0), size: CGSize(width: width, height: panelHeight))
         self.titleNode.frame = CGRect(origin: CGPoint(x: 0.0, y: 6.0), size: titleLayout.size)
 
-        // One line of 15 pt text sits at y 23 with 2 pt insets; the bar is centred on it.
+        // Center the loading bar on the second line, including large text.
         let barSize = CGSize(width: floor((width - textLineInset - contentLeftInset - rightInset - 10.0) * 0.6), height: 10.0)
-        let barFrame = CGRect(origin: CGPoint(x: 0.0, y: 29.0), size: barSize)
+        let barFrame = CGRect(origin: CGPoint(x: 0.0, y: floor(panelHeight * 0.75 - 8.0)), size: barSize)
         self.skeletonNode.frame = barFrame
         let barColor = theme.chat.inputPanel.primaryTextColor.withMultipliedAlpha(0.1)
         // Reduce Motion: the sweep is the bar's own colour, so nothing moves.
@@ -1007,7 +1016,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         
         strongSelf.titleNode.frame = CGRect(origin: CGPoint(x: 0.0, y: 6.0), size: titleLayout.size)
         
-        let textFrame = CGRect(origin: CGPoint(x: 0.0, y: 23.0), size: textLayout.size)
+        let textFrame = CGRect(origin: CGPoint(x: 0.0, y: max(23.0, strongSelf.titleNode.frame.maxY - 1.0)), size: textLayout.size)
         strongSelf.textNode.textNode.frame = textFrame
         
         if let (_, spoilerTextApply) = spoilerTextLayoutAndApply {
@@ -1064,7 +1073,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
             transition: animationTransition
         )
         
-        strongSelf.imageNodeContainer.frame = CGRect(origin: CGPoint(x: contentLeftInset + 9.0, y: 7.0), size: CGSize(width: 36.0, height: 36.0))
+        strongSelf.imageNodeContainer.frame = CGRect(origin: CGPoint(x: contentLeftInset + 9.0, y: floor((panelHeight - 36.0) * 0.5)), size: CGSize(width: 36.0, height: 36.0))
         strongSelf.imageNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: 36.0, height: 36.0))
         
         if let applyImage = applyImage {

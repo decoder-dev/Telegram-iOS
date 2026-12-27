@@ -1045,9 +1045,6 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 case .optionalAction:
                     return .none
                 case let .openContextMenu(openContextMenu):
-                    if strongSelf.textSelectionContentNode(at: location) != nil {
-                        return .customActivationProcess
-                    }
                     if openContextMenu.selectAll || strongSelf.contentContainers.count < 2 {
                         if openContextMenu.disableDefaultPressAnimation {
                             return .customActivationProcess
@@ -1088,23 +1085,6 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 case .action, .optionalAction:
                     break
                 case let .openContextMenu(openContextMenu):
-                    if let textNode = strongSelf.textSelectionContentNode(at: location), let message = textNode.item?.message {
-                        for other in strongSelf.contentNodes where other !== textNode {
-                            other.resignTextSelection()
-                        }
-                        let title = item.presentationData.strings.Conversation_ContextMenuMore
-                        let point = strongSelf.view.convert(location, to: textNode.view)
-                        if textNode.selectText(at: point, messageAction: (title: title, perform: { [weak strongSelf] in
-                            guard let strongSelf, let item = strongSelf.item,
-                                  item.content.contains(where: { $0.0.id == message.id }) else {
-                                return
-                            }
-                            item.controllerInteraction.openMessageContextMenu(message, false, strongSelf, openContextMenu.subFrame, nil, nil)
-                        })) {
-                            gesture.cancel()
-                            return
-                        }
-                    }
                     var tapMessage = openContextMenu.tapMessage
                     if openContextMenu.selectAll, case let .group(messages) = item.content, tapMessage.text.isEmpty {
                         for message in messages {
@@ -6832,16 +6812,6 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         }
     }
     
-    private func textSelectionContentNode(at point: CGPoint) -> ChatMessageBubbleContentNode? {
-        if let subject = self.item?.associatedData.subject, case .messageOptions = subject {
-            return nil
-        }
-        return self.contentNodes.first { node in
-            let localPoint = self.view.convert(point, to: node.view)
-            return node.bounds.contains(localPoint) && node.canSelectText(at: localPoint)
-        }
-    }
-
     private func gestureRecognized(gesture: TapLongTapOrDoubleTapGesture, location: CGPoint, recognizer: TapLongTapOrDoubleTapGestureRecognizer?) -> InternalBubbleTapAction? {
         var mediaMessage: Message?
         var forceOpen = false

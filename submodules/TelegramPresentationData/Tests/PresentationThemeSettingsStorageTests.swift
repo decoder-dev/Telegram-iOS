@@ -86,9 +86,20 @@ final class PresentationThemeSettingsStorageTests: XCTestCase {
             XCTAssertEqual(decoded.theme, settings.theme)
             XCTAssertEqual(decoded.automaticThemeSwitchSetting.theme, settings.theme)
             XCTAssertTrue(decoded.chatBubbleSettings.bubbleMode)
-            XCTAssertEqual(decoded.chatBubbleSettings.mainRadius, 16)
-            XCTAssertEqual(decoded.chatBubbleSettings.auxiliaryRadius, 8)
+            XCTAssertEqual(decoded.chatBubbleSettings.mainRadius, 20)
+            XCTAssertEqual(decoded.chatBubbleSettings.auxiliaryRadius, 10)
         }
+    }
+
+    func testBubbleRadiusUpgradeAndExplicitChoice() throws {
+        let legacy = Data(#"{"mainRadius":16,"auxiliaryRadius":8,"mergeBubbleCorners":1}"#.utf8)
+        var settings = try JSONDecoder().decode(PresentationChatBubbleSettings.self, from: legacy)
+        XCTAssertEqual(settings.mainRadius, 20)
+        XCTAssertEqual(settings.auxiliaryRadius, 10)
+        settings.mainRadius = 16
+        settings.auxiliaryRadius = 8
+        let saved = try JSONEncoder().encode(settings)
+        XCTAssertEqual(try JSONDecoder().decode(PresentationChatBubbleSettings.self, from: saved), settings)
     }
 
     func testOlderBuildsNeverReadNeutralInTheirKeys() {

@@ -588,7 +588,7 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
     // Message text in New York instead of the system font, picked in Text Size (both modes).
     public var serifMessageFont: Bool
     
-    public static var `default`: PresentationChatBubbleSettings = PresentationChatBubbleSettings(mainRadius: 16, auxiliaryRadius: 8, mergeBubbleCorners: true)
+    public static var `default`: PresentationChatBubbleSettings = PresentationChatBubbleSettings(mainRadius: 20, auxiliaryRadius: 10, mergeBubbleCorners: true)
     
     public init(mainRadius: Int32, auxiliaryRadius: Int32, mergeBubbleCorners: Bool, bubbleMode: Bool = true, bubblelessTheme: PresentationThemeReference? = nil, bubblelessAutomaticTheme: PresentationThemeReference? = nil, serifMessageFont: Bool = false) {
         self.mainRadius = mainRadius
@@ -606,6 +606,12 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
         self.mainRadius = try container.decodeIfPresent(Int32.self, forKey: "mainRadius") ?? PresentationChatBubbleSettings.default.mainRadius
         self.auxiliaryRadius = try container.decodeIfPresent(Int32.self, forKey: "auxiliaryRadius") ?? PresentationChatBubbleSettings.default.auxiliaryRadius
         self.mergeBubbleCorners = (try container.decodeIfPresent(Int32.self, forKey: "mergeBubbleCorners") ?? 1) != 0
+        // Old builds stored the default pair even when the slider was untouched.
+        // Mark subsequent writes so choosing 16 again survives a restart.
+        if !container.contains("radiusVersion"), self.mainRadius == 16, self.auxiliaryRadius == 8, self.mergeBubbleCorners {
+            self.mainRadius = PresentationChatBubbleSettings.default.mainRadius
+            self.auxiliaryRadius = PresentationChatBubbleSettings.default.auxiliaryRadius
+        }
         self.bubbleMode = (try container.decodeIfPresent(Int32.self, forKey: "bubbleMode") ?? 1) != 0
         if let themeData = try container.decodeIfPresent(EngineAdaptedPostboxDecoder.RawObjectData.self, forKey: "bubblelessTheme") {
             self.bubblelessTheme = PresentationThemeReference(decoder: EnginePostboxDecoder(buffer: EngineMemoryBuffer(data: themeData.data)))
@@ -623,6 +629,9 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: StringCodingKey.self)
 
+        if self.mainRadius == 16 && self.auxiliaryRadius == 8 && self.mergeBubbleCorners {
+            try container.encode(Int32(1), forKey: "radiusVersion")
+        }
         try container.encode(self.mainRadius, forKey: "mainRadius")
         try container.encode(self.auxiliaryRadius, forKey: "auxiliaryRadius")
         try container.encode((self.mergeBubbleCorners ? 1 : 0) as Int32, forKey: "mergeBubbleCorners")

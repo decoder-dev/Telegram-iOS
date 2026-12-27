@@ -238,6 +238,30 @@ for width in [0.0, 44.0, 240.0, 640.0] {
 }
 """)
 
+    def test_long_press_opens_actions_before_selecting_words(self):
+        bubble = (ROOT / "submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift").read_text(encoding="utf8")
+        self.assertNotIn("textSelectionContentNode(at:", bubble)
+        self.assertIn("openMessageContextMenu(tapMessage, openContextMenu.selectAll, strongSelf, openContextMenu.subFrame, gesture, nil)", bubble)
+        menu = (ROOT / "submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift").read_text(encoding="utf8")
+        self.assertNotIn("tip = .textSelection", menu)
+        self.assertIn("tip = .messageCopyProtection", menu)
+
+    def test_pin_grows_with_both_lines(self):
+        source = read("submodules/TelegramUI/Sources/ChatPinnedMessageTitlePanelNode.swift")
+        helper = function_body(source, "private static func panelHeight(")
+        self.run_fixture(["struct Pin {", helper, "static func check() {"], """
+precondition(panelHeight(lineHeight: 18) == 50)
+for line in [18.0, 20.5, 22.0, 26.5, 32.0] {
+    let height = panelHeight(lineHeight: line)
+    let titleEnd = 6.0 + ceil(line)
+    let textStart = max(23, titleEnd - 1)
+    precondition(textStart + 2 > titleEnd)
+    precondition(textStart + ceil(line) + 4 <= height)
+}
+}}
+Pin.check()
+""")
+
     def test_ai_destination_changes(self):
         source = read("submodules/TelegramUI/Sources/ChatControllerNode.swift")
         helper = function_body(source, "private static func sameAIComposeDestination(")

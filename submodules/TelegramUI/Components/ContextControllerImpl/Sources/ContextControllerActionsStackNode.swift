@@ -1646,7 +1646,7 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
             let glassBlurRadius = needsContrast ? nil : glassBlurRadius
             self.backgroundContainer.nativeBlurRadius = glassBlurRadius
             self.contentContainer.nativeBlurRadius = glassBlurRadius
-            self.contentContainer.update(size: size, cornerRadius: min(22.0, size.width * 0.5, size.height * 0.5), isDark: presentationData.theme.overallDarkAppearance, tintColor: GlassBackgroundView.TintColor(kind: usesClearGlass && !needsContrast ? .custom(style: .clear, color: .clear) : .panel), transition: transition)
+            self.contentContainer.update(size: size, cornerRadius: min(30.0, size.width * 0.5, size.height * 0.5), isDark: presentationData.theme.overallDarkAppearance, tintColor: GlassBackgroundView.TintColor(kind: usesClearGlass && !needsContrast ? .custom(style: .clear, color: .clear) : .panel), transition: transition)
         }
     }
     
