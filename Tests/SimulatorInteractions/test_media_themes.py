@@ -140,11 +140,28 @@ class MediaAndThemes(unittest.TestCase):
             self.assertNotIn("--ui-test-theme", sim.launch.call_args.args)
             self.assertIn("--ui-test-keep-data", sim.launch.call_args.args)
             self.assertEqual(sim.tap.call_count, 3)
+            self.assertEqual([check.args[0] for check in sim.wait.call_args_list[1:]],
+                             ["selected theme " + name for name in ("Classic White", "Classic Black", expected, expected)])
             for check in sim.wait.call_args_list[-2:]:
                 predicate = check.args[1]
                 self.assertTrue(predicate({"AXLabel": expected, "AXUniqueId": "theme.selected"}))
                 self.assertFalse(predicate({"AXLabel": expected, "AXUniqueId": "theme.option"}))
                 self.assertFalse(predicate({"AXLabel": "Classic", "AXUniqueId": "theme.selected"}))
+
+    def test_ten_panel_changes_preserve_draft(self):
+        from unittest.mock import Mock, patch
+        from tools import simulator_interactions as qa
+
+        sim = Mock(appearance="dark")
+        sim.wait.return_value = {"frame": {"y": 200, "height": 80}}
+        with patch.object(qa, "tap_composer_toggle") as toggle, patch.object(
+                qa, "wait_for_keyboard", return_value={"frame": {"y": 300}}):
+            qa.keyboard_sticker_switch(sim)
+            self.assertEqual(toggle.call_count, 10)
+            self.assertEqual(sum(c.args[1] is qa.seeded_composer_draft for c in sim.wait.call_args_list), 11)
+            sim.wait.return_value = {"frame": {"y": 230, "height": 80}}
+            with self.assertRaisesRegex(AssertionError, "overlaps"):
+                qa.keyboard_sticker_switch(sim)
 
     def test_switch_contrast(self):
         def luminance(rgb):

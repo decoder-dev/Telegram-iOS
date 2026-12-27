@@ -238,13 +238,10 @@ capture_once() {
     done
     grep -q 'Recording started' "$recording_path.log" || return $?
   fi
-  if [ -n "$language" ]; then
-    xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-keep-data \
-      --ui-test-theme "$theme" --ui-test-language "$language" --ui-test-screen "$target" >/dev/null || return $?
-  else
-    xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-keep-data \
-      --ui-test-theme "$theme" --ui-test-screen "$target" >/dev/null || return $?
-  fi
+  local args=(--ui-test --ui-test-keep-data --ui-test-theme "$theme" --ui-test-screen "$target")
+  if [ -n "$language" ]; then args+=(--ui-test-language "$language"); fi
+  if [ "$appearance" = landscape ]; then args+=(--ui-test-landscape); fi
+  xcrun simctl launch "$UDID" "$BUNDLE_ID" "${args[@]}" >/dev/null || return $?
   for _ in $(seq 1 250); do
     if [ -f "$marker" ] && [ "$(cat "$marker")" = "$target" ]; then
       ready=true
@@ -262,7 +259,10 @@ capture_once() {
   jq -e --arg target "$target" --arg appearance "$appearance" '
     .screen == $target and .width > 0 and .height > 0
     and (.largestText == ($appearance | startswith("xl-")))
-    and (.highContrast == ($appearance | startswith("contrast-")))
+    and (.highContrast == ($appearance | test("^(xl-)?contrast-")))
+    and (if $appearance == "landscape" then .width > .height
+         elif $appearance == "narrow" then .width <= 390 and (.tablet | not)
+         elif $appearance == "tablet" then .tablet else true end)
   ' "$traits" >/dev/null || { echo "Unexpected simulator traits for $appearance-$name" >&2; return 1; }
   sleep "$settle"
   xcrun simctl io "$UDID" screenshot "$QA_OUT/screens/$appearance-$name.png" || return $?
@@ -325,6 +325,40 @@ capture() {
 
 capture_documents="$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents"
 test -d "$capture_documents"
+# Run on fresh devices after the touch suite so rotation cannot affect keyboard tests.
+capture_device_layouts() {
+  local layout model target devices
+  devices="$(echo "$RUNTIMES" | jq -e --arg runtime "$RUNTIME" '.runtimes[] | select(.identifier == $runtime) | .supportedDeviceTypes')"
+  xcrun simctl shutdown "$UDID"
+  for layout in narrow tablet; do
+    qa_stage="boot-$layout"
+    if [ "$layout" = narrow ]; then
+      model="$(echo "$devices" | jq -er '[.[] | select(.name | test("^iPhone (SE|1[23] mini|1[234]$|16e$|17e$)"))] | sort_by(if .name | contains("SE") then 0 elif .name | contains("mini") then 1 else 2 end) | first | .identifier')"
+    else
+      model="$(echo "$devices" | jq -er '[.[] | select(.productFamily == "iPad" and (.name | startswith("iPad")))] | first | .identifier')"
+    fi
+    UDID="$(xcrun simctl create "BananaGram-CM-$layout" "$model" "$RUNTIME")"
+    echo "$layout $model $UDID" >> "$QA_OUT/environment.txt"
+    xcrun simctl bootstatus "$UDID" -b
+    apply_status_bar
+    xcrun simctl ui "$UDID" appearance light
+    xcrun simctl install "$UDID" "$APP"
+    capture_documents="$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents"
+    xcrun simctl launch "$UDID" "$BUNDLE_ID" --ui-test --ui-test-fixture
+    wait_for_marker ui-test-login.done 180
+    sleep 2
+    xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+    for target in chats search settings extras:media local-news chat:user:1002:reply chat:user:1001:profile; do
+      capture "$layout" day "$target" ru
+    done
+    if [ "$layout" = narrow ]; then
+      capture landscape day chats ru
+      capture landscape day chat:user:1002:reply ru
+    fi
+    xcrun simctl shutdown "$UDID"
+  done
+}
+
 capture_started=$SECONDS
 PRIORITY=(
   chats recordings local-news bookmarks saved saved-chats
@@ -363,8 +397,13 @@ xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large
 for target in chats settings extras:appearance chat:user:1002:reply search customization; do
   capture xl-ru day "$target" ru
 done
-xcrun simctl ui "$UDID" content_size large
 xcrun simctl ui "$UDID" increase_contrast enabled
+xcrun simctl ui "$UDID" appearance dark
+for target in chats-sync search chat:user:1001:profile chat:user:1002:reply extras:chatList; do
+  capture xl-contrast-dark-ru night "$target" ru
+done
+xcrun simctl ui "$UDID" appearance light
+xcrun simctl ui "$UDID" content_size large
 for target in chats search chat:user:1001; do capture contrast-ru day "$target" ru; done
 xcrun simctl ui "$UDID" increase_contrast disabled
 
@@ -396,14 +435,17 @@ for pass in default folders; do
 done
 
 echo "Screen capture took $((SECONDS - capture_started)) s"
-qa_stage=verify-screens
-while IFS= read -r name; do
-  if [ ! -s "$QA_OUT/screens/$name.png" ] || [ ! "$QA_OUT/screens/$name.png" -nt "$QA_OUT/qa-started" ]; then
-    echo "Missing screenshot: $name" >&2
-    exit 1
-  fi
-done < "$QA_OUT/captures.txt"
-wc -l < "$QA_OUT/captures.txt" | tee "$QA_OUT/screen-count.txt"
+verify_screens() {
+  qa_stage=verify-screens
+  while IFS= read -r name; do
+    if [ ! -s "$QA_OUT/screens/$name.png" ] || [ ! "$QA_OUT/screens/$name.png" -nt "$QA_OUT/qa-started" ]; then
+      echo "Missing screenshot: $name" >&2
+      exit 1
+    fi
+  done < "$QA_OUT/captures.txt"
+  wc -l < "$QA_OUT/captures.txt" | tee "$QA_OUT/screen-count.txt"
+}
+verify_screens
 
 # Preserve the full evidence bundle even if a touch test fails.
 df -h "$QA_OUT" > "$QA_OUT/disk-before.txt"
@@ -415,6 +457,8 @@ df -h "$QA_OUT" > "$QA_OUT/disk-after.txt"
 echo "$interaction_status" > "$QA_OUT/interaction-status.txt"
 if [ "$interaction_status" -eq 0 ]; then
   jq -e 'type == "array" and length > 0 and all(.[]; .passed == true)' "$QA_OUT/interactions/results.json" >/dev/null
+  capture_device_layouts
+  verify_screens
   qa_stage=complete
 fi
 exit "$interaction_status"

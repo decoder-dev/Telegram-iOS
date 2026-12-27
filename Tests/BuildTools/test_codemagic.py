@@ -143,7 +143,9 @@ touch -t 200101010000 qa-started
                 self.assertEqual(result.returncode, 0, result.stderr)
                 names = Path(tmp, "captures.txt").read_text().splitlines()
                 self.assertEqual(len(names), len(set(names)))
-                self.assertEqual(len(names), 146)
+                self.assertEqual(len(names), 151)
+                self.assertIn("xl-contrast-dark-ru-chat-user-1001-profile", names)
+                self.assertIn("xl-contrast-dark-ru-chat-user-1002-reply", names)
                 self.assertEqual(sum(name.endswith("-ru-customization") for name in names), 11)
                 self.assertIn("neutralNight-ru-customization", names)
                 self.assertIn("xl-ru-customization", names)
@@ -151,6 +153,35 @@ touch -t 200101010000 qa-started
                 self.assertIn("dark-ru-extras-tabSearch", names)
                 self.assertIn("contrast-ru-chats", names)
                 self.assertEqual(sum(name.endswith("-chats-folders") for name in names[-10:]), 10)
+
+    def test_device_layout_inventory(self):
+        script = (BUILD / "codemagic-sim-qa.sh").read_text()
+        capture = script[script.index("capture() {"):script.index("  if capture_once")]
+        layouts = script[script.index("capture_device_layouts() {"):script.index("capture_started=")]
+        stubs = """
+set -euo pipefail
+QA_OUT="$PWD"
+UDID=original
+RUNTIMES=fixture
+RUNTIME=ios
+APP=telegram
+BUNDLE_ID=qa
+: > captures.txt
+xcrun() { echo simulated; }
+jq() { cat; }
+sleep() { :; }
+wait_for_marker() { :; }
+apply_status_bar() { :; }
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([BASH], cwd=tmp, input=stubs + capture + "}\n" + layouts + "capture_device_layouts\n",
+                           text=True, capture_output=True, check=True)
+            names = Path(tmp, "captures.txt").read_text().splitlines()
+            self.assertEqual(len(names), 16)
+            for layout in ("narrow", "tablet", "landscape"):
+                self.assertIn(layout + "-chat-user-1002-reply", names)
+                self.assertIn(layout + "-chats", names)
+        self.assertIn("capture_device_layouts\n  verify_screens\n  qa_stage=complete", script)
 
     def test_independent_preparation_jobs_propagate_errors(self):
         # Simulate a successful download and extraction. A failed checksum must

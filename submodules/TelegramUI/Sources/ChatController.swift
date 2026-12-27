@@ -7302,7 +7302,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 guard let self else {
                     return
                 }
-                let infoText = isRussian ? "Р¤РёР»СЊС‚СЂ РґРѕР±Р°РІР»РµРЅ" : "Filter added"
+                let infoText = isRussian ? "Фильтр добавлен" : "Filter added"
                 self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: infoText, timeout: nil, customUndoText: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in true }), in: .current)
             })
         case let .quote(range):
@@ -10633,7 +10633,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         })
     }
     
-    /// BananaGram в†’ Security: a chat with an unverified account named like Telegram's staff ("Р‘РµР·РѕРїР°СЃРЅРѕСЃС‚СЊ", "Support")
+    /// BananaGram → Security: a chat with an unverified account named like Telegram's staff ("Безопасность", "Support")
     /// warns once per account and peer. Those accounts write first and ask for the login code or a QR scan.
     func presentFakeSupportWarningIfNeeded() {
         guard self.context.sharedContext.immediateForkExtrasSettings.securityFlagFakeSupport, self.didAppear else {

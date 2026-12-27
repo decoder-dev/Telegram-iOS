@@ -1045,7 +1045,8 @@ def keyboard_sticker_switch(sim):
     tap_composer_toggle(sim, "restore the system keyboard", keyboard)
     wait_for_keyboard(sim, "system keyboard returns after switching panels")
     sim.wait("draft remains visible after the keyboard returns", editor)
-    for _ in range(2):
+    # One initial round trip plus four more = ten panel changes.
+    for _ in range(4):
         tap_composer_toggle(sim, "switch to sticker panel again", stickers)
         sim.wait("toggle for returning to keyboard", keyboard, bottom=True)
         sim.wait("both lines preserved in sticker mode", editor)
@@ -1067,7 +1068,7 @@ def customization(sim):
     target = "Neutral Light" if sim.appearance == "light" else "Neutral Dark"
     for label in ("Classic White", "Classic Black", target):
         sim.tap(label, has_label(label))
-    selected(target)
+        selected(label)
     time.sleep(0.6)
     marker = sim.marker("ui-test-screen.started")
     sim.launch("--ui-test-keep-data", "--ui-test-language", "en", "--ui-test-screen", "customization")
@@ -1194,6 +1195,8 @@ def individual_chat_lock(sim):
     go_back(sim)
     sim.tap("reopen chat after leaving", MARIA)
     sim.wait("password screen returns", locked_title)
+    sim.wait("message stays private after reopening", preview, absent=True)
+    sim.snapshot(f"{sim.appearance}-individual-chat-relocked")
 
 
 SIGNED_IN_TESTS = (

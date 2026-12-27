@@ -217,6 +217,29 @@ public final class VideoChatMicButtonComponent: Component {
         case scheduled(state: ScheduledState)
     }
     
+    enum Activation: Equatable {
+        case none, mute, unmute, raiseHand, schedule
+    }
+
+    static func activation(start: Content, current: Content, cancelled: Bool, duration: Double) -> Activation {
+        // Starting on an available muted button temporarily opens the microphone.
+        // An interrupted hold must release it even if the UI has not updated yet.
+        if start == .muted(forced: false) {
+            guard !cancelled, duration < 0.15,
+                  current == .muted(forced: false) || current == .unmuted(pushToTalk: true) else {
+                return .mute
+            }
+            return .unmute
+        }
+        guard !cancelled, start == current else { return .none }
+        switch current {
+        case .connecting, .muted: return .none
+        case .unmuted: return .mute
+        case .raiseHand: return .raiseHand
+        case .scheduled: return .schedule
+        }
+    }
+
     let call: VideoChatCall?
     let strings: PresentationStrings
     let content: Content
@@ -253,7 +276,7 @@ public final class VideoChatMicButtonComponent: Component {
     }
 
     public static func ==(lhs: VideoChatMicButtonComponent, rhs: VideoChatMicButtonComponent) -> Bool {
-        if lhs.call != rhs.call {
+        if lhs.strings !== rhs.strings || lhs.call != rhs.call {
             return false
         }
         if lhs.content != rhs.content {
@@ -291,7 +314,7 @@ public final class VideoChatMicButtonComponent: Component {
         private var isUpdating: Bool = false
         
         private var beginTrackingTimestamp: Double = 0.0
-        private var beginTrackingWasPushToTalk: Bool = false
+        private var trackingContent: Content?
         
         private var audioLevelDisposable: Disposable?
         
@@ -307,68 +330,60 @@ public final class VideoChatMicButtonComponent: Component {
         }
         
         override public func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-            self.beginTrackingTimestamp = CFAbsoluteTimeGetCurrent()
-            if let component = self.component {
-                switch component.content {
-                case .connecting, .unmuted, .raiseHand, .scheduled:
-                    self.beginTrackingWasPushToTalk = false
-                case let .muted(forced):
-                    if forced {
-                        self.beginTrackingWasPushToTalk = false
-                    } else {
-                        self.beginTrackingWasPushToTalk = true
-                        component.updateUnmutedStateIsPushToTalk(true)
-                    }
-                }
+            guard let component = self.component, self.isEnabled, super.beginTracking(touch, with: event) else {
+                return false
             }
-            
-            return super.beginTracking(touch, with: event)
+            self.beginTrackingTimestamp = CACurrentMediaTime()
+            self.trackingContent = component.content
+            if component.content == .muted(forced: false) {
+                component.updateUnmutedStateIsPushToTalk(true)
+            }
+            return true
         }
-        
+
         override public func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-            performEndOrCancelTracking()
-            
-            return super.endTracking(touch, with: event)
+            let inside = touch.map { self.point(inside: $0.location(in: self), with: event) } ?? false
+            self.finishTracking(cancelled: !inside)
+            super.endTracking(touch, with: event)
         }
-        
+
         override public func cancelTracking(with event: UIEvent?) {
-            performEndOrCancelTracking()
-            
-            return super.cancelTracking(with: event)
+            self.finishTracking(cancelled: true)
+            super.cancelTracking(with: event)
         }
-        
-        private func performEndOrCancelTracking() {
-            if let component = self.component {
-                let timestamp = CFAbsoluteTimeGetCurrent()
-                
-                switch component.content {
-                case .connecting:
-                    break
-                case let .muted(forced):
-                    if forced {   
-                    } else {
-                        component.updateUnmutedStateIsPushToTalk(false)
-                    }
-                case .unmuted:
-                    if self.beginTrackingWasPushToTalk {
-                        if timestamp < self.beginTrackingTimestamp + 0.15 {
-                            component.updateUnmutedStateIsPushToTalk(false)
-                        } else {
-                            component.updateUnmutedStateIsPushToTalk(nil)
-                        }
-                    } else {
-                        component.updateUnmutedStateIsPushToTalk(nil)
-                    }
-                case .raiseHand:
+
+        private func finishTracking(cancelled: Bool) {
+            guard let start = self.trackingContent, let component = self.component else { return }
+            self.trackingContent = nil
+            self.performActivation(VideoChatMicButtonComponent.activation(start: start, current: component.content, cancelled: cancelled, duration: CACurrentMediaTime() - self.beginTrackingTimestamp))
+        }
+
+        override public func accessibilityActivate() -> Bool {
+            guard let component = self.component, self.isEnabled, self.trackingContent == nil else { return false }
+            return self.performActivation(VideoChatMicButtonComponent.activation(start: component.content, current: component.content, cancelled: false, duration: 0.0))
+        }
+
+        @discardableResult
+        private func performActivation(_ action: Activation) -> Bool {
+            guard let component = self.component else { return false }
+            switch action {
+            case .none:
+                return false
+            case .mute:
+                component.updateUnmutedStateIsPushToTalk(nil)
+            case .unmute:
+                component.updateUnmutedStateIsPushToTalk(false)
+            case .raiseHand:
+                if !UIAccessibility.isReduceMotionEnabled {
                     self.icon.playRandomAnimation()
-                    
-                    component.raiseHand()
-                case .scheduled:
-                    component.scheduleAction()
                 }
+                component.raiseHand()
+            case .schedule:
+                component.scheduleAction()
             }
+            return true
         }
-        
+
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
         }
@@ -379,10 +394,12 @@ public final class VideoChatMicButtonComponent: Component {
                 self.isUpdating = false
             }
             
+            let transition: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             let previousComponent = self.component
             self.component = component
             
             if let previousComponent, previousComponent.call != component.call {
+                self.trackingContent = nil
                 self.audioLevelDisposable?.dispose()
                 self.audioLevelDisposable = nil
             }
@@ -399,6 +416,7 @@ public final class VideoChatMicButtonComponent: Component {
             case let .muted(forced):
                 if forced {
                     titleText = component.strings.VoiceChat_MutedByAdmin
+                    isEnabled = false
                 } else {
                     titleText = component.strings.VoiceChat_Unmute
                 }

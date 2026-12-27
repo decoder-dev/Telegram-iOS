@@ -51,13 +51,29 @@ private func migrateAndResolvePasswordProtected(context: AccountContext, setting
 /// visible (with sender name/text) until manually dismissed, undermining the point of hiding
 /// the conversation. Matches on the "peerId" key the Notification Service Extension already
 /// stamps into each notification's userInfo (Telegram/NotificationService/Sources/NotificationService.swift).
-private func clearDeliveredNotifications(forPeerIds peerIds: Set<Int64>) {
+private func notificationAccountId(_ userInfo: [AnyHashable: Any]) -> Int64? {
+    if let value = userInfo["accountId"] as? String {
+        return Int64(value)
+    }
+    return (userInfo["accountId"] as? NSNumber)?.int64Value
+}
+
+private func shouldClearLockedNotification(_ userInfo: [AnyHashable: Any], accountId: Int64, peerIds: Set<Int64>) -> Bool {
+    // Older deliveries have no account tag. Keep redacting those for privacy.
+    if let owner = notificationAccountId(userInfo), owner != accountId {
+        return false
+    }
+    guard let peer = notificationPeerIdValue(userInfo) else { return false }
+    return peerIds.contains(peer)
+}
+
+private func clearDeliveredNotifications(forPeerIds peerIds: Set<Int64>, accountId: Int64) {
     guard !peerIds.isEmpty else {
         return
     }
     UNUserNotificationCenter.current().getDeliveredNotifications(completionHandler: { notifications in
         let matchingIdentifiers = notifications.compactMap { notification -> String? in
-            guard let peerIdValue = notificationPeerIdValue(notification.request.content.userInfo), peerIds.contains(peerIdValue) else {
+            guard shouldClearLockedNotification(notification.request.content.userInfo, accountId: accountId, peerIds: peerIds) else {
                 return nil
             }
             return notification.request.identifier
@@ -74,14 +90,7 @@ private func clearDeliveredNotifications(forAccountId accountId: Int64) {
     UNUserNotificationCenter.current().getDeliveredNotifications(completionHandler: { notifications in
         let matchingIdentifiers = notifications.compactMap { notification -> String? in
             let userInfo = notification.request.content.userInfo
-            let value: Int64?
-            if let string = userInfo["accountId"] as? String {
-                value = Int64(string)
-            } else if let number = userInfo["accountId"] as? NSNumber {
-                value = number.int64Value
-            } else {
-                value = nil
-            }
+            let value = notificationAccountId(userInfo)
             return value == accountId ? notification.request.identifier : nil
         }
         guard !matchingIdentifiers.isEmpty else {
@@ -136,7 +145,7 @@ public func clearStaleArchiveNotifications(context: AccountContext, peerIds: [En
         return Array(archiveLockedPeerIds(transaction: transaction))
     }
     |> deliverOnMainQueue).startStandalone(next: { peerIds in
-        clearDeliveredNotifications(forPeerIds: Set(peerIds.map { $0.toInt64() }))
+        clearDeliveredNotifications(forPeerIds: Set(peerIds.map { $0.toInt64() }), accountId: context.account.id.int64)
         // Donated "send message" intents feed the iOS share sheet and Siri suggestions with the chat's name and avatar.
         // Swiping a chat into the Archive removed them; archiving from another device, the server's auto-archive and
         // chats archived before the password was set did not.

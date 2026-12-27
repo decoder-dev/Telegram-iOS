@@ -5443,12 +5443,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.automaticAIProgress = progress
             controller.present(progress, in: .window(.root))
         }
-        let location = self.chatLocation
-        let sender = self.chatPresentationInterfaceState.currentSendAsPeerId
+        let original = self.chatPresentationInterfaceState
         let stillSendingSameDraft: () -> Bool = { [weak self, weak panel] in
             guard let self, let panel, panel.isAIEnabled, self.inputPanelNode === panel, panel.inputTextState.content == content,
-                  self.chatLocation == location, self.automaticAIStylePeerId != nil,
-                  self.chatPresentationInterfaceState.currentSendAsPeerId == sender,
+                  Self.sameAIComposeDestination(self.chatPresentationInterfaceState, original), self.automaticAIStylePeerId != nil,
                   self.view.window != nil, UIApplication.shared.applicationState == .active,
                   self.automaticAIStyle == style, !ForkAIFeaturesSettings.hidden else {
                 return false
@@ -5495,8 +5493,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return
             }
             self.cancelAutomaticAISend()
-            self.applyAIComposeResult(result.text, activateInput: false)
-            guard self.textInputPanelNode?.inputTextState.content.plainText == rewritten else {
+            guard self.applyAIComposeResult(result.text, activateInput: false),
+                  self.textInputPanelNode?.inputTextState.content.plainText == rewritten else {
                 return
             }
             send()
@@ -5504,6 +5502,20 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             fail()
         }))
         return true
+    }
+
+    private static func sameAIComposeDestination(_ current: ChatPresentationInterfaceState, _ original: ChatPresentationInterfaceState) -> Bool {
+        let state = current.interfaceState
+        let previous = original.interfaceState
+        return current.accountPeerId == original.accountPeerId && current.chatLocation == original.chatLocation
+            && current.subject == original.subject && current.currentSendAsPeerId == original.currentSendAsPeerId
+            && state.editMessage?.messageId == previous.editMessage?.messageId
+            && state.replyMessageSubject == previous.replyMessageSubject
+            && state.forwardMessageIds == previous.forwardMessageIds
+            && state.forwardOptionsState == previous.forwardOptionsState
+            && state.sendMessageEffect == previous.sendMessageEffect
+            && state.mediaDraftState == previous.mediaDraftState
+            && state.postSuggestionState == previous.postSuggestionState
     }
 
     func openAICompose() {
@@ -5559,6 +5571,29 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 composedInputText = .rich(instantPage: instantPage(from: effectiveInputContent))
             }
             
+            // The editor can outlive the draft it was opened for. All send variants
+            // share one claim so a repeated callback cannot send a second message.
+            let original = effectivePresentationInterfaceState
+            var consumed = false
+            let claimDraft: () -> Bool = { [weak self] in
+                guard let self, !consumed else { return false }
+                consumed = true
+                guard !ForkAIFeaturesSettings.hidden,
+                      Self.sameAIComposeDestination(self.chatPresentationInterfaceState, original),
+                      self.textInputPanelNode?.inputTextState.content == effectiveInputContent else {
+                    if let controller = self.controller {
+                        let strings = controller.presentationData.strings
+                        let message = ForkPresentationLanguage.prefersRussianStrings
+                            ? "Результат не применён. Проверьте черновик и снова откройте редактор."
+                            : "The result wasn’t applied. Check your draft and reopen the editor."
+                        controller.present(textAlertController(context: self.context, title: strings.TextProcessing_TitleEdit, text: message, actions: [
+                            TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
+                        ]), in: .window(.root))
+                    }
+                    return false
+                }
+                return true
+            }
             self.controller?.push(await TextProcessingScreen(
                 context: self.context,
                 mode: .edit(
@@ -5567,13 +5602,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                         guard let self else {
                             return
                         }
+                        guard claimDraft() else { return }
                         self.applyAIComposeResult(text, activateInput: true)
                     },
                     send: { [weak self] text in
                         guard let self else {
                             return
                         }
-                        self.applyAIComposeResult(text, activateInput: false)
+                        guard claimDraft(), self.applyAIComposeResult(text, activateInput: false) else { return }
                         self.sendCurrentMessage()
                     },
                     sendContextActions: isEdit ? nil : self.chatLocation.peerId.flatMap { peerId in return TextProcessingScreen.SendContextActions(
@@ -5586,7 +5622,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                 guard let self, let controller = self.controller else {
                                     return
                                 }
-                                self.applyAIComposeResult(text, activateInput: false)
+                                guard claimDraft(), self.applyAIComposeResult(text, activateInput: false) else { return }
                                 switch mode {
                                 case .generic:
                                     controller.controllerInteraction?.sendCurrentMessage(false, parameters?.effect.flatMap(ChatSendMessageEffect.init))
@@ -5608,7 +5644,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                 guard let self, let controller = self.controller else {
                                     return
                                 }
-                                self.applyAIComposeResult(text, activateInput: false)
+                                guard claimDraft(), self.applyAIComposeResult(text, activateInput: false) else { return }
                                 controller.controllerInteraction?.scheduleCurrentMessage(params)
                             }
                         )
@@ -5637,7 +5673,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     /// is then checked directly, since Send reads the editor and not the chat's copy, and once more after the sheet has
     /// gone, because the chat lays out again as it reappears. Before this the chat's copy was set and the field kept the
     /// old text, so Apply changed nothing and Send sent the original.
-    func applyAIComposeResult(_ text: ComposedRichMessage, activateInput: Bool) {
+    @discardableResult
+    func applyAIComposeResult(_ text: ComposedRichMessage, activateInput: Bool) -> Bool {
+        let original = self.chatPresentationInterfaceState
         let state = chatTextInputState(fromComposedRichMessage: text)
         self.lastAIComposedContent = state.content
         self.textInputPanelNode?.skipAlwaysAIRewrite(forText: state.content.plainText)
@@ -5658,7 +5696,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         if activateInput {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 // Only when the field is back to the text the editor started from: anything else is the user typing.
-                guard let self, let previousContent, self.textInputPanelNode?.inputTextState.content == previousContent else {
+                guard let self, let previousContent, self.textInputPanelNode?.inputTextState.content == previousContent,
+                      Self.sameAIComposeDestination(self.chatPresentationInterfaceState, original) else {
                     return
                 }
                 if self.syncAIComposeResultIntoEditor(state) {
@@ -5666,6 +5705,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 }
             }
         }
+        return self.textInputPanelNode?.inputTextState.content == state.content
     }
 
     @discardableResult

@@ -139,7 +139,17 @@ class AIEditorPutsTheResultInTheField(unittest.TestCase):
         # Apply, Send, long-press Send and Schedule: all four put the result in the field, none only in the chat's copy.
         self.assertEqual(compose.count('self.applyAIComposeResult(text, activateInput: '), 4)
         self.assertNotIn('withUpdatedEffectiveInputState(chatTextInputState(fromComposedRichMessage: text))', compose)
-        self.assertIn('self.applyAIComposeResult(text, activateInput: false)\n                        self.sendCurrentMessage()', compose)
+        self.assertEqual(compose.count('guard claimDraft()'), 4)
+        self.assertEqual(compose.count('guard claimDraft(), self.applyAIComposeResult(text, activateInput: false) else { return }'), 3)
+        self.assertIn('self.textInputPanelNode?.inputTextState.content == effectiveInputContent', compose)
+        self.assertIn('!consumed', compose)
+        self.assertIn('consumed = true', compose)
+        self.assertIn('self.sendCurrentMessage()', compose)
+        destination = function_body(source, 'private static func sameAIComposeDestination(')
+        for field in ('accountPeerId', 'chatLocation', 'subject', 'currentSendAsPeerId', 'editMessage?.messageId',
+                      'replyMessageSubject', 'forwardMessageIds', 'forwardOptionsState', 'sendMessageEffect',
+                      'mediaDraftState', 'postSuggestionState'):
+            self.assertIn('.' + field + ' == ', destination)
         apply = function_body(source, 'func applyAIComposeResult(')
         self.assertIn('interfaceInteraction.updateTextInputStateAndMode', apply)
         self.assertIn('self.syncAIComposeResultIntoEditor(state)', apply)
@@ -147,6 +157,88 @@ class AIEditorPutsTheResultInTheField(unittest.TestCase):
         self.assertIn('self.textInputPanelNode?.inputTextState.content == previousContent', apply)
         sync = function_body(source, 'private func syncAIComposeResultIntoEditor(')
         self.assertIn('textInputPanelNode.updateInputTextState(state)', sync)
+
+
+class InteractionFixtures(unittest.TestCase):
+    def run_fixture(self, helpers, checks):
+        import shutil
+        import subprocess
+        import tempfile
+
+        swift = shutil.which("swiftc")
+        if not swift:
+            self.skipTest("Swift compiler unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp, "main.swift")
+            path.write_text("import Foundation\n" + "\n".join(helpers) + "\n" + checks, encoding="utf8")
+            executable = path.with_name("scope.exe")
+            subprocess.run([swift, str(path), "-o", str(executable)], check=True, cwd=tmp)
+            subprocess.run([str(executable)], check=True, cwd=tmp)
+
+
+
+    def test_sweep_only_removes_notifications_for_the_selected_account(self):
+        source = read("submodules/ChatListUI/Sources/ArchiveLockHelpers.swift")
+        self.assertIn("accountId: context.account.id.int64", function_body(source, "public func clearStaleArchiveNotifications("))
+        helpers = [function_body(source, "private func " + name + "(") for name in
+                   ("notificationPeerIdValue", "notificationAccountId", "shouldClearLockedNotification")]
+        checks = """
+func remove(_ info: [AnyHashable: Any]) -> Bool {
+    return shouldClearLockedNotification(info, accountId: 42, peerIds: [71])
+}
+precondition(remove(["accountId": "42", "peerId": "71"]))
+precondition(remove(["accountId": NSNumber(value: 42), "peerId": 71]))
+precondition(!remove(["accountId": "43", "peerId": "71"]))
+precondition(!remove(["accountId": NSNumber(value: 43), "peerId": 71]))
+precondition(!remove(["accountId": "42", "peerId": "72"]))
+precondition(!remove(["accountId": "42"]))
+precondition(remove(["peerId": "71"]))
+"""
+        self.run_fixture(helpers, checks)
+
+    def test_microphone_interruptions_never_unmute_or_activate_other_actions(self):
+        source = read("submodules/TelegramUI/Components/Calls/VideoChatMicButtonComponent/Sources/VideoChatMicButtonComponent.swift")
+        helpers = [function_body(source, name) for name in
+                   ("public enum ScheduledState", "public enum Content", "enum Activation", "static func activation(")]
+        checks = """
+let muted = Content.muted(forced: false)
+let live = Content.unmuted(pushToTalk: true)
+let connected = Content.unmuted(pushToTalk: false)
+let hand = Content.raiseHand(isRaised: false)
+let reminder = Content.scheduled(state: .toggleSubscription(isSubscribed: false))
+for current in [muted, live, connected, hand, reminder, .connecting, .muted(forced: true)] {
+    precondition(activation(start: muted, current: current, cancelled: true, duration: 0.02) == .mute)
+    precondition(activation(start: muted, current: current, cancelled: false, duration: 0.5) == .mute)
+    if current != muted {
+        precondition(activation(start: current, current: current, cancelled: true, duration: 0.1) == .none)
+    }
+}
+precondition(activation(start: muted, current: live, cancelled: false, duration: 0.05) == .unmute)
+precondition(activation(start: muted, current: muted, cancelled: false, duration: 0) == .unmute)
+precondition(activation(start: hand, current: reminder, cancelled: false, duration: 0) == .none)
+precondition(activation(start: hand, current: hand, cancelled: false, duration: 0) == .raiseHand)
+precondition(activation(start: reminder, current: reminder, cancelled: false, duration: 0) == .schedule)
+precondition(activation(start: connected, current: connected, cancelled: false, duration: 0) == .mute)
+"""
+        self.run_fixture(["struct Mic {", *helpers, "static func check() {", checks, "}}"], "Mic.check()")
+
+    def test_ai_destination_changes(self):
+        source = read("submodules/TelegramUI/Sources/ChatControllerNode.swift")
+        helper = function_body(source, "private static func sameAIComposeDestination(")
+        fields = ("accountPeerId", "chatLocation", "subject", "currentSendAsPeerId")
+        state = ("replyMessageSubject", "forwardMessageIds", "forwardOptionsState", "sendMessageEffect",
+                 "mediaDraftState", "postSuggestionState")
+        model = ["struct Edit { var messageId = 1 }", "struct State { var editMessage: Edit? = Edit()"]
+        model.extend("var " + field + " = 1" for field in state)
+        model.append("}\nstruct ChatPresentationInterfaceState { var interfaceState = State()")
+        model.extend("var " + field + " = 1" for field in fields)
+        model.extend(["}", "struct Editor {", helper, "static func check() {",
+                      "let original = ChatPresentationInterfaceState()",
+                      "precondition(sameAIComposeDestination(original, original))"])
+        for field in list(fields) + ["interfaceState." + f for f in (*state, "editMessage?.messageId")]:
+            model.append("do { var current = original; current." + field +
+                         " = 2; precondition(!sameAIComposeDestination(current, original)) }")
+        self.run_fixture(model + ["}}"], "Editor.check()")
 
 
 class DraftSavedFromTheInputField(unittest.TestCase):
