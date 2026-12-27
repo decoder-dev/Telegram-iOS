@@ -1653,10 +1653,6 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                         itemNode = PremiumReactionsNode(theme: self.presentationData.theme)
                         maskNode = itemNode.maskNode
                     }
-                    // VoiceOver: each reaction is a button named by its emoji (a custom one by its alt emoji). Activation is
-                    // the tap at its centre, so it goes through `tapGesture` exactly as a tap does.
-                    itemNode.isAccessibilityElement = true
-                    itemNode.accessibilityLabel = reactionContextItemAccessibilityLabel(self.items[i], strings: self.presentationData.strings)
                     self.visibleItemNodes[i] = itemNode
                     
                     let item = self.items[i]
@@ -1688,6 +1684,9 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                             return true
                         }
                         itemNode.addSubnode(area)
+                    } else {
+                        itemNode.isAccessibilityElement = true
+                        itemNode.accessibilityLabel = reactionContextItemAccessibilityLabel(item, strings: self.presentationData.strings)
                     }
                     self.scrollNode.addSubnode(itemNode)
                                         
@@ -1698,7 +1697,13 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                 }
                 maskTransition = itemTransition
                 
-                itemNode.accessibilityTraits = isSelected ? [.button, .selected] : .button
+                // Assign all metadata to a single owner, even before the view is loaded.
+                let accessibilityArea = itemNode.subnodes?.first(where: { $0 is AccessibilityAreaNode })
+                if let accessibilityArea {
+                    accessibilityArea.accessibilityTraits = isSelected ? [.button, .selected] : .button
+                } else {
+                    itemNode.accessibilityTraits = isSelected ? [.button, .selected] : .button
+                }
                 
                 if let selectionView = itemNode.selectionView, let selectionTintView = itemNode.selectionTintView {
                     if isSelected {
@@ -1776,10 +1781,9 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                         }
                     })
                     itemNode.updateLayout(size: itemFrame.size, isExpanded: false, largeExpanded: false, isPreviewing: isPreviewing, transition: itemTransition)
-                    if let area = itemNode.subnodes?.first(where: { $0 is AccessibilityAreaNode }) {
+                    if let area = accessibilityArea {
                         area.isAccessibilityElement = itemNode.isUserInteractionEnabled && !self.isExpanded
                         area.frame = CGRect(origin: .zero, size: itemFrame.size)
-                        area.accessibilityTraits = isSelected ? [.button, .selected] : .button
                     }
                     
                     if let selectionView = itemNode.selectionView, let selectionTintView = itemNode.selectionTintView {

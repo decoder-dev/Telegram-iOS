@@ -103,6 +103,7 @@ class ThemeSettingsChatPreviewItemNode: ListViewItemNode {
     private let bottomStripeNode: ASDisplayNode
     private let maskNode: ASImageNode
     
+    private let wallpaperClip = ASDisplayNode()
     private let containerNode: ASDisplayNode
     private var messageNodes: [ListViewItemNode]?
     
@@ -127,6 +128,8 @@ class ThemeSettingsChatPreviewItemNode: ListViewItemNode {
         
         self.clipsToBounds = true
         
+        self.wallpaperClip.clipsToBounds = true
+        self.addSubnode(self.wallpaperClip)
         self.addSubnode(self.containerNode)
         
         // A visual sample of the theme (made-up messages and wallpaper), not content: the theme choices under it say
@@ -220,6 +223,7 @@ class ThemeSettingsChatPreviewItemNode: ListViewItemNode {
                 if let strongSelf = self {
                     strongSelf.item = item
                     
+                    strongSelf.wallpaperClip.frame = CGRect(origin: .zero, size: contentSize)
                     strongSelf.containerNode.frame = CGRect(origin: CGPoint(), size: contentSize)
                     
                     for oldNode in strongSelf.messageNodes ?? [] where !nodes.contains(where: { $0 === oldNode }) {
@@ -237,7 +241,7 @@ class ThemeSettingsChatPreviewItemNode: ListViewItemNode {
 
                     if let currentBackgroundNode = currentBackgroundNode, strongSelf.backgroundNode !== currentBackgroundNode {
                         strongSelf.backgroundNode = currentBackgroundNode
-                        strongSelf.insertSubnode(currentBackgroundNode, at: 0)
+                        strongSelf.wallpaperClip.addSubnode(currentBackgroundNode)
                     }
                     
                     strongSelf.topStripeNode.backgroundColor = item.theme.list.itemBlocksSeparatorColor

@@ -140,7 +140,10 @@ class MediaAndThemes(unittest.TestCase):
             self.assertNotIn("--ui-test-theme", sim.launch.call_args.args)
             self.assertIn("--ui-test-keep-data", sim.launch.call_args.args)
             self.assertEqual(sim.tap.call_count, 3)
-            self.assertEqual([check.args[0] for check in sim.wait.call_args_list[1:]],
+            sim.input.assert_called_once()
+            self.assertEqual(sim.input.call_args.args[0], "swipe")
+            self.assertEqual(sim.wait.call_args_list[0].args[0], sim.wait.call_args_list[1].args[0])
+            self.assertEqual([check.args[0] for check in sim.wait.call_args_list[2:]],
                              ["selected theme " + name for name in ("Classic White", "Classic Black", expected, expected)])
             for check in sim.wait.call_args_list[-2:]:
                 predicate = check.args[1]

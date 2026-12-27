@@ -1064,7 +1064,11 @@ def customization(sim):
     def selected(label):
         sim.wait(f"selected theme {label}", lambda node: has_id("theme.selected")(node) and has_label(label)(node))
 
-    selected("Classic" if sim.appearance == "light" else "Classic Black")
+    initial = "Classic" if sim.appearance == "light" else "Classic Black"
+    selected(initial)
+    sim.input("swipe", "--start-x", "180", "--start-y", "300", "--end-x", "180", "--end-y", "540", "--duration", "0.35")
+    time.sleep(0.7)
+    selected(initial)
     target = "Neutral Light" if sim.appearance == "light" else "Neutral Dark"
     for label in ("Classic White", "Classic Black", target):
         sim.tap(label, has_label(label))
