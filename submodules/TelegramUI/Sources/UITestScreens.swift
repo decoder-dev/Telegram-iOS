@@ -329,6 +329,7 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                 case "privacy": focus = .privacy
                 case "chatList": focus = .chatList
                 case "tabBar": focus = .tabBar
+                case "tabSearch": focus = .tabSearch
                 case "messages": focus = .messages
                 case "sending": focus = .messageSending
                 case "actions": focus = .messageActions

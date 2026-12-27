@@ -49,7 +49,7 @@ class CodemagicBuild(unittest.TestCase):
 
     def test_capture_reboots_only_a_stopped_phone_once(self):
         script = (BUILD / "codemagic-sim-qa.sh").read_text(encoding="utf8")
-        capture = script[script.index("capture_once() {"):script.index("\ncapture_documents=")]
+        capture = script[script.index(': > "$QA_OUT/captures.txt"'):script.index("\ncapture_documents=")]
         stubs = r"""
 set -euo pipefail
 QA_OUT="$PWD"
@@ -60,14 +60,14 @@ BUNDLE_ID=app
 active_recorder=""
 apply_status_bar() { echo status >> events; }
 sleep() { :; }
-jq() { cat; }
+jq() { if [ "$1" = -e ]; then return 0; fi; cat; }
 xcrun() {
   case "$2" in
     list) echo "$STATE" ;;
     bootstatus) echo reboot >> events ;;
     ui) echo "$5" >> events ;;
     get_app_container) pwd ;;
-    launch) echo 'chat:user:1001' > Documents/ui-test-screen.started ;;
+    launch) echo '{}' > Documents/ui-test-traits.json; echo 'chat:user:1001' > Documents/ui-test-screen.started ;;
     io)
       echo shot >> events
       echo partial > "$5"
@@ -92,6 +92,42 @@ xcrun() {
                     frame = Path(tmp, "screens/graphite-chat-user-1001.png")
                     self.assertEqual(frame.read_text().strip(), "complete")
                     self.assertEqual(frame.with_suffix(".png.interrupted").read_text().strip(), "partial")
+
+    def test_simulator_capture_inventory(self):
+        script = (BUILD / "codemagic-sim-qa.sh").read_text()
+        capture = script[script.index("capture() {"):script.index("  if capture_once")]
+        plan = script[script.index("capture_started="):script.index("# Preserve the full evidence")]
+        stubs = r"""
+set -euo pipefail
+QA_OUT="$PWD"
+mkdir -p screens
+UDID=qa
+: > captures.txt
+xcrun() { :; }
+echo stale > screens/extra.png
+echo stale > screens/xl-ru-search.png
+touch -t 200001010000 screens/xl-ru-search.png
+touch -t 200101010000 qa-started
+"""
+        fake = r"""
+  if [ "$appearance-$name" != "$MISSING" ]; then echo captured > "screens/$appearance-$name.png"; fi
+}
+"""
+        for missing in ("", "xl-ru-search"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run([BASH], cwd=tmp, input=stubs + capture + fake + plan,
+                                        text=True, capture_output=True, env=dict(os.environ, MISSING=missing))
+                if missing:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Missing screenshot: xl-ru-search", result.stderr)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                names = Path(tmp, "captures.txt").read_text().splitlines()
+                self.assertEqual(len(names), len(set(names)))
+                self.assertEqual(len(names), 132)
+                self.assertIn("dark-ru-extras-tabSearch", names)
+                self.assertIn("contrast-ru-chats", names)
+                self.assertEqual(sum(name.endswith("-chats-folders") for name in names[-10:]), 10)
 
     def test_independent_preparation_jobs_propagate_errors(self):
         # Simulate a successful download and extraction. A failed checksum must

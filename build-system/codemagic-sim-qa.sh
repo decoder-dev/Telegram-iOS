@@ -138,7 +138,14 @@ launch_and_wait() {
     if started="$(xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" "$@")"; then
       echo "$started"
       pid="${started##*: }"
-      sleep "$settle"
+      local traits="$QA_OUT/traits/$appearance-$name.json"
+  cp "$capture_documents/ui-test-traits.json" "$traits" || return $?
+  jq -e --arg target "$target" --arg appearance "$appearance" '
+    .screen == $target and .width > 0 and .height > 0
+    and (.largestText == ($appearance | startswith("xl-")))
+    and (.highContrast == ($appearance | startswith("contrast-")))
+  ' "$traits" >/dev/null || { echo "Unexpected simulator traits for $appearance-$name" >&2; return 1; }
+  sleep "$settle"
       if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
         return 0
       fi
@@ -197,6 +204,10 @@ wait_for_marker ui-test-login.done 180
 sleep 2
 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
 
+# The same route can appear in both the priority and palette passes.
+# Reuse only evidence produced during this run.
+: > "$QA_OUT/captures.txt"
+mkdir -p "$QA_OUT/traits"
 capture_once() {
   local name="$1"
   shift
@@ -247,6 +258,13 @@ capture_once() {
     xcrun simctl io "$UDID" screenshot "$QA_OUT/waiting-$appearance-$name.png" || true
     return 1
   fi
+  local traits="$QA_OUT/traits/$appearance-$name.json"
+  cp "$capture_documents/ui-test-traits.json" "$traits" || return $?
+  jq -e --arg target "$target" --arg appearance "$appearance" '
+    .screen == $target and .width > 0 and .height > 0
+    and (.largestText == ($appearance | startswith("xl-")))
+    and (.highContrast == ($appearance | startswith("contrast-")))
+  ' "$traits" >/dev/null || { echo "Unexpected simulator traits for $appearance-$name" >&2; return 1; }
   sleep "$settle"
   xcrun simctl io "$UDID" screenshot "$QA_OUT/screens/$appearance-$name.png" || return $?
   if [ -n "$video" ]; then
@@ -264,7 +282,8 @@ capture_once() {
 capture() {
   local appearance="$1" theme="$2" target="$3" name status state system
   name="$(echo "$target" | sed -E 's#^url:##; s#^tg://##; s#[^A-Za-z0-9]+#-#g; s#-+$##')"
-  [ -f "$QA_OUT/screens/$appearance-$name.png" ] && return 0
+  if grep -Fxq "$appearance-$name" "$QA_OUT/captures.txt"; then return 0; fi
+  echo "$appearance-$name" >> "$QA_OUT/captures.txt"
   if capture_once "$name" "$@"; then
     return 0
   else
@@ -313,6 +332,8 @@ PRIORITY=(
   chat:user:1001 chat:user:1002 chat:channel:2001
   settings extras extras:appearance extras:messages extras:sending
   extras:privacy extras:ninja extras:ghost banana-security archive-settings accounts
+  extras:tabBar extras:tabSearch extras:actions extras:messagesMore extras:voice
+  extras:media extras:profile extras:profileMore extras:network chat:user:1001:file-actions
 )
 
 for appearance in light dark; do
@@ -328,11 +349,30 @@ done
 xcrun simctl ui "$UDID" appearance light
 for target in "${PRIORITY[@]}"; do capture light day "$target"; done
 xcrun simctl ui "$UDID" appearance dark
-for target in chats saved chat:user:1001 settings extras banana-security; do
+for target in chats saved saved-chats chat:user:1001 settings extras banana-security chat:user:1001:file-actions; do
   capture dark night "$target"
 done
+# Check longer captions before chats-folders mutates the shared fixture.
+for target in search chats settings extras:tabSearch chat:user:1002:reply; do
+  capture dark-ru night "$target" ru
+done
+xcrun simctl ui "$UDID" appearance light
+for target in search chats settings extras:tabSearch local-news chat:user:1002:reply; do
+  capture ru day "$target" ru
+done
+xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large
+for target in chats settings extras:appearance chat:user:1002:reply search; do
+  capture xl-ru day "$target" ru
+done
+xcrun simctl ui "$UDID" content_size large
+xcrun simctl ui "$UDID" increase_contrast enabled
+for target in chats search chat:user:1001; do capture contrast-ru day "$target" ru; done
+xcrun simctl ui "$UDID" increase_contrast disabled
+
 # Match the system appearance to each built-in palette, including native controls.
-for theme in day dayModern neutral cream snow night nightAccent neutralNight graphite halloween; do
+capture_palette() {
+  local theme="$1" appearance system target
+  shift
   appearance="$theme"
   case "$theme" in
     day) appearance=light ;;
@@ -343,14 +383,27 @@ for theme in day dayModern neutral cream snow night nightAccent neutralNight gra
     *) system=dark ;;
   esac
   xcrun simctl ui "$UDID" appearance "$system"
-  for target in chats chats-folders settings extras:appearance extras:chatList chat:user:1001:profile chat:user:1002:reply; do
-    capture "$appearance" "$theme" "$target"
+  for target in "$@"; do capture "$appearance" "$theme" "$target"; done
+}
+for pass in default folders; do
+  for theme in day dayModern neutral cream snow night nightAccent neutralNight graphite halloween; do
+    if [ "$pass" = folders ]; then
+      capture_palette "$theme" chats-folders
+    else
+      capture_palette "$theme" chats settings extras:appearance extras:chatList chat:user:1001:profile chat:user:1002:reply
+    fi
   done
 done
 
 echo "Screen capture took $((SECONDS - capture_started)) s"
-ls "$QA_OUT/screens" | wc -l | tee "$QA_OUT/screen-count.txt"
-test "$(find "$QA_OUT/screens" -name '*.png' | wc -l | tr -d ' ')" -ge 20
+qa_stage=verify-screens
+while IFS= read -r name; do
+  if [ ! -s "$QA_OUT/screens/$name.png" ] || [ ! "$QA_OUT/screens/$name.png" -nt "$QA_OUT/qa-started" ]; then
+    echo "Missing screenshot: $name" >&2
+    exit 1
+  fi
+done < "$QA_OUT/captures.txt"
+wc -l < "$QA_OUT/captures.txt" | tee "$QA_OUT/screen-count.txt"
 
 # Preserve the full evidence bundle even if a touch test fails.
 df -h "$QA_OUT" > "$QA_OUT/disk-before.txt"
