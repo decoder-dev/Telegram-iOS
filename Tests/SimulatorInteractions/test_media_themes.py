@@ -20,6 +20,14 @@ class MediaAndThemes(unittest.TestCase):
         for label in ("Connecting...", "Updating...", "Waiting for network"):
             with self.subTest(label=label):
                 check_connection_title(buttons + [element(label, 123, 108)])
+        # Codemagic 44 exposed both the combined diagnostics button and its heading.
+        combined = dict(element("Connecting...", 83.5, 147), AXUniqueId="connection.title")
+        check_connection_title(buttons + [combined])
+        with self.assertRaisesRegex(AssertionError, "more than once"):
+            check_connection_title(buttons + [combined, element("Connecting...", 122.5, 108)])
+        for x in (73, 105):
+            with self.assertRaisesRegex(AssertionError, "crowded"):
+                check_connection_title(buttons + [dict(element("Connecting...", x, 147), AXUniqueId="connection.title")])
         other_row = element("Updating...", 123, 108)
         other_row["frame"]["y"] = 200
         with self.assertRaisesRegex(AssertionError, "Missing header"):

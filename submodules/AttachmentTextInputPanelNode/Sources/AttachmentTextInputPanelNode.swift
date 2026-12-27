@@ -1292,9 +1292,9 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
             paidAmount = self.actionButtons.action.price(perMessage: presentationInterfaceState.sendPaidMessageStars?.value, count: presentationInterfaceState.interfaceState.forwardMessageIds?.count ?? 1)
             let isMinimized = paidAmount == nil && (self.actionButtons.action != .send || !self.isAttachment || inputHasText || self.glass)
             let actionButtonSide: CGFloat = self.glass ? 40.0 : 44.0
-            actionButtonsSize = self.actionButtons.updateLayout(size: CGSize(width: actionButtonSide, height: self.glass ? 40.0 : minimalHeight), transition: transition, minimized: isMinimized, paidAmount: paidAmount, interfaceState: presentationInterfaceState)
+            actionButtonsSize = self.actionButtons.updateLayout(size: CGSize(width: actionButtonSide, height: self.glass ? 44.0 : minimalHeight), transition: transition, minimized: isMinimized, paidAmount: paidAmount, interfaceState: presentationInterfaceState)
         } else {
-            actionButtonsSize = CGSize(width: self.glass ? 40.0 : 44.0, height: self.glass ? 40.0 : minimalHeight)
+            actionButtonsSize = CGSize(width: self.glass ? 40.0 : 44.0, height: self.glass ? 44.0 : minimalHeight)
         }
 
         self.currentPaidButtonInset = paidAmount == nil ? 0.0 : max(0.0, actionButtonsSize.width - (self.glass ? 40.0 : 44.0))
@@ -1336,7 +1336,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
 
         let textBackgroundInset = actionButtonsSize.width - (self.glass ? 40.0 : 44.0)
         let actionButtonsOriginOffset: CGFloat = self.glass ? -6.0 : 0.0
-        let actionButtonsYOffset: CGFloat = self.glass ? 0.0 : -1.0
+        let actionButtonsYOffset: CGFloat = self.glass ? (40.0 - actionButtonsSize.height) * 0.5 : -1.0
         let actionButtonsFrame = CGRect(origin: CGPoint(x: width - rightInset - actionButtonsSize.width + 1.0 - UIScreenPixel + composeButtonsOffset + actionButtonsOriginOffset, y: panelOriginY + panelHeight - minimalHeight + actionButtonsYOffset), size: actionButtonsSize)
         transition.updateFrame(node: self.actionButtons, frame: actionButtonsFrame)
 
@@ -1422,20 +1422,22 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
                 colors: colors,
                 size: CGSize(width: 32.0, height: 32.0)
             )
+            // Keep the glyph at 32 pt. The button can extend beyond the field
+            // vertically because the panel forwards hits to it directly.
+            let targetSize = CGSize(width: 44.0, height: 44.0)
             let inputNodeSize = self.inputModeView.update(
                 transition: .immediate,
                 component: AnyComponent(Button(
                     content: AnyComponent(animationComponent),
                     action: { [weak self] in
                         self?.toggleInputMode()
-                    })),
+                    },
+                    accessibility: ComponentAccessibility(label: self.currentInputMode == .text ? presentationInterfaceState.strings.EmojiInput_TabEmoji : presentationInterfaceState.strings.VoiceOver_Keyboard)
+                ).minSize(targetSize)),
                 environment: {},
-                containerSize: CGSize(width: 32.0, height: 32.0)
+                containerSize: targetSize
             )
-            var inputNodeOffset: CGPoint = CGPoint(x: -1.0, y: -1.0)
-            if self.glass {
-                inputNodeOffset = CGPoint(x: -6.0, y: -4.0)
-            }
+            let inputNodeOffset = self.glass ? CGPoint(x: -1.0, y: 2.0) : CGPoint(x: 0.0, y: 5.0)
             transition.updateFrame(view: self.inputModeView, frame: CGRect(origin: CGPoint(x: textInputBackgroundFrame.maxX - inputNodeSize.width + inputNodeOffset.x, y: textInputBackgroundFrame.maxY - inputNodeSize.height + inputNodeOffset.y), size: inputNodeSize))
         }
 

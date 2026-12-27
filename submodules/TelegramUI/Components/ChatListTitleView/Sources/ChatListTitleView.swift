@@ -143,8 +143,6 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
             
             self.buttonView.isHidden = !self.title.isPasscodeSet
             self.updateConnectionAccessibility()
-            self.titleNode.accessibilityLabel = self.title.text
-            self.titleNode.accessibilityTraits = .header
             if self.title.isPasscodeSet && !self.title.activity {
                 if self.lockView.isHidden && animated {
                     self.lockView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15)
@@ -563,7 +561,11 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
     }
 
     private func updateTitleAccessibility() {
-        self.titleNode.isAccessibilityElement = self.connectionButton.isHidden && !self.title.isPasscodeSet && !self.title.text.isEmpty
+        let exposesTitle = self.connectionButton.isHidden && !self.title.isPasscodeSet && !self.title.text.isEmpty
+        self.titleNode.isAccessibilityElement = exposesTitle
+        self.titleNode.accessibilityElementsHidden = !exposesTitle
+        self.titleNode.accessibilityLabel = exposesTitle ? self.title.text : nil
+        self.titleNode.accessibilityTraits = exposesTitle ? .header : []
     }
 
     @objc private func buttonPressed() {

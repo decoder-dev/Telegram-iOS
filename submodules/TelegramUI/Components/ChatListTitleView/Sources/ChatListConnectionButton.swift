@@ -24,6 +24,7 @@ public final class ChatListConnectionButton: UIButton {
 
     public func update(context: AccountContext, active: Bool, strings: PresentationStrings, title: String?) {
         let label = ForkPresentationLanguage.prefersRussianStrings ? "Проверка подключения" : "Connection Check"
+        self.accessibilityIdentifier = title == nil ? "connection.indicator" : "connection.title"
         self.accessibilityLabel = title ?? label
         self.accessibilityHint = title == nil ? nil : label
         self.accessibilityTraits = title == nil ? .button : [.button, .header]

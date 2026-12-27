@@ -407,13 +407,21 @@ def check_connection_title(tree, *, rtl=False, labels=("Edit", "Proxy", "Add Sto
     row = edit[1] + edit[3] / 2
     actions = [header_frame(label, row=row) for label in labels[1:]]
     x, _, width, _ = header_frame(*statuses, row=row)
+    titles = [node for node in nodes if node.get("AXLabel") in statuses
+              and frame(node)[2] > 0 and frame(node)[3] > 0
+              and frame(node)[1] <= row <= frame(node)[1] + frame(node)[3]]
+    if len(titles) != 1:
+        raise AssertionError("Connection status exposed more than once to VoiceOver")
     left_group, right_group = (actions, [edit]) if rtl else ([edit], actions)
     left = x - max(button[0] + button[2] for button in left_group)
     right = min(button[0] for button in right_group) - (x + width)
-    if rtl:
-        right -= 22 + 6
-    else:
-        left -= 22 + 6
+    # Once diagnostics become available the single button frame includes
+    # both the text and the 44 pt indicator target. A plain heading does not.
+    if not has_id("connection.title")(titles[0]):
+        if rtl:
+            right -= 22 + 6
+        else:
+            left -= 22 + 6
     if min(left, right) < 3:
         raise AssertionError(f"Connection title crowded by buttons (left {left:.1f}pt, right {right:.1f}pt)")
 
@@ -946,7 +954,10 @@ def gallery_selection(sim):
     close_button = frame(sim.wait("close attachment gallery", has_label("Close")))
     if close_button[0] + close_button[2] > count_button[0]:
         raise AssertionError(f"Gallery counter overlaps Close: {close_button} and {count_button}")
-    sim.wait("gallery send button", has_label("Send"))
+    send = frame(sim.wait("gallery send button", has_label("Send")))
+    emoji = frame(sim.wait("caption emoji switch", has_label("Emoji")))
+    if min(*send[2:], *emoji[2:]) < 44 or emoji[0] + emoji[2] > send[0]:
+        raise AssertionError(f"Caption buttons too small or overlapping: {emoji}, {send}")
 
 
 def long_message_menu_with_keyboard(sim):
