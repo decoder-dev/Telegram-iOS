@@ -3396,7 +3396,8 @@ private final class ChatDeleteMessageContextItemNode: ASDisplayNode, ContextMenu
         
         self.buttonNode = HighlightTrackingButtonNode()
         self.buttonNode.isAccessibilityElement = true
-        self.buttonNode.accessibilityLabel = presentationData.strings.VoiceChat_StopRecording
+        self.buttonNode.accessibilityLabel = presentationData.strings.Conversation_ContextMenuDelete
+        self.buttonNode.accessibilityTraits = .button
         
         self.iconNode = ASImageNode()
         self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: presentationData.theme.actionSheet.destructiveActionTextColor)
@@ -3442,6 +3443,7 @@ private final class ChatDeleteMessageContextItemNode: ASDisplayNode, ContextMenu
         
         let subtextFont = Font.regular(self.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)
         self.statusNode.attributedText = NSAttributedString(string: stringForRemainingTime(Int32(max(0.0, self.item.timestamp - Date().timeIntervalSince1970)), strings: presentationData.strings), font: subtextFont, textColor: presentationData.theme.contextMenu.destructiveColor)
+        self.buttonNode.accessibilityValue = self.statusNode.attributedText?.string
         
         let sideInset: CGFloat = 18.0
         let statusSize = self.statusNode.updateLayout(CGSize(width: size.width - sideInset - 32.0 + 4.0, height: .greatestFiniteMagnitude))
@@ -3491,8 +3493,9 @@ private final class ChatDeleteMessageContextItemNode: ASDisplayNode, ContextMenu
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
         let subtextFont = Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)
         
-        self.textNode.attributedText = NSAttributedString(string: self.textNode.attributedText?.string ?? "", font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
-        self.statusNode.attributedText = NSAttributedString(string: self.statusNode.attributedText?.string ?? "", font: subtextFont, textColor: presentationData.theme.contextMenu.secondaryColor)
+        self.textNode.attributedText = NSAttributedString(string: presentationData.strings.Conversation_ContextMenuDelete, font: textFont, textColor: presentationData.theme.contextMenu.destructiveColor)
+        self.statusNode.attributedText = NSAttributedString(string: self.statusNode.attributedText?.string ?? "", font: subtextFont, textColor: presentationData.theme.contextMenu.destructiveColor)
+        self.buttonNode.accessibilityLabel = presentationData.strings.Conversation_ContextMenuDelete
     }
     
     @objc private func buttonPressed() {
@@ -3586,8 +3589,7 @@ private final class ChatMessageAuthorContextItemNode: ASDisplayNode, ContextMenu
         self.shimmerNode.clipsToBounds = true
 
         self.buttonNode = HighlightTrackingButtonNode()
-        self.buttonNode.isAccessibilityElement = true
-        self.buttonNode.accessibilityLabel = presentationData.strings.VoiceChat_StopRecording
+        self.buttonNode.isAccessibilityElement = false
 
         super.init()
 
@@ -3667,6 +3669,11 @@ private final class ChatMessageAuthorContextItemNode: ASDisplayNode, ContextMenu
         } else {
             self.textNode.attributedText = NSAttributedString(string: " ", font: textFont, textColor: self.presentationData.theme.contextMenu.primaryColor)
         }
+
+        let spokenText = self.textNode.attributedText?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.buttonNode.accessibilityLabel = spokenText
+        self.buttonNode.isAccessibilityElement = !spokenText.isEmpty
+        self.buttonNode.accessibilityTraits = self.buttonNode.isUserInteractionEnabled ? .button : .staticText
 
         let textSize = self.textNode.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset - avatarsWidth - 4.0, height: .greatestFiniteMagnitude))
 
@@ -3863,8 +3870,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         self.shimmerNode.clipsToBounds = true
 
         self.buttonNode = HighlightTrackingButtonNode()
-        self.buttonNode.isAccessibilityElement = true
-        self.buttonNode.accessibilityLabel = presentationData.strings.VoiceChat_StopRecording
+        self.buttonNode.isAccessibilityElement = false
 
         self.iconNode = ASImageNode()
         if let info = self.item.info {
@@ -4191,6 +4197,11 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             }
             self.textNode.attributedText = NSAttributedString(string: " ", font: actualFont, textColor: self.presentationData.theme.contextMenu.primaryColor)
         }
+
+        let spokenText = self.textNode.attributedText?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.buttonNode.accessibilityLabel = spokenText
+        self.buttonNode.isAccessibilityElement = !spokenText.isEmpty
+        self.buttonNode.accessibilityTraits = self.buttonNode.isUserInteractionEnabled ? .button : .staticText
 
         let textOriginX: CGFloat = sideInset + 42.0
         // A row about the message itself (sent, edited, author) that this width cuts off widens the menu, as far as the

@@ -3060,6 +3060,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 component: AnyComponent(InputIconButtonComponent(
                     theme: interfaceState.theme,
                     name: "Camera/Settings",
+                    accessibilityLabel: interfaceState.strings.Settings_Title,
                     action: action
                 )),
                 environment: {},
@@ -4550,7 +4551,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         if let settingsButtonView = self.settingsButton?.view, let settingsButtonSize {
             let settingsButtonFrame = CGRect(origin: CGPoint(x: attachmentButtonX, y: attachmentButtonFrame.maxY - settingsButtonSize.height), size: settingsButtonSize)
-            attachmentButtonX += 6.0 + 40.0
+            settingsButtonView.accessibilityElementsHidden = settingsButtonFrame.maxX <= 0.0
             
             if settingsButtonView.superview == nil {
                 self.view.addSubview(settingsButtonView)

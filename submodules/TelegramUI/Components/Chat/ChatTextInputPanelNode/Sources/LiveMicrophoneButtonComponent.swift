@@ -43,16 +43,15 @@ final class LiveMicrophoneButtonComponent: Component {
     }
     
     final class View: UIView {
-        private let button = ComponentView<Empty>()
+        private var button = ComponentView<Empty>()
         
         private var component: LiveMicrophoneButtonComponent?
         private weak var state: EmptyComponentState?
         private var isUpdating: Bool = false
         
         private var callStateDisposable: Disposable?
-        private var muteStateDisposable: Disposable?
+        private var callGeneration = 0
         private var callState: PresentationGroupCallState?
-        private var isMuted: Bool = false
         private var isPushToTalkActive: Bool = false
         
         override init(frame: CGRect) {
@@ -64,44 +63,46 @@ final class LiveMicrophoneButtonComponent: Component {
         }
         
         deinit {
-            self.muteStateDisposable?.dispose()
             self.callStateDisposable?.dispose()
         }
         
         func update(component: LiveMicrophoneButtonComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            self.isUpdating = true
+            defer { self.isUpdating = false }
+            let previousCall = self.component?.call
+            let changedCall = previousCall !== component.call
+            self.component = component
+            self.state = state
+            if changedCall {
+                self.callGeneration += 1
+                self.callStateDisposable?.dispose()
+                self.callStateDisposable = nil
+                if self.isPushToTalkActive, let call = previousCall as? PresentationGroupCall {
+                    call.setIsMuted(action: .muted(isPushToTalkActive: false))
+                }
+                self.callState = nil
+                self.isPushToTalkActive = false
+                // Never carry a held microphone gesture into another call.
+                self.button.view?.removeFromSuperview()
+                self.button = ComponentView<Empty>()
+            }
+            let generation = self.callGeneration
             if self.callStateDisposable == nil, let call = component.call as? PresentationGroupCall {
                 self.callStateDisposable = (call.state
                 |> deliverOnMainQueue).startStrict(next: { [weak self] callState in
-                    guard let self else {
+                    guard let self, self.callGeneration == generation, self.callState != callState else {
                         return
                     }
-                    if self.callState != callState {
-                        self.callState = callState
-                        if !self.isUpdating {
-                            self.state?.updated(transition: .spring(duration: 0.4))
-                        }
+                    self.callState = callState
+                    if callState.muteState?.canUnmute == false {
+                        self.isPushToTalkActive = false
+                    }
+                    if !self.isUpdating {
+                        self.state?.updated(transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .spring(duration: 0.4))
                     }
                 })
             }
-            
-            if self.muteStateDisposable == nil, let call = component.call as? PresentationGroupCall {
-                self.muteStateDisposable = (call.isMuted
-                |> deliverOnMainQueue).startStrict(next: { [weak self] isMuted in
-                    guard let self else {
-                        return
-                    }
-                    if self.isMuted != isMuted {
-                        self.isMuted = isMuted
-                        if !self.isUpdating {
-                            self.state?.updated(transition: .spring(duration: 0.4))
-                        }
-                    }
-                })
-            }
-            
-            self.component = component
-            self.state = state
-            
+
             let size = CGSize(width: 40.0, height: 40.0)
             
             let micButtonContent: VideoChatMicButtonComponent.Content
@@ -110,12 +111,12 @@ final class LiveMicrophoneButtonComponent: Component {
                 case .connecting:
                     micButtonContent = .connecting
                 case .connected:
-                    if let _ = callState.muteState {
-                        if self.isPushToTalkActive {
-                        micButtonContent = .unmuted(pushToTalk: self.isPushToTalkActive)
-                    } else {
-                        micButtonContent = .muted(forced: false)
-                    }
+                    if let mute = callState.muteState {
+                        if mute.canUnmute && self.isPushToTalkActive {
+                            micButtonContent = .unmuted(pushToTalk: true)
+                        } else {
+                            micButtonContent = .muted(forced: !mute.canUnmute)
+                        }
                     } else {
                         micButtonContent = .unmuted(pushToTalk: false)
                     }
@@ -125,7 +126,7 @@ final class LiveMicrophoneButtonComponent: Component {
             }
             
             let _ = self.button.update(
-                transition: transition,
+                transition: changedCall || UIAccessibility.isReduceMotionEnabled ? .immediate : transition,
                 component: AnyComponent(VideoChatMicButtonComponent(
                     call: component.call.flatMap { call -> VideoChatCall? in
                         if let call = call as? PresentationGroupCall {
@@ -141,10 +142,11 @@ final class LiveMicrophoneButtonComponent: Component {
                     fontSize: component.fontSize,
                     customIconScale: 0.45,
                     updateUnmutedStateIsPushToTalk: { [weak self] unmutedStateIsPushToTalk in
-                        guard let self, let component = self.component, let call = component.call as? PresentationGroupCall else {
+                        guard let self, self.callGeneration == generation, let component = self.component, let call = component.call as? PresentationGroupCall else {
                             return
                         }
                         if let unmutedStateIsPushToTalk {
+                            guard self.callState?.muteState?.canUnmute != false else { return }
                             if unmutedStateIsPushToTalk {
                                 // Without microphone access the call stays muted; the release asks for access.
                                 self.isPushToTalkActive = call.isMicrophoneAccessGranted
@@ -153,12 +155,11 @@ final class LiveMicrophoneButtonComponent: Component {
                                 call.setIsMuted(action: .unmuted)
                                 self.isPushToTalkActive = false
                             }
-                            self.state?.updated(transition: .spring(duration: 0.4))
                         } else {
                             call.setIsMuted(action: .muted(isPushToTalkActive: false))
                             self.isPushToTalkActive = false
-                            self.state?.updated(transition: .spring(duration: 0.4))
                         }
+                        self.state?.updated(transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .spring(duration: 0.4))
                     },
                     raiseHand: {},
                     scheduleAction: {}

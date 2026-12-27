@@ -9,15 +9,18 @@ import AppBundle
 final class InputIconButtonComponent: Component {
     let theme: PresentationTheme
     let name: String
+    let accessibilityLabel: String
     let action: (UIView) -> Void
     
     init(
         theme: PresentationTheme,
         name: String,
+        accessibilityLabel: String,
         action: @escaping (UIView) -> Void
     ) {
         self.theme = theme
         self.name = name
+        self.accessibilityLabel = accessibilityLabel
         self.action = action
     }
     
@@ -25,7 +28,7 @@ final class InputIconButtonComponent: Component {
         if lhs.theme !== rhs.theme {
             return false
         }
-        if lhs.name != rhs.name {
+        if lhs.name != rhs.name || lhs.accessibilityLabel != rhs.accessibilityLabel {
             return false
         }
         return true
@@ -66,6 +69,17 @@ final class InputIconButtonComponent: Component {
             fatalError("init(coder:) has not been implemented")
         }
         
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            return self.button.frame.contains(point)
+        }
+
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            if !self.bounds.contains(point), self.isUserInteractionEnabled, !self.isHidden, self.alpha > 0.01 {
+                return self.button.hitTest(self.button.convert(point, from: self), with: event)
+            }
+            return super.hitTest(point, with: event)
+        }
+
         @objc private func buttonPressed() {
             self.component?.action(self)
         }
@@ -75,6 +89,9 @@ final class InputIconButtonComponent: Component {
                 self.iconView.image = UIImage(bundleImageName: component.name)?.withRenderingMode(.alwaysTemplate)
             }
             
+            self.button.accessibilityLabel = component.accessibilityLabel
+            self.button.accessibilityIdentifier = "composer.settings"
+            self.iconView.isAccessibilityElement = false
             self.iconView.tintColor = component.theme.chat.inputPanel.panelControlColor
             
             self.component = component
@@ -89,7 +106,8 @@ final class InputIconButtonComponent: Component {
             transition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: size))
             self.backgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, transition: transition)
             
-            self.button.frame = CGRect(origin: CGPoint(), size: size)
+            let inset = max(0.0, (PresentationLayoutMetrics.minimumInteractiveSize - size.width) * 0.5)
+            self.button.frame = CGRect(origin: .zero, size: size).insetBy(dx: -inset, dy: -inset)
             
             return size
         }

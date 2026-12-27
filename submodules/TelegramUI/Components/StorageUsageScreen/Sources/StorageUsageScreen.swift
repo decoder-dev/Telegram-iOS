@@ -3491,7 +3491,7 @@ private final class MultiplePeerAvatarsContextItemNode: ASDisplayNode, ContextMe
 
         self.buttonNode = HighlightTrackingButtonNode()
         self.buttonNode.isAccessibilityElement = true
-        self.buttonNode.accessibilityLabel = presentationData.strings.VoiceChat_StopRecording
+        self.buttonNode.accessibilityTraits = .button
 
         self.avatarsNode = AnimatedAvatarSetNode()
         self.avatarsContext = AnimatedAvatarSetContext()
@@ -3548,6 +3548,7 @@ private final class MultiplePeerAvatarsContextItemNode: ASDisplayNode, ContextMe
 
         let textFont = Font.regular(self.presentationData.listsFontSize.baseDisplaySize)
         let text: String = self.presentationData.strings.CacheEvictionMenu_CategoryExceptions(Int32(self.item.totalCount))
+        self.buttonNode.accessibilityLabel = text
         self.textNode.attributedText = NSAttributedString(string: text, font: textFont, textColor: self.presentationData.theme.contextMenu.primaryColor)
 
         let textSize = self.textNode.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset, height: .greatestFiniteMagnitude))

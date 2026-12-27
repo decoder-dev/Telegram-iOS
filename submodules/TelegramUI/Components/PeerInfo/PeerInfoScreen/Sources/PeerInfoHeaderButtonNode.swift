@@ -144,7 +144,7 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
         self.prepareForContextMenu()
         switch self.icon {
         case .voiceChat, .more, .leave:
-            if let animatedIconView = self.animatedIcon?.view as? LottieComponent.View {
+            if !UIAccessibility.isReduceMotionEnabled, let animatedIconView = self.animatedIcon?.view as? LottieComponent.View {
                 animatedIconView.playOnce()
             }
         default:
@@ -154,6 +154,7 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
     }
     
     func update(size: CGSize, text: String, icon: PeerInfoHeaderButtonIcon, isActive: Bool, presentationData: PresentationData, backgroundColor: UIColor, foregroundColor: UIColor, fraction: CGFloat, transition: ContainedViewLayoutTransition) {
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
         self.contextMenuBackgroundColor = backgroundColor
         let previousIcon = self.icon
         let themeUpdated = self.theme != presentationData.theme
@@ -162,6 +163,17 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
         self.isActive = isActive
         
         let iconSize = CGSize(width: 40.0, height: 40.0)
+        let captionFontSize = max(10.0, min(13.0, floor(presentationData.listsFontSize.baseDisplaySize * 11.0 / 17.0)))
+        self.textNode.maximumNumberOfLines = presentationData.listsFontSize.baseDisplaySize >= PresentationLayoutMetrics.multilineTextThreshold ? 2 : 1
+        self.textNode.textAlignment = .center
+        self.textNode.attributedText = NSAttributedString(string: text.lowercased(), font: UIAccessibility.isBoldTextEnabled ? Font.semibold(captionFontSize) : (presentationData.theme.bananaGramReference != nil ? Font.medium(captionFontSize) : Font.regular(captionFontSize)), textColor: .white)
+        self.accessibilityLabel = text
+        self.isAccessibilityElement = fraction > 0.01
+        self.textNode.isAccessibilityElement = false
+        let titleSize = self.textNode.updateLayout(CGSize(width: max(1.0, size.width - 4.0), height: .greatestFiniteMagnitude))
+        let captionBottomInset: CGFloat = titleSize.height > 14.0 ? 4.0 : 9.0
+        let iconSide = max(1.0, min(size.width, iconSize.height, size.height - captionBottomInset - titleSize.height - 2.0))
+
         
         if themeUpdated || iconUpdated {
             self.theme = presentationData.theme
@@ -277,10 +289,10 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
                 component: AnyComponent(LottieComponent(
                     content: LottieComponent.AppBundleContent(name: animationName),
                     color: foregroundColor,
-                    startingPosition: seekToEnd ? .end : .begin
+                    startingPosition: (seekToEnd || (playOnce && reduceMotion)) ? .end : .begin
                 )),
                 environment: {},
-                containerSize: iconSize
+                containerSize: CGSize(width: iconSide, height: iconSide)
             )
         } else if let animatedIcon = self.animatedIcon {
             self.animatedIcon = nil
@@ -291,7 +303,7 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
             if animatedIconView.superview == nil {
                 self.contentNode.view.addSubview(animatedIconView)
             }
-            if playOnce {
+            if playOnce && !reduceMotion {
                 animatedIconView.playOnce()
             }
         }
@@ -309,12 +321,7 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
             alphaTransition.updateAlpha(node: self.textNode, alpha: isActive ? 1.0 : 0.3)
         }
         
-        let captionFontSize = max(10.0, min(13.0, floor(presentationData.listsFontSize.baseDisplaySize * 11.0 / 17.0)))
-        self.textNode.maximumNumberOfLines = presentationData.listsFontSize.baseDisplaySize >= PresentationLayoutMetrics.multilineTextThreshold ? 2 : 1
-        self.textNode.textAlignment = .center
-        self.textNode.attributedText = NSAttributedString(string: text.lowercased(), font: presentationData.theme.bananaGramReference != nil ? Font.medium(captionFontSize) : Font.regular(captionFontSize), textColor: .white)
-        self.accessibilityLabel = text
-        let titleSize = self.textNode.updateLayout(CGSize(width: max(1.0, size.width - 4.0), height: .greatestFiniteMagnitude))
+
         
         transition.updateFrame(node: self.containerNode, frame: CGRect(origin: CGPoint(), size: size))
         transition.updateFrame(node: self.contentNode, frame: CGRect(origin: CGPoint(x: 0.0, y: size.height * 0.5 * (1.0 - fraction)), size: size))
@@ -325,7 +332,7 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
         //transition.updateFrame(node: self.backgroundNode, frame: backgroundFrame)
         transition.updateFrame(view: self.backgroundView, frame: backgroundFrame)
         
-        transition.updateSublayerTransformScale(node: self.contentNode, scale: 1.0 * fraction + 0.001 * (1.0 - fraction))
+        transition.updateSublayerTransformScale(node: self.contentNode, scale: reduceMotion ? 1.0 : max(0.001, fraction))
         
         let cornerRadius = min(21.0, backgroundFrame.height * 0.5, backgroundFrame.width * 0.5)
         if #available(iOS 13.0, *) {
@@ -336,11 +343,11 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
         // separate shared-blur mask. Match both its rounded shape and its visible
         // bounds, including a partially collapsed header.
         self.referenceNode.contextMenuSourcePath = UIBezierPath(roundedRect: backgroundFrame, cornerRadius: cornerRadius)
-        transition.updateFrame(node: self.iconNode, frame: CGRect(origin: CGPoint(x: floor((size.width - iconSize.width) / 2.0), y: 1.0), size: iconSize))
+        let iconFrame = CGRect(x: floor((size.width - iconSide) * 0.5), y: 1.0, width: iconSide, height: iconSide)
+        transition.updateFrame(node: self.iconNode, frame: iconFrame)
         if let animatedIconView = self.animatedIcon?.view {
-            transition.updateFrame(view: animatedIconView, frame: CGRect(origin: CGPoint(x: floor((size.width - iconSize.width) / 2.0), y: 1.0), size: iconSize))
+            transition.updateFrame(view: animatedIconView, frame: iconFrame)
         }
-        let captionBottomInset: CGFloat = titleSize.height > 14.0 ? 4.0 : 9.0
         transition.updateFrameAdditiveToCenter(node: self.textNode, frame: CGRect(origin: CGPoint(x: floor((size.width - titleSize.width) / 2.0), y: size.height - titleSize.height - captionBottomInset), size: titleSize))
         
         self.referenceNode.frame = self.containerNode.bounds

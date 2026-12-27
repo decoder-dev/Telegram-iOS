@@ -10,6 +10,29 @@ def source(path):
 
 
 class MediaAndThemes(unittest.TestCase):
+    def test_message_menu_has_one_heart_and_no_recording_action(self):
+        from tools.simulator_interactions import check_message_menu_accessibility
+        heart = {"AXIdentifier": "message-reaction.❤️", "AXLabel": "❤️",
+                 "frame": {"x": 55, "y": 105, "width": 36, "height": 36}}
+        check_message_menu_accessibility([heart])
+        with self.assertRaisesRegex(AssertionError, "announced 2"):
+            check_message_menu_accessibility([heart, dict(heart, AXIdentifier=None)])
+        with self.assertRaisesRegex(AssertionError, "recording"):
+            check_message_menu_accessibility([heart, {"AXLabel": "Stop Recording"}])
+
+    def test_profile_button_bounds(self):
+        from tools.simulator_interactions import check_profile_targets
+        call = {"AXLabel": "Call", "frame": {"x": 16, "y": 382, "width": 68, "height": 58}}
+        more = {"AXLabel": "More", "frame": dict(call["frame"], x=92)}
+        for changes in ({}, {"width": 40}, {"x": 80}, {"height": 70}):
+            def check():
+                check_profile_targets([call, dict(more, frame=dict(more["frame"], **changes))],
+                                      (16, 382, 68, 58), (16, 448, 370, 44))
+            if changes:
+                self.assertRaises(AssertionError, check)
+            else:
+                check()
+
     def test_connection_title_clears_both_button_groups(self):
         from tools.simulator_interactions import check_connection_title
 

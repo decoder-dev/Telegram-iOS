@@ -1674,6 +1674,8 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                         accessibilityLabel = nil
                     }
                     if let accessibilityLabel {
+                        // The accessibility area owns activation and selection for this emoji.
+                        itemNode.isAccessibilityElement = false
                         let area = AccessibilityAreaNode()
                         area.accessibilityLabel = accessibilityLabel
                         area.accessibilityTraits = .button

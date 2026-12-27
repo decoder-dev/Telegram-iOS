@@ -39,6 +39,37 @@ def frame(node):
     return tuple(rect.get(key, 0) for key in ("x", "y", "width", "height"))
 
 
+def check_message_menu_accessibility(tree):
+    nodes = list(descendants(tree))
+    if any(has_label("Stop Recording")(n) for n in nodes):
+        raise AssertionError("Message menu announces an unrelated recording action")
+    heart = [n for n in nodes if has_id("message-reaction.❤️")(n)]
+    if len(heart) != 1:
+        raise AssertionError("Expected one accessible Heart action")
+    x, y, w, h = frame(heart[0])
+    matches = 0
+    for node in nodes:
+        if (node.get("AXLabel") or "").replace("\ufe0f", "") == "❤":
+            a, b, width, height = frame(node)
+            if a <= x + w / 2 <= a + width and b <= y + h / 2 <= b + height:
+                matches += 1
+    if matches != 1:
+        raise AssertionError(f"Heart announced {matches} times")
+
+
+def check_profile_targets(tree, call_frame, music_frame):
+    buttons = sorted(frame(n) for n in descendants(tree)
+                     if n.get("AXLabel") in ("Call", "Video", "Mute", "Unmute", "Search", "More")
+                     and abs(frame(n)[1] - call_frame[1]) < 2)
+    if call_frame not in buttons:
+        raise AssertionError("Call disappeared from the profile action row")
+    right = 0
+    for x, y, width, height in buttons:
+        if min(width, height) < 44 or x < right - 0.5 or y + height > music_frame[1] + 0.5:
+            raise AssertionError(f"Profile action too small or overlapping: {buttons}, music {music_frame}")
+        right = x + width
+
+
 class Simulator:
     def __init__(self, udid, bundle_id, axe, output):
         self.udid = udid
@@ -521,8 +552,7 @@ def profile_music_and_avatar(sim):
         if music_frame[3] < 44:
             raise AssertionError(f"Music control is too short in {identifier}: {music_frame}")
         call_frame = frame(sim.wait("profile call button", call))
-        if call_frame[1] + call_frame[3] > music_frame[1] + 1:
-            raise AssertionError(f"Profile actions overlap music in {identifier}: {call_frame} and {music_frame}")
+        check_profile_targets(sim.screen(), call_frame, music_frame)
 
 
 def check_playback(sim, marker, screen, name):
@@ -983,6 +1013,7 @@ def long_message_menu_with_keyboard(sim):
     sim.wait("message actions contain editing", has_label("Edit"))
     heart = has_id("message-reaction.❤️")
     reaction = frame(sim.wait("heart in the classic reaction strip", heart))
+    check_message_menu_accessibility(sim.screen())
     if reaction[1] + reaction[3] > reply[1]:
         raise AssertionError(f"Reaction strip overlaps Reply: {reaction} and {reply}")
     sim.tap("select Heart from the offline reaction fixture", heart)
