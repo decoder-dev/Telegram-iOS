@@ -1081,7 +1081,7 @@ public final class TabBarComponent: Component {
             }
             tabsSize.width = min(availableSize.width, tabsSize.width)
 
-            let canLift = component.isLiftedStateEnabled && !UIAccessibility.isReduceMotionEnabled
+            let canLift = component.isLiftedStateEnabled && allowsDecorativeMotion
             var selectedItemFrame: CGRect?
             for index in 0 ..< component.items.count {
                 let item = component.items[index]
@@ -1441,7 +1441,7 @@ private final class ItemComponent: Component {
         }
 
         func playSelectionAnimation() {
-            guard self.window != nil, !UIAccessibility.isReduceMotionEnabled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+            guard self.window != nil, allowsDecorativeMotion else { return }
             if let animationIconView = self.animationIcon?.view as? LottieComponent.View {
                 animationIconView.playOnce()
             }

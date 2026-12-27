@@ -1,5 +1,7 @@
 import Foundation
 import UIKit
+import QuickLook
+import ConvertOpusToAAC
 import Display
 import SwiftSignalKit
 import TelegramCore
@@ -162,21 +164,119 @@ public func messageSavingEditsController(context: AccountContext, messageId: Eng
     )
 }
 
-private func messageSavingPresentAttachmentShare(path: String) {
-    let url = URL(fileURLWithPath: path)
-    let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    let window = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow }) ?? scenes.first?.windows.first
-    if let window, let popover = activity.popoverPresentationController {
-        popover.sourceView = window
-        popover.sourceRect = CGRect(origin: CGPoint(x: window.bounds.width / 2.0, y: window.bounds.size.height - 1.0), size: CGSize(width: 1.0, height: 1.0))
-        popover.permittedArrowDirections = []
+// Telegram's local cache often stores an attachment without its original extension.
+// Inspect only the first Ogg page header or image signature, never the entire file.
+func historyAttachmentExtension(_ data: Data, fallback: String) -> String {
+    if data.starts(with: [0xff, 0xd8, 0xff]) { return "jpg" }
+    if data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) { return "png" }
+    if data.starts(with: "GIF8".utf8) { return "gif" }
+    if data.starts(with: "OggS".utf8), data.range(of: Data("OpusHead".utf8)) != nil { return "opus" }
+    if data.dropFirst(4).starts(with: "ftyp".utf8) {
+        let brand = String(decoding: data.dropFirst(8).prefix(4), as: UTF8.self)
+        if ["heic", "heix", "mif1"].contains(brand) { return "heic" }
+        if brand == "M4A " { return "m4a" }
+        if fallback == "bin" { return "mp4" }
     }
-    var presenter = window?.rootViewController
-    while let presented = presenter?.presentedViewController {
-        presenter = presented
+    return fallback
+}
+
+private final class HistoryPreviewFile: NSObject, QLPreviewItem {
+    let url: URL
+    let temporary: Bool
+    var previewItemURL: URL? { self.url }
+
+    init(_ url: URL, temporary: Bool = false) {
+        self.url = url
+        self.temporary = temporary
+        super.init()
     }
-    presenter?.present(activity, animated: true)
+
+    deinit {
+        if self.temporary {
+            try? FileManager.default.removeItem(at: self.url)
+        }
+    }
+}
+
+private final class HistoryPreviewController: QLPreviewController, QLPreviewControllerDataSource {
+    private let file: HistoryPreviewFile
+
+    init(file: HistoryPreviewFile) {
+        self.file = file
+        super.init(nibName: nil, bundle: nil)
+        self.dataSource = self
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        return self.file
+    }
+}
+
+private final class HistoryAttachmentPresenter {
+    weak var source: UIViewController?
+    private let conversion = MetaDisposable()
+    private var request = UUID()
+
+    deinit {
+        self.conversion.dispose()
+    }
+
+    func open(_ path: String) {
+        let token = UUID()
+        self.request = token
+        self.conversion.set(nil)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+            guard url.deletingLastPathComponent().path == MessageSavingBridge.savedAttachmentsDirectory.resolvingSymlinksInPath().path,
+                  let handle = try? FileHandle(forReadingFrom: url) else { return }
+            defer { handle.closeFile() }
+            let ext = historyAttachmentExtension(handle.readData(ofLength: 128), fallback: url.pathExtension.lowercased())
+            let original = HistoryPreviewFile(url)
+            let temporaryURL = FileManager.default.temporaryDirectory.appendingPathComponent(token.uuidString)
+            if ext == "opus" {
+                let converted = HistoryPreviewFile(temporaryURL.appendingPathExtension("m4a"), temporary: true)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.request == token else { return }
+                    self.conversion.set((convertOpusToAAC(sourcePath: url.path, allocateTempFile: { converted.url.path })
+                    |> deliverOnMainQueue).start(next: { [weak self] result in
+                        guard let self, self.request == token else { return }
+                        let size = try? converted.url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                        self.present(result == converted.url.path && (size ?? 0) > 0 ? converted : original, fallback: original)
+                    }))
+                }
+            } else {
+                var preview = original
+                if ext != url.pathExtension.lowercased() {
+                    let linked = HistoryPreviewFile(temporaryURL.appendingPathExtension(ext), temporary: true)
+                    if (try? FileManager.default.linkItem(at: url, to: linked.url)) != nil {
+                        preview = linked
+                    }
+                }
+                DispatchQueue.main.async { [weak self, preview] in
+                    guard let self, self.request == token else { return }
+                    self.present(preview, fallback: original)
+                }
+            }
+        }
+    }
+
+    private func present(_ file: HistoryPreviewFile, fallback: HistoryPreviewFile) {
+        guard let source = self.source, let window = source.viewIfLoaded?.window,
+              let presenter = window.rootViewController, presenter.presentedViewController == nil,
+              FileManager.default.fileExists(atPath: fallback.url.path) else { return }
+        if QLPreviewController.canPreview(file) {
+            presenter.present(HistoryPreviewController(file: file), animated: true)
+        } else {
+            let activity = UIActivityViewController(activityItems: [fallback.url], applicationActivities: nil)
+            activity.popoverPresentationController?.sourceView = source.view
+            activity.popoverPresentationController?.sourceRect = CGRect(x: source.view.bounds.midX, y: source.view.bounds.midY, width: 1.0, height: 1.0)
+            presenter.present(activity, animated: true)
+        }
+    }
 }
 
 private func messageSavingHistoryController(
@@ -227,9 +327,8 @@ private func messageSavingHistoryController(
         }
     }
 
-    let arguments = MessageSavingHistoryArguments(openAttachment: { path in
-        messageSavingPresentAttachmentShare(path: path)
-    })
+    let attachmentPresenter = HistoryAttachmentPresenter()
+    let arguments = MessageSavingHistoryArguments(openAttachment: attachmentPresenter.open)
 
     // Also rebuild when the store itself changes: a durable attachment can be copied seconds
     // after this screen is opened (slow download), and without this the row would keep showing
@@ -304,6 +403,7 @@ private func messageSavingHistoryController(
     |> deliverOnMainQueue
 
     let controller = ItemListController(context: context, state: signal)
+    attachmentPresenter.source = controller
     presentControllerImpl = { [weak controller] alert in
         controller?.present(alert, in: .window(.root))
     }

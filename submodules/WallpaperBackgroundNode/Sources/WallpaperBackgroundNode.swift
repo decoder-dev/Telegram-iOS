@@ -1275,6 +1275,9 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
     }
 
     deinit {
+        for observer in self.motionObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
         self.patternImageDisposable.dispose()
         self.wallpaperDisposable.dispose()
         self.imageDisposable.dispose()
@@ -1911,12 +1914,13 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
 
     private var isAnimating = false
     private var isLooping = false
+    private var motionObservers: [NSObjectProtocol] = []
     
     public func animateEvent(transition: ContainedViewLayoutTransition, extendAnimation: Bool) {
-        guard !(self.isLooping && self.isAnimating) else {
+        guard allowsDecorativeMotion, !(self.isLooping && self.isAnimating) else {
             return
         }
-        self.isAnimating = true
+        self.isAnimating = self.gradientBackgroundNode != nil
         self.gradientBackgroundNode?.animateEvent(transition: transition, extendAnimation: extendAnimation, backwards: false, completion: { [weak self] in
             if let strongSelf = self {
                 strongSelf.isAnimating = false
@@ -1929,10 +1933,24 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
     }
 
     public func updateIsLooping(_ isLooping: Bool) {
-        let wasLooping = self.isLooping
+        guard self.isLooping != isLooping else { return }
         self.isLooping = isLooping
-        
-        if isLooping && !wasLooping {
+        for observer in self.motionObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        self.motionObservers.removeAll()
+        if isLooping {
+            let notifications: [Notification.Name] = [
+                ProcessInfo.thermalStateDidChangeNotification,
+                .NSProcessInfoPowerStateDidChange,
+                UIAccessibility.reduceMotionStatusDidChangeNotification
+            ]
+            self.motionObservers = notifications.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    guard let self, self.isLooping, self.validLayout != nil else { return }
+                    self.animateEvent(transition: .animated(duration: 0.7, curve: .linear), extendAnimation: false)
+                }
+            }
             self.animateEvent(transition: .animated(duration: 0.7, curve: .linear), extendAnimation: false)
         }
     }

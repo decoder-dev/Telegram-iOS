@@ -56,6 +56,12 @@ private func dumpLayers(_ layer: CALayer, indent: String = "") {
     }
 }
 
+/// Optional flourishes only. Never gate input, scrolling or user-started media.
+public var allowsDecorativeMotion: Bool {
+    let process = ProcessInfo.processInfo
+    return !UIAccessibility.isReduceMotionEnabled && !process.isLowPowerModeEnabled && process.thermalState == .nominal
+}
+
 public let UIScreenScale = UIScreen.main.scale
 public func floorToScreenPixels(_ value: CGFloat) -> CGFloat {
     return floor(value * UIScreenScale) / UIScreenScale
