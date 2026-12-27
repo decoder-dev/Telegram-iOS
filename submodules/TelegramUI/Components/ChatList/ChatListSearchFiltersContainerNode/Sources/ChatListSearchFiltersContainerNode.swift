@@ -144,6 +144,7 @@ public final class ChatListSearchFiltersContainerNode: ASDisplayNode {
                 isEditing: false,
                 layout: .fill,
                 alignSearchFilters: selectedTab != nil,
+                liftWhileSwitching: false,
                 listsFontSizeBase: presentationData.listsFontSize.baseDisplaySize
             )),
             environment: {},

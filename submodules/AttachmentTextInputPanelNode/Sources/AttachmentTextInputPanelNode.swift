@@ -1003,10 +1003,8 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
                     tempView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak tempView] _ in
                         tempView?.removeFromSuperview()
                     })
-                    tempView.layer.animateScale(from: 1.0, to: 0.2, duration: 0.2, removeOnCompletion: false)
 
                     imageNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                    imageNode.layer.animateScale(from: 0.2, to: 1.0, duration: 0.2)
                 }
                 self.actionButtons.updateAction(action, theme: interfaceState.theme)
             }

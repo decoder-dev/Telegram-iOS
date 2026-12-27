@@ -848,7 +848,7 @@ public final class HorizontalTabsComponent: Component {
                     element.accessibilityCustomActions = nil
                 }
             }
-            var isLifted = self.temporaryLiftTimer != nil
+            var isLifted = self.temporaryLiftTimer != nil && !UIAccessibility.isReduceMotionEnabled
             if !component.liftWhileSwitching || layoutData.isSelectionHidden {
                 isLifted = false
             }
@@ -864,6 +864,7 @@ public final class HorizontalTabsComponent: Component {
         }
         
         func update(component: HorizontalTabsComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let transition: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             self.isUpdating = true
             defer {
                 self.isUpdating = false
@@ -1042,22 +1043,16 @@ public final class HorizontalTabsComponent: Component {
                         self.selectedScrollView.addSubview(itemSelectedView)
                         
                         transition.animateAlpha(view: itemRegularView, from: 0.0, to: 1.0)
-                        transition.animateScale(view: itemRegularView, from: 0.001, to: 1.0)
                         
                         transition.animateAlpha(view: itemSelectedView, from: 0.0, to: 1.0)
-                        transition.animateScale(view: itemSelectedView, from: 0.001, to: 1.0)
                     }
                     itemTransition.setFrame(view: itemRegularView, frame: itemFrame)
                     itemTransition.setFrame(view: itemSelectedView, frame: itemFrame)
                     
                     if tabId == self.reorderingItem {
-                        itemTransition.setSublayerTransform(view: itemRegularView, transform: CATransform3DMakeScale(1.2, 1.2, 1.0))
-                        itemTransition.setSublayerTransform(view: itemSelectedView, transform: CATransform3DMakeScale(1.2, 1.2, 1.0))
                         itemTransition.setAlpha(view: itemRegularView, alpha: 0.9)
                         itemTransition.setAlpha(view: itemSelectedView, alpha: 0.0)
                     } else {
-                        itemTransition.setSublayerTransform(view: itemRegularView, transform: CATransform3DIdentity)
-                        itemTransition.setSublayerTransform(view: itemSelectedView, transform: CATransform3DIdentity)
                         itemTransition.setAlpha(view: itemRegularView, alpha: 1.0)
                         itemTransition.setAlpha(view: itemSelectedView, alpha: 1.0)
                     }
@@ -1069,11 +1064,9 @@ public final class HorizontalTabsComponent: Component {
                 if !validIds.contains(id) {
                     removedIds.append(id)
                     if let itemRegularView = itemView.regularView.view, let itemSelectedView = itemView.selectedView.view {
-                        transition.setScale(view: itemRegularView, scale: 0.001)
                         transition.setAlpha(view: itemRegularView, alpha: 0.0, completion: { [weak itemRegularView] _ in
                             itemRegularView?.removeFromSuperview()
                         })
-                        transition.setScale(view: itemSelectedView, scale: 0.001)
                         transition.setAlpha(view: itemSelectedView, alpha: 0.0, completion: { [weak itemSelectedView] _ in
                             itemSelectedView?.removeFromSuperview()
                         })
@@ -1301,72 +1294,6 @@ private final class ItemComponent: Component {
             fatalError("init(coder:) has not been implemented")
         }
         
-        private func updateIsShaking(animated: Bool) {
-            guard let component = self.component else {
-                return
-            }
-            
-            if component.editing != nil {
-                if self.layer.animation(forKey: "shaking_position") == nil {
-                    let degreesToRadians: (_ x: CGFloat) -> CGFloat = { x in
-                        return .pi * x / 180.0
-                    }
-                    
-                    let duration: Double = 0.4
-                    let displacement: CGFloat = 1.0
-                    let degreesRotation: CGFloat = 2.0
-                    
-                    let negativeDisplacement = -1.0 * displacement
-                    let position = CAKeyframeAnimation.init(keyPath: "position")
-                    position.beginTime = 0.8
-                    position.duration = duration
-                    position.values = [
-                        NSValue(cgPoint: CGPoint(x: negativeDisplacement, y: negativeDisplacement)),
-                        NSValue(cgPoint: CGPoint(x: 0, y: 0)),
-                        NSValue(cgPoint: CGPoint(x: negativeDisplacement, y: 0)),
-                        NSValue(cgPoint: CGPoint(x: 0, y: negativeDisplacement)),
-                        NSValue(cgPoint: CGPoint(x: negativeDisplacement, y: negativeDisplacement))
-                    ]
-                    position.calculationMode = .linear
-                    position.isRemovedOnCompletion = false
-                    position.repeatCount = Float.greatestFiniteMagnitude
-                    position.beginTime = CFTimeInterval(Float(arc4random()).truncatingRemainder(dividingBy: Float(25)) / Float(100))
-                    position.isAdditive = true
-                    
-                    let transform = CAKeyframeAnimation.init(keyPath: "transform")
-                    transform.beginTime = 2.6
-                    transform.duration = 0.3
-                    transform.valueFunction = CAValueFunction(name: CAValueFunctionName.rotateZ)
-                    transform.values = [
-                        degreesToRadians(-1.0 * degreesRotation),
-                        degreesToRadians(degreesRotation),
-                        degreesToRadians(-1.0 * degreesRotation)
-                    ]
-                    transform.calculationMode = .linear
-                    transform.isRemovedOnCompletion = false
-                    transform.repeatCount = Float.greatestFiniteMagnitude
-                    transform.isAdditive = true
-                    transform.beginTime = CFTimeInterval(Float(arc4random()).truncatingRemainder(dividingBy: Float(25)) / Float(100))
-                    
-                    self.layer.add(position, forKey: "shaking_position")
-                    self.layer.add(transform, forKey: "shaking_rotation")
-                }
-            } else if self.layer.animation(forKey: "shaking_position") != nil {
-                if let presentationLayer = self.layer.presentation() {
-                    let transition: ComponentTransition = .easeInOut(duration: 0.1)
-                    if presentationLayer.position != self.layer.position {
-                        transition.animatePosition(layer: self.layer, from: CGPoint(x: presentationLayer.position.x - self.layer.position.x, y: presentationLayer.position.y - self.layer.position.y), to: CGPoint(), additive: true)
-                    }
-                    if !CATransform3DIsIdentity(presentationLayer.transform) {
-                        transition.setTransform(layer: self.layer, transform: CATransform3DIdentity)
-                    }
-                }
-                
-                self.layer.removeAnimation(forKey: "shaking_position")
-                self.layer.removeAnimation(forKey: "shaking_rotation")
-            }
-        }
-        
         @objc private func deleteButtonPressed() {
             self.component?.tab.deleteAction?()
         }
@@ -1496,7 +1423,6 @@ private final class ItemComponent: Component {
                     if badgeView.superview == nil {
                         self.extractedContainerView.contentView.addSubview(badgeView)
                         transition.animateAlpha(view: badgeView, from: 0.0, to: 1.0)
-                        transition.animateScale(view: badgeView, from: 0.001, to: 1.0)
                     }
                     badgeTransition.setFrame(view: badgeView, frame: badgeFrame)
                 }
@@ -1505,7 +1431,6 @@ private final class ItemComponent: Component {
                 self.badge = nil
                 if let badgeView = badge.view {
                     transition.setFrame(view: badgeView, frame: badgeView.bounds.size.centered(around: CGPoint(x: size.width + sideInset - badgeView.bounds.width * 0.5, y: size.height * 0.5)))
-                    transition.setScale(view: badgeView, scale: 0.001)
                     transition.setAlpha(view: badgeView, alpha: 0.0, completion: { [weak badgeView] _ in
                         badgeView?.removeFromSuperview()
                     })
@@ -1543,7 +1468,6 @@ private final class ItemComponent: Component {
                         deleteIcon.button.frame = deleteButtonFrame
                         deleteIcon.icon.frame = deleteIconFrame
                         transition.animateAlpha(view: deleteIcon.button, from: 0.0, to: 1.0)
-                        transition.animateScale(view: deleteIcon.button, from: 0.001, to: 1.0)
                     }
                     transition.setFrame(view: deleteIcon.button, frame: deleteButtonFrame)
                     transition.setFrame(view: deleteIcon.icon, frame: deleteIconFrame)
@@ -1552,7 +1476,6 @@ private final class ItemComponent: Component {
             } else if let deleteIcon = self.deleteIcon {
                 self.deleteIcon = nil
                 let (button, _) = deleteIcon
-                transition.setScale(view: button, scale: 0.001)
                 transition.setAlpha(view: button, alpha: 0.0, completion: { [weak button] _ in
                     button?.removeFromSuperview()
                 })
@@ -1586,8 +1509,6 @@ private final class ItemComponent: Component {
             
             self.extractedContainerView.contentRect = CGRect(origin: CGPoint(x: extractedBackgroundFrame.minX, y: 0.0), size: CGSize(width: extractedBackgroundFrame.width, height: size.height))
             transition.setFrame(view: self.containerView, frame: CGRect(origin: CGPoint(), size: size))
-            
-            self.updateIsShaking(animated: !transition.animation.isImmediate)
             
             return size
         }

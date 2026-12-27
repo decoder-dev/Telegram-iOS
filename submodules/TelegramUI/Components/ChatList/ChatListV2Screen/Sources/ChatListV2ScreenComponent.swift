@@ -518,7 +518,7 @@ final class ChatListV2ScreenComponent: Component {
             } else {
                 headerHost.sideColumn = nil
             }
-            let headerPanels = (environment.controller() as? ChatListV2Screen)?.headerPanels(isTablet: environment.deviceMetrics.type == .tablet)
+            let headerPanels = (environment.controller() as? ChatListV2Screen)?.headerPanels()
             let searchAccessory = (environment.controller() as? ChatListV2Screen)?.sideListSearchAccessory()
             // The search's results start below the tags when they show (CLCN:1786-1789).
             ((environment.controller() as? ChatListV2Screen)?.v2SearchDisplayController?.contentNode as? ChatListSearchContainerNode)?.additionalTopInset = searchAccessory == nil ? 0.0 : ChatListTopicIconTagsComponent.slotHeight

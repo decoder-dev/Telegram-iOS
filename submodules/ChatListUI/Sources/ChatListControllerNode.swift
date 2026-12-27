@@ -1938,7 +1938,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     },
                     selectedTab: selectedTab,
                     isEditing: isEditing,
-                    liftWhileSwitching: layout.deviceMetrics.type != .tablet,
+                    liftWhileSwitching: false,
                     listsFontSizeBase: self.presentationData.listsFontSize.baseDisplaySize
                 ))
             }

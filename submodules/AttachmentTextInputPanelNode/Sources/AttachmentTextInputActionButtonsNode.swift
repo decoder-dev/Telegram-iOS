@@ -79,27 +79,14 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
         self.accessibilityTraits = [.button, .notEnabled]
         
         self.sendButton.highligthedChanged = { [weak self] highlighted in
-            if let strongSelf = self {
-                if !strongSelf.sendButtonLongPressEnabled || UIAccessibility.isReduceMotionEnabled {
-                    if highlighted {
-                        strongSelf.sendContainerNode.layer.removeAnimation(forKey: "opacity")
-                        strongSelf.sendContainerNode.alpha = 0.4
-                    } else {
-                        strongSelf.sendContainerNode.alpha = 1.0
-                        strongSelf.sendContainerNode.layer.animateAlpha(from: 0.4, to: 1.0, duration: 0.2)
-                    }
-                } else {
-                    if highlighted {
-                        let transition: ComponentTransition = .easeInOut(duration: 0.4)
-                        transition.setScale(layer: strongSelf.sendContainerNode.layer, scale: 0.75)
-                    } else {
-                        let transition: ComponentTransition = .easeInOut(duration: 0.25)
-                        transition.setScale(layer: strongSelf.sendContainerNode.layer, scale: 1.0)
-                    }
-                }
+            guard let self else { return }
+            self.sendContainerNode.layer.removeAnimation(forKey: "opacity")
+            self.sendContainerNode.alpha = highlighted ? 0.6 : 1.0
+            if !highlighted && !UIAccessibility.isReduceMotionEnabled {
+                self.sendContainerNode.layer.animateAlpha(from: 0.6, to: 1.0, duration: 0.12)
             }
         }
-        
+
         self.addSubnode(self.sendContainerNode)
         self.sendContainerNode.addSubnode(self.backgroundNode)
         self.sendContainerNode.addSubnode(self.sendButton)
@@ -153,8 +140,8 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
     }
     
     public func animateIn(transition: ContainedViewLayoutTransition) {
-        guard !UIAccessibility.isReduceMotionEnabled else { return }
-        transition.animatePositionAdditive(layer: self.iconNode.layer, offset: CGPoint(x: -22.0, y: 18.0))
+        guard transition.isAnimated, !UIAccessibility.isReduceMotionEnabled else { return }
+        self.iconNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.12)
     }
     
     private var actionFontSize: CGFloat = 17.0
