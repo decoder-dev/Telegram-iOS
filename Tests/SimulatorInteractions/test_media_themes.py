@@ -199,6 +199,15 @@ class MediaAndThemes(unittest.TestCase):
             check(liquid_colors(background), liquid_colors("controlOutline"))
         check(liquid_colors("accent"), liquid_colors("onAccent"))
 
+    def test_player_uses_glass_without_folder_tabs(self):
+        header = source("submodules/TelegramUI/Components/HeaderPanelContainerComponent/Sources/HeaderPanelContainerComponent.swift")
+        self.assertIn('hasPlayer && (style == .list || panels.count == 1) ? .floating : style', header)
+        self.assertIn("UIAccessibility.isReduceTransparencyEnabled", header)
+        self.assertIn("UIAccessibility.isDarkerSystemColorsEnabled", header)
+        player = source("submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/Sources/MediaNavigationAccessoryHeaderNode.swift")
+        self.assertIn("let progressInset = min(minHeight * 0.5, size.width * 0.5)", player)
+        self.assertIn("size.width - progressInset * 2.0", player)
+
     def test_music_preview_is_transient(self):
         music = source("submodules/TelegramCore/Sources/TelegramEngine/Peers/SavedMusic.swift")
         prepare = music.split("public func preparePlayback", 1)[1].split("private func pushState", 1)[0]

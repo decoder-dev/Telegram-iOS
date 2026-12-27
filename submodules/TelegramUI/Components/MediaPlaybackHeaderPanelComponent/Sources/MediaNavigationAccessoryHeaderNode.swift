@@ -496,7 +496,9 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         
         transition.updateFrame(node: self.playPauseIconNode, frame: CGRect(origin: CGPoint(x: 6.0, y: 6.0 + UIScreenPixel), size: CGSize(width: 28.0, height: 28.0)))
         transition.updateFrame(node: self.actionButton, frame: CGRect(origin: CGPoint(x: leftInset, y: 0.0), size: CGSize(width: 40.0, height: 40.0)))
-        transition.updateFrame(node: self.scrubbingNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 40.0 - 2.0), size: CGSize(width: size.width, height: 2.0)))
+        // Keep both ends of the progress line inside the capsule's bottom edge.
+        let progressInset = min(minHeight * 0.5, size.width * 0.5)
+        transition.updateFrame(node: self.scrubbingNode, frame: CGRect(x: progressInset, y: minHeight - 2.0, width: max(0.0, size.width - progressInset * 2.0), height: 2.0))
         
         self.accessibilityAreaNode.frame = CGRect(origin: CGPoint(x: self.actionButton.frame.maxX, y: 0.0), size: CGSize(width: max(0.0, (rateButtonHidden ? self.closeButton.frame.minX : self.rateButton.frame.minX) - self.actionButton.frame.maxX), height: minHeight))
     }

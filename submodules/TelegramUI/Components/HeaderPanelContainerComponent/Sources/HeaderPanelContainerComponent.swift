@@ -44,6 +44,7 @@ public final class HeaderPanelContainerComponent: Component {
     public let theme: PresentationTheme
     public let preferClearGlass: Bool
     public let style: Style
+    private let hasPlayer: Bool
     public let tabs: AnyComponent<Empty>?
     public let panels: [Panel]
     
@@ -56,7 +57,11 @@ public final class HeaderPanelContainerComponent: Component {
     ) {
         self.theme = theme
         self.preferClearGlass = preferClearGlass
-        self.style = style
+        // The player uses the same glass with or without folder tabs. Keep
+        // the chat inset when sharing a surface with a pinned message.
+        let hasPlayer = panels.contains { $0.key == AnyHashable("media") }
+        self.hasPlayer = hasPlayer
+        self.style = hasPlayer && (style == .list || panels.count == 1) ? .floating : style
         self.tabs = tabs
         self.panels = panels
     }
@@ -287,12 +292,14 @@ public final class HeaderPanelContainerComponent: Component {
             
             transition.setFrame(view: self.backgroundView, frame: backgroundFrame)
             let tint: GlassBackgroundView.TintColor.Kind
-            if component.style != .floating {
+            let hasPlayer = component.hasPlayer
+            let needsSolidPlayer = hasPlayer && (UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled)
+            if needsSolidPlayer || (component.style != .floating && !hasPlayer) {
                 tint = .custom(style: .default, color: component.theme.rootController.navigationBar.opaqueBackgroundColor)
             } else {
                 tint = component.preferClearGlass ? .clear : .panel
             }
-            self.backgroundView.update(size: backgroundFrame.size, cornerRadius: cornerRadius, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: tint), isInteractive: component.style == .floating, transition: transition)
+            self.backgroundView.update(size: backgroundFrame.size, cornerRadius: cornerRadius, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: tint), isInteractive: component.style == .floating && !needsSolidPlayer, transition: transition)
             
             transition.setAlpha(view: self.backgroundContainer, alpha: (component.tabs != nil || !component.panels.isEmpty) ? 1.0 : 0.0)
             
