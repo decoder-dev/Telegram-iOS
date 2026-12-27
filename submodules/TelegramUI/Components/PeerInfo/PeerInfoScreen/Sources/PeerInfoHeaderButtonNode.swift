@@ -137,7 +137,7 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
         background.frame = self.backgroundView.frame
         background.update(size: self.backgroundView.bounds.size, cornerRadius: self.backgroundView.layer.cornerRadius, transition: .immediate)
         background.updateColor(color: self.contextMenuBackgroundColor, transition: .immediate)
-        background.alpha = isReduceTransparencyEnabled() ? 0.1 : 1.0
+        background.alpha = 1.0
     }
 
     @objc private func buttonPressed() {
@@ -164,9 +164,9 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
         
         let iconSize = CGSize(width: 40.0, height: 40.0)
         let captionFontSize = max(10.0, min(13.0, floor(presentationData.listsFontSize.baseDisplaySize * 11.0 / 17.0)))
-        self.textNode.maximumNumberOfLines = presentationData.listsFontSize.baseDisplaySize >= PresentationLayoutMetrics.multilineTextThreshold ? 2 : 1
+        self.textNode.maximumNumberOfLines = 2
         self.textNode.textAlignment = .center
-        self.textNode.attributedText = NSAttributedString(string: text.lowercased(), font: UIAccessibility.isBoldTextEnabled ? Font.semibold(captionFontSize) : (presentationData.theme.bananaGramReference != nil ? Font.medium(captionFontSize) : Font.regular(captionFontSize)), textColor: .white)
+        self.textNode.attributedText = NSAttributedString(string: text, font: UIAccessibility.isBoldTextEnabled ? Font.semibold(captionFontSize) : (presentationData.theme.bananaGramReference != nil ? Font.medium(captionFontSize) : Font.regular(captionFontSize)), textColor: .white)
         self.accessibilityLabel = text
         self.isAccessibilityElement = fraction > 0.01
         self.textNode.isAccessibilityElement = false

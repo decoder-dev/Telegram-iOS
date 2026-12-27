@@ -222,6 +222,22 @@ precondition(activation(start: connected, current: connected, cancelled: false, 
 """
         self.run_fixture(["struct Mic {", *helpers, "static func check() {", checks, "}}"], "Mic.check()")
 
+    def test_marquee_clamps_cached_and_initial_measurements(self):
+        source = read("submodules/TelegramUI/Components/MarqueeComponent/Sources/MarqueeComponent.swift")
+        measurement = function_body(source, "private final class MeasureState")
+        update = function_body(source, "public func update(component: MarqueeComponent")
+        self.assertNotIn("return measureState.size", update)
+        self.assertIn("min(availableSize.width, maxWidth)", update)
+        self.assertIn("UIAccessibility.isReduceMotionEnabled", source)
+        self.run_fixture([measurement], """
+for width in [0.0, 44.0, 240.0, 640.0] {
+    let m = MeasureState(attributedText: NSAttributedString(string: "track"),
+                         availableSize: CGSize(width: width, height: 44),
+                         size: CGSize(width: 500, height: 20))
+    precondition(m.visibleSize == CGSize(width: min(500, width), height: 20))
+}
+""")
+
     def test_ai_destination_changes(self):
         source = read("submodules/TelegramUI/Sources/ChatControllerNode.swift")
         helper = function_body(source, "private static func sameAIComposeDestination(")

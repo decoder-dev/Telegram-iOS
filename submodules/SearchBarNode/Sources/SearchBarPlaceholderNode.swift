@@ -383,7 +383,7 @@ public final class SearchBarPlaceholderContentView: UIView {
             if params.isActive || params.displayGlassBackgroundWhenInactive {
                 self.glassBackgroundContainerView?.update(size: backgroundFrame.size, isDark: isDark, transition: ComponentTransition(transition))
                 let tint: GlassBackgroundView.TintColor.Kind = params.isActive ? .custom(style: .default, color: params.foregroundColor) : (params.preferClearGlass ? .clear : .panel)
-                let cornerRadius = params.isActive ? min(10.0, backgroundFrame.height * 0.5) : backgroundFrame.height * 0.5
+                let cornerRadius = min(backgroundFrame.width, backgroundFrame.height) * 0.5
                 glassBackgroundView.update(size: backgroundFrame.size, cornerRadius: cornerRadius, isDark: isDark, tintColor: .init(kind: tint), transition: ComponentTransition(transition))
             }
             

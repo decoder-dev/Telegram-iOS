@@ -860,7 +860,7 @@ public enum SearchBarStyle {
         case .modern, .inlineNavigation:
             return 21.0
         case .glass:
-            return 22.0
+            return self.height
         case .legacy:
             return 14.0
         }

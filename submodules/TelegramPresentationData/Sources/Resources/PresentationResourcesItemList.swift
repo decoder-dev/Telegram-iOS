@@ -371,7 +371,7 @@ public struct PresentationResourcesItemList {
         } else {
             key = glass ? PresentationResourceKey.itemListCornersBottomGlass : PresentationResourceKey.itemListCornersBottom
         }
-        let cornerRadius: CGFloat = glass ? 12.0 : 10.0
+        let cornerRadius: CGFloat = glass ? 18.0 : 14.0
         let cap = Int(cornerRadius) + 1
         let imageSide = CGFloat(cap * 2 + 1)
         return theme.image(key.rawValue, { theme in

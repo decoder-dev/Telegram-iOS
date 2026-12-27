@@ -9,6 +9,7 @@ import GlassBackgroundComponent
 /// resolution, in a backdrop group of its own, blurred by 2 with normalized edges, then through a color matrix.
 private final class RestingBackgroundView: UIVisualEffectView {
     var isDark: Bool?
+    private var strongContrast = false
 
     /// `_ColorMatrix.YCC(black:white:saturation:hue:).colorMatrix` (DesignLibrary), as `currentColorMatrixValue`
     /// builds it: light YCC(-0.2, 0.93, 1.2, 0), dark YCC(-0.07, 0.8, 1.2, 0), computed by calling DesignLibrary in
@@ -39,10 +40,16 @@ private final class RestingBackgroundView: UIVisualEffectView {
     }
 
     func update(isDark: Bool) {
-        if self.isDark == isDark {
+        let strongContrast = UIAccessibility.isDarkerSystemColorsEnabled || UIAccessibility.isReduceTransparencyEnabled
+        if self.isDark == isDark && self.strongContrast == strongContrast {
             return
         }
         self.isDark = isDark
+        self.strongContrast = strongContrast
+        // The backdrop matrix alone turns a dark selection nearly black on black.
+        self.contentView.backgroundColor = isDark
+            ? UIColor(white: 1.0, alpha: strongContrast ? 0.24 : 0.14)
+            : UIColor(white: 0.0, alpha: strongContrast ? 0.09 : 0.0)
         
         if let sublayer = self.layer.sublayers?[0], let _ = sublayer.filters {
             sublayer.backgroundColor = nil
@@ -792,7 +799,7 @@ public final class LiquidLensView: UIView {
             transition.setFrame(view: legacyContentMaskBlobView, frame: effectiveLensFrame)
             transition.setFrame(view: legacyLiftedContentBlobMaskView, frame: effectiveLensFrame)
             
-            legacySelectionView.tintColor = params.selectionColor ?? UIColor(white: params.isDark ? 1.0 : 0.0, alpha: params.isDark ? 0.1 : 0.075)
+            legacySelectionView.tintColor = params.selectionColor ?? UIColor(white: params.isDark ? 1.0 : 0.0, alpha: params.isDark ? 0.14 : 0.075)
             transition.setFrame(view: legacySelectionView, frame: effectiveLensFrame)
             transition.setAlpha(view: legacySelectionView, alpha: params.isCollapsed ? 0.0 : 1.0)
         }

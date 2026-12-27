@@ -818,7 +818,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         let regularContentButtonBackgroundColor: UIColor
         let collapsedHeaderContentButtonBackgroundColor = presentationData.theme.list.itemBlocksBackgroundColor
-        let expandedAvatarContentButtonBackgroundColor: UIColor = UIColor(white: 1.0, alpha: 0.1)
+        let coverNeedsOpaqueControls = UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled
+        let expandedAvatarContentButtonBackgroundColor = UIColor(white: 0.0, alpha: coverNeedsOpaqueControls ? 1.0 : 0.56)
         
         let regularHeaderButtonBackgroundColor: UIColor
         let collapsedHeaderButtonBackgroundColor: UIColor = .clear
@@ -2920,7 +2921,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                                 ),
                                 AnyComponentWithIdentity(
                                     id: "label",
-                                    component: AnyComponent(MarqueeComponent(attributedText: musicString, maxWidth: max(1.0, musicBandWidth - 96.0)))
+                                    component: AnyComponent(MarqueeComponent(attributedText: musicString, maxWidth: max(1.0, musicBandWidth - 68.0)))
                                 ),
                                 AnyComponentWithIdentity(
                                     id: "arrow",

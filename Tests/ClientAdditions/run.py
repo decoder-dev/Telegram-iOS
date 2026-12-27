@@ -27,7 +27,9 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(len(pairs), len(dict(pairs)))
         for key, translation in pairs:
             self.assertIn(key, english)
-            self.assertEqual(re.findall(r"%\S", translation), re.findall(r"%\S", english[key]), key)
+            placeholders = r"%(?:\d+\$)?\S"
+            self.assertCountEqual(re.findall(placeholders, translation), re.findall(placeholders, english[key]), key)
+        self.assertEqual(dict(pairs)["Date.ChatDateHeaderYear"], "%2$@ %1$@ %3$@")
         self.assertEqual({key for key, _ in pairs if key.startswith("ChatList.Search.Filter")},
                          {key for key in english if key.startswith("ChatList.Search.Filter")})
 

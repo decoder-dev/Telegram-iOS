@@ -36,6 +36,9 @@ public final class MarqueeComponent: Component {
         let attributedText: NSAttributedString
         let availableSize: CGSize
         let size: CGSize
+        var visibleSize: CGSize {
+            return CGSize(width: min(size.width, availableSize.width), height: size.height)
+        }
         
         init(attributedText: NSAttributedString, availableSize: CGSize, size: CGSize) {
             self.attributedText = attributedText
@@ -67,6 +70,26 @@ public final class MarqueeComponent: Component {
         private let solidEdgeMaskLayer = SimpleLayer()
         private var isAnimating = false
         private var isOverflowing = false
+        private var animationGeneration = 0
+        private let staticLabel = UILabel()
+
+        override public func didMoveToWindow() {
+            super.didMoveToWindow()
+            self.refreshMotion()
+        }
+
+        @objc private func refreshMotion() {
+            let stationary = self.isOverflowing && UIAccessibility.isReduceMotionEnabled
+            self.staticLabel.isHidden = !stationary
+            self.containerLayer.isHidden = stationary
+            if self.window != nil && self.isOverflowing && !stationary {
+                self.layer.mask = self.maskContainerLayer
+                self.startAnimation()
+            } else {
+                self.stopAnimation()
+                self.layer.mask = nil
+            }
+        }
         
         private var component: MarqueeComponent?
                 
@@ -74,6 +97,10 @@ public final class MarqueeComponent: Component {
             super.init(frame: frame)
             
             self.clipsToBounds = true
+            self.staticLabel.isAccessibilityElement = false
+            self.staticLabel.isHidden = true
+            self.addSubview(self.staticLabel)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshMotion), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
             self.containerLayer.masksToBounds = true
             self.layer.addSublayer(self.containerLayer)
             
@@ -89,18 +116,18 @@ public final class MarqueeComponent: Component {
         }
                 
         public func update(component: MarqueeComponent, availableSize: CGSize) -> CGSize {
-            let previousComponent = self.component
             self.component = component
             
             var availableSize = availableSize
             if let maxWidth = component.maxWidth {
-                availableSize.width = maxWidth
+                availableSize.width = min(availableSize.width, maxWidth)
             }
             
+            availableSize.width = max(0.0, availableSize.width)
             let attributedText = component.attributedText
             if let measureState = self.measureState {
                 if measureState.attributedText.isEqual(to: attributedText) && measureState.availableSize == availableSize {
-                    return measureState.size
+                    return measureState.visibleSize
                 }
             }
             
@@ -113,7 +140,17 @@ public final class MarqueeComponent: Component {
             
             self.containerLayer.frame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: measureState.size.width + innerPadding * 2.0, height: measureState.size.height))
             
-            let isOverflowing = boundingRect.width > availableSize.width
+            self.stopAnimation()
+            self.isOverflowing = boundingRect.width > availableSize.width && availableSize.width > 0.0
+            self.staticLabel.attributedText = attributedText
+            self.staticLabel.lineBreakMode = .byTruncatingTail
+            self.staticLabel.frame = CGRect(origin: .zero, size: measureState.visibleSize)
+            guard measureState.visibleSize.width > 0, measureState.visibleSize.height > 0 else {
+                self.textLayer.contents = nil
+                self.duplicateTextLayer.contents = nil
+                self.refreshMotion()
+                return measureState.visibleSize
+            }
             
             let renderer = UIGraphicsImageRenderer(bounds: CGRect(origin: CGPoint(), size: measureState.size))
             let image = renderer.image { context in
@@ -122,10 +159,9 @@ public final class MarqueeComponent: Component {
                 UIGraphicsPopContext()
             }
             
-            if isOverflowing {
+            if self.isOverflowing {
                 self.setupMarqueeTextLayers(textImage: image.cgImage!, textWidth: boundingRect.width, containerWidth: availableSize.width)
                 self.setupGradientMask(size: CGSize(width: availableSize.width, height: boundingRect.height))
-                self.startAnimation(force: previousComponent?.attributedText != attributedText)
             } else {
                 self.stopAnimation()
                 self.textLayer.frame = CGRect(origin: .zero, size: boundingRect.size)
@@ -135,7 +171,8 @@ public final class MarqueeComponent: Component {
                 self.layer.mask = nil
             }
             
-            return CGSize(width: min(measureState.size.width, availableSize.width), height: measureState.size.height)
+            self.refreshMotion()
+            return measureState.visibleSize
         }
         
         private func setupMarqueeTextLayers(textImage: CGImage, textWidth: CGFloat, containerWidth: CGFloat) {
@@ -149,7 +186,7 @@ public final class MarqueeComponent: Component {
         }
         
         private func setupGradientMask(size: CGSize) {
-            let edgePercentage = innerPadding / size.width
+            let edgePercentage = min(0.45, innerPadding / size.width)
                         
             self.maskContainerLayer.frame = CGRect(origin: .zero, size: size)
             
@@ -179,8 +216,8 @@ public final class MarqueeComponent: Component {
             self.layer.mask = self.maskContainerLayer
         }
         
-        private func startAnimation(force: Bool = false) {
-            guard !self.isAnimating || force else {
+        private func startAnimation() {
+            guard !self.isAnimating else {
                 return
             }
             self.isAnimating = true
@@ -189,8 +226,9 @@ public final class MarqueeComponent: Component {
             
             let distance = self.textLayer.frame.width + spacing
             let duration = distance / animationSpeed
-            Queue.mainQueue().after(animationDelay, {
-                guard self.isAnimating else {
+            let generation = self.animationGeneration
+            Queue.mainQueue().after(animationDelay, { [weak self] in
+                guard let self, self.isAnimating, generation == self.animationGeneration else {
                     return
                 }
                 let values: [NSNumber] = [1.0, 0.0, 0.0, 1.0]
@@ -201,8 +239,8 @@ public final class MarqueeComponent: Component {
                     duration: duration,
                     keyPath: "opacity"
                 )
-                self.containerLayer.animateBoundsOriginXAdditive(from: 0.0, to: distance, duration: duration, delay: 0.0, timingFunction: CAMediaTimingFunctionName.linear.rawValue, completion: { finished in
-                    if finished {
+                self.containerLayer.animateBoundsOriginXAdditive(from: 0.0, to: distance, duration: duration, delay: 0.0, timingFunction: CAMediaTimingFunctionName.linear.rawValue, completion: { [weak self] finished in
+                    if let self, finished, generation == self.animationGeneration {
                         self.isAnimating = false
                         self.startAnimation()
                     }
@@ -211,6 +249,8 @@ public final class MarqueeComponent: Component {
         }
         
         private func stopAnimation() {
+            self.animationGeneration += 1
+            self.solidEdgeMaskLayer.removeAllAnimations()
             self.containerLayer.removeAllAnimations()
             self.isAnimating = false
         }
