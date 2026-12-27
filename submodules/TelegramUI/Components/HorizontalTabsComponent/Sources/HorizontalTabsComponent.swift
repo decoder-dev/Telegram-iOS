@@ -730,6 +730,10 @@ public final class HorizontalTabsComponent: Component {
         }
         
         private func select(tab: Tab) {
+            guard self.component?.liftWhileSwitching == true, !UIAccessibility.isReduceMotionEnabled else {
+                tab.action()
+                return
+            }
             self.didTapOnAnItem = true
             self.didTapOnAnItemTimer?.invalidate()
             self.didTapOnAnItemTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false, block: { [weak self] _ in
@@ -745,7 +749,9 @@ public final class HorizontalTabsComponent: Component {
             if id == self.reorderingItem {
                 return itemView.selectionFrame
             }
-            return self.scrollView.convert(itemView.selectionFrame, to: self)
+            // The border is interactive too (see pointInLens).
+            let slot = self.scrollView.convert(itemView.selectionFrame, to: self)
+            return CGRect(x: slot.minX, y: 0.0, width: slot.width, height: self.bounds.height)
         }
 
         override public var accessibilityElements: [Any]? {

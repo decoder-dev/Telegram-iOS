@@ -20,6 +20,17 @@ def declaration(path, marker):
 
 
 class WiringTests(unittest.TestCase):
+    def test_russian_interface_matches_catalogue(self):
+        source = read("submodules/TelegramPresentationData/Sources/PresentationData.swift")
+        pairs = re.findall(r'^    "([^"]+)": "([^"]+)",', source.split("private let russianInterfaceFallback:", 1)[1].split("\n]", 1)[0], re.M)
+        english = dict(re.findall(r'^"([^"]+)" = "(.*)";', read("Telegram/Telegram-iOS/en.lproj/Localizable.strings"), re.M))
+        self.assertEqual(len(pairs), len(dict(pairs)))
+        for key, translation in pairs:
+            self.assertIn(key, english)
+            self.assertEqual(re.findall(r"%\S", translation), re.findall(r"%\S", english[key]), key)
+        self.assertEqual({key for key, _ in pairs if key.startswith("ChatList.Search.Filter")},
+                         {key for key in english if key.startswith("ChatList.Search.Filter")})
+
     def test_search_reopens_without_a_fixed_timeout(self):
         for path in ["submodules/ChatListUI/Sources/ChatListController.swift",
                      "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenSearch.swift"]:
@@ -161,6 +172,49 @@ enum ForkExtrasControllerFocus: Equatable {
     case top, ninja, ghost, privacy, appearance, chatList, tabBar, tabSearch, messages, messageSending, messageActions, messagesMore, voiceAndRound, media, profile, profileMore, network, messageSaving, messageFilters
     var resolvedCategory: Self { switch self { case .messageSaving, .messageFilters: return .ninja; default: return self } }
 }
+'''
+    presentation = read("submodules/TelegramPresentationData/Sources/PresentationData.swift")
+    fixture += '''
+typealias Localization = [String: String]
+func dictFromLocalization(_ value: Localization) -> Localization { value }
+''' + presentation[presentation.index("private let russianInterfaceFallback:"):presentation.index("private let presentationFallbackStrings:")] + '''
+let downloaded = ["Common.Edit": "Правка"]
+let russian = primaryStringsDictionary(downloaded, languageCode: "ru")
+precondition(russian["Common.Edit"] == "Правка" && russian["ChatList.Search.FilterTopics"] == "Темы")
+precondition(primaryStringsDictionary(downloaded, languageCode: "fr") == downloaded)
+'''
+    container = read("submodules/ChatListUI/Sources/ChatListSearchContainerNode.swift")
+    handler = container[container.index("    private func currentPaneUpdated("):container.index("    public func search(filter:")]
+    fixture += '''
+enum ChatListSearchFilterEntry: Equatable { case filter(Int) }
+struct ChatListSearchPaneKey { let filter: Int }
+enum ContainedViewLayoutTransition { case immediate }
+enum SelectionUpdate { case single(ChatListSearchFilterEntry?) }
+final class SearchHarness {
+    var selectedFilter: ChatListSearchFilterEntry? = .filter(0)
+    var selectedFilterPromise: SearchHarness { self }
+    var filterContainerNode: SearchHarness { self }
+    var validLayout: (Int, Int)? = (1, 2)
+    var displaySearchFilters = true
+    var transitionFraction: CGFloat = 0
+    var events = 0, layouts = 0, moves = 0
+    func set(_ value: SelectionUpdate) { events += 1 }
+    func filterContainerFrame(layout: Int, navigationBarHeight: Int) -> CGRect { .zero }
+    func updateFilterContainerNode(size: CGSize, transition: ContainedViewLayoutTransition) { layouts += 1 }
+    func updateSwipe(fraction: CGFloat, transition: ContainedViewLayoutTransition) { moves += 1 }
+''' + handler + '''
+    func check() {
+        for step in 1...120 {
+            for _ in 0..<2 {
+                currentPaneUpdated(.init(filter: 0), transitionFraction: CGFloat(step) / 120, transition: .immediate)
+            }
+        }
+        precondition(events == 0 && layouts == 0 && moves == 120)
+        currentPaneUpdated(.init(filter: 1), transition: .immediate)
+        precondition(events == 1 && layouts == 1 && transitionFraction == 0)
+    }
+}
+SearchHarness().check()
 '''
     tests = r'''
 for scheduled in [true, false] {

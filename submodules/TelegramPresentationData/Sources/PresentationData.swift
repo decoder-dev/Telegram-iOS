@@ -235,6 +235,157 @@ public final class PresentationData: Equatable {
     }
 }
 
+// Keep core controls readable when an older Russian pack lacks newer keys.
+// Downloaded translations always win. Other languages retain their normal fallback.
+private let russianInterfaceFallback: [String: String] = [
+    "Common.Cancel": "Отмена",
+    "Common.Edit": "Изм.",
+    "Common.Done": "Готово",
+    "Common.Close": "Закрыть",
+    "Common.Delete": "Удалить",
+    "Common.Search": "Поиск",
+    "Common.Back": "Назад",
+    "Common.More": "Ещё",
+    "State.Connecting": "Соединение…",
+    "State.connecting": "соединение…",
+    "State.ConnectingToProxy": "Подключение к прокси…",
+    "State.ConnectingToProxyInfo": "Нажмите для настройки",
+    "State.Updating": "Обновление…",
+    "State.WaitingForNetwork": "Ожидание сети",
+    "ChatState.Connecting": "соединение…",
+    "ChatState.ConnectingToProxy": "подключение к прокси…",
+    "ChatState.Updating": "обновление…",
+    "ChatState.WaitingForNetwork": "ожидание сети…",
+    "DialogList.TabTitle": "Чаты",
+    "DialogList.Title": "Чаты",
+    "DialogList.SearchLabel": "Поиск сообщений и людей",
+    "DialogList.SearchLabelCompact": "Поиск",
+    "DialogList.SearchSectionDialogs": "Чаты и контакты",
+    "DialogList.SearchSectionChats": "Чаты",
+    "DialogList.SearchSectionGlobal": "Глобальный поиск",
+    "DialogList.SearchSectionMessages": "Сообщения",
+    "DialogList.SearchSectionRecent": "Недавние",
+    "DialogList.SearchSectionTopics": "Темы",
+    "DialogList.SearchSectionMessagesIn": "Сообщения в %@",
+    "DialogList.SearchSectionPublicPosts": "Публичные посты",
+    "DialogList.Draft": "Черновик",
+    "DialogList.SavedMessages": "Избранное",
+    "Contacts.TabTitle": "Контакты",
+    "Contacts.Title": "Контакты",
+    "Calls.TabTitle": "Звонки",
+    "CallSettings.RecentCalls": "Недавние звонки",
+    "Settings.Title": "Настройки",
+    "Settings.MyProfile": "Мой профиль",
+    "Settings.MyStories": "Мои истории",
+    "Settings.SetPhoto": "Выбрать фото",
+    "Settings.SetProfilePhoto": "Выбрать фотографию",
+    "Settings.SetProfilePhotoOrVideo": "Выбрать фото или видео",
+    "Settings.SetNewProfilePhotoOrVideo": "Выбрать новое фото или видео",
+    "Settings.SetUsername": "Выбрать имя пользователя",
+    "Settings.PhoneNumber": "Изменить номер",
+    "Settings.NotificationsAndSounds": "Уведомления и звуки",
+    "Settings.PrivacySettings": "Конфиденциальность",
+    "Settings.Devices": "Устройства",
+    "Settings.ChatFolders": "Папки с чатами",
+    "Settings.SavedMessages": "Избранное",
+    "Settings.Proxy": "Прокси",
+    "Settings.ProxyConnecting": "Соединение…",
+    "AuthSessions.DevicesTitle": "Устройства",
+    "ChatList.Archive": "Архив",
+    "ChatList.ArchivedChatsTitle": "Архив чатов",
+    "ChatList.Tabs.All": "Все",
+    "ChatList.Tabs.AllChats": "Все чаты",
+    "ChatList.FolderAllChats": "Все чаты",
+    "ChatList.ContextMenuBadgeNew": "НОВОЕ",
+    "ChatList.Search.FilterChats": "Чаты",
+    "ChatList.Search.FilterTopics": "Темы",
+    "ChatList.Search.FilterMedia": "Медиа",
+    "ChatList.Search.FilterLinks": "Ссылки",
+    "ChatList.Search.FilterFiles": "Файлы",
+    "ChatList.Search.FilterMusic": "Музыка",
+    "ChatList.Search.FilterVoice": "Голосовые",
+    "ChatList.Search.FilterDownloads": "Загрузки",
+    "ChatList.Search.FilterChannels": "Каналы",
+    "ChatList.Search.FilterApps": "Приложения",
+    "ChatList.Search.FilterPublicPosts": "Публичные посты",
+    "ChatList.Search.FilterGlobalPosts": "Посты",
+    "ChatList.Search.SectionRecommendedChannels": "Похожие каналы",
+    "ChatList.Search.SectionLocalChannels": "Мои каналы",
+    "ChatList.Search.SectionActionShowLess": "Свернуть",
+    "ChatList.Search.SectionActionShowMore": "Показать ещё",
+    "ChatList.Search.SectionPopularApps": "Популярные приложения",
+    "ChatList.Search.SectionRecentApps": "Мои приложения",
+    "ChatList.Search.SectionApps": "Приложения",
+    "ChatList.ClearSearchHistory.Confirm": "Очистить",
+    "ChatSearch.SearchPlaceholder": "Поиск",
+    "WebSearch.RecentSectionTitle": "Недавние",
+    "WebSearch.RecentSectionClear": "Очистить",
+    "Conversation.InputTextPlaceholder": "Сообщение",
+    "Conversation.PinnedMessage": "Закреплённое сообщение",
+    "Conversation.SavedMessages": "Избранное",
+    "Conversation.ReplyMessagePanelTitle": "Ответ для %@",
+    "Conversation.Search": "Поиск",
+    "Conversation.FilePhotoOrVideo": "Фото или видео",
+    "Conversation.FileICloudDrive": "iCloud Drive",
+    "Chat.ReplyPanel.ReplyTo": "Ответ для %@",
+    "Chat.ReplyPanel.AccessibilityReplyToMessageFrom": "Ответ на сообщение от %@",
+    "Chat.ReplyPanel.AccessibilityReplyToYourMessage": "Ответ на ваше сообщение",
+    "Chat.ReplyPanel.AccessibilityReplyToMessage": "Ответ на сообщение",
+    "MediaPicker.Send": "Отправить",
+    "MediaPicker.AddCaption": "Добавить подпись…",
+    "AttachmentMenu.PhotoOrVideo": "Фото или видео",
+    "VoiceOver.Navigation.Compose": "Новое сообщение",
+    "VoiceOver.Navigation.Search": "Поиск",
+    "VoiceOver.Navigation.ProxySettings": "Настройки прокси",
+    "VoiceOver.Keyboard": "Клавиатура",
+    "VoiceOver.Stickers": "Стикеры",
+    "EmojiInput.TabEmoji": "Эмодзи",
+    "Compose.NewMessage": "Новое сообщение",
+    "News.Title": "Новости",
+    "Weekday.Today": "Сегодня",
+    "Weekday.Yesterday": "Вчера",
+    "Presence.online": "в сети",
+    "LastSeen.Lately": "был(а) недавно",
+]
+
+private func primaryStringsDictionary(_ localization: Localization, languageCode: String) -> [String: String] {
+    var result = dictFromLocalization(localization)
+    if languageCode == "ru" {
+        result.merge(russianInterfaceFallback, uniquingKeysWith: { downloaded, _ in downloaded })
+    }
+    return result
+}
+
+private let presentationFallbackStrings: PresentationStrings = {
+    #if targetEnvironment(simulator)
+    // The offline simulator fixture cannot download a language pack.
+    let arguments = ProcessInfo.processInfo.arguments
+    if arguments.contains("--ui-test"), let index = arguments.firstIndex(of: "--ui-test-language"),
+       arguments.indices.contains(index + 1), arguments[index + 1] == "ru" {
+        let russian = PresentationStrings.Component(languageCode: "ru", localizedName: "Русский", pluralizationRulesCode: nil, dict: russianInterfaceFallback)
+        return PresentationStrings(primaryComponent: russian, secondaryComponent: defaultPresentationStrings.primaryComponent, groupingSeparator: "\u{00a0}")
+    }
+    #endif
+    return defaultPresentationStrings
+}()
+
+private func makePresentationStrings(_ settings: LocalizationSettings?, groupingSeparator: String) -> PresentationStrings {
+    guard let settings else { return presentationFallbackStrings }
+    let primary = settings.primaryComponent
+    return PresentationStrings(
+        primaryComponent: PresentationStrings.Component(
+            languageCode: primary.languageCode,
+            localizedName: primary.localizedName,
+            pluralizationRulesCode: primary.customPluralizationCode,
+            dict: primaryStringsDictionary(primary.localization, languageCode: primary.languageCode)
+        ),
+        secondaryComponent: settings.secondaryComponent.map {
+            PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization))
+        },
+        groupingSeparator: groupingSeparator
+    )
+}
+
 public func dictFromLocalization(_ value: Localization) -> [String: String] {
     var dict: [String: String] = [:]
     for entry in value.entries {
@@ -532,12 +683,7 @@ public func currentPresentationDataAndSettings(accountManager: AccountManager<Te
         }
         
         let dateTimeFormat = currentDateTimeFormat()
-        let stringsValue: PresentationStrings
-        if let localizationSettings = localizationSettings {
-            stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: dictFromLocalization(localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
-        } else {
-            stringsValue = defaultPresentationStrings
-        }
+        let stringsValue = makePresentationStrings(localizationSettings, groupingSeparator: dateTimeFormat.groupingSeparator)
         let nameDisplayOrder = contactSettings.nameDisplayOrder
         let nameSortOrder = currentPersonNameSortOrder()
         
@@ -971,12 +1117,7 @@ public func updatedPresentationData(accountManager: AccountManager<TelegramAccou
                         }
                         
                         let dateTimeFormat = currentDateTimeFormat()
-                        let stringsValue: PresentationStrings
-                        if let localizationSettings = localizationSettings {
-                            stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: dictFromLocalization(localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
-                        } else {
-                            stringsValue = defaultPresentationStrings
-                        }
+                        let stringsValue = makePresentationStrings(localizationSettings, groupingSeparator: dateTimeFormat.groupingSeparator)
                         let nameDisplayOrder = contactSettings.nameDisplayOrder
                         let nameSortOrder = currentPersonNameSortOrder()
                         
@@ -1097,12 +1238,7 @@ private func bubblelessPresentationData(mediaBox: MediaBox, themeSettings: Prese
     let theme = makeBubblelessPresentationTheme(mediaBox: mediaBox, themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered)
 
     let dateTimeFormat = currentDateTimeFormat()
-    let stringsValue: PresentationStrings
-    if let localizationSettings = localizationSettings {
-        stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: dictFromLocalization(localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
-    } else {
-        stringsValue = defaultPresentationStrings
-    }
+    let stringsValue = makePresentationStrings(localizationSettings, groupingSeparator: dateTimeFormat.groupingSeparator)
     let nameSortOrder = currentPersonNameSortOrder()
 
     let (chatFontSize, listsFontSize) = resolveFontSize(settings: themeSettings)

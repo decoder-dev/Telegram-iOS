@@ -47,12 +47,12 @@ public final class ChatListSearchFiltersContainerNode: ASDisplayNode {
     public func update(size: CGSize, sideInset: CGFloat, filters: [ChatListSearchFilterEntry], displayGlobalPostsNewBadge: Bool, selectedFilter: ChatListSearchFilterEntryId?, transitionFraction: CGFloat, presentationData: PresentationData, transition proposedTransition: ContainedViewLayoutTransition) {
         // The bar appears laid out: the tabs would otherwise scale in from nothing and the glass grow from a point.
         let isFirstTime = self.tabs.view == nil
-        let componentTransition: ComponentTransition = isFirstTime ? .immediate : ComponentTransition(proposedTransition)
+        let componentTransition: ComponentTransition = (isFirstTime || UIAccessibility.isReduceMotionEnabled) ? .immediate : ComponentTransition(proposedTransition)
         
         componentTransition.setFrame(view: self.backgroundContainer, frame: CGRect(origin: CGPoint(), size: size))
         self.backgroundContainer.update(size: size, isDark: presentationData.theme.overallDarkAppearance, transition: componentTransition)
         componentTransition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: size))
-        self.backgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: presentationData.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, transition: componentTransition)
+        self.backgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: presentationData.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: false, transition: componentTransition)
         
         let color = presentationData.theme.chat.inputPanel.panelControlColor
         
@@ -67,8 +67,10 @@ public final class ChatListSearchFiltersContainerNode: ASDisplayNode {
             var iconName: String?
             var badge: HorizontalTabsComponent.Tab.Badge?
             switch filter {
-            case .chats, .topics:
+            case .chats:
                 title = presentationData.strings.ChatList_Search_FilterChats
+            case .topics:
+                title = presentationData.strings.ChatList_Search_FilterTopics
             case .channels:
                 title = presentationData.strings.ChatList_Search_FilterChannels
             case .apps:
@@ -156,10 +158,14 @@ public final class ChatListSearchFiltersContainerNode: ASDisplayNode {
                 tabsView.setOverlayContainerView(overlayContainerView: self.backgroundContainer.contentView)
             }
             componentTransition.setFrame(view: tabsView, frame: CGRect(origin: CGPoint(x: sideInset, y: 0.0), size: tabsSize))
-            
-            // Mid-swipe the pill follows the finger; it settles with the transition.
-            let isDragging = transitionFraction != 0.0
-            tabsView.updateTabSwitchFraction(fraction: transitionFraction, isDragging: isDragging, transition: isDragging ? .immediate : componentTransition)
         }
+        self.updateSwipe(fraction: transitionFraction, transition: proposedTransition)
+    }
+
+    public func updateSwipe(fraction: CGFloat, transition: ContainedViewLayoutTransition) {
+        guard let tabsView = self.tabs.view as? HorizontalTabsComponent.View else { return }
+        let dragging = fraction.isFinite && fraction != 0.0
+        let immediate = dragging || UIAccessibility.isReduceMotionEnabled
+        tabsView.updateTabSwitchFraction(fraction: fraction, isDragging: dragging, transition: immediate ? .immediate : ComponentTransition(transition))
     }
 }

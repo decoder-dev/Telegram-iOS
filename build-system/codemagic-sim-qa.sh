@@ -356,7 +356,7 @@ for target in search chats settings extras:tabSearch chat:user:1002:reply; do
   capture dark-ru night "$target" ru
 done
 xcrun simctl ui "$UDID" appearance light
-for target in search chats settings extras:tabSearch local-news chat:user:1002:reply; do
+for target in search chats settings extras:tabSearch extras:ghost extras:chatList extras:profile local-news chat:user:1002:reply; do
   capture ru day "$target" ru
 done
 xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large

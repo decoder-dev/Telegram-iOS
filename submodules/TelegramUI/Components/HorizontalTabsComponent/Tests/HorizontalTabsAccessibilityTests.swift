@@ -60,6 +60,9 @@ final class HorizontalTabsAccessibilityTests: XCTestCase {
             for (index, element) in elements.enumerated() {
                 let frame = element.accessibilityFrameInContainerSpace
                 XCTAssertGreaterThan(frame.width, 100.0)
+                XCTAssertEqual(frame.height, 44.0)
+                XCTAssertEqual(view.tabId(at: CGPoint(x: frame.midX, y: 1)), AnyHashable(index))
+                XCTAssertEqual(view.tabId(at: CGPoint(x: frame.midX, y: 43)), AnyHashable(index))
                 for x in [frame.minX + 1, frame.midX, frame.maxX - 1] {
                     XCTAssertEqual(view.tabId(at: CGPoint(x: x, y: frame.midY)), AnyHashable(index))
                 }

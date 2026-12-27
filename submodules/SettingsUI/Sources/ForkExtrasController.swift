@@ -273,14 +273,14 @@ private enum ForkExtrasLocalizedString {
 
             "ForkExtras.Title": "Дополнительно",
             "ForkExtras.GhostModeMaster": "Режим призрака",
-            "ForkExtras.GhostDontReadMessages": "Не читать сообщения",
-            "ForkExtras.GhostDontReadStories": "Не читать истории",
-            "ForkExtras.GhostDontSendOnline": "Не отправлять онлайн",
-            "ForkExtras.GhostDontSendTyping": "Не отправлять набор",
+            "ForkExtras.GhostDontReadMessages": "Не отмечать сообщения прочитанными",
+            "ForkExtras.GhostDontReadStories": "Не отмечать истории просмотренными",
+            "ForkExtras.GhostDontSendOnline": "Не показывать статус «В сети»",
+            "ForkExtras.GhostDontSendTyping": "Не показывать «Печатает…»",
             "ForkExtras.GhostGoOfflineAutomatically": "Сразу уходить в офлайн",
             "ForkExtras.GhostGoOfflineAutomaticallyFooter": "Сразу уходить в офлайн после короткого появления в сети.",
             "ForkExtras.GhostReadOnInteract": "Читать при взаимодействии",
-            "ForkExtras.GhostReadOnInteractFooter": "Если включено «Не читать сообщения», ответ или реакция отмечает чат прочитанным и ненадолго показывает вас в сети.",
+            "ForkExtras.GhostReadOnInteractFooter": "Если включено «Не отмечать сообщения прочитанными», ответ или реакция отмечает чат прочитанным и ненадолго показывает вас в сети.",
             "ForkExtras.GhostAlertBeforeOpeningStory": "Спрашивать перед открытием истории",
             "ForkExtras.GhostAlertBeforeOpeningStoryFooter": "Спрашивать перед открытием истории.",
             "ForkExtras.GhostModeFooter": "Режим призрака включает все пункты «Не…» и «Сразу уходить в офлайн». Каждый можно изменить отдельно.",
@@ -295,7 +295,7 @@ private enum ForkExtrasLocalizedString {
             "ForkExtras.SessionBackup": "Резерв входа в Связке ключей",
             "ForkExtras.SessionBackupFooter": "Хранит копию входа в Связке ключей iPhone, чтобы после переустановки не входить заново.",
             "ForkExtras.CompactChatList": "Компактный список чатов",
-            "ForkExtras.CompactMessagePreview": "Компактное превью сообщений",
+            "ForkExtras.CompactMessagePreview": "Сообщения в одну строку",
             "ForkExtras.CompactFolderNames": "Компактные названия папок",
             "ForkExtras.UIDensityFooter": "На экране помещается больше. Строки остаются удобными для нажатия.",
             "ForkExtras.HideReactionsBar": "Скрыть реакции",
@@ -1075,7 +1075,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         case let .brandTheme(dark):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: dark ? "BananaGram Graphite" : "BananaGram Cream", label: ForkPresentationLanguage.prefersRussianStrings ? "Предпросмотр" : "Preview", sectionId: self.section, style: .blocks, action: { arguments.openBrandTheme(dark) }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .profileV2(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Profile v2", value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ForkPresentationLanguage.prefersRussianStrings ? "Новый профиль" : "Profile v2", value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 GhostSettings.profileV2 = value
             }, tag: BananaSettingsItemTag(id: self.stableId))
         case let .profileCover(value):
@@ -1433,7 +1433,7 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .settingFooter(21, .ghost, ForkExtrasLocalizedString.ghostScheduleMessagesFooter),
             .settingFooter(22, .ghost, ForkExtrasLocalizedString.ghostModeFooter),
             .appearanceToggle(1770, russian ? "Отправлять без звука" : "Send Without Sound", settings.ghostSendWithoutSound, \.ghostSendWithoutSound),
-            .appearanceToggle(1771, russian ? "Предлагать «Не читать истории»" : "Suggest Don't Read Stories", settings.ghostSuggestForStories, \.ghostSuggestForStories),
+            .appearanceToggle(1771, russian ? "Предлагать «Не отмечать истории просмотренными»" : "Suggest Don't Read Stories", settings.ghostSuggestForStories, \.ghostSuggestForStories),
             .designFooter(1772, russian ? "«Без звука» работает только в полном режиме призрака. Перед историей приложение спросит, скрыть ли ваш просмотр." : "Send without sound works only in full Ghost Mode. Before a story opens, you're asked whether to hide your view."),
         ]
     case .privacy:

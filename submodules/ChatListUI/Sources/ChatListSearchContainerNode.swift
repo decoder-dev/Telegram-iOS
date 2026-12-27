@@ -122,7 +122,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     private var folder: (Int32, String)?
     private let displaySearchFilters: Bool
     private let filtersAtTop: Bool
-    private let filterBarHeight: CGFloat = 40.0
+    private let filterBarHeight: CGFloat = 44.0
     private let hasDownloads: Bool
     private var interaction: ChatListSearchInteraction?
     private let openMessage: (EnginePeer, Int64?, EngineMessage.Id, Bool) -> Void
@@ -579,10 +579,10 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         self.presentationDataDisposable = ((updatedPresentationData?.signal ?? context.sharedContext.presentationData)
         |> deliverOnMainQueue).startStrict(next: { [weak self] presentationData in
             if let strongSelf = self {
-                let previousTheme = strongSelf.presentationData.theme
+                let previous = strongSelf.presentationData
                 strongSelf.presentationData = presentationData
 
-                if previousTheme !== presentationData.theme {
+                if previous.theme !== presentationData.theme || previous.strings !== presentationData.strings || previous.listsFontSize != presentationData.listsFontSize {
                     strongSelf.updateTheme(theme: presentationData.theme)
                 }
             }
@@ -692,7 +692,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         if case .chatList(.archive) = self.location {
             tokens.append(SearchBarToken(id: ChatListTokenId.archive.rawValue, icon: UIImage(bundleImageName: "Chat List/Search/Archive"), iconOffset: -1.0, title: self.presentationData.strings.ChatList_Archive, permanent: false))
         } else if case .forum = self.location, let forumPeer = self.forumPeer {
-            tokens.append(SearchBarToken(id: ChatListTokenId.forum.rawValue, icon: nil, iconOffset: -1.0, peer: (forumPeer, self.context, self.presentationData.theme), title: self.presentationData.strings.ChatList_Archive, permanent: true))
+            tokens.append(SearchBarToken(id: ChatListTokenId.forum.rawValue, icon: nil, iconOffset: -1.0, peer: (forumPeer, self.context, self.presentationData.theme), title: forumPeer.displayTitle(strings: self.presentationData.strings, displayOrder: self.presentationData.nameDisplayOrder), permanent: true))
         }
         
         if options?.isEmpty ?? true {
@@ -748,39 +748,20 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     }
     
     private func currentPaneUpdated(_ key: ChatListSearchPaneKey, transitionFraction: CGFloat = 0.0, transition: ContainedViewLayoutTransition) {
-        var filterKey: ChatListSearchFilter
-        switch key {
-        case .chats:
-            filterKey = .chats
-        case .topics:
-            filterKey = .topics
-        case .channels:
-            filterKey = .channels
-        case .apps:
-            filterKey = .apps
-        case .globalPosts:
-            filterKey = .globalPosts
-        case .media:
-            filterKey = .media
-        case .downloads:
-            filterKey = .downloads
-        case .links:
-            filterKey = .links
-        case .files:
-            filterKey = .files
-        case .music:
-            filterKey = .music
-        case .voice:
-            filterKey = .voice
-        case .instantVideo:
-            filterKey = .instantVideo
-        case .publicPosts:
-            filterKey = .publicPosts
-        }
-        self.selectedFilter = .filter(filterKey)
-        self.selectedFilterPromise.set(.single(self.selectedFilter))
+        let selection = ChatListSearchFilterEntry.filter(key.filter)
+        let previousFraction = self.transitionFraction
         self.transitionFraction = transitionFraction
-        
+        // Panning should move only the indicator. Publishing the same selection
+        // also re-runs peer and date suggestions on every frame.
+        if self.selectedFilter == selection {
+            if previousFraction != transitionFraction && self.displaySearchFilters {
+                self.filterContainerNode.updateSwipe(fraction: transitionFraction, transition: transition)
+            }
+            return
+        }
+        self.selectedFilter = selection
+        self.selectedFilterPromise.set(.single(selection))
+
         if let (layout, navigationBarHeight) = self.validLayout {
             let frame = self.filterContainerFrame(layout: layout, navigationBarHeight: navigationBarHeight)
             self.updateFilterContainerNode(size: frame.size, transition: transition)
@@ -822,7 +803,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         if case .chatList(.archive) = self.location {
             tokens.append(SearchBarToken(id: ChatListTokenId.archive.rawValue, icon: UIImage(bundleImageName: "Chat List/Search/Archive"), iconOffset: -1.0, title: self.presentationData.strings.ChatList_Archive, permanent: false))
         } else if case .forum = self.location, let forumPeer = self.forumPeer {
-            tokens.append(SearchBarToken(id: ChatListTokenId.forum.rawValue, icon: nil, iconOffset: -1.0, peer: (forumPeer, self.context, self.presentationData.theme), title: self.presentationData.strings.ChatList_Archive, permanent: true))
+            tokens.append(SearchBarToken(id: ChatListTokenId.forum.rawValue, icon: nil, iconOffset: -1.0, peer: (forumPeer, self.context, self.presentationData.theme), title: forumPeer.displayTitle(strings: self.presentationData.strings, displayOrder: self.presentationData.nameDisplayOrder), permanent: true))
         }
         self.setQuery?(nil, tokens, query ?? "")
     }
@@ -848,7 +829,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             filtersInsets.bottom -= 6.0
         }
         if layout.insets(options: [.input]).bottom <= 30.0 {
-            filtersInsets = ContainerViewLayout.concentricInsets(bottomInset: layout.insets(options: [.input]).bottom, innerDiameter: 40.0, sideInset: 32.0)
+            filtersInsets = ContainerViewLayout.concentricInsets(bottomInset: layout.insets(options: [.input]).bottom, innerDiameter: self.filterBarHeight, sideInset: 32.0)
         } else if layout.insets(options: [.input]).bottom <= 84.0 {
             filtersInsets.left = 20.0
             filtersInsets.right = filtersInsets.left
@@ -866,15 +847,16 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         let sideInsets = layout.sideInsets(forBandFrom: minY, to: minY + height)
         let left = sideInsets.left + filtersInsets.left
         let right = sideInsets.right + filtersInsets.right
-        return CGRect(origin: CGPoint(x: left, y: minY), size: CGSize(width: layout.size.width - left - right, height: height))
+        return CGRect(origin: CGPoint(x: left, y: minY), size: CGSize(width: max(0.0, layout.size.width - left - right), height: height))
     }
     
     private func updateFilterContainerNode(size: CGSize, transition: ContainedViewLayoutTransition) {
+        guard self.displaySearchFilters else { return }
         var isForum = false
         if case .forum = self.location {
             isForum = true
         }
-        
+
         let filters: [ChatListSearchFilter]
         if let suggestedFilters = self.suggestedFilters, !suggestedFilters.isEmpty {
             filters = suggestedFilters
@@ -882,7 +864,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             filters = defaultAvailableSearchPanes(isForum: isForum, hasDownloads: self.hasDownloads, hasPublicPosts: self.showPublicPostsTab).map(\.filter)
         }
         
-        self.filterContainerNode.update(size: size, sideInset: 0.0, filters: filters.map { .filter($0) }, displayGlobalPostsNewBadge: self.displayGlobalPostsNewBadge, selectedFilter: self.selectedFilter?.id, transitionFraction: self.transitionFraction, presentationData: self.presentationData, transition: .animated(duration: 0.4, curve: .spring))
+        self.filterContainerNode.update(size: size, sideInset: 0.0, filters: filters.map { .filter($0) }, displayGlobalPostsNewBadge: self.displayGlobalPostsNewBadge, selectedFilter: self.selectedFilter?.id, transitionFraction: self.transitionFraction, presentationData: self.presentationData, transition: transition)
     }
 
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
@@ -1078,8 +1060,8 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             availablePanes = isForum ? [.topics] : [.chats]
         }
         
-        if !self.filtersAtTop {
-            bottomInset += 44.0
+        if self.displaySearchFilters && !self.filtersAtTop {
+            bottomInset += self.filterBarHeight + 4.0
         }
 
         let edgeEffectHeight: CGFloat = bottomInset + 8.0
