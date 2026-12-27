@@ -736,6 +736,14 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
         # Settings on a 393 pt phone: two pills and an emoji status leave the full-size name ~200 pt, not ~110.
         reserve = 16.0 + 2 * 52.0 + 8.0
         self.assertGreater((393.0 - reserve * 2.0) / 0.6 - 28.0, 190.0)
+        # Codemagic 47, 402 pt iPhone, largest text. A 41 pt name needs
+        # the page width before collapse and 146 pt between the controls.
+        self.assertIn('if !self.isSettings { titleConstrainedSize.width -= 60.0 }', header)
+        self.assertIn('min(0.6, 18.0 / max(1.0, floor(listFontSize * 28.0 / 17.0)))', header)
+        scale = min(0.6, 18.0 / 41.0)
+        available = min(402.0 - 72.0, (402.0 - reserve * 2.0) / scale)
+        self.assertEqual(available, 330.0)
+        self.assertLessEqual(available * scale, 146.0)
 
 
     def test_wallet_state_retry_backs_off(self):

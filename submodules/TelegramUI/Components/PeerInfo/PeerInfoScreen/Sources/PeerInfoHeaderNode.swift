@@ -116,9 +116,6 @@ protocol PeerInfoHeaderTextFieldNode: ASDisplayNode {
 let TitleNodeStateRegular = 0
 let TitleNodeStateExpanded = 1
 
-/// The title's scale once it has collapsed into the navigation bar.
-let peerInfoCollapsedTitleScale: CGFloat = 0.6
-
 final class PeerInfoHeaderNode: ASDisplayNode {
     private var context: AccountContext
     private let isPremiumDisabled: Bool
@@ -1522,9 +1519,14 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         let textSideInset: CGFloat = 36.0
         let expandedAvatarHeight: CGFloat = expandedAvatarListSize.height
         
+        // The full-size Settings name sits below the controls. With larger
+        // text, cap only the collapsed name between the search and edit buttons.
+        let peerInfoCollapsedTitleScale: CGFloat = self.isSettings && self.navigationRowRightButtonCount > 1
+            ? min(0.6, 18.0 / max(1.0, floor(listFontSize * 28.0 / 17.0)))
+            : 0.6
         var titleConstrainedSize = CGSize(width: width - stripLeft - stripRight - textSideInset * 2.0 - (isPremium || isVerified || isFake ? 20.0 : 0.0), height: .greatestFiniteMagnitude)
         if self.navigationRowRightButtonCount > 1 {
-            titleConstrainedSize.width -= 60.0
+            if !self.isSettings { titleConstrainedSize.width -= 60.0 }
             // The title is centred, so what hangs over the right-hand pill is half of (text + trailing icons) minus half
             // the page; keep both inside the space left of the pill. The status, credibility and verified icons sit
             // after the text and were not counted, so a long name with an emoji status ran under the search button.

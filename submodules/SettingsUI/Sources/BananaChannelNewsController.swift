@@ -73,7 +73,7 @@ public func bananaChannelNewsController(context: AccountContext) -> ViewControll
     |> deliverOnMainQueue
     |> map { data, posts -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let russian = ForkPresentationLanguage.prefersRussianStrings
-        let title = data.strings.News_Title
+        let title = russian ? "Новости" : data.strings.News_Title
         let description = posts.isEmpty
             ? (russian ? "Здесь появятся публикации каналов, на которые вы подпишетесь." : "Posts from channels you join will appear here.")
             : (russian ? "Последние публикации из ваших каналов" : "Latest posts from your channels")
@@ -83,7 +83,7 @@ public func bananaChannelNewsController(context: AccountContext) -> ViewControll
         return (state, (ItemListNodeState(presentationData: presentation, entries: [header] + posts, style: .blocks), open))
     }
     let controller = ItemListController(context: context, state: signal)
-    controller.tabBarItem.title = context.sharedContext.currentPresentationData.with { $0 }.strings.News_Title
+    controller.tabBarItem.title = ForkPresentationLanguage.prefersRussianStrings ? "Новости" : context.sharedContext.currentPresentationData.with { $0 }.strings.News_Title
     controller.tabBarItem.image = icon
     controller.tabBarItem.selectedImage = icon
     navigation = { [weak controller] in controller?.navigationController as? NavigationController }
