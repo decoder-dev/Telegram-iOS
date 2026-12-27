@@ -25,6 +25,12 @@ active_recorder=""
 finish_qa() {
   local status=$?
   trap - EXIT
+  # A shell failure (including an unset variable on macOS Bash 3.2) can
+  # enter the EXIT trap with status 0 before the interaction suite runs.
+  if [ "$status" -eq 0 ] && [ "$qa_stage" != complete ]; then
+    echo "QA stopped during $qa_stage before completing all checks" >&2
+    status=1
+  fi
   if [ -n "$active_recorder" ]; then
     kill -INT "$active_recorder" 2>/dev/null || true
     wait "$active_recorder" || true
@@ -138,14 +144,7 @@ launch_and_wait() {
     if started="$(xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" "$@")"; then
       echo "$started"
       pid="${started##*: }"
-      local traits="$QA_OUT/traits/$appearance-$name.json"
-  cp "$capture_documents/ui-test-traits.json" "$traits" || return $?
-  jq -e --arg target "$target" --arg appearance "$appearance" '
-    .screen == $target and .width > 0 and .height > 0
-    and (.largestText == ($appearance | startswith("xl-")))
-    and (.highContrast == ($appearance | startswith("contrast-")))
-  ' "$traits" >/dev/null || { echo "Unexpected simulator traits for $appearance-$name" >&2; return 1; }
-  sleep "$settle"
+      sleep "$settle"
       if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
         return 0
       fi
@@ -413,4 +412,8 @@ interaction_status=0
 bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$QA_OUT" || interaction_status=$?
 df -h "$QA_OUT" > "$QA_OUT/disk-after.txt"
 echo "$interaction_status" > "$QA_OUT/interaction-status.txt"
+if [ "$interaction_status" -eq 0 ]; then
+  jq -e 'type == "array" and length > 0 and all(.[]; .passed == true)' "$QA_OUT/interactions/results.json" >/dev/null
+  qa_stage=complete
+fi
 exit "$interaction_status"

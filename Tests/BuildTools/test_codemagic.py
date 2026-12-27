@@ -93,6 +93,25 @@ xcrun() {
                     self.assertEqual(frame.read_text().strip(), "complete")
                     self.assertEqual(frame.with_suffix(".png.interrupted").read_text().strip(), "partial")
 
+    def test_first_launch_needs_no_signed_in_capture_state(self):
+        script = (BUILD / "codemagic-sim-qa.sh").read_text()
+        launch = script[script.index("launch_and_wait() {"):script.index('touch "$QA_OUT/qa-started"')]
+        stubs = """
+set -euo pipefail
+UDID=qa
+BUNDLE_ID=app
+QA_OUT=qa-artifacts
+xcrun() { echo "app: $$"; }
+sleep() { :; }
+"""
+        subprocess.run([BASH], input=stubs + launch + "launch_and_wait 20 --ui-test\n",
+                       text=True, check=True, capture_output=True, timeout=5)
+        guard = script[script.index("finish_qa() {"):script.index('  if [ -n "$active_recorder"')]
+        for stage, expected in (("first-launch", 1), ("interactions", 1), ("complete", 0)):
+            result = subprocess.run([BASH], input=guard + '  exit "$status"\n}\nqa_stage=' + stage + '\nfinish_qa\n',
+                                    text=True, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_simulator_capture_inventory(self):
         script = (BUILD / "codemagic-sim-qa.sh").read_text()
         capture = script[script.index("capture() {"):script.index("  if capture_once")]
