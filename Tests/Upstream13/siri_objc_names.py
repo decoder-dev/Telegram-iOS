@@ -7,7 +7,18 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 path = 'Telegram/SiriIntents/IntentHandler.swift'
 current = (root / path).read_text(encoding='utf-8')
-old = subprocess.check_output(['git', 'show', '9bb708515f:' + path], cwd=root).decode()
+# The simulator workflow uses a depth-one checkout. Keep the four original
+# runtime declarations from 9bb708515f as a negative fixture for that checkout.
+if subprocess.check_output(['git', 'rev-parse', '--is-shallow-repository'], cwd=root).strip() == b'true' and subprocess.run(
+        ['git', 'cat-file', '-e', '9bb708515f:' + path], cwd=root, stderr=subprocess.DEVNULL).returncode:
+    old = """
+@objc(IntentHandler) class IntentHandler: INExtension {}
+@objc(IntentHandler) class DefaultIntentHandler: INExtension {}
+@objc(FriendsIntentHandler) class FriendsIntentHandler: NSObject {}
+@objc(AvatarsIntentHandler) class AvatarsIntentHandler: NSObject {}
+"""
+else:
+    old = subprocess.check_output(['git', 'show', '9bb708515f:' + path], cwd=root).decode()
 
 def names(source):
     pairs = re.findall(r'@objc\((\w+)\)\s*class (\w+)\s*:', source)

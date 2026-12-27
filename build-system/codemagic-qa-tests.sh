@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+for test in \
+  Tests/Camera/live_photo_upload.py \
+  Tests/Camera/round_video_upload.py \
+  Tests/Customization/relay_and_media.py \
+  Tests/Upstream13/siri_objc_names.py \
+  Tests/Upstream13/passcode.py \
+  Tests/ClientAdditions/quality.py \
+  Tests/ClientAdditions/menu_layout.py \
+  Tests/NetworkRecovery/run.py \
+  Tests/ArchiveLock/run.py \
+  Tests/ArchiveLock/theme_lifetime.py \
+  Tests/ManagedProxy/run.py \
+  Tests/MenuPresentation/run.py
+do
+  echo "Running $test"
+  python3 "$test"
+done
+python3 -m unittest Tests.Upstream13.donut_oct13 Tests.Upstream13.donut_oct18
+python3 -m unittest discover -s Tests/SimulatorInteractions
+echo "QA preflight passed"

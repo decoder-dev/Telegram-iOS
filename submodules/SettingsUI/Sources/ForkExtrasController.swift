@@ -1808,7 +1808,7 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
         entries += [
             .destination(138, ForkPresentationLanguage.prefersRussianStrings ? "Прокси" : "Proxy", .proxy),
             .destination(139, russian ? "Проверка подключения" : "Connection Check", .connectionCheck),
-            .destination(2105, russian ? "Уведомления через Bark" : "Bark Notifications", .barkNotifications),
+            .destination(2501, russian ? "Уведомления через Bark" : "Bark Notifications", .barkNotifications),
 
             .settingToggle(144, .downloads, ForkExtrasLocalizedString.downloadSpeedBoost, settings.downloadSpeedBoost, \.downloadSpeedBoost),
             .settingToggle(2103, .downloads, russian ? "Параллельные загрузки" : "Parallel Downloads", settings.parallelDownloads, \.parallelDownloads),

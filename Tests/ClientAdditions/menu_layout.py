@@ -123,7 +123,7 @@ for russian in [false,true] {
      if category == .chatList { precondition(ids.contains(50) && ids.contains(59) && ids.contains(1499)) }
      // A regrouped row appears on exactly the screen that owns it.
      for id in ids { if let owner=ForkExtrasEntry.regroupedOwner(of: id) { precondition(owner == category.resolvedCategory,"\(id) shown on \(category), owned by \(owner)") } }
-     if category == .network { precondition(ids.contains(138)); precondition(!ids.contains(142) && !ids.contains(140) && ids.contains(146)) }
+     if category == .network { precondition(ids.contains(138) && ids.contains(2501)); precondition(!ids.contains(142) && !ids.contains(140) && ids.contains(146)) }
      if category == .privacy { precondition(!ids.contains(44) && !ids.contains(36)) }
     }
    }

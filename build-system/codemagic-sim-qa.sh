@@ -65,6 +65,11 @@ finish_qa() {
 }
 trap finish_qa EXIT
 
+# Run Apple SDK fixtures on the same Mac as the simulator. Keep the log in the
+# evidence archive even when a test fails before the application is built.
+qa_stage=tests
+bash build-system/codemagic-qa-tests.sh 2>&1 | tee "$QA_OUT/preflight.log"
+
 qa_stage=prepare
 bash build-system/codemagic-prepare.sh
 qa_stage=build
