@@ -1214,16 +1214,25 @@ def run_test(sim, test, appearance, screen=None):
         print(f"FAIL {failure} {name}", flush=True)
         return {"scenario": name, "passed": False, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
 
+    capture_stalled = False
     # Finalize the video before asking CoreSimulator for a still from the same display.
     try:
         sim.snapshot(name)
     except (RuntimeError, subprocess.TimeoutExpired) as error:
+        # A missing launch marker on its own can be an application bug.
+        # Require independent evidence that CoreSimulator also stopped responding.
+        capture_stalled = (screen is not None and failure == f"ui-test-screen.started did not confirm {screen}"
+                           and isinstance(error, subprocess.TimeoutExpired)
+                           and isinstance(error.cmd, (tuple, list)) and "screenshot" in error.cmd)
         print(f"Snapshot failed for {name}: {error}", flush=True)
         if failure is None:
             failure = str(error)
 
     print(f"{'FAIL ' + failure if failure else 'PASS'} {name}", flush=True)
-    return {"scenario": name, "passed": failure is None, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
+    result = {"scenario": name, "passed": failure is None, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
+    if capture_stalled:
+        result["simulator_capture_stalled"] = True
+    return result
 
 
 def run_signed_in(sim, test, appearance, screen, disposable, output):
@@ -1234,7 +1243,7 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
     failure = result["failure"] or ""
     stopped = simulator_stopped(failure)
     feed_timeout = test is news_feed and any(token in failure for token in ("describe-ui", "timed out", ".mp4 is empty"))
-    if not stopped and not feed_timeout:
+    if not stopped and not feed_timeout and not result.get("simulator_capture_stalled"):
         return result
 
     name = result["scenario"]

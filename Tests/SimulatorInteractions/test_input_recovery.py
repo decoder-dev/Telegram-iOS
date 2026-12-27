@@ -48,6 +48,26 @@ class SimulatorInputTests(unittest.TestCase):
                 sim.seed.assert_called_once_with(**seed)
                 self.assertEqual(sim.reset_test_keychain.call_count, int(test is qa.individual_chat_lock))
 
+    def test_stalled_launch_requires_an_independent_simulator_timeout(self):
+        import subprocess
+        from contextlib import nullcontext
+        from tools import simulator_interactions as qa
+        for disposable, command, attempts in ((True, "screenshot", 2), (False, "screenshot", 1),
+                                               (True, "describe-ui", 1), (True, None, 1)):
+            with self.subTest(disposable=disposable, command=command), tempfile.TemporaryDirectory() as directory:
+                sim = Mock()
+                sim.recording.return_value = nullcontext()
+                sim.launch_screen.side_effect = RuntimeError("ui-test-screen.started did not confirm chats")
+                if command:
+                    sim.snapshot.side_effect = subprocess.TimeoutExpired(["xcrun", "simctl", "io", "qa", command], 60)
+                test = Mock(__name__="sticker_panel_reply")
+                with patch("builtins.print"):
+                    result = qa.run_signed_in(sim, test, "light", "chats", disposable, Path(directory))
+                self.assertFalse(result["passed"])
+                self.assertEqual(sim.launch_screen.call_count, attempts)
+                self.assertEqual(sim.seed.call_count, attempts - 1)
+                test.assert_not_called()
+
     def test_no_retry_on_playback_failure_or_personal_phone(self):
         from tools import simulator_interactions as qa
         for disposable, error in ((True, "missing decoded PCM"), (False, "device is not booted")):
