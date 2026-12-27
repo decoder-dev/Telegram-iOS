@@ -52,6 +52,8 @@ private func liquidBubble(_ bubble: PresentationThemeBubbleColor, fill: UIColor,
 func makeLiquidPresentationTheme(_ theme: PresentationTheme, updateWallpaper: Bool = true) -> PresentationTheme {
     let dark = theme.overallDarkAppearance
     let palette = LiquidPalette(dark: dark)
+    let classic = theme.referenceTheme == .dayClassic
+    let outgoingFill = classic ? UIColor(rgb: 0x08745B) : palette.outgoing
     let highlighted = palette.background.mixedWith(palette.primaryText, alpha: 0.08)
     let selected = palette.background.mixedWith(palette.accent, alpha: 0.12)
     let inputField = theme.list.freeInputField.withUpdated(
@@ -147,9 +149,9 @@ func makeLiquidPresentationTheme(_ theme: PresentationTheme, updateWallpaper: Bo
     let incoming = theme.chat.message.incoming
     let outgoing = theme.chat.message.outgoing
     let incomingBubble = liquidBubble(incoming.bubble, fill: palette.incoming, palette: palette)
-    let outgoingBubble = liquidBubble(outgoing.bubble, fill: palette.outgoing, palette: palette)
+    let outgoingBubble = liquidBubble(outgoing.bubble, fill: outgoingFill, palette: palette)
     let chat = theme.chat.withUpdated(
-        defaultWallpaper: updateWallpaper ? .color(palette.background.rgb) : nil,
+        defaultWallpaper: updateWallpaper && !classic ? .color(palette.background.rgb) : nil,
         message: theme.chat.message.withUpdated(
             incoming: incoming.withUpdated(
                 bubble: incomingBubble,
@@ -175,7 +177,7 @@ func makeLiquidPresentationTheme(_ theme: PresentationTheme, updateWallpaper: Bo
                 fileTitleColor: .white,
                 fileDescriptionColor: .white,
                 fileDurationColor: .white,
-                polls: outgoing.polls.withUpdated(radioButton: .white, radioProgress: .white, bar: .white, barIconForeground: palette.outgoing, barPositive: .white, barNegative: .white)
+                polls: outgoing.polls.withUpdated(radioButton: .white, radioProgress: .white, bar: .white, barIconForeground: outgoingFill, barPositive: .white, barNegative: .white)
             ),
             outgoingCheckColor: .white
         ),

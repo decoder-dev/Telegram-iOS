@@ -46,7 +46,7 @@ final class NeutralThemeTests: XCTestCase {
     func testAnUnknownBuiltinDecodesAsClassic() {
         let encoder = EnginePostboxEncoder()
         encoder.encodeInt32(0, forKey: "v")
-        encoder.encodeInt32(9, forKey: "t")
+        encoder.encodeInt32(Int32.max, forKey: "t")
         let decoded = PresentationThemeReference(decoder: EnginePostboxDecoder(buffer: EngineMemoryBuffer(data: encoder.makeData())))
         XCTAssertEqual(decoded, .builtin(.dayClassic))
     }

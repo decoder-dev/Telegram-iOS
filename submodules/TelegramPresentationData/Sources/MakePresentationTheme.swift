@@ -21,7 +21,12 @@ private func makeDefaultNeutralPresentationTheme(dark: Bool, extendingThemeRefer
     } else {
         theme = customizeDefaultDayTheme(theme: makeDefaultDayPresentationTheme(extendingThemeReference: reference, serviceBackgroundColor: serviceBackgroundColor, day: true, preview: preview), editing: true, title: nil, accentColor: nil, outgoingAccentColor: nil, backgroundColors: [], bubbleColors: [neutralOutgoingBubbleColor(dark: false)], animateBubbleColors: false, serviceBackgroundColor: serviceBackgroundColor)
     }
-    return neutralizedOutgoingColors(theme)
+    // Keep neutral fills, with readable timestamps, file details and links on both sides.
+    let incoming = theme.chat.message.incoming
+    let secondary = UIColor(rgb: dark ? 0xAEAFB7 : 0x64646C)
+    let link = UIColor(rgb: dark ? 0x59A5FF : 0x005CBB)
+    let readable = incoming.withUpdated(secondaryTextColor: secondary, linkTextColor: link, accentTextColor: link, accentControlColor: link, pendingActivityColor: secondary, fileDescriptionColor: secondary, fileDurationColor: secondary)
+    return neutralizedOutgoingColors(theme.withUpdated(chat: theme.chat.withUpdated(message: theme.chat.message.withUpdated(incoming: readable))))
 }
 
 /// Gives your own messages the colors the other side's have: tints derived from a gray bubble are too pale for text,

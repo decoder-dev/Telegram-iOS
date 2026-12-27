@@ -36,6 +36,7 @@ public class ItemListCheckboxItem: ListViewItem, ItemListItem {
     let style: ItemListCheckboxItemStyle
     let color: ItemListCheckboxItemColor
     let textColor: TextColor
+    let accessibilityIdentifier: String?
     let checked: Bool
     let enabled: Bool
     let zeroSeparatorInsets: Bool
@@ -44,7 +45,7 @@ public class ItemListCheckboxItem: ListViewItem, ItemListItem {
     let deleteAction: (() -> Void)?
     public let tag: Any?
     
-    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, iconSize: CGSize? = nil, iconPlacement: IconPlacement = .default, title: String, subtitle: String? = nil, style: ItemListCheckboxItemStyle, color: ItemListCheckboxItemColor = .accent, textColor: TextColor = .primary, checked: Bool, enabled: Bool = true, zeroSeparatorInsets: Bool, sectionId: ItemListSectionId, action: @escaping () -> Void, deleteAction: (() -> Void)? = nil, tag: Any? = nil) {
+    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, iconSize: CGSize? = nil, iconPlacement: IconPlacement = .default, title: String, subtitle: String? = nil, style: ItemListCheckboxItemStyle, color: ItemListCheckboxItemColor = .accent, textColor: TextColor = .primary, checked: Bool, accessibilityIdentifier: String? = nil, enabled: Bool = true, zeroSeparatorInsets: Bool, sectionId: ItemListSectionId, action: @escaping () -> Void, deleteAction: (() -> Void)? = nil, tag: Any? = nil) {
         self.presentationData = presentationData
         self.systemStyle = systemStyle
         self.icon = icon
@@ -55,6 +56,7 @@ public class ItemListCheckboxItem: ListViewItem, ItemListItem {
         self.style = style
         self.color = color
         self.textColor = textColor
+        self.accessibilityIdentifier = accessibilityIdentifier
         self.checked = checked
         self.enabled = enabled
         self.zeroSeparatorInsets = zeroSeparatorInsets
@@ -292,6 +294,7 @@ public class ItemListCheckboxItemNode: ItemListRevealOptionsItemNode {
                     strongSelf.contentParentNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: params.width, height: layout.contentSize.height))
                     strongSelf.contentContainerNode.frame = CGRect(origin: CGPoint(x: strongSelf.contentContainerNode.frame.minX, y: 0.0), size: CGSize(width: params.width, height: layout.contentSize.height))
                     
+                    strongSelf.activateArea.accessibilityIdentifier = item.accessibilityIdentifier
                     strongSelf.activateArea.accessibilityLabel = item.title
                     strongSelf.activateArea.accessibilityValue = item.subtitle
                     var accessibilityTraits: UIAccessibilityTraits = .button

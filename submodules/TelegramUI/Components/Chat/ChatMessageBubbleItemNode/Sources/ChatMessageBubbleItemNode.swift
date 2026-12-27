@@ -4204,7 +4204,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             minimalContentSize = layoutConstants.bubble.minimumSize
         }
         let calculatedBubbleHeight = headerSize.height + contentSize.height + layoutConstants.bubble.contentInsets.top + layoutConstants.bubble.contentInsets.bottom
-        let layoutBubbleSize = CGSize(width: max(contentSize.width, headerSize.width) + layoutConstants.bubble.contentInsets.left + layoutConstants.bubble.contentInsets.right, height: max(minimalContentSize.height, calculatedBubbleHeight - detachedContentNodesHeight))
+        // A trailing timestamp can add a fractional pixel. Right alignment would
+        // translate the entire text layer and stretch the bubble between pixels.
+        let bubbleWidth = max(contentSize.width, headerSize.width) + layoutConstants.bubble.contentInsets.left + layoutConstants.bubble.contentInsets.right
+        let layoutBubbleSize = CGSize(width: ceilToScreenPixels(bubbleWidth), height: max(minimalContentSize.height, calculatedBubbleHeight - detachedContentNodesHeight))
         var contentVerticalOffset: CGFloat = 0.0
         if minimalContentSize.height > calculatedBubbleHeight + 2.0 {
             contentVerticalOffset = floorToScreenPixels((minimalContentSize.height - calculatedBubbleHeight) / 2.0)

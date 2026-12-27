@@ -140,6 +140,7 @@ class ThemeSettingsChatPreviewItemNode: ListViewItemNode {
     
     func asyncLayout() -> (_ item: ThemeSettingsChatPreviewItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {
         let currentNodes = self.messageNodes
+        let previous = self.item
 
         var currentBackgroundNode = self.backgroundNode
         
@@ -171,7 +172,11 @@ class ThemeSettingsChatPreviewItemNode: ListViewItemNode {
             }
             
             var nodes: [ListViewItemNode] = []
-            if let messageNodes = currentNodes {
+            // Reuse layouts only within a palette. The sample messages keep the same
+            // IDs across themes, including when their text and wallpaper are identical.
+            if let messageNodes = currentNodes, messageNodes.count == items.count,
+               previous?.componentTheme === item.componentTheme, previous?.wallpaper == item.wallpaper,
+               previous?.chatBubbleCorners == item.chatBubbleCorners {
                 nodes = messageNodes
                 for i in 0 ..< items.count {
                     let itemNode = messageNodes[i]
@@ -217,6 +222,9 @@ class ThemeSettingsChatPreviewItemNode: ListViewItemNode {
                     
                     strongSelf.containerNode.frame = CGRect(origin: CGPoint(), size: contentSize)
                     
+                    for oldNode in strongSelf.messageNodes ?? [] where !nodes.contains(where: { $0 === oldNode }) {
+                        oldNode.removeFromSupernode()
+                    }
                     strongSelf.messageNodes = nodes
                     var topOffset: CGFloat = 4.0
                     for node in nodes {

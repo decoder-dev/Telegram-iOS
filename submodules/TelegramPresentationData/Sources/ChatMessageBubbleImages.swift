@@ -28,7 +28,7 @@ public func messageSingleBubbleLikeImage(fillColor: UIColor, strokeColor: UIColo
 
 // Bubbles whose main corner radius is at or above this threshold get the full curved
 // tail shape (two quadratic Bézier arcs); smaller radii fall back to a rectangular
-// tail stub. Kept just below the default mainRadius (14 pt) so the curved form is
+// tail stub. Kept below the default radius so the curved form is
 // always used at the factory setting.
 private let minRadiusForFullTailCorner: CGFloat = 13.0
 
@@ -45,8 +45,8 @@ func mediaBubbleCornerImage(incoming: Bool, radius: CGFloat, inset: CGFloat) -> 
         
         context.setFillColor(UIColor.black.cgColor)
         
-        let bottomEllipse = CGRect(origin: CGPoint(x: 24.0, y: 16.0), size: CGSize(width: 27.0, height: 17.0)).insetBy(dx: inset, dy: inset).offsetBy(dx: inset, dy: inset)
-        let topEllipse = CGRect(origin: CGPoint(x: 33.0, y: 14.0), size: CGSize(width: 23.0, height: 21.0)).insetBy(dx: -inset, dy: -inset).offsetBy(dx: inset, dy: inset)
+        let bottomEllipse = CGRect(origin: CGPoint(x: fixedMainDiameter - 9.0, y: fixedMainDiameter - 17.0), size: CGSize(width: 27.0, height: 17.0)).insetBy(dx: inset, dy: inset).offsetBy(dx: inset, dy: inset)
+        let topEllipse = CGRect(origin: CGPoint(x: fixedMainDiameter, y: fixedMainDiameter - 19.0), size: CGSize(width: 23.0, height: 21.0)).insetBy(dx: -inset, dy: -inset).offsetBy(dx: inset, dy: inset)
         
         context.translateBy(x: -fixedMainDiameter + imageSize.width - 6.0, y: -fixedMainDiameter + imageSize.height)
         
@@ -148,6 +148,8 @@ public func messageBubbleArguments(maxCornerRadius: CGFloat, minCornerRadius: CG
 }
 
 public func messageBubbleImage(maxCornerRadius: CGFloat, minCornerRadius: CGFloat, incoming: Bool, fillColor: UIColor, strokeColor: UIColor, neighbors: MessageBubbleImageNeighbors, shadow: PresentationThemeBubbleShadow?, wallpaper: TelegramWallpaper, knockout knockoutValue: Bool, mask: Bool = false, extendedEdges: Bool = false, onlyOutline: Bool = false, onlyShadow: Bool = false, alwaysFillColor: Bool = false, tail: Bool = true) -> UIImage {
+    let maxCornerRadius = min(30.0, max(0.0, maxCornerRadius))
+    let minCornerRadius = min(maxCornerRadius, max(0.0, minCornerRadius))
     let topLeftRadius: CGFloat
     let topRightRadius: CGFloat
     let bottomLeftRadius: CGFloat
@@ -197,21 +199,24 @@ public func messageBubbleImage(maxCornerRadius: CGFloat, minCornerRadius: CGFloa
         drawTail = false
     }
     
-    let fixedMainDiameter: CGFloat = 33.0
+    // Reserve a straight one-point stretch strip between the two arcs, even
+    // at the largest radius offered by the appearance slider.
+    let fixedMainDiameter = max(33.0, 2.0 * ceil(maxCornerRadius) + 1.0)
     let innerSize = CGSize(width: fixedMainDiameter + 6.0, height: fixedMainDiameter)
     let strokeInset: CGFloat = 1.0
     let sourceRawSize = CGSize(width: innerSize.width + strokeInset * 2.0, height: innerSize.height + strokeInset * 2.0)
     let additionalInset: CGFloat = onlyShadow ? 10.0 : 1.0
     let imageSize = CGSize(width: sourceRawSize.width + additionalInset * 2.0, height: sourceRawSize.height + additionalInset * 2.0)
-    let outgoingStretchPoint: (x: Int, y: Int) = (Int(additionalInset + strokeInset + round(fixedMainDiameter / 2.0)) - 1, Int(additionalInset + strokeInset + round(fixedMainDiameter / 2.0)))
-    let incomingStretchPoint: (x: Int, y: Int) = (Int(sourceRawSize.width) - outgoingStretchPoint.x + Int(additionalInset), outgoingStretchPoint.y)
-    
+    let center = Int(additionalInset + strokeInset + floor(fixedMainDiameter / 2.0))
+    let outgoingStretchPoint = (x: center, y: center)
+    let incomingStretchPoint = (x: Int(imageSize.width) - center - 1, y: center)
+
     let knockout = knockoutValue && !mask
     
     let rawSize = imageSize
     
-    let bottomEllipse = CGRect(origin: CGPoint(x: 24.0, y: 16.0), size: CGSize(width: 27.0, height: 17.0))
-    let topEllipse = CGRect(origin: CGPoint(x: 33.0, y: 14.0), size: CGSize(width: 23.0, height: 21.0))
+    let bottomEllipse = CGRect(origin: CGPoint(x: fixedMainDiameter - 9.0, y: fixedMainDiameter - 17.0), size: CGSize(width: 27.0, height: 17.0))
+    let topEllipse = CGRect(origin: CGPoint(x: fixedMainDiameter, y: fixedMainDiameter - 19.0), size: CGSize(width: 23.0, height: 21.0))
     
     let formContext = DrawingContext(size: imageSize)!
     formContext.withFlippedContext { context in

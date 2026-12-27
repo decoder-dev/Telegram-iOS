@@ -26,8 +26,8 @@ eight chats with messages, unread counts and one archived chat. Networking goes 
 port with the WebSocket transport and its direct fallback off, so no connection leaves the machine: a server's 401 on
 the made-up account would log it out. The chat list therefore shows the connecting state in its title.
 
-Later launches use `--ui-test --ui-test-keep-data`; `--ui-test-screen <chats|archive|saved|settings|contacts>` opens a
-screen after launch. `--ui-test-theme <day|night|cream|graphite>` selects the theme (the fork does not follow the
-system appearance), and `--ui-test-language ru` shows the fork's own strings in Russian; Telegram's strings stay English,
-since they need a downloaded language pack. `--ui-test-login <phone>` (a real test-DC sign-in) is kept for when test
+Later launches use `--ui-test --ui-test-keep-data`; `--ui-test-screen <chats|archive|saved|settings|customization|contacts>` opens a
+screen after launch. `--ui-test-theme <day|dayModern|night|nightAccent|neutral|neutralNight|cream|graphite|snow|halloween>` selects the theme (the fork does not follow the
+system appearance), and `--ui-test-language ru` uses the bundled Russian fallback for the offline account.
+Missing translations fall back to English. The customization scenario switches themes and restarts without a theme override to verify the checkmark. `--ui-test-login <phone>` (a real test-DC sign-in) is kept for when test
 numbers work again. The run keeps the app's log files in `app-logs/`.

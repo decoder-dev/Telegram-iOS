@@ -381,6 +381,14 @@ public struct AutomaticThemeSwitchSetting: Codable, Equatable {
         self.trigger = try container.decode(AutomaticThemeSwitchTrigger.self, forKey: "trigger")
         if let themeData = try container.decodeIfPresent(EngineAdaptedPostboxDecoder.RawObjectData.self, forKey: "theme_v2") {
             self.theme = PresentationThemeReference(decoder: EnginePostboxDecoder(buffer: EngineMemoryBuffer(data: themeData.data)))
+            // Older clients must only see Classic or Night in the legacy slot.
+            if try container.decodeIfPresent(Bool.self, forKey: "neutralPalette") == true {
+                switch self.theme {
+                case .builtin(.dayClassic): self.theme = .builtin(.neutral)
+                case .builtin(.night): self.theme = .builtin(.neutralNight)
+                default: break
+                }
+            }
         } else {
             self.theme = .builtin(.night)
         }
@@ -394,6 +402,9 @@ public struct AutomaticThemeSwitchSetting: Codable, Equatable {
 
         let themeData = EnginePostboxEncoder().encodeObjectToRawData(self.theme.legacyStorable)
         try container.encode(themeData, forKey: "theme_v2")
+        if case let .builtin(reference) = self.theme, reference.isNeutral {
+            try container.encode(true, forKey: "neutralPalette")
+        }
     }
 }
 
@@ -577,7 +588,7 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
     // Message text in New York instead of the system font, picked in Text Size (both modes).
     public var serifMessageFont: Bool
     
-    public static var `default`: PresentationChatBubbleSettings = PresentationChatBubbleSettings(mainRadius: 14, auxiliaryRadius: 7, mergeBubbleCorners: true)
+    public static var `default`: PresentationChatBubbleSettings = PresentationChatBubbleSettings(mainRadius: 16, auxiliaryRadius: 8, mergeBubbleCorners: true)
     
     public init(mainRadius: Int32, auxiliaryRadius: Int32, mergeBubbleCorners: Bool, bubbleMode: Bool = true, bubblelessTheme: PresentationThemeReference? = nil, bubblelessAutomaticTheme: PresentationThemeReference? = nil, serifMessageFont: Bool = false) {
         self.mainRadius = mainRadius
@@ -592,8 +603,8 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: StringCodingKey.self)
 
-        self.mainRadius = try container.decodeIfPresent(Int32.self, forKey: "mainRadius") ?? 14
-        self.auxiliaryRadius = try container.decodeIfPresent(Int32.self, forKey: "auxiliaryRadius") ?? 7
+        self.mainRadius = try container.decodeIfPresent(Int32.self, forKey: "mainRadius") ?? PresentationChatBubbleSettings.default.mainRadius
+        self.auxiliaryRadius = try container.decodeIfPresent(Int32.self, forKey: "auxiliaryRadius") ?? PresentationChatBubbleSettings.default.auxiliaryRadius
         self.mergeBubbleCorners = (try container.decodeIfPresent(Int32.self, forKey: "mergeBubbleCorners") ?? 1) != 0
         self.bubbleMode = (try container.decodeIfPresent(Int32.self, forKey: "bubbleMode") ?? 1) != 0
         if let themeData = try container.decodeIfPresent(EngineAdaptedPostboxDecoder.RawObjectData.self, forKey: "bubblelessTheme") {
@@ -744,6 +755,14 @@ public struct PresentationThemeSettings: Codable {
 
         if let themeData = try container.decodeIfPresent(EngineAdaptedPostboxDecoder.RawObjectData.self, forKey: "t") {
             self.theme = PresentationThemeReference(decoder: EnginePostboxDecoder(buffer: EngineMemoryBuffer(data: themeData.data)))
+            // Older clients must only see Classic or Night in the legacy slot.
+            if try container.decodeIfPresent(Bool.self, forKey: "neutralPalette") == true {
+                switch self.theme {
+                case .builtin(.dayClassic): self.theme = .builtin(.neutral)
+                case .builtin(.night): self.theme = .builtin(.neutralNight)
+                default: break
+                }
+            }
         } else {
             self.theme = .builtin(.dayClassic)
         }
@@ -789,6 +808,9 @@ public struct PresentationThemeSettings: Codable {
         var container = encoder.container(keyedBy: StringCodingKey.self)
 
         try container.encode(EnginePostboxEncoder().encodeObjectToRawData(self.theme.legacyStorable), forKey: "t")
+        if case let .builtin(reference) = self.theme, reference.isNeutral {
+            try container.encode(true, forKey: "neutralPalette")
+        }
 
         var mappedThemePreferredBaseTheme: [Int64: Int64] = [:]
         for (key, value) in self.themePreferredBaseTheme {

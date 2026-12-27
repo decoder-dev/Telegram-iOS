@@ -59,8 +59,10 @@ private func legacyKeys(_ settings: PresentationThemeSettings) -> (theme: Int32,
 }
 
 final class PresentationThemeSettingsStorageTests: XCTestCase {
-    func testBubblesOnBytesOfDefaultSettingsAreMasters() {
-        let settings = PresentationThemeSettings.defaultSettings
+    func testBubblesOnBytesOfLegacyDefaultSettingsAreMasters() {
+        var settings = PresentationThemeSettings.defaultSettings
+        settings.chatBubbleSettings.mainRadius = 14
+        settings.chatBubbleSettings.auxiliaryRadius = 7
         #if targetEnvironment(macCatalyst)
         XCTAssertFalse(settings.useSystemFont)
         XCTAssertEqual(settings.fontSize, .regular)
@@ -73,6 +75,20 @@ final class PresentationThemeSettingsStorageTests: XCTestCase {
 
     func testBubblesOnBytesOfTypicalSettingsAreMasters() {
         XCTAssertEqual(storedBytes(typicalSettings), masterTypicalBytes)
+    }
+
+    func testNeutralSelectionsSurviveReloadWithoutChangingBubbleMode() throws {
+        for reference: PresentationBuiltinThemeReference in [.neutral, .neutralNight] {
+            var settings = PresentationThemeSettings.defaultSettings
+            settings.theme = .builtin(reference)
+            settings.automaticThemeSwitchSetting.theme = .builtin(reference)
+            let decoded = try XCTUnwrap(EnginePreferencesEntry(settings)?.get(PresentationThemeSettings.self))
+            XCTAssertEqual(decoded.theme, settings.theme)
+            XCTAssertEqual(decoded.automaticThemeSwitchSetting.theme, settings.theme)
+            XCTAssertTrue(decoded.chatBubbleSettings.bubbleMode)
+            XCTAssertEqual(decoded.chatBubbleSettings.mainRadius, 16)
+            XCTAssertEqual(decoded.chatBubbleSettings.auxiliaryRadius, 8)
+        }
     }
 
     func testOlderBuildsNeverReadNeutralInTheirKeys() {

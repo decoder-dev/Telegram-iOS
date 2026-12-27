@@ -141,6 +141,8 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             return
         }
         switch screen {
+        case "customization":
+            rootController.pushViewController(themeSettingsController(context: context))
         case "settings":
             rootController.openSettings(edit: false)
         case "contacts":

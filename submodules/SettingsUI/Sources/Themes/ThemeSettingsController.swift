@@ -88,6 +88,8 @@ private final class ThemeSettingsControllerArguments {
 
 private enum ThemeSettingsControllerSection: Int32 {
     case chatPreview
+    case palettes
+    case chatOptions
     case nightMode
     case message
     case icon
@@ -141,7 +143,11 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     
     var section: ItemListSectionId {
         switch self {
-        case .themeButton, .themeListHeader, .chatPreview, .chatTheme, .wallpaper, .nameColor:
+            case .themeButton, .themeListHeader:
+                return ThemeSettingsControllerSection.palettes.rawValue
+            case .chatTheme, .wallpaper, .nameColor:
+                return ThemeSettingsControllerSection.chatOptions.rawValue
+            case .chatPreview:
                 return ThemeSettingsControllerSection.chatPreview.rawValue
             case .textSize, .bubbleSettings:
                 return ThemeSettingsControllerSection.message.rawValue
@@ -173,7 +179,7 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
         case .themeListHeader:
             return 0
         case .chatPreview:
-            return 1
+            return -11
         case .chatTheme:
             return 3
         case .wallpaper:
@@ -326,7 +332,7 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
         switch self {
             case let .themeButton(_, reference, text, selected):
                 // A choice of one: a checkmark on the selected theme, no disclosure arrow (the row doesn't open a screen).
-                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: text, style: .right, checked: selected, zeroSeparatorInsets: false, sectionId: self.section, action: { arguments.selectTheme(reference) })
+                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: text, style: .right, checked: selected, accessibilityIdentifier: selected ? "theme.selected" : "theme.option", zeroSeparatorInsets: false, sectionId: self.section, action: { arguments.selectTheme(reference) })
             case let .chatPreview(theme, wallpaper, fontSize, chatBubbleCorners, strings, dateTimeFormat, nameDisplayOrder, items):
                 return ThemeSettingsChatPreviewItem(context: arguments.context, systemStyle: .glass, theme: theme, componentTheme: theme, strings: strings, sectionId: self.section, fontSize: fontSize, chatBubbleCorners: chatBubbleCorners, wallpaper: wallpaper, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, messageItems: items)
             case let .chatTheme(_, text):
@@ -432,7 +438,9 @@ private func themeSettingsControllerEntries(
         profileColor = nil
     }
     
-    let russianThemeNames = ForkPresentationLanguage.prefersRussianStrings
+    entries.append(.chatPreview(presentationData.theme, presentationData.chatWallpaper, presentationData.chatFontSize, presentationData.chatBubbleCorners, presentationData.strings, presentationData.dateTimeFormat, presentationData.nameDisplayOrder, [ChatPreviewMessageItem(outgoing: false, reply: (authorName, presentationData.strings.Appearance_PreviewReplyText), text: presentationData.strings.Appearance_PreviewIncomingText, nameColor: nameColor, backgroundEmojiId: accountPeer?.backgroundEmojiId), ChatPreviewMessageItem(outgoing: true, reply: nil, text: presentationData.strings.Appearance_PreviewOutgoingText, nameColor: .preset(.blue), backgroundEmojiId: nil)]))
+
+    let russianThemeNames = strings.primaryComponent.languageCode.lowercased().hasPrefix("ru")
     let themeButtons: [(PresentationBuiltinThemeReference, String)] = [
         (.dayClassic, russianThemeNames ? "Классика" : "Classic"),
         (.day, russianThemeNames ? "Белая" : "Classic White"),
@@ -449,8 +457,6 @@ private func themeSettingsControllerEntries(
         let isSelected = themeReference == .builtin(builtin)
         entries.append(.themeButton(presentationData.theme, .builtin(builtin), title, isSelected))
     }
-    
-    entries.append(.chatPreview(presentationData.theme, presentationData.chatWallpaper, presentationData.chatFontSize, presentationData.chatBubbleCorners, presentationData.strings, presentationData.dateTimeFormat, presentationData.nameDisplayOrder, [ChatPreviewMessageItem(outgoing: false, reply: (authorName, presentationData.strings.Appearance_PreviewReplyText), text: presentationData.strings.Appearance_PreviewIncomingText, nameColor: nameColor, backgroundEmojiId: accountPeer?.backgroundEmojiId), ChatPreviewMessageItem(outgoing: true, reply: nil, text: presentationData.strings.Appearance_PreviewOutgoingText, nameColor: .preset(.blue), backgroundEmojiId: nil)]))
     
     entries.append(.chatTheme(presentationData.theme, strings.Themes_Title))
     entries.append(.wallpaper(presentationData.theme, strings.Settings_ChatBackground))
@@ -517,6 +523,29 @@ func themeRemoveConfirmationController(context: AccountContext, presentationData
         ],
         updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
     )
+}
+
+private func selectingTheme(_ updatedTheme: PresentationThemeReference, in current: PresentationThemeSettings) -> PresentationThemeSettings {
+    guard current.currentModeTheme != updatedTheme else { return current }
+    if !current.chatBubbleSettings.bubbleMode {
+        var updated = current
+        updated.currentModeTheme = updatedTheme
+        updated.currentModeAutomaticThemeSwitchSetting.theme = bubblelessAutomaticTheme(afterSelecting: updatedTheme, current: updated.currentModeAutomaticThemeSwitchSetting.theme)
+        return updated
+    }
+    var updatedAutomaticThemeSwitchSetting = current.automaticThemeSwitchSetting
+    if case let .cloud(info) = updatedTheme, info.theme.settings?.contains(where: { $0.baseTheme == .night || $0.baseTheme == .tinted }) ?? false {
+        updatedAutomaticThemeSwitchSetting.theme = updatedTheme
+    } else if case let .builtin(theme) = updatedTheme {
+        if theme.baseTheme == .day || theme.baseTheme == .classic {
+            if updatedAutomaticThemeSwitchSetting.theme.emoticon != nil || [.builtin(.dayClassic), .builtin(.day)].contains(updatedAutomaticThemeSwitchSetting.theme.generalThemeReference) {
+                updatedAutomaticThemeSwitchSetting.theme = .builtin(.night)
+            }
+        } else {
+            updatedAutomaticThemeSwitchSetting.theme = updatedTheme
+        }
+    }
+    return current.withUpdatedTheme(updatedTheme).withUpdatedAutomaticThemeSwitchSetting(updatedAutomaticThemeSwitchSetting)
 }
 
 public func themeSettingsController(context: AccountContext, focusOnItemTag: ThemeSettingsEntryTag? = nil) -> ViewController {
@@ -1240,6 +1269,15 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         }
     }
     selectThemeImpl = { theme in
+        // Built-ins already bundle their wallpaper. Serialize taps on the account
+        // manager so an older wallpaper lookup cannot overwrite a newer choice.
+        if case .builtin = theme {
+            let _ = applyTheme(accountManager: context.sharedContext.accountManager, account: context.account, theme: nil).start()
+            let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
+                return selectingTheme(theme, in: current)
+            }).start()
+            return
+        }
         guard let presentationTheme = makePresentationTheme(mediaBox: context.sharedContext.accountManager.mediaBox, themeReference: theme) else {
             return
         }
@@ -1294,25 +1332,7 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
             }
 
             let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
-                if !current.chatBubbleSettings.bubbleMode {
-                    var updated = current
-                    updated.currentModeTheme = updatedTheme
-                    updated.currentModeAutomaticThemeSwitchSetting.theme = bubblelessAutomaticTheme(afterSelecting: updatedTheme, current: updated.currentModeAutomaticThemeSwitchSetting.theme)
-                    return updated
-                }
-                var updatedAutomaticThemeSwitchSetting = current.automaticThemeSwitchSetting
-                if case let .cloud(info) = updatedTheme, info.theme.settings?.contains(where: { $0.baseTheme == .night || $0.baseTheme == .tinted }) ?? false {
-                    updatedAutomaticThemeSwitchSetting.theme = updatedTheme
-                } else if case let .builtin(theme) = updatedTheme {
-                    if theme.baseTheme == .day || theme.baseTheme == .classic {
-                        if updatedAutomaticThemeSwitchSetting.theme.emoticon != nil || [.builtin(.dayClassic), .builtin(.day)].contains(updatedAutomaticThemeSwitchSetting.theme.generalThemeReference) {
-                            updatedAutomaticThemeSwitchSetting.theme = .builtin(.night)
-                        }
-                    } else {
-                        updatedAutomaticThemeSwitchSetting.theme = updatedTheme
-                    }
-                }
-                return current.withUpdatedTheme(updatedTheme).withUpdatedAutomaticThemeSwitchSetting(updatedAutomaticThemeSwitchSetting)
+                return selectingTheme(updatedTheme, in: current)
 
             }).start()
             

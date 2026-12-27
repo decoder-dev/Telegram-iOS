@@ -278,7 +278,7 @@ public final class HeaderPanelContainerComponent: Component {
             if component.style == .list {
                 cornerRadius = 0.0
             } else if component.style == .chat {
-                cornerRadius = 12.0
+                cornerRadius = min(16.0, backgroundFrame.height * 0.5)
             } else if panelCount == 1 && backgroundFrame.height <= 50.0 {
                 cornerRadius = backgroundFrame.height * 0.5
             } else {

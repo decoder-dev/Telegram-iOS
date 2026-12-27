@@ -1026,6 +1026,24 @@ def keyboard_sticker_switch(sim):
     sim.snapshot(f"{sim.appearance}-keyboard-sticker-switch")
 
 
+def customization(sim):
+    # AXe minimal trees omit UIAccessibilityTraits.selected. Check the same
+    # row that displays the tick, including after a launch without a theme override.
+    def selected(label):
+        sim.wait(f"selected theme {label}", lambda node: has_id("theme.selected")(node) and has_label(label)(node))
+
+    selected("Classic" if sim.appearance == "light" else "Classic Black")
+    target = "Neutral Light" if sim.appearance == "light" else "Neutral Dark"
+    for label in ("Classic White", "Classic Black", target):
+        sim.tap(label, has_label(label))
+    selected(target)
+    time.sleep(0.6)
+    marker = sim.marker("ui-test-screen.started")
+    sim.launch("--ui-test-keep-data", "--ui-test-language", "en", "--ui-test-screen", "customization")
+    sim.wait_for_marker(marker, "customization", 70)
+    selected(target)
+
+
 def chat_folders(sim):
     sim.wait("channel in the All folder", has_label("Команда BananaGram", prefix=True))
     sim.tap("select the Contacts folder", has_label("QA Contacts"))
@@ -1175,6 +1193,7 @@ SIGNED_IN_TESTS = (
     (long_message_menu_with_keyboard, "chat:user:1001:keyboard"),
     (gallery_selection, "chats"),
     (attachment_picker, "chats"),
+    (customization, "customization"),
     (chat_folders, "chats-folders"),
     (mini_app_navigation, "chat:user:1001:mini-app"),
     (local_channel_news, "local-news"),

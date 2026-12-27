@@ -360,7 +360,7 @@ for target in search chats settings extras:tabSearch extras:ghost extras:chatLis
   capture ru day "$target" ru
 done
 xcrun simctl ui "$UDID" content_size accessibility-extra-extra-extra-large
-for target in chats settings extras:appearance chat:user:1002:reply search; do
+for target in chats settings extras:appearance chat:user:1002:reply search customization; do
   capture xl-ru day "$target" ru
 done
 xcrun simctl ui "$UDID" content_size large
@@ -390,6 +390,7 @@ for pass in default folders; do
       capture_palette "$theme" chats-folders
     else
       capture_palette "$theme" chats settings extras:appearance extras:chatList chat:user:1001:profile chat:user:1002:reply
+      capture "$theme-ru" "$theme" customization ru
     fi
   done
 done

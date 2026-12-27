@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import Display
 import TelegramCore
 import TelegramUIPreferences
 
@@ -35,6 +36,16 @@ private extension PresentationThemeBaseColor {
             return nil
         }
     }
+}
+
+// Compare black and white in linear sRGB, including mid-tone custom fills.
+private func tintedForeground(on fill: UIColor) -> UIColor {
+    func linear(_ value: CGFloat) -> CGFloat {
+        return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    let rgb = fill.components
+    let luminance = 0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+    return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? .black : .white
 }
 
 public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme, editing: Bool, title: String?, accentColor: UIColor?, backgroundColors: [UInt32], bubbleColors: [UInt32], animateBubbleColors: Bool?, wallpaper forcedWallpaper: TelegramWallpaper? = nil, baseColor: PresentationThemeBaseColor? = nil) -> PresentationTheme {
@@ -94,12 +105,8 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
         let hsb = initialAccentColor.hsb
         accentColor = UIColor(hue: hsb.0, saturation: hsb.1, brightness: max(hsb.2, 0.18), alpha: 1.0)
         
-        if let lightness = accentColor?.lightness, lightness > 0.7 {
-            secondaryBadgeTextColor = UIColor(rgb: 0x000000)
-        } else {
-            secondaryBadgeTextColor = UIColor(rgb: 0xffffff)
-        }
-        
+        secondaryBadgeTextColor = tintedForeground(on: accentColor ?? initialAccentColor)
+
         mainBackgroundColor = accentColor?.withMultiplied(hue: 1.024, saturation: 0.585, brightness: 0.25)
         mainSelectionColor = accentColor?.withMultiplied(hue: 1.03, saturation: 0.585, brightness: 0.12)
         additionalBackgroundColor = accentColor?.withMultiplied(hue: 1.024, saturation: 0.573, brightness: 0.18)
@@ -154,10 +161,10 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
         list = list.withUpdated(
             blocksBackgroundColor: additionalBackgroundColor,
             plainBackgroundColor: additionalBackgroundColor,
-            itemSecondaryTextColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
+            itemSecondaryTextColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
             itemDisabledTextColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
             itemAccentColor: accentColor,
-            itemPlaceholderTextColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
+            itemPlaceholderTextColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
             itemBlocksBackgroundColor: mainBackgroundColor,
             itemHighlightedBackgroundColor: mainSelectionColor,
             itemBlocksSeparatorColor: mainSeparatorColor,
@@ -205,8 +212,8 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
             pinnedItemBackgroundColor: mainBackgroundColor,
             itemHighlightedBackgroundColor: mainSelectionColor,
             itemSelectedBackgroundColor: mainSelectionColor,
-            dateTextColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
-            messageTextColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
+            dateTextColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
+            messageTextColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
             checkmarkColor: accentColor,
             pendingIndicatorColor: mainSecondaryTextColor?.withAlphaComponent(0.4),
             muteIconColor: mainSecondaryTextColor?.withAlphaComponent(0.4),
@@ -219,7 +226,7 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
             pinnedSearchBarColor: mainInputColor,
             regularSearchBarColor: accentColor?.withMultiplied(hue: 1.029, saturation: 0.609, brightness: 0.12),
             sectionHeaderFillColor: mainBackgroundColor,
-            sectionHeaderTextColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
+            sectionHeaderTextColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
             verifiedIconFillColor: accentColor,
             unpinnedArchiveAvatarColor: chatList.unpinnedArchiveAvatarColor.withUpdated(
                 backgroundColors: chatList.unpinnedArchiveAvatarColor.backgroundColors.withUpdated(
@@ -281,21 +288,14 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
     if !bubbleColors.isEmpty {
         outgoingBubbleFillColors = [UIColor(rgb: bubbleColors.last ?? bubbleColors[0])]
      
-        let lightnessColor = UIColor(rgb: bubbleColors[0]).mixedWith(UIColor(rgb: bubbleColors.last ?? bubbleColors[0]), alpha: 0.5)
-        if lightnessColor.lightness > 0.7 {
-            outgoingPrimaryTextColor = UIColor(rgb: 0x000000)
-            outgoingSecondaryTextColor = UIColor(rgb: 0x000000, alpha: 0.5)
-            outgoingLinkTextColor = UIColor(rgb: 0x000000)
-            outgoingScamColor = UIColor(rgb: 0x000000)
-            outgoingCheckColor = UIColor(rgb: 0x000000, alpha: 0.5)
-        } else {
-            outgoingPrimaryTextColor = UIColor(rgb: 0xffffff)
-            outgoingSecondaryTextColor = UIColor(rgb: 0xffffff, alpha: 0.5)
-            outgoingLinkTextColor = UIColor(rgb: 0xffffff)
-            outgoingScamColor = UIColor(rgb: 0xffffff)
-            outgoingCheckColor = UIColor(rgb: 0xffffff, alpha: 0.5)
-        }
-        
+        // Only the last stop is rendered here. Choose text against that actual fill.
+        let foreground = tintedForeground(on: UIColor(rgb: bubbleColors.last ?? bubbleColors[0]))
+        outgoingPrimaryTextColor = foreground
+        outgoingSecondaryTextColor = foreground
+        outgoingLinkTextColor = foreground
+        outgoingScamColor = foreground
+        outgoingCheckColor = foreground
+
         highlightedIncomingBubbleColor = accentColor?.withMultiplied(hue: 1.03, saturation: 0.463, brightness: 0.29)
         highlightedOutgoingBubbleColor = outgoingBubbleFillColors?.first?.withMultiplied(hue: 1.019, saturation: 0.609, brightness: 0.63)
     }
@@ -331,7 +331,7 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
                         reactionActiveMediaPlaceholder: UIColor(rgb: 0x000000, alpha: 0.1)
                     )
                 ),
-                secondaryTextColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
+                secondaryTextColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
                 linkTextColor: accentColor,
                 linkHighlightColor: accentColor?.withAlphaComponent(0.5),
                 accentTextColor: accentColor,
@@ -339,10 +339,10 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
                 mediaActiveControlColor: accentColor,
                 mediaInactiveControlColor: accentColor?.withAlphaComponent(0.5),
                 mediaControlInnerBackgroundColor: mainBackgroundColor,
-                pendingActivityColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
+                pendingActivityColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
                 fileTitleColor: accentColor,
-                fileDescriptionColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
-                fileDurationColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
+                fileDescriptionColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
+                fileDurationColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
                 mediaPlaceholderColor: accentColor?.withMultiplied(hue: 1.019, saturation: 0.585, brightness: 0.23),
                 polls: chat.message.incoming.polls.withUpdated(
                     radioButton: accentColor?.withMultiplied(hue: 0.995, saturation: 0.317, brightness: 0.51),
@@ -440,7 +440,7 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
             panelControlColor: UIColor(rgb: 0xffffff),
             inputBackgroundColor: inputBackgroundColor,
             inputStrokeColor: accentColor?.withMultiplied(hue: 1.038, saturation: 0.463, brightness: 0.26),
-            inputPlaceholderColor: mainSecondaryTextColor?.withAlphaComponent(0.4),
+            inputPlaceholderColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
             inputControlColor: mainSecondaryTextColor?.withAlphaComponent(0.4),
             actionControlFillColor: accentColor,
             mediaRecordingDotColor: accentColor,
@@ -465,7 +465,7 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
             panelContentOpaqueSearchOverlaySelectedColor: mainSecondaryTextColor?.withAlphaComponent(0.3),
             panelContentOpaqueSearchOverlayHighlightColor: mainSecondaryTextColor?.withAlphaComponent(0.3 * 0.5),
             stickersBackgroundColor: additionalBackgroundColor,
-            stickersSectionTextColor: mainSecondaryTextColor?.withAlphaComponent(0.5),
+            stickersSectionTextColor: mainSecondaryTextColor?.withAlphaComponent(0.72),
             stickersSearchBackgroundColor: accentColor?.withMultiplied(hue: 1.009, saturation: 0.621, brightness: 0.15),
             stickersSearchPlaceholderColor: accentColor?.withMultiplied(hue: 0.99, saturation: 0.243, brightness: 0.59),
             stickersSearchControlColor: accentColor?.withMultiplied(hue: 0.99, saturation: 0.243, brightness: 0.59),
@@ -520,14 +520,8 @@ public func customizeDefaultDarkTintedPresentationTheme(theme: PresentationTheme
 public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: PresentationThemeReference? = nil, preview: Bool) -> PresentationTheme {
     let accentColor = defaultDarkTintedAccentColor
     
-    let secondaryBadgeTextColor: UIColor
-    let lightness = accentColor.lightness
-    if lightness > 0.7 {
-        secondaryBadgeTextColor = .black
-    } else {
-        secondaryBadgeTextColor = .white
-    }
-    
+    let secondaryBadgeTextColor = tintedForeground(on: accentColor)
+
     let mainBackgroundColor = accentColor.withMultiplied(hue: 1.024, saturation: 0.585, brightness: 0.25)
     let mainSelectionColor = accentColor.withMultiplied(hue: 1.03, saturation: 0.585, brightness: 0.12)
     let additionalBackgroundColor = accentColor.withMultiplied(hue: 1.024, saturation: 0.573, brightness: 0.18)
@@ -543,9 +537,9 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
 
     let outgoingScamColor = UIColor(rgb: 0xffffff)
     let outgoingPrimaryTextColor = UIColor(rgb: 0xffffff)
-    let outgoingSecondaryTextColor = UIColor(rgb: 0xffffff, alpha: 0.5)
+    let outgoingSecondaryTextColor = outgoingPrimaryTextColor
     let outgoingLinkTextColor = UIColor(rgb: 0xffffff)
-    let outgoingCheckColor = UIColor(rgb: 0xffffff, alpha: 0.5)
+    let outgoingCheckColor = outgoingPrimaryTextColor
     
     let highlightedIncomingBubbleColor = accentColor.withMultiplied(hue: 1.03, saturation: 0.463, brightness: 0.29)
     let highlightedOutgoingBubbleColor = accentColor.withMultiplied(hue: 1.019, saturation: 0.609, brightness: 0.63)
@@ -560,8 +554,8 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         selectedIconColor: accentColor,
         textColor: UIColor(rgb: 0xffffff),
         selectedTextColor: accentColor,
-        badgeBackgroundColor: UIColor(rgb: 0xef5b5b),
-        badgeStrokeColor: UIColor(rgb: 0xef5b5b),
+        badgeBackgroundColor: UIColor(rgb: 0xC52B24),
+        badgeStrokeColor: UIColor(rgb: 0xC52B24),
         badgeTextColor: UIColor(rgb: 0xffffff)
     )
 
@@ -575,8 +569,8 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         blurredBackgroundColor: mainBackgroundColor.withAlphaComponent(0.9),
         opaqueBackgroundColor: mainBackgroundColor,
         separatorColor: mainSeparatorColor,
-        badgeBackgroundColor: UIColor(rgb: 0xef5b5b),
-        badgeStrokeColor: UIColor(rgb: 0xef5b5b),
+        badgeBackgroundColor: UIColor(rgb: 0xC52B24),
+        badgeStrokeColor: UIColor(rgb: 0xC52B24),
         badgeTextColor: UIColor(rgb: 0xffffff),
         segmentedBackgroundColor: mainInputColor,
         segmentedForegroundColor: mainSecondaryTextColor.withAlphaComponent(0.4),
@@ -633,12 +627,12 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         plainBackgroundColor: additionalBackgroundColor,
         modalPlainBackgroundColor: mainBackgroundColor,
         itemPrimaryTextColor: UIColor(rgb: 0xffffff),
-        itemSecondaryTextColor: mainSecondaryTextColor.withAlphaComponent(0.5),
+        itemSecondaryTextColor: mainSecondaryTextColor.withAlphaComponent(0.72),
         itemDisabledTextColor: mainSecondaryTextColor.withAlphaComponent(0.5),
         itemAccentColor: accentColor,
         itemHighlightedColor: UIColor(rgb: 0x28b772),
         itemDestructiveColor: UIColor(rgb: 0xff6767),
-        itemPlaceholderTextColor: mainSecondaryTextColor.withAlphaComponent(0.5),
+        itemPlaceholderTextColor: mainSecondaryTextColor.withAlphaComponent(0.72),
         itemBlocksBackgroundColor: mainBackgroundColor,
         itemModalBlocksBackgroundColor: mainBackgroundColor,
         itemHighlightedBackgroundColor: mainSelectionColor,
@@ -669,14 +663,14 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         freeInputField: PresentationInputFieldTheme(
             backgroundColor: accentColor.withMultiplied(hue: 1.029, saturation: 0.609, brightness: 0.12),
             strokeColor: accentColor.withMultiplied(hue: 1.029, saturation: 0.609, brightness: 0.12),
-            placeholderColor: mainSecondaryTextColor.withAlphaComponent(0.5),
+            placeholderColor: mainSecondaryTextColor.withAlphaComponent(0.72),
             primaryColor: .white,
             controlColor: mainSecondaryTextColor.withAlphaComponent(0.5)
         ),
         freePlainInputField: PresentationInputFieldTheme(
             backgroundColor: accentColor.withMultiplied(hue: 1.029, saturation: 0.609, brightness: 0.12),
             strokeColor: accentColor.withMultiplied(hue: 1.029, saturation: 0.609, brightness: 0.12),
-            placeholderColor: mainSecondaryTextColor.withAlphaComponent(0.5),
+            placeholderColor: mainSecondaryTextColor.withAlphaComponent(0.72),
             primaryColor: .white,
             controlColor: mainSecondaryTextColor.withAlphaComponent(0.5)
         ),
@@ -704,9 +698,9 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         itemSelectedBackgroundColor: mainSelectionColor,
         titleColor: UIColor(rgb: 0xffffff),
         secretTitleColor: UIColor(rgb: 0x89df9e),
-        dateTextColor: mainSecondaryTextColor.withAlphaComponent(0.5),
+        dateTextColor: mainSecondaryTextColor.withAlphaComponent(0.72),
         authorNameColor: UIColor(rgb: 0xffffff),
-        messageTextColor: mainSecondaryTextColor.withAlphaComponent(0.5),
+        messageTextColor: mainSecondaryTextColor.withAlphaComponent(0.72),
         messageHighlightedTextColor: UIColor(rgb: 0xffffff),
         messageDraftTextColor: UIColor(rgb: 0xdd4b39),
         checkmarkColor: accentColor,
@@ -723,7 +717,7 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         pinnedSearchBarColor: accentColor.withMultiplied(hue: 1.029, saturation: 0.609, brightness: 0.12),
         regularSearchBarColor: accentColor.withMultiplied(hue: 1.029, saturation: 0.609, brightness: 0.12),
         sectionHeaderFillColor: .black,
-        sectionHeaderTextColor: mainSecondaryTextColor.withAlphaComponent(0.5),
+        sectionHeaderTextColor: mainSecondaryTextColor.withAlphaComponent(0.72),
         verifiedIconFillColor: accentColor,
         verifiedIconForegroundColor: .white,
         secretIconColor: UIColor(rgb: 0x89df9e),
@@ -775,7 +769,7 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
                     reactionInactiveMediaPlaceholder: UIColor(rgb: 0x000000, alpha: 0.1),
                     reactionActiveMediaPlaceholder: UIColor(rgb: 0x000000, alpha: 0.1)
                 )
-            ), primaryTextColor: .white, secondaryTextColor: mainSecondaryTextColor.withAlphaComponent(0.5), linkTextColor: accentColor, linkHighlightColor: accentColor.withAlphaComponent(0.5), scamColor: UIColor(rgb: 0xff6767), textHighlightColor: UIColor(rgb: 0xf5c038), accentTextColor: accentColor, accentControlColor: accentColor, accentControlDisabledColor: mainSecondaryTextColor.withAlphaComponent(0.5), mediaActiveControlColor: accentColor, mediaInactiveControlColor: accentColor.withAlphaComponent(0.5), mediaControlInnerBackgroundColor: mainBackgroundColor, pendingActivityColor: mainSecondaryTextColor.withAlphaComponent(0.5), fileTitleColor: accentColor, fileDescriptionColor: mainSecondaryTextColor.withAlphaComponent(0.5), fileDurationColor: mainSecondaryTextColor.withAlphaComponent(0.5), mediaPlaceholderColor: accentColor.withMultiplied(hue: 1.019, saturation: 0.585, brightness: 0.23), polls: PresentationThemeChatBubblePolls(radioButton: accentColor.withMultiplied(hue: 0.995, saturation: 0.317, brightness: 0.51), radioProgress: accentColor, highlight: accentColor.withAlphaComponent(0.12), separator: mainSeparatorColor, bar: accentColor, barIconForeground: .white, barPositive: UIColor(rgb: 0x00A700), barNegative: UIColor(rgb: 0xFE3824)), actionButtonsFillColor: PresentationThemeVariableColor(withWallpaper: additionalBackgroundColor.withAlphaComponent(0.5), withoutWallpaper: additionalBackgroundColor.withAlphaComponent(0.5)), actionButtonsStrokeColor: PresentationThemeVariableColor(color: buttonStrokeColor), actionButtonsTextColor: PresentationThemeVariableColor(color: .white), textSelectionColor: accentColor.withAlphaComponent(0.2), textSelectionKnobColor: accentColor
+            ), primaryTextColor: .white, secondaryTextColor: mainSecondaryTextColor.withAlphaComponent(0.72), linkTextColor: accentColor, linkHighlightColor: accentColor.withAlphaComponent(0.5), scamColor: UIColor(rgb: 0xff6767), textHighlightColor: UIColor(rgb: 0xf5c038), accentTextColor: accentColor, accentControlColor: accentColor, accentControlDisabledColor: mainSecondaryTextColor.withAlphaComponent(0.5), mediaActiveControlColor: accentColor, mediaInactiveControlColor: accentColor.withAlphaComponent(0.5), mediaControlInnerBackgroundColor: mainBackgroundColor, pendingActivityColor: mainSecondaryTextColor.withAlphaComponent(0.72), fileTitleColor: accentColor, fileDescriptionColor: mainSecondaryTextColor.withAlphaComponent(0.72), fileDurationColor: mainSecondaryTextColor.withAlphaComponent(0.72), mediaPlaceholderColor: accentColor.withMultiplied(hue: 1.019, saturation: 0.585, brightness: 0.23), polls: PresentationThemeChatBubblePolls(radioButton: accentColor.withMultiplied(hue: 0.995, saturation: 0.317, brightness: 0.51), radioProgress: accentColor, highlight: accentColor.withAlphaComponent(0.12), separator: mainSeparatorColor, bar: accentColor, barIconForeground: .white, barPositive: UIColor(rgb: 0x00A700), barNegative: UIColor(rgb: 0xFE3824)), actionButtonsFillColor: PresentationThemeVariableColor(withWallpaper: additionalBackgroundColor.withAlphaComponent(0.5), withoutWallpaper: additionalBackgroundColor.withAlphaComponent(0.5)), actionButtonsStrokeColor: PresentationThemeVariableColor(color: buttonStrokeColor), actionButtonsTextColor: PresentationThemeVariableColor(color: .white), textSelectionColor: accentColor.withAlphaComponent(0.2), textSelectionKnobColor: accentColor
         ),
         outgoing: PresentationThemePartedColors(
             bubble: PresentationThemeBubbleColor(
@@ -887,7 +881,7 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         panelControlDestructiveColor: UIColor(rgb: 0xff6767),
         inputBackgroundColor: inputBackgroundColor,
         inputStrokeColor: accentColor.withMultiplied(hue: 1.038, saturation: 0.463, brightness: 0.26),
-        inputPlaceholderColor: mainSecondaryTextColor.withAlphaComponent(0.4),
+        inputPlaceholderColor: mainSecondaryTextColor.withAlphaComponent(0.72),
         inputTextColor: UIColor(rgb: 0xffffff),
         inputControlColor: mainSecondaryTextColor.withAlphaComponent(0.4),
         actionControlFillColor: accentColor,
@@ -915,7 +909,7 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         panelContentOpaqueSearchOverlaySelectedColor: mainSecondaryTextColor.withAlphaComponent(0.5),
         panelContentOpaqueSearchOverlayHighlightColor: mainSecondaryTextColor.withAlphaComponent(0.1),
         stickersBackgroundColor: additionalBackgroundColor,
-        stickersSectionTextColor: mainSecondaryTextColor.withAlphaComponent(0.5),
+        stickersSectionTextColor: mainSecondaryTextColor.withAlphaComponent(0.72),
         stickersSearchBackgroundColor: accentColor.withMultiplied(hue: 1.009, saturation: 0.621, brightness: 0.15),
         stickersSearchPlaceholderColor: accentColor.withMultiplied(hue: 0.99, saturation: 0.243, brightness: 0.59),
         stickersSearchPrimaryColor: .white,

@@ -12,6 +12,20 @@ final class TaillessBubbleImageTests: XCTestCase {
         return image.pngData()!
     }
 
+    func testStretchStripStaysBetweenCornersAtEverySliderRadius() {
+        let chat = makeDefaultPresentationTheme(reference: .day, serviceBackgroundColor: nil).chat
+        for radius in 4 ... 30 {
+            for incoming in [true, false] {
+                let image = messageBubbleImage(maxCornerRadius: CGFloat(radius), minCornerRadius: 4, incoming: incoming, fillColor: .red, strokeColor: .clear, neighbors: .none, theme: chat, wallpaper: .color(0xffffff), knockout: false)
+                XCTAssertEqual(image.scale, UIScreen.main.scale)
+                XCTAssertGreaterThanOrEqual(image.capInsets.top, CGFloat(radius) + 2.0)
+                XCTAssertGreaterThanOrEqual(image.capInsets.bottom, CGFloat(radius) + 2.0)
+                XCTAssertEqual(image.capInsets.left - (incoming ? 6.0 : 0.0), image.capInsets.top)
+                XCTAssertEqual(image.capInsets.right - (incoming ? 0.0 : 6.0), image.capInsets.bottom)
+            }
+        }
+    }
+
     func testTaillessOutgoingBubbleKeepsItsShapeAndLosesTheTail() {
         let tailless = self.bubble(neighbors: .none, tail: false)
         // A lone bubble without its tail is the bubble a context menu lifts: every corner round, no tail.

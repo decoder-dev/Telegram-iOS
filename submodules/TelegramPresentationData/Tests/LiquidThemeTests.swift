@@ -22,7 +22,7 @@ final class LiquidThemeTests: XCTestCase {
             let theme = try self.theme(reference)
             let dark = theme.overallDarkAppearance
             XCTAssertEqual(theme.chat.message.incoming.bubble.withoutWallpaper.fill.first?.rgb, dark ? 0x2C2C2E : 0xE9E9EB)
-            XCTAssertEqual(theme.chat.message.outgoing.bubble.withoutWallpaper.fill.first?.rgb, dark ? 0x0865CA : 0x0069DF)
+            XCTAssertEqual(theme.chat.message.outgoing.bubble.withoutWallpaper.fill.first?.rgb, dark ? 0x0865CA : reference == .dayClassic ? 0x08745B : 0x0069DF)
             XCTAssertEqual(theme.chat.message.outgoing.primaryTextColor.rgb, 0xFFFFFF)
         }
     }
@@ -67,10 +67,10 @@ final class LiquidThemeTests: XCTestCase {
         let wallpaper = TelegramWallpaper.color(0x17384B)
         let theme = try self.theme(.dayClassic, wallpaper: wallpaper)
         XCTAssertEqual(theme.chat.defaultWallpaper, wallpaper)
-        XCTAssertEqual(theme.chat.message.outgoing.bubble.withoutWallpaper.fill.first?.rgb, 0x0069DF)
+        XCTAssertEqual(theme.chat.message.outgoing.bubble.withoutWallpaper.fill.first?.rgb, 0x08745B)
     }
 
-    func testStartupThemeUsesTheSamePaletteAsClassicWhite() throws {
+    func testStartupThemeUsesTheSamePaletteAsClassic() throws {
         let theme = try self.theme(.dayClassic)
         XCTAssertEqual(defaultPresentationTheme.list.plainBackgroundColor, theme.list.plainBackgroundColor)
         XCTAssertEqual(defaultPresentationTheme.chat.message.incoming.primaryTextColor, theme.chat.message.incoming.primaryTextColor)
@@ -172,6 +172,24 @@ final class LiquidThemeTests: XCTestCase {
                         XCTAssertGreaterThanOrEqual(self.contrast(colors.barIconForeground, fill), 4.5)
                     }
                 }
+            }
+        }
+    }
+
+    func testClassicAndWhiteHaveDistinctWallpapersAndBubbles() throws {
+        let classic = try self.theme(.dayClassic).chat
+        let white = try self.theme(.day).chat
+        XCTAssertNotEqual(classic.defaultWallpaper, white.defaultWallpaper)
+        XCTAssertNotEqual(classic.message.outgoing.bubble.withWallpaper.fill, white.message.outgoing.bubble.withWallpaper.fill)
+        XCTAssertGreaterThanOrEqual(self.contrast(.white, try XCTUnwrap(classic.message.outgoing.bubble.withWallpaper.fill.first)), 4.5)
+    }
+
+    func testTintedTimeAndChecksContrastWithRenderedFill() throws {
+        for stops: [UInt32] in [[], [0xffffff, 0x111111], [0, 0xffffff], [0x808080], [0x3c6a97]] {
+            let message = try self.theme(.nightAccent, bubbles: stops).chat.message
+            let fill = try XCTUnwrap(message.outgoing.bubble.withWallpaper.fill.first)
+            for color in [message.outgoing.primaryTextColor, message.outgoing.secondaryTextColor, message.outgoingCheckColor, message.outgoing.fileDurationColor] {
+                XCTAssertGreaterThanOrEqual(self.contrast(color, fill), 4.5)
             }
         }
     }
