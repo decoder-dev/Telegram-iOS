@@ -68,6 +68,27 @@ class SimulatorInputTests(unittest.TestCase):
                 self.assertEqual(sim.seed.call_count, attempts - 1)
                 test.assert_not_called()
 
+    def test_playback_marker_timeout_needs_failed_video_and_screenshot(self):
+        import subprocess
+        from contextlib import nullcontext
+        from tools import simulator_interactions as qa
+        for movie, timeout, attempts in ((b"", True, 2), (b"video", True, 1), (b"", False, 1)):
+            with self.subTest(movie=movie, timeout=timeout), tempfile.TemporaryDirectory() as directory:
+                sim = Mock(output=Path(directory))
+                sim.recording.return_value = nullcontext()
+                sim.wait.return_value = {"frame": {"x": 0, "y": 400, "width": 300, "height": 200}}
+                sim.wait_for_marker.side_effect = RuntimeError("ui-test-playback.done did not confirm chat:user:1003")
+                sim.marker.return_value = Path(directory, "ui-test-playback.done")
+                Path(directory, "dark-round-video-playback.mp4").write_bytes(movie)
+                if timeout:
+                    sim.snapshot.side_effect = subprocess.TimeoutExpired(["simctl", "io", "qa", "screenshot"], 60)
+                with patch("builtins.print"):
+                    result = qa.run_signed_in(sim, qa.round_video_playback, "dark", None, True, Path(directory))
+                self.assertFalse(result["passed"])
+                self.assertEqual(sim.launch_screen.call_count, attempts)
+                if attempts == 2:
+                    sim.seed.assert_called_once_with(media=True)
+
     def test_no_retry_on_playback_failure_or_personal_phone(self):
         from tools import simulator_interactions as qa
         for disposable, error in ((True, "missing decoded PCM"), (False, "device is not booted")):

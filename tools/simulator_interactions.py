@@ -1219,11 +1219,14 @@ def run_test(sim, test, appearance, screen=None):
     try:
         sim.snapshot(name)
     except (RuntimeError, subprocess.TimeoutExpired) as error:
-        # A missing launch marker on its own can be an application bug.
-        # Require independent evidence that CoreSimulator also stopped responding.
-        capture_stalled = (screen is not None and failure == f"ui-test-screen.started did not confirm {screen}"
-                           and isinstance(error, subprocess.TimeoutExpired)
-                           and isinstance(error.cmd, (tuple, list)) and "screenshot" in error.cmd)
+        # Missing markers alone can be application bugs. Playback also needs
+        # evidence that both independent simctl capture operations stalled.
+        if (isinstance(error, subprocess.TimeoutExpired) and isinstance(error.cmd, (tuple, list))
+                and "screenshot" in error.cmd):
+            capture_stalled = screen is not None and failure == f"ui-test-screen.started did not confirm {screen}"
+            if failure and failure.startswith("ui-test-playback.done did not confirm "):
+                movie = sim.output / f"{name}.mp4"
+                capture_stalled = movie.is_file() and movie.stat().st_size == 0
         print(f"Snapshot failed for {name}: {error}", flush=True)
         if failure is None:
             failure = str(error)
@@ -1251,6 +1254,10 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
     movie = output / f"{name}.mp4"
     if movie.exists():
         movie.rename(movie.with_suffix(".interrupted"))
+    if test in (profile_music_playback, round_video_playback):
+        kind = "profile-music" if test is profile_music_playback else "round-video"
+        for log in output.glob(f"{appearance}-{kind}.*.log"):
+            log.rename(log.with_suffix(".interrupted"))
     if not stopped:
         sim.stop()
         sim.simctl("shutdown", check=False)
