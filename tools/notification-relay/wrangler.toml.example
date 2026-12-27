@@ -1,0 +1,6 @@
+name = "bananagram-private-push"
+main = "worker.mjs"
+compatibility_date = "2026-01-15"
+compatibility_flags = ["nodejs_compat"]
+[observability]
+enabled = false

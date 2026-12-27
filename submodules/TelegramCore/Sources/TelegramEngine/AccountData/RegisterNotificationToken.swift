@@ -54,3 +54,16 @@ func _internal_registerNotificationToken(account: Account, token: Data, type: No
         }
     }
 }
+
+// Telegram's Web Push token is a JSON subscription, not a hex-encoded APNs token.
+func _internal_setBarkWebPush(account: Account, subscription: String, enabled: Bool) -> Signal<Bool, NoError> {
+    let request = enabled
+        ? Api.functions.account.registerDevice(flags: 1, tokenType: 10, token: subscription, appSandbox: .boolFalse, secret: Buffer(data: Data()), otherUids: [])
+        : Api.functions.account.unregisterDevice(tokenType: 10, token: subscription, otherUids: [])
+    return account.network.request(request)
+    |> map { response -> Bool in
+        if case .boolTrue = response { return true }
+        return false
+    }
+    |> `catch` { _ in .single(false) }
+}

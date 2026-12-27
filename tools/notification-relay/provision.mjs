@@ -1,0 +1,15 @@
+import {createECDH, randomBytes} from 'node:crypto';
+import {readFileSync, writeFileSync, existsSync} from 'node:fs';
+const origin = new URL(process.argv[2]);
+if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') throw Error('Use an HTTPS origin');
+const bark = readFileSync(0,'utf8').trim();
+if (!/^[a-zA-Z0-9_-]{12,128}$/.test(bark)) throw Error('Expected a Bark device key on stdin');
+const routes = existsSync('.routes.json') ? JSON.parse(readFileSync('.routes.json','utf8')) : {};
+const id = randomBytes(24).toString('base64url');
+const priv = createECDH('prime256v1');
+const p256dh = priv.generateKeys().toString('base64url');
+const auth = randomBytes(16).toString('base64url');
+routes[id] = {bark, privateKey:priv.getPrivateKey().toString('base64url'), auth};
+writeFileSync('.routes.json', JSON.stringify(routes), {mode:0o600});
+writeFileSync('.pair-'+id+'.json',JSON.stringify({endpoint:origin.origin+'/p/'+id, keys:{p256dh,auth}}), {mode:0o600,flag:'wx'});
+console.log('Created private pairing file .pair-'+id+'.json');

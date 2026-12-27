@@ -1,0 +1,7 @@
+node_modules/
+.dev.vars*
+.wrangler/
+wrangler.toml
+.env*
+.routes.json
+.pair-*.json

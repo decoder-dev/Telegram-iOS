@@ -181,6 +181,21 @@ private enum AddedAccountsResult {
 
 private var testHasInstance = false
 
+// A transient ceiling on autoplay. Never write temporary thermal limits to preferences.
+func thermalEnergySettings(_ configured: EnergyUsageSettings, state: ProcessInfo.ThermalState) -> EnergyUsageSettings {
+    var result = configured
+    if state == .serious || state == .critical {
+        result.loopEmoji = false
+        result.loopStickers = false
+        result.autoplayGif = false
+    }
+    if state == .critical {
+        result.autoplayVideo = false
+        result.fullTranslucency = false
+    }
+    return result
+}
+
 public final class SharedAccountContextImpl: SharedAccountContext {
     public let mainWindow: Window1?
     public let applicationBindings: TelegramApplicationBindings
@@ -327,7 +342,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return self._automaticMediaDownloadSettings.get()
     }
     
-    public private(set) var energyUsageSettings: EnergyUsageSettings
+    private var configuredEnergyUsageSettings: EnergyUsageSettings
+    public var energyUsageSettings: EnergyUsageSettings {
+        return thermalEnergySettings(self.configuredEnergyUsageSettings, state: ForkPerformanceTelemetry.thermalState)
+    }
     
     public let currentAutodownloadSettings: Atomic<AutodownloadSettings>
     private let _autodownloadSettings = Promise<AutodownloadSettings>()
@@ -449,9 +467,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         self.currentChatSettings = Atomic(value: initialPresentationDataAndSettings.chatSettings)
         
         if automaticEnergyUsageShouldBeOnNow(settings: self.currentAutomaticMediaDownloadSettings) {
-            self.energyUsageSettings = EnergyUsageSettings.powerSavingDefault
+            self.configuredEnergyUsageSettings = EnergyUsageSettings.powerSavingDefault
         } else {
-            self.energyUsageSettings = self.currentAutomaticMediaDownloadSettings.energyUsageSettings
+            self.configuredEnergyUsageSettings = self.currentAutomaticMediaDownloadSettings.energyUsageSettings
         }
         
         let presentationData: Signal<PresentationData, NoError> = .single(initialPresentationDataAndSettings.presentationData)
@@ -693,9 +711,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             if let strongSelf = self {
                 let mediaSettings = strongSelf.currentAutomaticMediaDownloadSettings
                 if settings.powerSaving || automaticEnergyUsageShouldBeOnNow(settings: mediaSettings) {
-                    strongSelf.energyUsageSettings = EnergyUsageSettings.powerSavingDefault
+                    strongSelf.configuredEnergyUsageSettings = EnergyUsageSettings.powerSavingDefault
                 } else {
-                    strongSelf.energyUsageSettings = mediaSettings.energyUsageSettings
+                    strongSelf.configuredEnergyUsageSettings = mediaSettings.energyUsageSettings
                 }
             }
         })
@@ -713,17 +731,17 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 strongSelf.currentAutomaticMediaDownloadSettings = next
                 
                 if automaticEnergyUsageShouldBeOnNow(settings: next) || strongSelf.immediateForkExtrasSettings.powerSaving {
-                    strongSelf.energyUsageSettings = EnergyUsageSettings.powerSavingDefault
+                    strongSelf.configuredEnergyUsageSettings = EnergyUsageSettings.powerSavingDefault
                 } else {
-                    strongSelf.energyUsageSettings = next.energyUsageSettings
+                    strongSelf.configuredEnergyUsageSettings = next.energyUsageSettings
                 }
                 strongSelf.energyUsageAutomaticDisposable.set((automaticEnergyUsageShouldBeOn(settings: next)
                 |> deliverOnMainQueue).start(next: { value in
                     if let strongSelf = self {
                         if value || strongSelf.immediateForkExtrasSettings.powerSaving {
-                            strongSelf.energyUsageSettings = EnergyUsageSettings.powerSavingDefault
+                            strongSelf.configuredEnergyUsageSettings = EnergyUsageSettings.powerSavingDefault
                         } else {
-                            strongSelf.energyUsageSettings = next.energyUsageSettings
+                            strongSelf.configuredEnergyUsageSettings = next.energyUsageSettings
                         }
                     }
                 }))
@@ -1001,6 +1019,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     // The account is gone (logged out or removed): its Keychain session copy goes
                     // with it. Nothing else deleted it, and Keychain items outlive the app itself.
                     SessionKeychainBackup.delete(accountId: String(id.int64))
+                    if self.applicationBindings.isMainApp {
+                        BarkNotificationSettings.remove(accountId: id.int64)
+                    }
                     // So do its saved deleted messages and media copies, kept outside the account folder. Unless the
                     // same user is still signed in under another record: they are keyed by the user, not the record.
                     if self.applicationBindings.isMainApp, let removedPeerId = self.activeAccountsValue?.accounts.first(where: { $0.0 == id })?.1.account.peerId, !self.activeAccountsValue!.accounts.contains(where: { $0.0 != id && $0.1.account.peerId == removedPeerId }) {

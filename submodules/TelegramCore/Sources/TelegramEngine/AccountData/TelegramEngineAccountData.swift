@@ -122,6 +122,10 @@ public extension TelegramEngine {
             return _internal_updateNameColorAndEmoji(account: self.account, nameColor: nameColor, profileColor: profileColor, profileBackgroundEmojiId: profileBackgroundEmojiId)
         }
 
+        public func setBarkWebPush(subscription: String, enabled: Bool) -> Signal<Bool, NoError> {
+            return _internal_setBarkWebPush(account: self.account, subscription: subscription, enabled: enabled)
+        }
+
         public func unregisterNotificationToken(token: Data, type: NotificationTokenType, otherAccountUserIds: [PeerId.Id]) -> Signal<Never, NoError> {
             return _internal_unregisterNotificationToken(account: self.account, token: token, type: type, otherAccountUserIds: otherAccountUserIds)
         }

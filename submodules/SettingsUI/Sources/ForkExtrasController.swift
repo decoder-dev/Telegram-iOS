@@ -575,6 +575,7 @@ private enum ForkExtrasDestination: Equatable {
     case accountOrder
     /// Scene 40/45: the connection status screen (route, state, the selected server's last response).
     case connectionCheck
+    case barkNotifications
     /// The two pages split off Messages and composer, so that screen shows what a chat looks like and links to the rest.
     case messageSending
     case messageActions
@@ -886,7 +887,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             case .proxy: return ForkExtrasSection.proxy.rawValue
             case .security: return ForkExtrasSection.hub.rawValue
             case .accountOrder: return ForkExtrasSection.hubLook.rawValue
-            case .connectionCheck: return ForkExtrasSection.proxy.rawValue
+            case .connectionCheck, .barkNotifications: return ForkExtrasSection.proxy.rawValue
             case .callRecordings: return ForkExtrasSection.calls.rawValue
             case .messageSending, .messageActions, .voiceAndRound, .messagesMore, .profileMore, .tabSearch, .messageMenu: return ForkExtrasSection.appearance.rawValue
             case .about: return ForkExtrasSection.backup.rawValue
@@ -1055,7 +1056,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             // lead on from inside a page (Proxy, Connection check, the Messages and Media sub-pages) have none.
             case .security: icon = renderSettingsSymbolIcon(systemName: "checkmark.shield.fill", color: .systemGreen); detail = nil
             case .accountOrder: icon = renderSettingsSymbolIcon(systemName: "person.2.fill", color: .systemIndigo); detail = nil
-            case .proxy, .connectionCheck, .messageSending, .messageActions, .voiceAndRound, .messagesMore, .profileMore, .tabSearch, .messageMenu: icon = nil; detail = nil
+            case .proxy, .connectionCheck, .barkNotifications, .messageSending, .messageActions, .voiceAndRound, .messagesMore, .profileMore, .tabSearch, .messageMenu: icon = nil; detail = nil
             case .about: icon = renderSettingsSymbolIcon(systemName: "info.circle.fill", color: .systemGray); detail = nil
             case .deletedMessages, .callRecordings: icon = nil; detail = nil
             }
@@ -1807,6 +1808,7 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
         entries += [
             .destination(138, ForkPresentationLanguage.prefersRussianStrings ? "Прокси" : "Proxy", .proxy),
             .destination(139, russian ? "Проверка подключения" : "Connection Check", .connectionCheck),
+            .destination(2105, russian ? "Уведомления через Bark" : "Bark Notifications", .barkNotifications),
 
             .settingToggle(144, .downloads, ForkExtrasLocalizedString.downloadSpeedBoost, settings.downloadSpeedBoost, \.downloadSpeedBoost),
             .settingToggle(2103, .downloads, russian ? "Параллельные загрузки" : "Parallel Downloads", settings.parallelDownloads, \.parallelDownloads),
@@ -2157,6 +2159,8 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
             case .profileMore: pushControllerImpl?(forkExtrasController(context: context, focus: .profileMore))
             case .about: pushControllerImpl?(bananaAboutController(context: context))
             case .deletedMessages: pushControllerImpl?(messageSavingDeletedChatsController(context: context))
+            case .barkNotifications:
+                BarkNotificationSettings.present(context: context)
             case .connectionCheck:
                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                 let proxySettings: Signal<ProxySettings, NoError> = context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
