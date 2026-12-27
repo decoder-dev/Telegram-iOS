@@ -105,6 +105,24 @@ class MediaAndThemes(unittest.TestCase):
             self.assertIn(f'case "{theme}": builtin =', ui)
         self.assertIn("trigger: .explicitNone", ui)
 
+    def test_customization_verifies_rendered_theme_after_unforced_relaunch(self):
+        from unittest.mock import Mock, patch
+        from tools import simulator_interactions as qa
+
+        self.assertIn((qa.customization, "customization"), qa.SIGNED_IN_TESTS)
+        for appearance, expected in (("light", "Neutral Light"), ("dark", "Neutral Dark")):
+            sim = Mock(appearance=appearance)
+            with patch.object(qa.time, "sleep"):
+                qa.customization(sim)
+            self.assertNotIn("--ui-test-theme", sim.launch.call_args.args)
+            self.assertIn("--ui-test-keep-data", sim.launch.call_args.args)
+            self.assertEqual(sim.tap.call_count, 3)
+            for check in sim.wait.call_args_list[-2:]:
+                predicate = check.args[1]
+                self.assertTrue(predicate({"AXLabel": expected, "AXUniqueId": "theme.selected"}))
+                self.assertFalse(predicate({"AXLabel": expected, "AXUniqueId": "theme.option"}))
+                self.assertFalse(predicate({"AXLabel": "Classic", "AXUniqueId": "theme.selected"}))
+
     def test_switch_contrast(self):
         def luminance(rgb):
             values = [int(rgb[i:i+2], 16) / 255 for i in (0, 2, 4)]

@@ -34,11 +34,11 @@ private struct LiquidPalette {
     }
 }
 
-private func liquidBubble(_ bubble: PresentationThemeBubbleColor, fill: UIColor, palette: LiquidPalette) -> PresentationThemeBubbleColor {
+private func liquidBubble(_ bubble: PresentationThemeBubbleColor, fill: UIColor, palette: LiquidPalette, outgoing: Bool = false) -> PresentationThemeBubbleColor {
     func update(_ colors: PresentationThemeBubbleColorComponents) -> PresentationThemeBubbleColorComponents {
         return colors.withUpdated(
             fill: [fill],
-            highlightedFill: fill.mixedWith(palette.primaryText, alpha: 0.08),
+            highlightedFill: fill.mixedWith(outgoing ? .black : palette.primaryText, alpha: 0.08),
             stroke: .clear,
             reactionInactiveBackground: palette.groupedBackground,
             reactionInactiveForeground: palette.link,
@@ -149,7 +149,7 @@ func makeLiquidPresentationTheme(_ theme: PresentationTheme, updateWallpaper: Bo
     let incoming = theme.chat.message.incoming
     let outgoing = theme.chat.message.outgoing
     let incomingBubble = liquidBubble(incoming.bubble, fill: palette.incoming, palette: palette)
-    let outgoingBubble = liquidBubble(outgoing.bubble, fill: outgoingFill, palette: palette)
+    let outgoingBubble = liquidBubble(outgoing.bubble, fill: outgoingFill, palette: palette, outgoing: true)
     let chat = theme.chat.withUpdated(
         defaultWallpaper: updateWallpaper && !classic ? .color(palette.background.rgb) : nil,
         message: theme.chat.message.withUpdated(

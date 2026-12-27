@@ -408,17 +408,10 @@ private func themeSettingsControllerEntries(
     presentationThemeSettings: PresentationThemeSettings,
     chatSettings: ChatSettings,
     mediaSettings: MediaDisplaySettings,
-    forkExtras: ForkExtrasSettings,
-    themeReference: PresentationThemeReference,
-    availableThemes: [PresentationThemeReference],
     availableAppIcons: [PresentationAppIcon],
     currentAppIconName: String?,
-    isPremium: Bool,
-    chatThemes: [PresentationThemeReference],
-    animatedEmojiStickers: [String: [StickerPackItem]],
     accountPeer: EnginePeer?,
-    nameColors: PeerNameColors,
-    showsBubbleModeSwitch: Bool
+    nameColors: PeerNameColors
 ) -> [ThemeSettingsControllerEntry] {
     var entries: [ThemeSettingsControllerEntry] = []
     
@@ -454,7 +447,9 @@ private func themeSettingsControllerEntries(
         (.bananaGramHalloween, russianThemeNames ? "Новый год · Тёмная" : "New Year Dark")
     ]
     for (builtin, title) in themeButtons {
-        let isSelected = themeReference == .builtin(builtin)
+        // The settings transaction and presentation updates can arrive in either order.
+        // Use the rendered theme for both the checkmark and the sample messages.
+        let isSelected = presentationData.theme.index == PresentationThemeReference.builtin(builtin).index
         entries.append(.themeButton(presentationData.theme, .builtin(builtin), title, isSelected))
     }
     
@@ -595,26 +590,6 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
     
     let archivedPacks = Promise<[ArchivedStickerPackItem]?>()
     archivedPacks.set(.single(nil) |> then(context.engine.stickers.archivedStickerPacks() |> map(Optional.init)))
-    
-    let animatedEmojiStickers = context.engine.stickers.loadedStickerPack(reference: .animatedEmoji, forceActualized: false)
-    |> map { animatedEmoji -> [String: [StickerPackItem]] in
-        var animatedEmojiStickers: [String: [StickerPackItem]] = [:]
-        switch animatedEmoji {
-            case let .result(_, items, _):
-                for item in items {
-                    if let emoji = item.getStringRepresentationsOfIndexKeys().first {
-                        animatedEmojiStickers[emoji.basicEmoji.0] = [item]
-                        let strippedEmoji = emoji.basicEmoji.0.strippedEmoji
-                        if animatedEmojiStickers[strippedEmoji] == nil {
-                            animatedEmojiStickers[strippedEmoji] = [item]
-                        }
-                    }
-                }
-            default:
-                break
-        }
-        return animatedEmojiStickers
-    }
     
     let arguments = ThemeSettingsControllerArguments(context: context, selectTheme: { theme in
         selectThemeImpl?(theme)
@@ -1119,72 +1094,36 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         })
     })
 
-    let previousBubbleMode = Atomic<Bool?>(value: nil)
-    
     let signal = combineLatest(
         queue: .mainQueue(),
         context.sharedContext.presentationData,
         context.sharedContext.accountManager.sharedData(keys: [
             ApplicationSpecificSharedDataKeys.presentationThemeSettings,
             ApplicationSpecificSharedDataKeys.chatSettings,
-            ApplicationSpecificSharedDataKeys.mediaDisplaySettings,
-            ApplicationSpecificSharedDataKeys.forkExtrasSettings,
-            SharedDataKeys.chatThemes
+            ApplicationSpecificSharedDataKeys.mediaDisplaySettings
         ]),
-        cloudThemes.get(),
         availableAppIcons,
         currentAppIconName.get(),
-        removedThemeIndexesPromise.get(),
-        animatedEmojiStickers,
-        context.account.postbox.peerView(id: context.account.peerId),
         context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
     )
-    |> map { presentationData, sharedData, cloudThemes, availableAppIcons, currentAppIconName, removedThemeIndexes, animatedEmojiStickers, peerView, accountPeer -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, sharedData, availableAppIcons, currentAppIconName, accountPeer -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings
         let chatSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.chatSettings]?.get(ChatSettings.self) ?? ChatSettings.defaultSettings
         let mediaSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.mediaDisplaySettings]?.get(MediaDisplaySettings.self) ?? MediaDisplaySettings.defaultSettings
-        let forkExtras = sharedData.entries[ApplicationSpecificSharedDataKeys.forkExtrasSettings]?.get(ForkExtrasSettings.self) ?? ForkExtrasSettings.defaultSettings
-        
-        let isPremium = peerView.peers[peerView.peerId]?.isPremium ?? false
-        
-        let bubbleMode = settings.chatBubbleSettings.bubbleMode
-        
-        let themeReference: PresentationThemeReference
-        if !bubbleMode {
-            themeReference = bubblelessCarouselSelection(settings: settings, autoNightModeTriggered: presentationData.autoNightModeTriggered)
-        } else if presentationData.autoNightModeTriggered {
-            if let _ = settings.theme.emoticon {
-                themeReference = settings.theme
-            } else {
-                themeReference = settings.automaticThemeSwitchSetting.theme
-            }
-        } else {
-            themeReference = settings.theme
-        }
-        
-        let defaultThemes: [PresentationThemeReference] = [.builtin(.dayClassic), .builtin(.day), .builtin(.night), .builtin(.nightAccent)]
 
-        let cloudThemes: [PresentationThemeReference] = cloudThemes.map { .cloud(PresentationCloudTheme(theme: $0, resolvedWallpaper: nil, creatorAccountId: $0.isCreator ? context.account.id : nil)) }.filter { !removedThemeIndexes.contains($0.index) }
-        
-        var availableThemes = defaultThemes
-        if defaultThemes.first(where: { $0.index == themeReference.index }) == nil && cloudThemes.first(where: { $0.index == themeReference.index }) == nil {
-            availableThemes.append(themeReference)
-        }
-        availableThemes.append(contentsOf: cloudThemes)
-        
-        var chatThemes = cloudThemes.filter { $0.emoticon != nil }
-        if !bubbleMode {
-            chatThemes = bubblelessCarouselThemes(chatThemes: chatThemes)
-        } else {
-            chatThemes.insert(.builtin(.dayClassic), at: 0)
-        }
-        // The hidden rows slide only on the update where the mode flipped.
-        let bubbleModeChanged = previousBubbleMode.swap(bubbleMode).flatMap { $0 != bubbleMode } ?? false
-        let showsBubbleModeSwitch = showsBubbleFreeModeSetting(isBubbleFreeModeAvailable: isBubbleFreeModeAvailable(appConfiguration: context.currentAppConfiguration.with { $0 }), isInUse: !bubbleMode)
-        
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(forkCustomizationSettingsTitle(presentationData.strings)), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: themeSettingsControllerEntries(presentationData: presentationData, presentationThemeSettings: settings, chatSettings: chatSettings, mediaSettings: mediaSettings, forkExtras: forkExtras, themeReference: themeReference, availableThemes: availableThemes, availableAppIcons: availableAppIcons, currentAppIconName: currentAppIconName, isPremium: isPremium, chatThemes: chatThemes, animatedEmojiStickers: animatedEmojiStickers, accountPeer: accountPeer, nameColors: context.peerNameColors, showsBubbleModeSwitch: showsBubbleModeSwitch), style: .blocks, ensureVisibleItemTag: focusOnItemTag, animateChanges: bubbleModeChanged)
-        
+        let entries = themeSettingsControllerEntries(
+            presentationData: presentationData,
+            presentationThemeSettings: settings,
+            chatSettings: chatSettings,
+            mediaSettings: mediaSettings,
+            availableAppIcons: availableAppIcons,
+            currentAppIconName: currentAppIconName,
+            accountPeer: accountPeer,
+            nameColors: context.peerNameColors
+        )
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, ensureVisibleItemTag: focusOnItemTag, animateChanges: false)
+
         return (controllerState, (listState, arguments))
     }
     

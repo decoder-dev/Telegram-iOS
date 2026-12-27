@@ -117,7 +117,10 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
 #if targetEnvironment(simulator)
                 let traits = rootController.view.traitCollection
+                let renderedTheme = context.sharedContext.currentPresentationData.with { $0 }.theme
                 let evidence: [String: Any] = [
+                    "renderedThemeIndex": renderedTheme.index,
+                    "outgoingFill": renderedTheme.chat.message.outgoing.bubble.withWallpaper.fill.map { $0.rgb },
                     "screen": screen,
                     "width": rootController.view.bounds.width,
                     "height": rootController.view.bounds.height,
