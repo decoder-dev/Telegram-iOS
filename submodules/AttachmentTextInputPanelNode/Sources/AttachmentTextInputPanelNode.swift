@@ -263,6 +263,8 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
     public var inputPanelBottomSpacing: CGFloat
     private let isCaption: Bool
     private let isAttachment: Bool
+    private let isScheduledMessages: Bool
+    private let isEditingMessage: Bool
     private let customEmojiAvailable: Bool
 
     private let presentController: (ViewController) -> Void
@@ -320,11 +322,10 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
 
     private var updatingInputState = false
 
-    private var currentPlaceholder: String?
+    private var placeholderWidth: CGFloat?
 
     public var effectivePresentationInterfaceState: (() -> ChatPresentationInterfaceState?)?
     private var presentationInterfaceState: ChatPresentationInterfaceState?
-    private var initializedPlaceholder = false
 
     private let inputMenu: TextInputMenu
 
@@ -430,13 +431,15 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
 
     private var maxCaptionLength: Int32?
 
-    public init(context: AccountContext, presentationInterfaceState: ChatPresentationInterfaceState, glass: Bool = false, isCaption: Bool = false, isAttachment: Bool = false, isScheduledMessages: Bool = false, customEmojiAvailable: Bool, presentController: @escaping (ViewController) -> Void, presentInGlobalOverlay: @escaping (ViewController) -> Void, getNavigationController: @escaping () -> NavigationController?, inputPanelBottomSpacing: CGFloat? = nil) {
+    public init(context: AccountContext, presentationInterfaceState: ChatPresentationInterfaceState, glass: Bool = false, isCaption: Bool = false, isAttachment: Bool = false, isScheduledMessages: Bool = false, isEditingMessage: Bool = false, customEmojiAvailable: Bool, presentController: @escaping (ViewController) -> Void, presentInGlobalOverlay: @escaping (ViewController) -> Void, getNavigationController: @escaping () -> NavigationController?, inputPanelBottomSpacing: CGFloat? = nil) {
         self.context = context
         self.presentationInterfaceState = presentationInterfaceState
         self.glass = glass
         self.inputPanelBottomSpacing = inputPanelBottomSpacing ?? (glass ? 11.0 : 0.0)
         self.isCaption = isCaption
         self.isAttachment = isAttachment
+        self.isScheduledMessages = isScheduledMessages
+        self.isEditingMessage = isEditingMessage
         self.customEmojiAvailable = customEmojiAvailable
         self.presentController = presentController
         self.presentInGlobalOverlay = presentInGlobalOverlay
@@ -481,13 +484,8 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
 
         super.init()
 
-        if !isScheduledMessages {
-            self.actionButtons.sendButtonLongPressed = { [weak self] node, gesture in
-                self?.interfaceInteraction?.displaySendMessageOptions(node, gesture)
-            }
-            self.actionButtons.sendButtonLongPressEnabled = true
-        } else {
-            self.actionButtons.sendButtonLongPressEnabled = false
+        self.actionButtons.sendButtonLongPressed = { [weak self] node, gesture in
+            self?.interfaceInteraction?.displaySendMessageOptions(node, gesture)
         }
 
         self.actionButtons.sendButton.addTarget(self, action: #selector(self.sendButtonPressed), forControlEvents: .touchUpInside)
@@ -922,16 +920,20 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
             self.presentationInterfaceState = interfaceState
             self.inputMediaInteraction?.forceTheme = interfaceState.theme
 
-            let themeUpdated = previousState?.theme !== interfaceState.theme
+            let themeUpdated = self.theme !== interfaceState.theme
+            let fontUpdated = previousState?.fontSize.baseDisplaySize != interfaceState.fontSize.baseDisplaySize
+            let stringsUpdated = self.strings !== interfaceState.strings
 
-            var updateSendButtonIcon = false
-            if (previousState?.interfaceState.editMessage != nil) != (interfaceState.interfaceState.editMessage != nil) {
-                updateSendButtonIcon = true
+            let scheduled: Bool
+            if case .scheduledMessages = interfaceState.subject {
+                scheduled = true
+            } else {
+                scheduled = self.isScheduledMessages
             }
-            if self.theme !== interfaceState.theme {
-                updateSendButtonIcon = true
-
-                if self.theme == nil || !self.theme!.chat.inputPanel.inputTextColor.isEqual(interfaceState.theme.chat.inputPanel.inputTextColor) {
+            let action = AttachmentButtonAction(editing: self.isCaption || self.isEditingMessage || interfaceState.interfaceState.editMessage != nil, scheduled: scheduled)
+            let updateSendButtonIcon = !hadLayout || self.theme !== interfaceState.theme || self.actionButtons.action != action
+            if themeUpdated || fontUpdated {
+                if fontUpdated || self.theme?.chat.inputPanel.inputTextColor != interfaceState.theme.chat.inputPanel.inputTextColor {
                     let textColor = interfaceState.theme.chat.inputPanel.inputTextColor
                     let baseFontSize = max(minInputFontSize, interfaceState.fontSize.baseDisplaySize)
 
@@ -977,34 +979,20 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
                 self.textInputBackgroundImageNode.image = textInputBackgroundImage(backgroundColor: backgroundColor, inputBackgroundColor: nil, strokeColor: interfaceState.theme.chat.inputPanel.inputStrokeColor, diameter: minimalInputHeight, caption: self.isCaption)
                 self.transparentTextInputBackgroundImage = textInputBackgroundImage(backgroundColor: nil, inputBackgroundColor: interfaceState.theme.chat.inputPanel.inputBackgroundColor, strokeColor: interfaceState.theme.chat.inputPanel.inputStrokeColor, diameter: minimalInputHeight, caption: self.isCaption)
                 self.textInputContainerBackgroundNode.image = generateStretchableFilledCircleImage(diameter: minimalInputHeight, color: interfaceState.theme.chat.inputPanel.inputBackgroundColor)
-            } else if self.strings !== interfaceState.strings {
+            }
+            if stringsUpdated {
                 self.strings = interfaceState.strings
                 self.inputMenu.updateStrings(interfaceState.strings)
             }
 
-            if themeUpdated || !self.initializedPlaceholder {
-                self.initializedPlaceholder = true
-
+            if themeUpdated || stringsUpdated || fontUpdated || !hadLayout {
                 let placeholder = self.isCaption || self.isAttachment ? interfaceState.strings.MediaPicker_AddCaption : interfaceState.strings.Conversation_InputTextPlaceholder
-                if self.currentPlaceholder != placeholder || themeUpdated {
-                    self.currentPlaceholder = placeholder
-                    let baseFontSize = max(minInputFontSize, interfaceState.fontSize.baseDisplaySize)
-                    self.textPlaceholderNode.attributedText = NSAttributedString(string: placeholder, font: Font.regular(baseFontSize), textColor: interfaceState.theme.chat.inputPanel.inputPlaceholderColor)
-                    self.textInputNode?.textView.accessibilityHint = placeholder
-                    let placeholderSize = self.textPlaceholderNode.updateLayout(CGSize(width: 320.0, height: CGFloat.greatestFiniteMagnitude))
-                    if transition.isAnimated, let snapshotLayer = self.textPlaceholderNode.layer.snapshotContentTree() {
-                        self.textPlaceholderNode.supernode?.layer.insertSublayer(snapshotLayer, above: self.textPlaceholderNode.layer)
-                        snapshotLayer.animateAlpha(from: 1.0, to: 0.0, duration: 0.22, removeOnCompletion: false, completion: { [weak snapshotLayer] _ in
-                            snapshotLayer?.removeFromSuperlayer()
-                        })
-                        self.textPlaceholderNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.18)
-                    }
-                    self.textPlaceholderNode.frame = CGRect(origin: self.textPlaceholderNode.frame.origin, size: placeholderSize)
-                }
+                self.textPlaceholderNode.attributedText = NSAttributedString(string: placeholder, font: Font.regular(max(minInputFontSize, interfaceState.fontSize.baseDisplaySize)), textColor: interfaceState.theme.chat.inputPanel.inputPlaceholderColor)
+                self.textInputNode?.textView.accessibilityHint = placeholder
+                self.placeholderWidth = nil
             }
 
-            let sendButtonHasApplyIcon = self.isCaption || interfaceState.interfaceState.editMessage != nil
-            if updateSendButtonIcon, !self.actionButtons.animatingSendButton {
+            if updateSendButtonIcon {
                 let imageNode = self.actionButtons.iconNode
 
                 if transition.isAnimated && !UIAccessibility.isReduceMotionEnabled && !imageNode.isHidden && !self.actionButtons.sendButton.alpha.isZero && self.actionButtons.sendButton.layer.animation(forKey: "opacity") == nil, let previousImage = imageNode.image {
@@ -1020,12 +1008,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
                     imageNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                     imageNode.layer.animateScale(from: 0.2, to: 1.0, duration: 0.2)
                 }
-                self.actionButtons.sendButtonHasApplyIcon = sendButtonHasApplyIcon
-                if self.actionButtons.sendButtonHasApplyIcon {
-                    self.actionButtons.setImage(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme))
-                } else {
-                    self.actionButtons.setImage(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme))
-                }
+                self.actionButtons.updateAction(action, theme: interfaceState.theme)
             }
         }
 
@@ -1288,8 +1271,6 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
         }
 
         self.updateCounterTextNode(transition: transition, panelHeight: panelContentHeight, panelOriginY: panelOriginY)
-        self.actionButtons.updateAccessibility()
-
         if let inputMediaNode = inputMediaNodeForLayout {
             if isNewInputMediaNode && transition.isAnimated {
                 inputMediaNode.view.frame = inputMediaFrame.offsetBy(dx: 0.0, dy: inputMediaHeight)
@@ -1305,29 +1286,18 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
     }
 
     private func measureActionButtons(inputHasText: Bool, minimalHeight: CGFloat, transition: ContainedViewLayoutTransition) -> CGSize {
-        var isPaidMessage = false
-        var textBackgroundInset: CGFloat = 0.0
+        var paidAmount: Int64?
         let actionButtonsSize: CGSize
         if let presentationInterfaceState = self.presentationInterfaceState {
-            let isMinimized: Bool
-            let text: String
-            if let sendPaidMessageStars = presentationInterfaceState.sendPaidMessageStars {
-                isMinimized = false
-                let count = max(1, presentationInterfaceState.interfaceState.forwardMessageIds?.count ?? 1)
-                text = "⭐️\(sendPaidMessageStars.value * Int64(count))"
-                isPaidMessage = true
-            } else {
-                isMinimized = !self.isAttachment || inputHasText || self.glass
-                text = presentationInterfaceState.strings.MediaPicker_Send
-            }
+            paidAmount = self.actionButtons.action.price(perMessage: presentationInterfaceState.sendPaidMessageStars?.value, count: presentationInterfaceState.interfaceState.forwardMessageIds?.count ?? 1)
+            let isMinimized = paidAmount == nil && (self.actionButtons.action != .send || !self.isAttachment || inputHasText || self.glass)
             let actionButtonSide: CGFloat = self.glass ? 40.0 : 44.0
-            actionButtonsSize = self.actionButtons.updateLayout(size: CGSize(width: actionButtonSide, height: self.glass ? 40.0 : minimalHeight), transition: transition, minimized: isMinimized, text: text, interfaceState: presentationInterfaceState)
-            textBackgroundInset = actionButtonsSize.width - actionButtonSide
+            actionButtonsSize = self.actionButtons.updateLayout(size: CGSize(width: actionButtonSide, height: self.glass ? 40.0 : minimalHeight), transition: transition, minimized: isMinimized, paidAmount: paidAmount, interfaceState: presentationInterfaceState)
         } else {
             actionButtonsSize = CGSize(width: self.glass ? 40.0 : 44.0, height: self.glass ? 40.0 : minimalHeight)
         }
 
-        self.currentPaidButtonInset = isPaidMessage ? max(0.0, textBackgroundInset) : 0.0
+        self.currentPaidButtonInset = paidAmount == nil ? 0.0 : max(0.0, actionButtonsSize.width - (self.glass ? 40.0 : 44.0))
         return actionButtonsSize
     }
 
@@ -1466,16 +1436,20 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
             if self.glass {
                 inputNodeOffset = CGPoint(x: -6.0, y: -4.0)
             }
-            transition.updateFrame(view: self.inputModeView, frame: CGRect(origin: CGPoint(x: textInputBackgroundFrame.maxX - inputNodeSize.width + inputNodeOffset.x, y: panelOriginY + textInputBackgroundFrame.maxY - inputNodeSize.height + inputNodeOffset.y), size: inputNodeSize))
+            transition.updateFrame(view: self.inputModeView, frame: CGRect(origin: CGPoint(x: textInputBackgroundFrame.maxX - inputNodeSize.width + inputNodeOffset.x, y: textInputBackgroundFrame.maxY - inputNodeSize.height + inputNodeOffset.y), size: inputNodeSize))
         }
 
-        let placeholderFrame: CGRect
-        if self.isCaption && !self.isFocused {
-            placeholderFrame = CGRect(origin: CGPoint(x: textInputFrame.minX + floorToScreenPixels((textInputBackgroundFrame.width - self.textPlaceholderNode.frame.width) / 2.0), y: panelOriginY + textFieldInsets.top + self.textInputViewInternalInsets.top + textInputViewRealInsets.top + UIScreenPixel), size: self.textPlaceholderNode.frame.size)
-        } else {
-            placeholderFrame = CGRect(origin: CGPoint(x: leftInset + textFieldInsets.left + self.textInputViewInternalInsets.left, y: panelOriginY + textFieldInsets.top + self.textInputViewInternalInsets.top + textInputViewRealInsets.top + UIScreenPixel), size: self.textPlaceholderNode.frame.size)
+        // The emoji switch is inside the field. The placeholder is a sibling in panel coordinates.
+        let startX = textInputFrame.minX + self.textInputViewInternalInsets.left
+        let availableWidth = max(0.0, textInputBackgroundFrame.width - self.textInputViewInternalInsets.left - self.textInputViewInternalInsets.right - textInputViewRealInsets.right)
+        var placeholderSize = self.textPlaceholderNode.frame.size
+        if self.placeholderWidth != availableWidth {
+            self.placeholderWidth = availableWidth
+            placeholderSize = self.textPlaceholderNode.updateLayout(CGSize(width: max(1.0, availableWidth), height: .greatestFiniteMagnitude))
         }
-        transition.updateFrame(node: self.textPlaceholderNode, frame: placeholderFrame)
+        let x = self.isCaption && !self.isFocused ? startX + floorToScreenPixels((availableWidth - placeholderSize.width) * 0.5) : startX
+        let y = panelOriginY + textFieldInsets.top + self.textInputViewInternalInsets.top + textInputViewRealInsets.top + UIScreenPixel
+        transition.updateFrame(node: self.textPlaceholderNode, frame: CGRect(origin: CGPoint(x: x, y: y), size: placeholderSize))
 
         return self.currentPaidButtonInset
     }
@@ -1941,25 +1915,6 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
 
     @objc public func editableTextNodeShouldReturn(_ editableTextNode: ASEditableTextNode) -> Bool {
         return self.chatInputTextNodeShouldReturn(modifierFlags: [])
-    }
-
-    private func applyUpdateSendButtonIcon() {
-        if let interfaceState = self.presentationInterfaceState {
-            let sendButtonHasApplyIcon = self.isCaption || interfaceState.interfaceState.editMessage != nil
-
-            if sendButtonHasApplyIcon != self.actionButtons.sendButtonHasApplyIcon {
-                self.actionButtons.sendButtonHasApplyIcon = sendButtonHasApplyIcon
-                if self.actionButtons.sendButtonHasApplyIcon {
-                    self.actionButtons.setImage(PresentationResourcesChat.chatInputPanelApplyIconImage(interfaceState.theme))
-                } else {
-                    if case .scheduledMessages = interfaceState.subject {
-                        self.actionButtons.setImage(PresentationResourcesChat.chatInputPanelScheduleIconImage(interfaceState.theme))
-                    } else {
-                        self.actionButtons.setImage(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme))
-                    }
-                }
-            }
-        }
     }
 
     public func chatInputTextNodeDidChangeSelection(dueToEditing: Bool) {

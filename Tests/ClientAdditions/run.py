@@ -132,6 +132,7 @@ class WiringTests(unittest.TestCase):
 
 def swift_tests():
     panel = "submodules/AttachmentTextInputPanelNode/Sources/AttachmentTextInputPanelNode.swift"
+    send_action = declaration("submodules/AttachmentTextInputPanelNode/Sources/AttachmentTextInputActionButtonsNode.swift", "enum AttachmentButtonAction {")
     caption_widths = declaration(panel, "func attachmentTextWidths(")
     panel_source = read(panel)
     validation = panel_source[panel_source.index("    private func validateSend()"):panel_source.index("    @objc func sendButtonPressed()")]
@@ -162,6 +163,15 @@ enum ForkExtrasControllerFocus: Equatable {
 }
 '''
     tests = r'''
+for scheduled in [true, false] {
+    let editing = AttachmentButtonAction(editing: true, scheduled: scheduled)
+    precondition(editing == .apply && editing.price(perMessage: 3, count: 2) == nil)
+    let action = AttachmentButtonAction(editing: false, scheduled: scheduled)
+    precondition(action == (scheduled ? .schedule : .send))
+    precondition(action.price(perMessage: 0, count: 1) == nil)
+    precondition(action.price(perMessage: 5, count: 3) == 15)
+    precondition(action.price(perMessage: nil, count: 0) == nil)
+}
 for width: CGFloat in [280, 320, 393, 430] {
     for price: CGFloat in [0, 40, 100] {
         let field = attachmentTextWidths(base: width - 16, fieldInsets: 53 + 6, paidInset: price, internalInsets: 26)
@@ -319,7 +329,7 @@ print("Audio settings migration/round trips, navigation-only links, round video 
 '''
     with tempfile.TemporaryDirectory(prefix="banana-additions-") as tmp:
         path = pathlib.Path(tmp) / "main.swift"
-        path.write_text("\n\n".join([fixture, caption_widths, modes, fill_slots, search_slots, accessory, swipe, sheet, title_layout, media, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
+        path.write_text("\n\n".join([fixture, send_action, caption_widths, modes, fill_slots, search_slots, accessory, swipe, sheet, title_layout, media, search, composer, key, prefs, geometry, parser, page, tests]), encoding="utf-8")
         subprocess.run(["swift", str(path)], check=True)
         for source in [
             "submodules/SettingsUI/Sources/BananaSettingsLinks.swift",

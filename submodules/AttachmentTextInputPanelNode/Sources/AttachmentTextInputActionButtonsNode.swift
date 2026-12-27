@@ -10,15 +10,31 @@ import ComponentFlow
 import AccountContext
 import AnimatedCountLabelNode
 
+enum AttachmentButtonAction {
+    case send
+    case apply
+    case schedule
+
+    init(editing: Bool, scheduled: Bool) {
+        self = editing ? .apply : (scheduled ? .schedule : .send)
+    }
+
+    func price(perMessage: Int64?, count: Int) -> Int64? {
+        guard self != .apply, let perMessage, perMessage > 0 else { return nil }
+        let total = perMessage.multipliedReportingOverflow(by: Int64(max(1, count)))
+        return total.overflow ? Int64.max : total.partialValue
+    }
+}
+
 final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessageActionSheetControllerSourceSendButtonNode {
-    private let strings: PresentationStrings
+    private var strings: PresentationStrings
+    private var paidAmount: Int64?
+    private(set) var action: AttachmentButtonAction = .send
     private let glass: Bool
     
     let sendContainerNode: ASDisplayNode
     let backgroundNode: ASDisplayNode
     let sendButton: HighlightTrackingButtonNode
-    var sendButtonHasApplyIcon = false
-    var animatingSendButton = false
     let textNode: ImmediateAnimatedCountLabelNode
     let iconNode: ASImageNode
     
@@ -27,7 +43,7 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
     var sendButtonLongPressed: ((ASDisplayNode, ContextGesture) -> Void)?
     
     private var gestureRecognizer: ContextGesture?
-    var sendButtonLongPressEnabled = false {
+    private var sendButtonLongPressEnabled = false {
         didSet {
             self.gestureRecognizer?.isEnabled = self.sendButtonLongPressEnabled
         }
@@ -64,7 +80,7 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
         
         self.sendButton.highligthedChanged = { [weak self] highlighted in
             if let strongSelf = self {
-                if !strongSelf.sendButtonLongPressEnabled {
+                if !strongSelf.sendButtonLongPressEnabled || UIAccessibility.isReduceMotionEnabled {
                     if highlighted {
                         strongSelf.sendContainerNode.layer.removeAnimation(forKey: "opacity")
                         strongSelf.sendContainerNode.alpha = 0.4
@@ -102,7 +118,7 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
             guard let strongSelf = self else {
                 return
             }
-            if !strongSelf.sendButtonHasApplyIcon {
+            if strongSelf.action == .send && strongSelf.isUserInteractionEnabled {
                 strongSelf.sendButtonLongPressed?(strongSelf, recognizer)
             }
         }
@@ -110,9 +126,20 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
         self.sendButtonPointerInteraction = PointerInteraction(view: self.sendButton.view, customInteractionView: self.backgroundNode.view, style: .lift)
     }
     
-    func setImage(_ image: UIImage?) {
+    func updateAction(_ action: AttachmentButtonAction, theme: PresentationTheme) {
+        self.action = action
+        self.sendButtonLongPressEnabled = action == .send
+        let image: UIImage?
+        switch action {
+        case .apply:
+            image = PresentationResourcesChat.chatInputPanelApplyIconImage(theme)
+        case .schedule:
+            image = PresentationResourcesChat.chatInputPanelScheduleIconImage(theme)
+        case .send:
+            image = PresentationResourcesChat.chatInputPanelSendIconImage(theme)
+        }
         // The attachment button has a solid fill even when the chat uses gradient bubbles.
-        self.iconNode.image = generateTintedImage(image: image, color: self.theme.chat.inputPanel.actionControlForegroundColor)
+        self.iconNode.image = generateTintedImage(image: image, color: theme.chat.inputPanel.actionControlForegroundColor)
     }
     
     func updateTheme(theme: PresentationTheme, wallpaper: TelegramWallpaper) {
@@ -131,9 +158,25 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
     }
     
     private var actionFontSize: CGFloat = 17.0
+
+    private var actionLabel: String {
+        switch self.action {
+        case .apply: return self.strings.Common_Done
+        case .schedule: return self.strings.Conversation_SendMessage_ScheduleMessage
+        case .send: return self.strings.MediaPicker_Send
+        }
+    }
+
+    private var buttonText: String {
+        return self.paidAmount.map { "⭐️\($0)" } ?? self.actionLabel
+    }
     
-    func updateLayout(size: CGSize, transition: ContainedViewLayoutTransition, minimized: Bool, text: String, interfaceState: ChatPresentationInterfaceState) -> CGSize {
+    func updateLayout(size: CGSize, transition: ContainedViewLayoutTransition, minimized: Bool, paidAmount: Int64?, interfaceState: ChatPresentationInterfaceState) -> CGSize {
         self.validLayout = size
+        self.strings = interfaceState.strings
+        self.paidAmount = paidAmount
+        self.updateAccessibility()
+        let text = self.buttonText
         
         let height: CGFloat = self.glass ? 34.0 : 33.0
         
@@ -145,11 +188,11 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
         var titleOffset: CGFloat = 0.0
         var segments: [AnimatedCountLabelNode.Segment] = []
         var buttonInset: CGFloat = 18.0
-        if text.hasPrefix("⭐️") {
+        if paidAmount != nil {
             let font = Font.with(size: actionFontSize, design: .round, weight: .semibold, traits: .monospacedNumbers)
             let badgeString = NSMutableAttributedString(string: "⭐️ ", font: font, textColor: interfaceState.theme.chat.inputPanel.actionControlForegroundColor)
-            if let range = badgeString.string.range(of: "⭐️") {
-                badgeString.addAttribute(.attachment, value: PresentationResourcesChat.chatPlaceholderStarIcon(interfaceState.theme)!, range: NSRange(range, in: badgeString.string))
+            if let range = badgeString.string.range(of: "⭐️"), let star = PresentationResourcesChat.chatPlaceholderStarIcon(interfaceState.theme) {
+                badgeString.addAttribute(.attachment, value: star, range: NSRange(range, in: badgeString.string))
                 badgeString.addAttribute(.baselineOffset, value: 1.0, range: NSRange(range, in: badgeString.string))
             }
             segments.append(.text(0, badgeString))
@@ -167,7 +210,7 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
         }
         self.textNode.segments = segments
         
-        let textSize = self.textNode.updateLayout(size: CGSize(width: 100.0, height: 100.0), animated: transition.isAnimated)
+        let textSize = self.textNode.updateLayout(size: CGSize(width: 100.0, height: 100.0), animated: transition.isAnimated && !UIAccessibility.isReduceMotionEnabled)
         if minimized {
             width = self.glass ? 51.0 : 53.0
         } else {
@@ -195,14 +238,20 @@ final class AttachmentTextInputActionButtonsNode: ASDisplayNode, ChatSendMessage
     
     func updateAccessibility() {
         self.accessibilityTraits = self.isUserInteractionEnabled ? .button : [.button, .notEnabled]
-        self.accessibilityLabel = self.strings.MediaPicker_Send
+        self.accessibilityLabel = self.actionLabel
+        self.accessibilityValue = self.paidAmount.map { amount in
+            if let count = Int32(exactly: amount) {
+                return self.strings.Stars_Purchase_Stars(count)
+            }
+            return self.buttonText
+        }
         self.accessibilityHint = nil
     }
     
     func makeCustomContents() -> UIView? {
         if !self.textNode.alpha.isZero {
             let textView = ImmediateTextView()
-            textView.attributedText = NSAttributedString(string: self.strings.MediaPicker_Send, font: Font.semibold(self.actionFontSize), textColor: self.theme.chat.inputPanel.actionControlForegroundColor)
+            textView.attributedText = NSAttributedString(string: self.buttonText, font: Font.semibold(self.actionFontSize), textColor: self.theme.chat.inputPanel.actionControlForegroundColor)
             let textSize = textView.updateLayout(CGSize(width: 100.0, height: 100.0))
             let _ = textSize
             textView.frame = self.textNode.frame

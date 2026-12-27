@@ -820,29 +820,13 @@ public final class HorizontalTabsComponent: Component {
         }
         
         public func updateTabSwitchFraction(fraction: CGFloat, isDragging: Bool, transition: ComponentTransition) {
-            self.tabSwitchFraction = -fraction
+            let nextFraction = fraction.isFinite ? min(1.0, max(-1.0, -fraction)) : 0.0
+            guard self.tabSwitchFraction != nextFraction || self.isDraggingTabs != isDragging else { return }
+            self.tabSwitchFraction = nextFraction
             self.isDraggingTabs = isDragging
             self.state?.updated(transition: transition, isLocal: true)
-            
-            /*if self.isDraggingTabs != isDragging {
-                self.isDraggingTabs = isDragging
-                
-                if !isDragging {
-                    self.temporaryLiftTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false, block: { [weak self] timer in
-                        guard let self else {
-                            return
-                        }
-                        if self.temporaryLiftTimer === timer {
-                            self.temporaryLiftTimer = nil
-                            self.state?.updated(transition: .spring(duration: 0.5))
-                        }
-                    })
-                } else {
-                    self.state?.updated(transition: .spring(duration: 0.4), isLocal: true)
-                }
-            }*/
         }
-        
+
         public func scrollViewDidScroll(_ scrollView: UIScrollView) {
             if self.ignoreScrolling {
                 return
@@ -901,7 +885,7 @@ public final class HorizontalTabsComponent: Component {
                     self.temporaryLiftTimer?.invalidate()
                     self.temporaryLiftTimer = nil
                     
-                    if !transition.animation.isImmediate && self.didTapOnAnItem {
+                    if component.liftWhileSwitching && !UIAccessibility.isReduceMotionEnabled && !transition.animation.isImmediate && self.didTapOnAnItem {
                         self.temporaryLiftTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false, block: { [weak self] _ in
                             guard let self else {
                                 return
