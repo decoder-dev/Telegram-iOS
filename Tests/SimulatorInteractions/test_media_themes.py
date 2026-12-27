@@ -177,11 +177,27 @@ class MediaAndThemes(unittest.TestCase):
             line = next(line for line in swift.splitlines() if f"let {name} = UIColor(rgb:" in line)
             return re.findall(r"0x([0-9A-Fa-f]{6})", line)
 
-        for name in ("surface", "switchTrack"):
+        def check(background, control):
+            for pair in zip(background, control):
+                low, high = sorted(map(luminance, pair))
+                self.assertGreaterEqual((high + .05) / (low + .05), 3, pair)
+
+        for name in ("surface", "highlighted", "raisedSurface", "switchTrack", "disclosure"):
             self.assertEqual(len(colors(name)), 4)
-        for pair in zip(colors("surface"), colors("switchTrack")):
-            low, high = sorted(map(luminance, pair))
-            self.assertGreaterEqual((high + .05) / (low + .05), 3, pair)
+        for background in ("surface", "highlighted", "raisedSurface"):
+            for control in ("switchTrack", "disclosure"):
+                check(colors(background), colors(control))
+
+        liquid = source("submodules/TelegramPresentationData/Sources/LiquidPresentationTheme.swift")
+        def liquid_colors(name):
+            line = next(line for line in liquid.splitlines() if f"self.{name} = UIColor(rgb:" in line)
+            values = re.findall(r"0x([0-9A-Fa-f]{6})", line)
+            self.assertEqual(len(values), 2)
+            return values
+
+        for background in ("surface", "groupedBackground"):
+            check(liquid_colors(background), liquid_colors("controlOutline"))
+        check(liquid_colors("accent"), liquid_colors("onAccent"))
 
     def test_music_preview_is_transient(self):
         music = source("submodules/TelegramCore/Sources/TelegramEngine/Peers/SavedMusic.swift")

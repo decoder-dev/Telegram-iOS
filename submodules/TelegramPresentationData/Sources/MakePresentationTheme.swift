@@ -26,7 +26,17 @@ private func makeDefaultNeutralPresentationTheme(dark: Bool, extendingThemeRefer
     let secondary = UIColor(rgb: dark ? 0xAEAFB7 : 0x64646C)
     let link = UIColor(rgb: dark ? 0x59A5FF : 0x005CBB)
     let readable = incoming.withUpdated(secondaryTextColor: secondary, linkTextColor: link, accentTextColor: link, accentControlColor: link, pendingActivityColor: secondary, fileDescriptionColor: secondary, fileDurationColor: secondary)
-    return neutralizedOutgoingColors(theme.withUpdated(chat: theme.chat.withUpdated(message: theme.chat.message.withUpdated(incoming: readable))))
+    let outline = UIColor(rgb: dark ? 0xA0A0A8 : 0x74747C)
+    let list = theme.list.withUpdated(
+        disclosureArrowColor: outline,
+        itemSwitchColors: theme.list.itemSwitchColors.withUpdated(
+            frameColor: outline,
+            handleColor: dark ? UIColor.black : UIColor.white,
+            contentColor: link
+        ),
+        controlSecondaryColor: outline
+    )
+    return neutralizedOutgoingColors(theme.withUpdated(chat: theme.chat.withUpdated(message: theme.chat.message.withUpdated(incoming: readable)), list: list))
 }
 
 /// Gives your own messages the colors the other side's have: tints derived from a gray bubble are too pale for text,
@@ -111,12 +121,12 @@ private func makeBananaGramTheme(dark: Bool, halloween: Bool = false, snow: Bool
     // Pressed rows, the faint chevrons and disabled text, and the field boxes: the stock Day / Night values are neutral greys
     // that sit coldly on the warm surfaces, so they are replaced rather than inherited.
     let highlighted = UIColor(rgb: halloween ? 0x213739 : snow ? 0xDFEEEE : dark ? 0x36332E : 0xF1E8D6)
-    let disclosure = UIColor(rgb: halloween ? 0x95AEAF : snow ? 0x5E7778 : dark ? 0x77726A : 0xBDB5A5)
+    let disclosure = UIColor(rgb: halloween ? 0x95AEAF : snow ? 0x5E7778 : dark ? 0x958E83 : 0x867966)
     let disabled = UIColor(rgb: halloween ? 0x95AEAF : snow ? 0x5E7778 : dark ? 0x77726A : 0xA39C8E)
     let selectedRow = surface.mixedWith(accent, alpha: dark ? 0.16 : 0.12)
     let fieldFill = dark ? raisedSurface : UIColor(rgb: 0xFFFFFF)
     // Keep ordinary controls in the brand palette; destructive/success colours remain semantic.
-    let switchTrack = UIColor(rgb: halloween ? 0x758D8F : snow ? 0x708987 : dark ? 0x857D73 : 0x938574)
+    let switchTrack = UIColor(rgb: halloween ? 0x758D8F : snow ? 0x637B79 : dark ? 0x958E83 : 0x867966)
     let switchColors = theme.list.itemSwitchColors.withUpdated(frameColor: switchTrack, handleColor: onAccent, contentColor: accent)
     let disclosureActions = theme.list.itemDisclosureActions.withUpdated(
         neutral1: PresentationThemeFillForeground(fillColor: accent, foregroundColor: onAccent),

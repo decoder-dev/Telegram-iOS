@@ -8,6 +8,7 @@ private struct LiquidPalette {
     let surface: UIColor
     let primaryText: UIColor
     let secondaryText: UIColor
+    let controlOutline: UIColor
     let separator: UIColor
     let accent: UIColor
     let onAccent: UIColor
@@ -23,6 +24,7 @@ private struct LiquidPalette {
         self.surface = UIColor(rgb: dark ? 0x252527 : 0xFFFFFF)
         self.primaryText = UIColor(rgb: dark ? 0xF5F5F7 : 0x171719)
         self.secondaryText = UIColor(rgb: dark ? 0xAEAFB7 : 0x64646C)
+        self.controlOutline = UIColor(rgb: dark ? 0x92929C : 0x808088)
         self.separator = UIColor(rgb: dark ? 0x3A3A3C : 0xDEDEE3)
         self.accent = UIColor(rgb: dark ? 0x59A5FF : 0x0069DF)
         self.onAccent = UIColor(rgb: dark ? 0x081523 : 0xFFFFFF)
@@ -78,11 +80,18 @@ func makeLiquidPresentationTheme(_ theme: PresentationTheme, updateWallpaper: Bo
         itemHighlightedBackgroundColor: highlighted,
         itemBlocksSeparatorColor: palette.separator,
         itemPlainSeparatorColor: palette.separator,
+        disclosureArrowColor: palette.controlOutline,
         sectionHeaderTextColor: palette.secondaryText,
         freeTextColor: palette.secondaryText,
         freeTextErrorColor: palette.destructive,
         freeTextSuccessColor: palette.positive,
+        itemSwitchColors: theme.list.itemSwitchColors.withUpdated(
+            frameColor: palette.controlOutline,
+            handleColor: palette.onAccent,
+            contentColor: palette.accent
+        ),
         itemCheckColors: theme.list.itemCheckColors.withUpdated(fillColor: palette.accent, foregroundColor: palette.onAccent),
+        controlSecondaryColor: palette.controlOutline,
         freeInputField: inputField,
         freePlainInputField: inputField,
         itemInputField: inputField

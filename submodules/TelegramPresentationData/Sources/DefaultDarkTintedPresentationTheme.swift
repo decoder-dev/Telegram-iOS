@@ -613,8 +613,9 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         keyboardColor: .dark
     )
 
+    let controlOutline = extendingThemeReference == nil ? UIColor(rgb: 0x98AEC3) : mainSecondaryTextColor.withAlphaComponent(0.5)
     let switchColors = PresentationThemeSwitch(
-        frameColor: mainSecondaryTextColor.withAlphaComponent(0.5),
+        frameColor: controlOutline,
         handleColor: UIColor(rgb: 0x121212),
         contentColor: accentColor,
         positiveColor: UIColor(rgb: 0x08a723),
@@ -638,7 +639,7 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         itemHighlightedBackgroundColor: mainSelectionColor,
         itemBlocksSeparatorColor: mainSeparatorColor,
         itemPlainSeparatorColor: mainSeparatorColor,
-        disclosureArrowColor: mainSecondaryTextColor.withAlphaComponent(0.5),
+        disclosureArrowColor: controlOutline,
         sectionHeaderTextColor: mainFreeTextColor,
         freeTextColor: mainFreeTextColor,
         freeTextErrorColor: UIColor(rgb: 0xff6767),

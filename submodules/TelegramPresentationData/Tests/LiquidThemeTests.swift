@@ -122,6 +122,19 @@ final class LiquidThemeTests: XCTestCase {
         XCTAssertEqual(halloween.list.itemPrimaryTextColor.rgb, 0xF4FAF9)
     }
 
+    func testSettingsControlsRemainVisibleWhenPressed() throws {
+        for reference: PresentationBuiltinThemeReference in [.dayClassic, .day, .night, .nightAccent, .neutral, .neutralNight, .bananaGramCream, .bananaGramGraphite, .bananaGramSnow, .bananaGramHalloween] {
+            let list = try self.theme(reference).list
+            let toggle = list.itemSwitchColors
+            for background in [list.itemBlocksBackgroundColor, list.itemModalBlocksBackgroundColor, list.itemHighlightedBackgroundColor] {
+                for control in [list.disclosureArrowColor, toggle.frameColor, toggle.contentColor] {
+                    XCTAssertGreaterThanOrEqual(self.contrast(control, background), 3.0, "\(reference)")
+                }
+            }
+            XCTAssertGreaterThanOrEqual(self.contrast(toggle.handleColor, toggle.contentColor), 3.0)
+        }
+    }
+
     func testNavigationPreservesSeparateControlTitleAndBadgeRoles() throws {
         for reference: PresentationBuiltinThemeReference in [.dayClassic, .day, .night, .bananaGramCream, .bananaGramGraphite, .bananaGramSnow, .bananaGramHalloween] {
             let theme = try self.theme(reference)
