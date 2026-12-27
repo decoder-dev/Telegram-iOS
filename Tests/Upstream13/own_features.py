@@ -232,7 +232,7 @@ final class Atomic<T> {
     func with<R>(_ f: (T) -> R) -> R { lock.lock(); defer { lock.unlock() }; return f(value) }
     func swap(_ next: T) -> T { lock.lock(); defer { lock.unlock() }; let old = value; value = next; return old }
 }
-#if os(Linux)
+#if os(Linux) || os(Windows)
 extension URL { func startAccessingSecurityScopedResource() -> Bool { false } }
 #endif
 enum NoError: Error {}
@@ -371,7 +371,7 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
             fit = source.split('let stickerLeftMargin = ', 1)[1].split('imageSize = imageSize.aspectFitted', 1)
             block = 'let stickerLeftMargin = ' + fit[0] + 'imageSize = imageSize.aspectFitted' + fit[1].split('\n', 1)[0]
             blocks.append(block.replace('innerImageInset', 'imageInset'))
-        if not shutil.which('swift'):
+        if not shutil.which('swiftc'):
             self.skipTest('Swift unavailable locally; extracted geometry executes in macOS CI')
         utilities = read('submodules/Display/Source/UIKitUtils.swift')
         method = utilities.split('func aspectFitted(_ size: CGSize)', 1)[1].split('func aspectFittedOrSmaller', 1)[0].strip()
@@ -398,11 +398,9 @@ print("File preparation: actual success/error/timeout/cancellation lifecycle pas
           }}
         }
         '''
-        with tempfile.TemporaryDirectory() as tmp:
-            for index, block in enumerate(blocks):
-                path = pathlib.Path(tmp) / f'fit{index}.swift'
-                path.write_text(prefix + fixture.replace('FIT_BLOCK', block), encoding='utf-8')
-                subprocess.run(['swift', str(path)], check=True, timeout=120)
+        for index, block in enumerate(blocks):
+            with self.subTest(block=index):
+                self.run_swift_fixture(prefix + fixture.replace('FIT_BLOCK', block))
 
     def test_scene_handlers_bind_application_for_fork_background_tasks(self):
         source = read('submodules/TelegramUI/Sources/AppDelegate.swift')
