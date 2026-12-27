@@ -22,12 +22,13 @@ ACCESS = PostboxImportCheck.ACCESS_ALLOWLIST_PATH
 
 class TreeTestCase(unittest.TestCase):
     def setUp(self):
-        self.root = tempfile.mkdtemp()
+        # Git marks objects read-only on Windows. TemporaryDirectory handles
+        # those files during cleanup, including when fixture setup fails.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = directory.name
         self.allow()
         self.allow_access()
-
-    def tearDown(self):
-        shutil.rmtree(self.root)
 
     def write(self, path, text):
         full = os.path.join(self.root, path)
