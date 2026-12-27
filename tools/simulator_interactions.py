@@ -928,6 +928,22 @@ def message_actions(sim):
     sim.wait("attachment control replaced by selection toolbar", ATTACHMENT, absent=True)
 
 
+def forward_to_user(sim):
+    # A single recipient tap must open the target with a loaded forward.
+    # Never press Send or retry a gesture if a transition is slow.
+    message_actions(sim)
+    sim.tap("forward the selected message", has_label("Forward"), bottom=True)
+    target = has_label("Виктор Кравцов", prefix=True)
+    sim.tap("choose the recipient once", target)
+    sim.wait("recipient chat title", lambda node: TITLE(node) and target(node))
+    sim.wait("loaded single-message forward", has_label("Forward Message"))
+    sim.wait("dismissible forward preview", ACCESSORY_CLOSE)
+    sim.snapshot(f"{sim.appearance}-first-forward-preview")
+    sim.tap("discard the unsent forward", ACCESSORY_CLOSE)
+    sim.tap("confirm cancellation of the forward", has_label("Cancel Forwarding"))
+    sim.wait("forward preview dismissed", ACCESSORY_CLOSE, absent=True)
+
+
 def attachment_picker(sim):
     open_chat(sim)
     sim.tap("attachment button", ATTACHMENT)
@@ -1221,6 +1237,7 @@ SIGNED_IN_TESTS = (
     (round_video_playback, None),
     (chat_list_edit, "chats"),
     (message_actions, "chats"),
+    (forward_to_user, "chats"),
     (reply_and_cancel, "chats"),
     (file_sheet, "chat:user:1001:file-actions"),
     (composer, "chats"),

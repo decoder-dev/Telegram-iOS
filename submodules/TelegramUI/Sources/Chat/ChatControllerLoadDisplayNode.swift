@@ -557,6 +557,11 @@ extension ChatControllerImpl {
                 var interfaceState = interfaceState
                 if let initialInterfaceState {
                     interfaceState = initialInterfaceState.interfaceState
+                    // Apply only after the stored draft arrives, never on a preliminary peer update.
+                    if let forward = self.initialForward {
+                        self.initialForward = nil
+                        interfaceState = interfaceState.withUpdatedForwardMessageIds(forward.ids).withUpdatedForwardOptionsState(forward.options).withoutSelectionState()
+                    }
                 }
                 if let initialTextInputState {
                     interfaceState = interfaceState.withUpdatedComposeInputState(initialTextInputState)

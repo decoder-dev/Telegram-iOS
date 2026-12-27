@@ -4,7 +4,6 @@ import AccountContext
 import TelegramCore
 import SwiftSignalKit
 import Display
-import TelegramPresentationData
 import PresentationDataUtils
 import TextFormat
 import UndoUI
@@ -392,6 +391,7 @@ extension ChatControllerImpl {
                     }
                 })
             }
+            var selectionVersion = 0
             controller.peerSelected = { [weak self, weak controller] peer, threadId in
                 guard let strongSelf = self, let strongController = controller else {
                     return
@@ -399,10 +399,18 @@ extension ChatControllerImpl {
                 let peerId = peer.id
                 let accountPeerId = strongSelf.context.account.peerId
                 
-                if resetCurrent {
-                    strongSelf.updateChatPresentationInterfaceState(animated: false, interactive: true, { $0.updatedInterfaceState({ $0.withUpdatedForwardMessageIds(nil).withUpdatedForwardOptionsState(nil) }) })
+                selectionVersion += 1
+                let version = selectionVersion
+                let ids = messages.map { $0.id }
+                let clearSource = {
+                    strongSelf.updateChatPresentationInterfaceState(animated: false, interactive: true, { state in
+                        state.updatedInterfaceState { current in
+                            let updated = current.withoutSelectionState()
+                            return resetCurrent ? updated.withUpdatedForwardMessageIds(nil).withUpdatedForwardOptionsState(nil) : updated
+                        }
+                    })
                 }
-                
+
                 var isPinnedMessages = false
                 if case .pinnedMessages = strongSelf.presentationInterfaceState.subject {
                     isPinnedMessages = true
@@ -416,10 +424,18 @@ extension ChatControllerImpl {
                     }
                 }
                 
-                if case .peer(peerId) = strongSelf.chatLocation, strongSelf.parentController == nil, !isPinnedMessages {
-                    strongSelf.updateChatPresentationInterfaceState(animated: false, interactive: true, { $0.updatedInterfaceState({ $0.withUpdatedForwardMessageIds(messages.map { $0.id }).withUpdatedForwardOptionsState(ChatInterfaceForwardOptionsState(hideNames: !hasNotOwnMessages, hideCaptions: false, unhideNamesOnCaptionChange: false)).withoutSelectionState() }).updatedSearch(nil) })
-                    strongSelf.updateItemNodesSearchTextHighlightStates()
-                    strongSelf.searchResultsController = nil
+                let forwardOptions = options ?? ChatInterfaceForwardOptionsState(hideNames: !hasNotOwnMessages, hideCaptions: false, unhideNamesOnCaptionChange: false)
+                let applyForward: (ChatControllerImpl) -> Void = { chat in
+                    chat.updateChatPresentationInterfaceState(animated: false, interactive: true, { state in
+                        state.updatedInterfaceState { current in
+                            current.withUpdatedForwardMessageIds(ids).withUpdatedForwardOptionsState(forwardOptions).withoutSelectionState()
+                        }.updatedSearch(nil)
+                    })
+                    chat.updateItemNodesSearchTextHighlightStates()
+                    chat.searchResultsController = nil
+                }
+                if threadId == nil, case .peer(peerId) = strongSelf.chatLocation, strongSelf.parentController == nil, !isPinnedMessages {
+                    applyForward(strongSelf)
                     strongController.dismiss()
                 } else if peerId == strongSelf.context.account.peerId {
                     Queue.mainQueue().after(0.88) {
@@ -487,83 +503,58 @@ extension ChatControllerImpl {
                             |> deliverOnMainQueue).startStrict())
                         }
                     })
-                    strongSelf.updateChatPresentationInterfaceState(animated: false, interactive: true, { $0.updatedInterfaceState({ $0.withoutSelectionState() }) })
+                    clearSource()
                     strongController.dismiss()
                 } else {
-                    if let navigationController = strongSelf.navigationController as? NavigationController {
-                        for controller in navigationController.viewControllers {
-                            if let maybeChat = controller as? ChatControllerImpl {
-                                if case .peer(peerId) = maybeChat.chatLocation {
-                                    var isChatPinnedMessages = false
-                                    if case .pinnedMessages = maybeChat.presentationInterfaceState.subject {
-                                        isChatPinnedMessages = true
-                                    }
-                                    if !isChatPinnedMessages {
-                                        maybeChat.updateChatPresentationInterfaceState(animated: false, interactive: true, { $0.updatedInterfaceState({ $0.withUpdatedForwardMessageIds(messages.map { $0.id }).withoutSelectionState() }) })
-                                        strongSelf.dismiss()
-                                        strongController.dismiss()
-                                        return
-                                    }
-                                }
-                            }
-                        }
+                    guard let navigation = strongController.navigationController as? NavigationController ?? strongSelf.effectiveNavigationController,
+                          let top = navigation.viewControllers.last else {
+                        return
                     }
+                    // Both opening a chat and returning to a previous one require the same unlock.
+                    ensureArchivedPeerAccessible(context: strongSelf.context, peerId: peerId, present: { [weak strongController] prompt in
+                        strongController?.present(prompt, in: .window(.root))
+                    }, completion: { [weak navigation, weak top, weak strongController] result in
+                        guard let navigation, let top, let strongController, version == selectionVersion,
+                              navigation.viewControllers.last === top,
+                              navigation.viewControllers.contains(where: { $0 === strongController }) else { return }
+                        if case .cancelled = result { return }
 
-                    let _ = (ChatInterfaceState.update(engine: strongSelf.context.engine, peerId: peerId, threadId: threadId, { currentState in
-                        return currentState.withUpdatedForwardMessageIds(messages.map { $0.id }).withUpdatedForwardOptionsState(ChatInterfaceForwardOptionsState(hideNames: !hasNotOwnMessages, hideCaptions: false, unhideNamesOnCaptionChange: false))
-                    })
-                    |> deliverOnMainQueue).startStandalone(completed: {
-                        if let strongSelf = self {
-                            let proceed: (ChatController) -> Void = { chatController in
-                                strongSelf.updateChatPresentationInterfaceState(animated: false, interactive: true, { $0.updatedInterfaceState({ $0.withoutSelectionState() }) })
-                                
-                                let navigationController: NavigationController?
-                                if let parentController = strongSelf.parentController {
-                                    navigationController = (parentController.navigationController as? NavigationController)
-                                } else {
-                                    navigationController = strongSelf.effectiveNavigationController
-                                }
-                                
-                                if let navigationController = navigationController {
-                                    var viewControllers = navigationController.viewControllers
-                                    if threadId != nil {
-                                        viewControllers.insert(chatController, at: viewControllers.count - 2)
-                                    } else {
-                                        viewControllers.insert(chatController, at: viewControllers.count - 1)
-                                    }
-                                    navigationController.setViewControllers(viewControllers, animated: false)
-                                    
-                                    strongSelf.controllerNavigationDisposable.set((chatController.ready.get()
-                                    |> SwiftSignalKit.filter { $0 }
-                                    |> take(1)
-                                    |> deliverOnMainQueue).startStrict(next: { [weak navigationController] _ in
-                                        viewControllers.removeAll(where: { $0 is PeerSelectionController })
-                                        navigationController?.setViewControllers(viewControllers, animated: true)
-                                    }))
-                                }
+                        if threadId == nil, let target = navigation.viewControllers.reversed().compactMap({ $0 as? ChatControllerImpl }).first(where: { chat in
+                            guard chat !== strongSelf, chat.context.account.id == strongSelf.context.account.id,
+                                  case .peer(peerId) = chat.chatLocation else { return false }
+                            switch chat.subject {
+                            case nil, .message:
+                                return true
+                            default:
+                                return false
                             }
-                            // The forward target peer can live in a password-locked archive —
-                            // gate the post-forward jump like the shared navigateToChatController
-                            // funnel does, so forwarding into a locked chat can't be used to
-                            // open it without the password.
-                            ensureArchivedPeerAccessible(context: strongSelf.context, peerId: peerId, present: { [weak strongSelf] controller in
-                                strongSelf?.present(controller, in: .window(.root))
-                            }, completion: { result in
-                                switch result {
-                                case .cancelled:
-                                    return
-                                case .unlocked, .notProtected:
-                                    break
-                                }
-                                if let threadId = threadId {
-                                    let _ = (strongSelf.context.sharedContext.chatControllerForForumThread(context: strongSelf.context, peerId: peerId, threadId: threadId)
-                                    |> deliverOnMainQueue).startStandalone(next: { chatController in
-                                        proceed(chatController)
-                                    })
-                                } else {
-                                    proceed(ChatControllerImpl(context: strongSelf.context, chatLocation: .peer(id: peerId)))
+                        }) {
+                            clearSource()
+                            applyForward(target)
+                            let _ = navigation.popToViewController(target, animated: true)
+                            return
+                        }
+
+                        let open: (ChatControllerImpl) -> Void = { [weak navigation, weak top, weak strongController] target in
+                            guard let navigation, let top, let strongController, version == selectionVersion,
+                                  navigation.viewControllers.last === top,
+                                  let index = navigation.viewControllers.firstIndex(where: { $0 === strongController }) else { return }
+                            target.initialForward = (ids, forwardOptions)
+                            clearSource()
+                            // NavigationContainer loads the top child and waits for ready itself.
+                            // A controller buried under the picker may never load its display node.
+                            navigation.setViewControllers(Array(navigation.viewControllers.prefix(index)) + [target], animated: true)
+                        }
+                        if let threadId {
+                            let _ = (strongSelf.context.sharedContext.chatControllerForForumThread(context: strongSelf.context, peerId: peerId, threadId: threadId)
+                            |> take(1)
+                            |> deliverOnMainQueue).startStandalone(next: { chat in
+                                if let target = chat as? ChatControllerImpl {
+                                    open(target)
                                 }
                             })
+                        } else {
+                            open(ChatControllerImpl(context: strongSelf.context, chatLocation: .peer(id: peerId)))
                         }
                     })
                 }

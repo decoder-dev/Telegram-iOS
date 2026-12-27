@@ -274,6 +274,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     public internal(set) var chatLocation: ChatLocation
     public internal(set) var subject: ChatControllerSubject?
     var initialTextInputState: ChatTextInputState?
+    var initialForward: (ids: [EngineMessage.Id], options: ChatInterfaceForwardOptionsState)?
     
     var botStart: ChatControllerInitialBotStart?
     var attachBotStart: ChatControllerInitialAttachBotStart?
