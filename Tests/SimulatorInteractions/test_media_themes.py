@@ -199,6 +199,17 @@ class MediaAndThemes(unittest.TestCase):
             check(liquid_colors(background), liquid_colors("controlOutline"))
         check(liquid_colors("accent"), liquid_colors("onAccent"))
 
+    def test_player_tracks_accessibility_and_locale_changes(self):
+        view = source("submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/Sources/MediaPlaybackHeaderPanelComponent.swift")
+        for field in ("listsFontSize", "nameDisplayOrder", "dateTimeFormat", "reduceMotion"):
+            self.assertIn(f"{field}: current.{field}", view)
+        self.assertIn("panel.containerNode.updatePresentationData(component.presentationData)", view)
+        header = source("submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/Sources/MediaNavigationAccessoryHeaderNode.swift")
+        self.assertNotIn("self.closeButton.hitTestSlop", header)
+        self.assertIn("let buttonWidth: CGFloat = 44.0", header)
+        self.assertIn("x: closeX - buttonWidth", header)
+        self.assertIn("let minHeight = size.height", header)
+
     def test_player_uses_glass_without_folder_tabs(self):
         header = source("submodules/TelegramUI/Components/HeaderPanelContainerComponent/Sources/HeaderPanelContainerComponent.swift")
         self.assertIn('hasPlayer && (style == .list || panels.count == 1) ? .floating : style', header)

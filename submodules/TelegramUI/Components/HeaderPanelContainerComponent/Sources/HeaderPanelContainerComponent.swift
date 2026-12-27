@@ -136,6 +136,7 @@ public final class HeaderPanelContainerComponent: Component {
         }
         
         func update(component: HeaderPanelContainerComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let transition: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             var isAnimatingReplacement = false
             if let previousComponent = self.component {
                 isAnimatingReplacement = !component.panels.contains(where: { panel in previousComponent.panels.contains(where: { $0.key == panel.key }) })

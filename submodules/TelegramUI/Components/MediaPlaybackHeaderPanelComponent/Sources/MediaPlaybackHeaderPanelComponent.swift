@@ -17,6 +17,7 @@ import PresentationDataUtils
 public final class MediaPlaybackHeaderPanelComponent: Component {
     public let context: AccountContext
     public let theme: PresentationTheme
+    private let presentationData: PresentationData
     public let strings: PresentationStrings
     public let data: GlobalControlPanelsContext.MediaPlayback
     public let controller: () -> ViewController?
@@ -30,6 +31,14 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
         controller: @escaping () -> ViewController?,
         shouldPerformAction: ((@escaping () -> Void) -> Void)? = nil
     ) {
+        let current = context.sharedContext.currentPresentationData.with { $0 }
+        self.presentationData = PresentationData(
+            strings: strings, theme: theme, autoNightModeTriggered: current.autoNightModeTriggered,
+            chatWallpaper: current.chatWallpaper, chatFontSize: current.chatFontSize,
+            chatBubbleCorners: current.chatBubbleCorners, listsFontSize: current.listsFontSize,
+            dateTimeFormat: current.dateTimeFormat, nameDisplayOrder: current.nameDisplayOrder,
+            nameSortOrder: current.nameSortOrder, reduceMotion: current.reduceMotion, largeEmoji: current.largeEmoji
+        )
         self.context = context
         self.theme = theme
         self.strings = strings
@@ -45,7 +54,7 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
         if lhs.theme !== rhs.theme {
             return false
         }
-        if lhs.strings !== rhs.strings {
+        if lhs.presentationData != rhs.presentationData || lhs.presentationData.nameDisplayOrder != rhs.presentationData.nameDisplayOrder {
             return false
         }
         if lhs.data != rhs.data {
@@ -86,7 +95,8 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
         }
         
         func update(component: MediaPlaybackHeaderPanelComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            let themeUpdated = self.component?.theme !== component.theme
+            let presentationChanged = self.component?.presentationData != component.presentationData || self.component?.presentationData.nameDisplayOrder != component.presentationData.nameDisplayOrder
+            let transition: ComponentTransition = component.presentationData.reduceMotion || UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             
             self.component = component
             self.state = state
@@ -94,21 +104,11 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
             let panel: MediaNavigationAccessoryPanel
             if let current = self.panel {
                 panel = current
+                if presentationChanged {
+                    panel.containerNode.updatePresentationData(component.presentationData)
+                }
             } else {
-                panel = MediaNavigationAccessoryPanel(context: component.context, presentationData: PresentationData(
-                    strings: component.strings,
-                    theme: component.theme,
-                    autoNightModeTriggered: false,
-                    chatWallpaper: .builtin(WallpaperSettings()),
-                    chatFontSize: .regular,
-                    chatBubbleCorners: PresentationChatBubbleCorners(mainRadius: 0.0, auxiliaryRadius: 0.0, mergeBubbleCorners: true),
-                    listsFontSize: .regular,
-                    dateTimeFormat: PresentationDateTimeFormat(),
-                    nameDisplayOrder: .firstLast,
-                    nameSortOrder: .firstLast,
-                    reduceMotion: false,
-                    largeEmoji: false
-                ))
+                panel = MediaNavigationAccessoryPanel(context: component.context, presentationData: component.presentationData)
                 self.panel = panel
                 self.addSubview(panel.view)
                 
@@ -377,7 +377,8 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                 }
             }
             
-            let size = CGSize(width: availableSize.width, height: 40.0)
+            let fontSize = component.presentationData.listsFontSize.baseDisplaySize
+            let size = CGSize(width: availableSize.width, height: mediaHeaderHeight(fontSize: fontSize))
             let panelFrame = CGRect(origin: CGPoint(), size: size)
             transition.setFrame(view: panel.view, frame: panelFrame)
             panel.updateLayout(size: panelFrame.size, leftInset: 0.0, rightInset: 0.0, transition: transition.containedViewLayoutTransition)
@@ -391,22 +392,6 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                 panel.containerNode.headerNode.playbackItems = (component.data.item, nil, nil)
             }
             
-            if themeUpdated {
-                panel.containerNode.updatePresentationData(PresentationData(
-                    strings: component.strings,
-                    theme: component.theme,
-                    autoNightModeTriggered: false,
-                    chatWallpaper: .builtin(WallpaperSettings()),
-                    chatFontSize: .regular,
-                    chatBubbleCorners: PresentationChatBubbleCorners(mainRadius: 0.0, auxiliaryRadius: 0.0, mergeBubbleCorners: true),
-                    listsFontSize: .regular,
-                    dateTimeFormat: PresentationDateTimeFormat(),
-                    nameDisplayOrder: .firstLast,
-                    nameSortOrder: .firstLast,
-                    reduceMotion: false,
-                    largeEmoji: false
-                ))
-            }
             
             return size
         }

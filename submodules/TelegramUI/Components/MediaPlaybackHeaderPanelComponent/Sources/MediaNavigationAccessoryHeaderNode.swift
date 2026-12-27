@@ -19,6 +19,12 @@ private func normalizeValue(_ value: CGFloat) -> CGFloat {
     return round(value * 10.0) / 10.0
 }
 
+func mediaHeaderHeight(fontSize: CGFloat) -> CGFloat {
+    let title = Font.regular(floor(fontSize * 12.0 / 17.0))
+    let subtitle = Font.regular(floor(fontSize * 10.0 / 17.0))
+    return max(44.0, ceil(title.lineHeight) + ceil(subtitle.lineHeight) + 9.0)
+}
+
 // Reserve the bottom two points for the scrubber. VoiceOver always gets both strings.
 private func mediaHeaderTextLayout(height: CGFloat, titleHeight: CGFloat, subtitleHeight: CGFloat) -> (titleY: CGFloat, showSubtitle: Bool) {
     let available = max(0.0, height - 2.0)
@@ -109,10 +115,9 @@ private class MediaHeaderItemNode: ASDisplayNode {
         let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
         let makeSubtitleLayout = TextNode.asyncLayout(self.subtitleNode)
         
-        var titleSideInset: CGFloat = 12.0
-        if !rateButtonHidden {
-            titleSideInset += 52.0
-        }
+        // Leave a full target for speed on the trailing side only.
+        let speedWidth: CGFloat = rateButtonHidden ? 0.0 : 44.0
+        let titleSideInset = 12.0 + speedWidth
         
         let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: CGSize(width: max(1.0, size.width - titleSideInset), height: 100.0), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
         let (subtitleLayout, subtitleApply) = makeSubtitleLayout(TextNodeLayoutArguments(attributedString: subtitleString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: CGSize(width: max(1.0, size.width - titleSideInset), height: 100.0), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
@@ -122,29 +127,14 @@ private class MediaHeaderItemNode: ASDisplayNode {
         
         let (titleY, showSubtitle) = mediaHeaderTextLayout(height: size.height, titleHeight: titleLayout.size.height, subtitleHeight: subtitleString == nil ? 0.0 : subtitleLayout.size.height)
         self.subtitleNode.isHidden = !showSubtitle
-        let minimizedTitleFrame = CGRect(origin: CGPoint(x: floor((size.width - titleLayout.size.width) / 2.0), y: titleY), size: titleLayout.size)
-        let minimizedSubtitleFrame = CGRect(origin: CGPoint(x: floor((size.width - subtitleLayout.size.width) / 2.0), y: minimizedTitleFrame.maxY + 1.0), size: subtitleLayout.size)
+        let minimizedTitleFrame = CGRect(origin: CGPoint(x: max(0.0, floor((size.width - speedWidth - titleLayout.size.width) / 2.0)), y: titleY), size: titleLayout.size)
+        let minimizedSubtitleFrame = CGRect(origin: CGPoint(x: max(0.0, floor((size.width - speedWidth - subtitleLayout.size.width) / 2.0)), y: minimizedTitleFrame.maxY + 1.0), size: subtitleLayout.size)
 
         transition.updateFrame(node: self.titleNode, frame: minimizedTitleFrame)
         transition.updateFrame(node: self.subtitleNode, frame: minimizedSubtitleFrame)
         
         return (titleString, subtitleString, rateButtonHidden)
     }
-}
-
-private func generateMaskImage(color: UIColor) -> UIImage? {
-    return generateImage(CGSize(width: 12.0, height: 2.0), opaque: false, rotatedContext: { size, context in
-        let bounds = CGRect(origin: CGPoint(), size: size)
-        context.clear(bounds)
-        
-        let gradientColors = [color.cgColor, color.withAlphaComponent(0.0).cgColor] as CFArray
-        
-        var locations: [CGFloat] = [0.0, 1.0]
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let gradient = CGGradient(colorsSpace: colorSpace, colors: gradientColors, locations: &locations)!
-        
-        context.drawLinearGradient(gradient, start: CGPoint(x: 0.0, y: 0.0), end: CGPoint(x: 12.0, y: 0.0), options: CGGradientDrawingOptions())
-    })
 }
 
 public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollViewDelegate {
@@ -154,12 +144,12 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
     private var dateTimeFormat: PresentationDateTimeFormat
     private var nameDisplayOrder: PresentationPersonNameOrder
     private var fontSize: CGFloat
+    private var reduceMotion: Bool
+    private var isPaused = true
     
     private let scrollNode: ASScrollNode
     private var initialContentOffset: CGFloat?
     
-    private let leftMaskNode: ASImageNode
-    private let rightMaskNode: ASImageNode
     
     private let currentItemNode: MediaHeaderItemNode
     private let previousItemNode: MediaHeaderItemNode
@@ -231,21 +221,13 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.dateTimeFormat = presentationData.dateTimeFormat
         self.nameDisplayOrder = presentationData.nameDisplayOrder
         self.fontSize = presentationData.listsFontSize.baseDisplaySize
+        self.reduceMotion = presentationData.reduceMotion
         
         self.scrollNode = ASScrollNode()
         
         self.currentItemNode = MediaHeaderItemNode()
         self.previousItemNode = MediaHeaderItemNode()
         self.nextItemNode = MediaHeaderItemNode()
-        
-        self.leftMaskNode = ASImageNode()
-        self.leftMaskNode.contentMode = .scaleToFill
-        self.rightMaskNode = ASImageNode()
-        self.rightMaskNode.contentMode = .scaleToFill
-        
-        let maskImage = generateMaskImage(color: self.theme.rootController.navigationBar.opaqueBackgroundColor)
-        self.leftMaskNode.image = maskImage
-        self.rightMaskNode.image = maskImage
         
         self.closeButton = HighlightableButtonNode()
         self.closeButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_PlaybackStop
@@ -261,18 +243,16 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
             context.addLine(to: CGPoint(x: 1.0, y: size.height - 1.0))
             context.strokePath()
         }), for: [])
-        self.closeButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -8.0, bottom: -8.0, right: -8.0)
         self.closeButton.contentEdgeInsets = UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: 2.0)
         self.closeButton.displaysAsynchronously = false
         
         self.rateButton = AudioRateButton()
-        self.rateButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -4.0, bottom: -8.0, right: -8.0)
         self.rateButton.displaysAsynchronously = false
         
         self.accessibilityAreaNode = AccessibilityAreaNode()
         
         self.actionButton = HighlightTrackingButtonNode()
-        self.actionButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -8.0, bottom: -8.0, right: -8.0)
+        self.actionButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_PlaybackPlay
         self.actionButton.displaysAsynchronously = false
         
         self.playPauseIconNode = PlayPauseIconNode()
@@ -354,7 +334,8 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
                 } else {
                     paused = true
                 }
-                strongSelf.playPauseIconNode.enqueueState(paused ? .play : .pause, animated: true)
+                strongSelf.isPaused = paused
+                strongSelf.playPauseIconNode.enqueueState(paused ? .play : .pause, animated: !strongSelf.reduceMotion && !UIAccessibility.isReduceMotionEnabled)
                 strongSelf.actionButton.accessibilityLabel = paused ? strongSelf.strings.VoiceOver_Media_PlaybackPlay : strongSelf.strings.VoiceOver_Media_PlaybackPause
             }
         }
@@ -382,11 +363,12 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.nameDisplayOrder = presentationData.nameDisplayOrder
         self.dateTimeFormat = presentationData.dateTimeFormat
         self.fontSize = presentationData.listsFontSize.baseDisplaySize
+        self.reduceMotion = presentationData.reduceMotion
         
-        let maskImage = generateMaskImage(color: self.theme.rootController.navigationBar.opaqueBackgroundColor)
-        self.leftMaskNode.image = maskImage
-        self.rightMaskNode.image = maskImage
-        
+        self.actionButton.accessibilityLabel = self.isPaused ? self.strings.VoiceOver_Media_PlaybackPlay : self.strings.VoiceOver_Media_PlaybackPause
+        self.closeButton.accessibilityLabel = self.strings.VoiceOver_Media_PlaybackStop
+        self.rateButton.accessibilityLabel = self.strings.VoiceOver_Media_PlaybackRate
+        self.rateButton.accessibilityHint = self.strings.VoiceOver_Media_PlaybackRateChange
         self.closeButton.setImage(generateImage(CGSize(width: 12.0, height: 12.0), contextGenerator: { size, context in
             context.clear(CGRect(origin: CGPoint(), size: size))
             context.setStrokeColor(presentationData.theme.chat.inputPanel.panelControlColor.cgColor)
@@ -450,7 +432,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
     public func updateLayout(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) {
         self.validLayout = (size, leftInset, rightInset)
         
-        let minHeight = 40.0
+        let minHeight = size.height
         
         let inset: CGFloat = 45.0 + max(leftInset, rightInset)
         let constrainedSize = CGSize(width: max(1.0, size.width - inset * 2.0), height: size.height)
@@ -478,10 +460,6 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.currentItemNode.frame = constrainedBounds.offsetBy(dx: contentOffset, dy: 0.0)
         self.nextItemNode.frame = constrainedBounds.offsetBy(dx: contentOffset + constrainedSize.width, dy: 0.0)
         
-        self.leftMaskNode.frame = CGRect(x: inset, y: 0.0, width: 12.0, height: minHeight)
-        self.rightMaskNode.transform = CATransform3DMakeScale(-1.0, 1.0, 1.0)
-        self.rightMaskNode.frame = CGRect(x: size.width - inset - 12.0, y: 0.0, width: 12.0, height: minHeight)
-        
         if !self.scrollNode.view.isTracking && !self.scrollNode.view.isDecelerating {
             self.scrollNode.view.contentSize = contentSize
             self.scrollNode.view.contentOffset = CGPoint(x: contentOffset, y: 0.0)
@@ -489,13 +467,14 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         }
         
         let bounds = CGRect(origin: CGPoint(), size: size)
-        let closeButtonSize = self.closeButton.measure(CGSize(width: 100.0, height: 100.0))
-        transition.updateFrame(node: self.closeButton, frame: CGRect(origin: CGPoint(x: bounds.size.width - 44.0 - rightInset, y: 0.0), size: CGSize(width: 44.0, height: minHeight)))
-        let rateButtonSize = CGSize(width: 30.0, height: minHeight)
-        transition.updateFrame(node: self.rateButton, frame: CGRect(origin: CGPoint(x: bounds.size.width - 27.0 - closeButtonSize.width - rateButtonSize.width - rightInset, y: -2.0), size: rateButtonSize))
-        
-        transition.updateFrame(node: self.playPauseIconNode, frame: CGRect(origin: CGPoint(x: 6.0, y: 6.0 + UIScreenPixel), size: CGSize(width: 28.0, height: 28.0)))
-        transition.updateFrame(node: self.actionButton, frame: CGRect(origin: CGPoint(x: leftInset, y: 0.0), size: CGSize(width: 40.0, height: 40.0)))
+        // Adjacent targets share an edge. Extended hit slop used to let
+        // a tap on the playback speed close the player.
+        let buttonWidth: CGFloat = 44.0
+        let closeX = bounds.width - rightInset - buttonWidth
+        transition.updateFrame(node: self.closeButton, frame: CGRect(x: closeX, y: 0.0, width: buttonWidth, height: minHeight))
+        transition.updateFrame(node: self.rateButton, frame: CGRect(x: closeX - buttonWidth, y: floor((minHeight - buttonWidth) * 0.5), width: buttonWidth, height: buttonWidth))
+        transition.updateFrame(node: self.playPauseIconNode, frame: CGRect(x: 8.0, y: floor((minHeight - 28.0) * 0.5), width: 28.0, height: 28.0))
+        transition.updateFrame(node: self.actionButton, frame: CGRect(x: leftInset, y: 0.0, width: buttonWidth, height: minHeight))
         // Keep both ends of the progress line inside the capsule's bottom edge.
         let progressInset = min(minHeight * 0.5, size.width * 0.5)
         transition.updateFrame(node: self.scrubbingNode, frame: CGRect(x: progressInset, y: minHeight - 2.0, width: max(0.0, size.width - progressInset * 2.0), height: 2.0))
@@ -760,19 +739,18 @@ public final class AudioRateButton: HighlightableButtonNode {
             strongSelf.contextAction?(strongSelf.containerNode, gesture)
         }
 
-        self.containerNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: 26.0, height: 44.0))
+        self.containerNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: 44.0, height: 44.0))
         self.referenceNode.frame = self.containerNode.bounds
 
         if let image = self.iconNode.image {
             self.iconNode.frame = CGRect(origin: CGPoint(x: floor((self.containerNode.bounds.width - image.size.width) / 2.0), y: floor((self.containerNode.bounds.height - image.size.height) / 2.0)), size: image.size)
         }
 
-        self.hitTestSlop = UIEdgeInsets(top: 0.0, left: -4.0, bottom: 0.0, right: -4.0)
     }
 
     private var content: Content?
     public func setContent(_ content: Content, animated: Bool = false) {
-        if animated {
+        if animated && !UIAccessibility.isReduceMotionEnabled {
             if let snapshotView = self.referenceNode.view.snapshotContentTree() {
                 snapshotView.frame = self.referenceNode.frame
                 self.view.addSubview(snapshotView)
