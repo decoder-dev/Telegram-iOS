@@ -1,0 +1,39 @@
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+class AudioStartup(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("swiftc"), "Requires Swift")
+    def test_only_stalled_active_startup_rebuilds_once(self):
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "submodules/MediaPlayer/Sources/ChunkMediaPlayerV2.swift").read_text()
+        start = source.index("private struct SimulatorAudioStartup")
+        end = source.index("\n#endif", start)
+        fixture = source[start:end] + """
+private var stalled = SimulatorAudioStartup()
+precondition(!stalled.shouldRebuild(now: 0, position: 0.000256125, active: true))
+precondition(!stalled.shouldRebuild(now: 2.49, position: 0.000256125, active: true))
+precondition(stalled.shouldRebuild(now: 2.5, position: 0.000256125, active: true))
+precondition(!stalled.shouldRebuild(now: 12, position: 0, active: true))
+private var normal = SimulatorAudioStartup()
+for n in 0...100 {
+    precondition(!normal.shouldRebuild(now: Double(n), position: Double(n) / 100, active: true))
+}
+precondition(!normal.shouldRebuild(now: 102, position: 0, active: true))
+precondition(!normal.shouldRebuild(now: 109, position: 0, active: true))
+private var paused = SimulatorAudioStartup()
+precondition(!paused.shouldRebuild(now: 0, position: 0, active: true))
+precondition(!paused.shouldRebuild(now: 2, position: 0, active: false))
+precondition(!paused.shouldRebuild(now: 7, position: 0, active: true))
+precondition(!paused.shouldRebuild(now: 11, position: .nan, active: true))
+precondition(!paused.shouldRebuild(now: 16, position: 0, active: true))
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / "main.swift"
+            main.write_text(fixture)
+            executable = main.with_name("check")
+            subprocess.run(["swiftc", "-warnings-as-errors", str(main), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)

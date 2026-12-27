@@ -33,6 +33,34 @@ private final class ChunkMediaPlayerExternalSourceImpl: ChunkMediaPlayerSourceIm
     }
 }
 
+#if targetEnvironment(simulator)
+// CoreSimulator can decode the first buffer but leave the output clock at zero.
+// Limit recovery to startup, once per player, and never advance the playhead.
+private struct SimulatorAudioStartup {
+    private var anchor: (time: Double, position: Double)?
+    private var finished = false
+
+    mutating func shouldRebuild(now: Double, position: Double, active: Bool) -> Bool {
+        guard !self.finished else { return false }
+        guard active, position.isFinite, position >= 0 else {
+            self.anchor = nil
+            return false
+        }
+        if position >= 0.5 {
+            self.finished = true
+            return false
+        }
+        guard let anchor = self.anchor, abs(position - anchor.position) < 0.01 else {
+            self.anchor = (now, position)
+            return false
+        }
+        guard now - anchor.time >= 2.5 else { return false }
+        self.finished = true
+        return true
+    }
+}
+#endif
+
 public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     public enum SourceDescription {
         public final class ResourceDescription {
@@ -218,6 +246,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     private let videoEnabled: Bool
     #if targetEnvironment(simulator)
     private var traceMusicClock = false
+    private var audioStartup = SimulatorAudioStartup()
     #endif
     
     private let renderSynchronizer: AVSampleBufferRenderSynchronizer
@@ -896,6 +925,18 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             self.renderSynchronizerRateReapplyNotBefore = now + 1.0
             self.renderSynchronizer.setRate(0.0, time: .invalid)
         }
+
+        #if targetEnvironment(simulator)
+        if !self.videoEnabled {
+            let active = effectiveRate > 0 && self.hasAudioSession && self.audioRenderer != nil && self.pendingSeekTimestamp == nil
+            if self.audioStartup.shouldRebuild(now: now, position: rawTimestampSeconds, active: active) {
+                Logger.shared.log("ChunkMediaPlayerV2", "Rebuilding stalled simulator audio output at startup")
+                self.removeAudioRenderer()
+                self.seek(timestamp: rawTimestampSeconds, play: nil, notify: false, force: true)
+                return
+            }
+        }
+        #endif
 
         if effectiveRate != 0.0 || (isTooShortToPlay && self.isPlaying) {
             self.triggerRequestMediaData(now: now)
