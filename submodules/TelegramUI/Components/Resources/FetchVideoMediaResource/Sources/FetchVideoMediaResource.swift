@@ -291,19 +291,24 @@ private func streamingVideoHeaderLength(dataCount: Int, streamingHeaderEnd: Atom
 
 private let throttlingContext = FetchVideoLibraryMediaResourceContext()
 
-private func finishStoryVideoExport(
+private func isLivePhotoVideoExport(paths: [String], isStory: Bool) -> Bool {
+    guard !isStory, paths.count == 1, let path = paths.first else { return false }
+    return URL(fileURLWithPath: path).deletingLastPathComponent().lastPathComponent == "convertedLivePhotos"
+}
+
+private func finishFinalizedVideoExport(
     _ file: EngineTempBoxFile,
-    values: MediaEditorValues,
+    logTag: String,
     subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>
 ) {
     var information = stat()
     guard stat(file.path, &information) == 0, information.st_size > 0 else {
         EngineTempBox.shared.dispose(file)
-        Logger.shared.log("StoryUpload", "Export finished without a readable video file")
+        Logger.shared.log(logTag, "Export finished without a readable video file")
         subscriber.putError(.generic)
         return
     }
-    Logger.shared.log("StoryUpload", "Video file ready: \(information.st_size) bytes")
+    Logger.shared.log(logTag, "Video file ready: \(information.st_size) bytes")
     subscriber.putNext(.moveTempFile(file: file))
     subscriber.putCompletion()
 }
@@ -351,7 +356,7 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
                     let statusDisposable = videoExport.status.start(next: { status in
                         switch status {
                         case .completed:
-                            finishStoryVideoExport(tempFile, values: mediaEditorValues, subscriber: subscriber)
+                            finishFinalizedVideoExport(tempFile, logTag: "StoryUpload", subscriber: subscriber)
                         case .failed:
                             EngineTempBox.shared.dispose(tempFile)
                             Logger.shared.log("StoryUpload", "Image-to-video export failed")
@@ -436,7 +441,7 @@ public func fetchVideoLibraryMediaResource(postbox: Postbox, resource: VideoLibr
                             switch status {
                             case .completed:
                                 if isStory {
-                                    finishStoryVideoExport(tempFile, values: mediaEditorValues, subscriber: subscriber)
+                                    finishFinalizedVideoExport(tempFile, logTag: "StoryUpload", subscriber: subscriber)
                                     return
                                 }
                                 var value = stat()
@@ -640,6 +645,12 @@ public func fetchLocalFileVideoMediaResource(postbox: Postbox, resource: LocalFi
             
             var configuration = recommendedVideoExportConfiguration(values: mediaEditorValues, duration: duration, frameRate: 30.0)
             configuration.useStreamingWriter = isStory ? useStreamingStoryVideoWriter : useStreamingChatVideoWriter
+            // The paired clip is short. Hand off a finalized MP4 in one operation
+            // so the uploader never sees provisional headers or an incomplete file.
+            let pairedClip = isLivePhotoVideoExport(paths: filteredPaths, isStory: isStory)
+            if pairedClip {
+                configuration.useStreamingWriter = false
+            }
             let videoExport = MediaEditorVideoExport(postbox: postbox, subject: subject, configuration: configuration, outputPath: tempFile.path)
             let streamingHeaderEnd = Atomic<Int64>(value: 0)
             let streamingMinimumSize = isStory ? 0 : streamingChatVideoUploadMinimumSize
@@ -650,8 +661,8 @@ public func fetchLocalFileVideoMediaResource(postbox: Postbox, resource: LocalFi
             let statusDisposable = videoExport.status.start(next: { status in
                 switch status {
                 case .completed:
-                    if isStory {
-                        finishStoryVideoExport(tempFile, values: mediaEditorValues, subscriber: subscriber)
+                    if isStory || pairedClip {
+                        finishFinalizedVideoExport(tempFile, logTag: isStory ? "StoryUpload" : "LivePhoto", subscriber: subscriber)
                         return
                     }
                     var value = stat()

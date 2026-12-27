@@ -2196,6 +2196,9 @@ public final class PendingMessageManager {
                                 return
                             }
                         }
+                        if message.media.contains(where: { ($0 as? TelegramMediaImage)?.video != nil }) {
+                            Logger.shared.log("LivePhoto", "Send rejected (\(livePhotoRPCFailure(error)))")
+                        }
                         strongSelf.notifyMessageFailure(ids: [messageId], code: error.errorDescription)
                         let _ = failMessages(postbox: postbox, ids: [messageId], errorCode: error.errorDescription).start()
                     }
