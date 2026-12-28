@@ -613,16 +613,22 @@ def check_player_controls(tree):
 
 def round_video_playback(sim):
     screen = "chat:user:1003"
-    sim.launch_screen(screen, sim.appearance, "--ui-test-playback", "--ui-test-inspect-player")
+    sim.launch_screen(screen, sim.appearance, "--ui-test-playback")
     marker = sim.marker("ui-test-playback.done")
     x, y, width, height = frame(sim.wait("incoming round video", lambda node:
         (node.get("AXUniqueId") or "").startswith("message.") and frame(node)[3] > 100))
     sim.tap_at(x + min(width / 2, height / 2 + 12), y + height / 2)
     check_playback(sim, marker, screen, "round-video")
+    toggle = has_id("media.header.playPause")
+    sim.tap("pause the playing round video", lambda node: toggle(node) and has_label("Pause")(node))
+    paused = lambda node: toggle(node) and has_label("Play")(node)
+    sim.wait("round video paused in the chat", paused)
+    sim.snapshot(f"{sim.appearance}-round-video-paused")
     go_back(sim)
     sim.wait("chat list while the recording is paused", MARIA)
     close = has_id("media.header.close")
     sim.wait("mini-player after leaving the chat", close)
+    sim.wait("mini-player remains paused", paused)
     time.sleep(0.5)
     check_player_controls(sim.screen())
     sim.snapshot(f"{sim.appearance}-mini-player")

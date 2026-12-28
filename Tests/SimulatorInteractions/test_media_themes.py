@@ -278,12 +278,27 @@ class MediaAndThemes(unittest.TestCase):
         manager = source("submodules/AccountContext/Sources/MediaManager.swift")
         self.assertIn("UInt32(bitPattern: messageId)", manager)
 
-    def test_inspection_pauses_outside_playback_callback(self):
-        from pathlib import Path
-        source = (Path(__file__).resolve().parents[2] / "submodules/TelegramUI/Sources/UITestScreens.swift").read_text()
-        callback = source.split("|> take(1)).startStandalone(next:", 1)[1].split("        })", 1)[0]
-        queued = callback.split("Queue.mainQueue().async {", 1)[1]
-        self.assertLess(queued.index("playlistControl(.playback(.pause)"), queued.index("ui-test-playback.done"))
+    def test_round_video_pause_uses_the_visible_player(self):
+        from unittest.mock import Mock, patch
+        from tools import simulator_interactions as qa
+
+        screens = source("submodules/TelegramUI/Sources/UITestScreens.swift")
+        self.assertNotIn("playlistControl(.playback(.pause)", screens)
+        sim = Mock(appearance="light")
+        sim.wait.return_value = {"frame": {"x": 0, "y": 100, "width": 200, "height": 180}}
+        with patch.object(qa, "check_playback"), patch.object(qa, "go_back"), patch.object(qa, "check_player_controls"):
+            qa.round_video_playback(sim)
+        pause = sim.tap.call_args_list[0].args[1]
+        playing = {"AXIdentifier": "media.header.playPause", "AXLabel": "Pause"}
+        paused = dict(playing, AXLabel="Play")
+        self.assertTrue(pause(playing))
+        self.assertFalse(pause(paused))
+        self.assertFalse(pause(dict(playing, AXIdentifier="other")))
+        checks = [call.args[1] for call in sim.wait.call_args_list if "paused" in call.args[0] and "list" not in call.args[0]]
+        self.assertEqual(len(checks), 2)
+        for check in checks:
+            self.assertTrue(check(paused))
+            self.assertFalse(check(playing))
 
     def test_round_video_tap_matches_upstream_fetch_and_toggle(self):
         video = source("submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Sources/ChatMessageInteractiveInstantVideoNode.swift")

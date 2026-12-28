@@ -53,14 +53,9 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             return state.status.soundEnabled && state.status.timestamp >= 0.5 && abs(state.status.duration - 8.0) < 0.5
         }
         |> take(1)).startStandalone(next: { _ in
-            // A synchronous pause publishes another player state while take(1)
-            // is still delivering the first one. Let delivery unwind first.
-            Queue.mainQueue().async {
-                if !isMusic && arguments.contains("--ui-test-inspect-player") {
-                    context.sharedContext.mediaManager.playlistControl(.playback(.pause), type: .voice)
-                }
-                try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-playback.done"), options: .atomic)
-            }
+            // Report playback independently. The simulator taps the actual pause
+            // control and checks its state before navigating back to the chat list.
+            try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-playback.done"), options: .atomic)
         })
     }
     #endif
