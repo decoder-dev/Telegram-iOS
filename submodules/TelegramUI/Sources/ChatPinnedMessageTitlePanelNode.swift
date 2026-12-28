@@ -33,8 +33,17 @@ private enum PinnedMessageAnimation {
     case slideToBottom
 }
 
+private func pinnedControlFrame(width: CGFloat, height: CGFloat, safeRight: CGFloat, actionWidth: CGFloat?) -> CGRect {
+    let targetWidth = max(44.0, actionWidth ?? 0.0)
+    let margin: CGFloat = actionWidth == nil ? 6.0 : 10.0
+    return CGRect(x: max(0.0, width - safeRight - margin - targetWidth), y: 0.0, width: targetWidth, height: height)
+}
+
 private final class ButtonsContainerNode: ASDisplayNode {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !self.isHidden, self.alpha > 0.01, self.isUserInteractionEnabled else {
+            return nil
+        }
         if let subnodes = self.subnodes {
             for subnode in subnodes {
                 if let result = subnode.view.hitTest(self.view.convert(point, to: subnode.view), with: event) {
@@ -69,13 +78,16 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
     private let actionButtonBackgroundNode: ASImageNode
     /// The button's custom-emoji label (`ReplyMarkupButton.Style.iconFileId`).
     private var actionButtonIcon: ComponentView<Empty>?
-    private var actionButtonIconFileId: Int64?
     
     private let imageNode: TransformImageNode
     private let imageNodeContainer: ASDisplayNode
     /// The text line's placeholder while the panel is a skeleton (a channel's cached pinned id, before its pinned
     /// list has loaded).
     private let skeletonNode: ShimmerEffectNode
+    private var reduceMotion: Bool {
+        return UIAccessibility.isReduceMotionEnabled || self.context.sharedContext.currentPresentationData.with({ $0.reduceMotion })
+    }
+
     private var isSkeleton: Bool = false
 
     private var currentLayout: (CGFloat, CGFloat, CGFloat)?
@@ -124,23 +136,26 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         self.animationRenderer = animationRenderer
         
         self.tapButton = HighlightTrackingButtonNode()
+        self.tapButton.isAccessibilityElement = true
         
         self.buttonsContainer = ButtonsContainerNode()
         
         self.closeButton = HighlightableButtonNode()
-        self.closeButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -8.0, bottom: -8.0, right: -8.0)
+        self.closeButton.isAccessibilityElement = true
         self.closeButton.displaysAsynchronously = false
         
         self.actionButton = HighlightableButtonNode()
+        self.actionButton.isAccessibilityElement = true
         self.actionButton.isHidden = true
         self.actionButtonTitleNode = ImmediateTextNode()
+        self.actionButtonTitleNode.maximumNumberOfLines = 1
         self.actionButtonTitleNode.isHidden = true
         self.actionButtonBackgroundNode = ASImageNode()
         self.actionButtonBackgroundNode.isHidden = true
         self.actionButtonBackgroundNode.displaysAsynchronously = false
         
         self.listButton = HighlightableButtonNode()
-        self.listButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -8.0, bottom: -8.0, right: -8.0)
+        self.listButton.isAccessibilityElement = true
         self.listButton.displaysAsynchronously = false
         
         self.activityIndicatorContainer = ASDisplayNode()
@@ -168,6 +183,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         self.textNode = TextNodeWithEntities()
         self.textNode.textNode.displaysAsynchronously = false
         self.textNode.textNode.isUserInteractionEnabled = false
+        self.contentTextContainer.accessibilityElementsHidden = true
         
         self.imageNode = TransformImageNode()
         self.imageNode.contentAnimations = [.subsequentUpdates]
@@ -266,6 +282,8 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
     }
     
     override func updateLayout(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition, interfaceState: ChatPresentationInterfaceState) -> LayoutResult {
+        let reduceMotion = self.reduceMotion
+        let transition: ContainedViewLayoutTransition = reduceMotion ? .immediate : transition
         let fontSize = interfaceState.fontSize.baseDisplaySize
         let fontChanged = self.lastPanelFontSize != fontSize
         self.lastPanelFontSize = fontSize
@@ -384,81 +402,18 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
             displayListButton = true
         }
         
-        if displayCloseButton != !self.closeButton.isHidden {
-            if transition.isAnimated {
-                if displayCloseButton {
-                    self.closeButton.isHidden = false
-                    self.closeButton.layer.removeAllAnimations()
-                    
-                    self.closeButton.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                    self.closeButton.layer.animateScale(from: 0.01, to: 1.0, duration: 0.2)
-                } else {
-                    self.closeButton.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak self] completed in
-                        guard let strongSelf = self, completed else {
-                            return
-                        }
-                        strongSelf.closeButton.isHidden = true
-                        strongSelf.closeButton.layer.removeAllAnimations()
-                    })
-                    self.closeButton.layer.animateScale(from: 1.0, to: 0.01, duration: 0.2, removeOnCompletion: false)
-                }
-            } else {
-                self.closeButton.isHidden = !displayCloseButton
-                self.closeButton.layer.removeAllAnimations()
-            }
-        }
-        if displayListButton != !self.listButton.isHidden {
-            if transition.isAnimated {
-                if displayListButton {
-                    self.listButton.isHidden = false
-                    self.listButton.layer.removeAllAnimations()
-                    
-                    self.listButton.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                    self.listButton.layer.animateScale(from: 0.01, to: 1.0, duration: 0.2)
-                } else {
-                    self.listButton.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak self] completed in
-                        guard let strongSelf = self, completed else {
-                            return
-                        }
-                        strongSelf.listButton.isHidden = true
-                        strongSelf.listButton.layer.removeAllAnimations()
-                    })
-                    self.listButton.layer.animateScale(from: 1.0, to: 0.01, duration: 0.2, removeOnCompletion: false)
-                }
-            } else {
-                self.listButton.isHidden = !displayListButton
-                self.listButton.layer.removeAllAnimations()
-            }
-        }
-        
-        let rightInset: CGFloat = 18.0 + rightInset
-        
-        var tapButtonRightInset: CGFloat = rightInset
-        
-        let buttonsContainerSize = CGSize(width: 16.0, height: panelHeight)
-        self.buttonsContainer.frame = CGRect(origin: CGPoint(x: width - buttonsContainerSize.width - rightInset - 4.0, y: 0.0), size: buttonsContainerSize)
-        
-        let closeButtonSize = self.closeButton.measure(CGSize(width: 100.0, height: 100.0))
-        
+        // Swap the live controls synchronously, including during rapid pin changes.
+        self.closeButton.isHidden = !displayCloseButton
+        self.listButton.isHidden = !displayListButton
+
+        let safeRight = rightInset
+        let rightInset: CGFloat = 18.0 + safeRight
+        let controlFrame = pinnedControlFrame(width: width, height: panelHeight, safeRight: safeRight, actionWidth: nil)
+        self.buttonsContainer.frame = controlFrame
+        var tapButtonRightInset = displayCloseButton || displayListButton ? width - controlFrame.minX : rightInset
+
         if let actionTitle {
-            var actionButtonTransition = transition
-            var animateButtonIn = false
-            if self.actionButton.isHidden {
-                actionButtonTransition = .immediate
-                animateButtonIn = true
-            } else if transition.isAnimated, messageUpdated, actionTitle != self.actionButtonTitleNode.attributedText?.string || actionIconFileId != self.actionButtonIconFileId {
-                if let buttonSnapshot = self.actionButton.view.snapshotView(afterScreenUpdates: false) {
-                    animateButtonIn = true
-                    buttonSnapshot.frame = self.actionButton.frame
-                    self.actionButton.view.superview?.insertSubview(buttonSnapshot, belowSubview: self.actionButton.view)
-                    
-                    buttonSnapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak buttonSnapshot] _ in
-                        buttonSnapshot?.removeFromSuperview()
-                    })
-                    buttonSnapshot.layer.animateScale(from: 1.0, to: 0.01, duration: 0.2)
-                }
-            }
-            
+            let actionButtonTransition = ContainedViewLayoutTransition.immediate
             self.actionButton.isHidden = false
             self.actionButtonBackgroundNode.isHidden = false
             self.actionButtonTitleNode.isHidden = false
@@ -478,21 +433,24 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
                 attributedTitle = NSAttributedString(string: actionTitle, font: Font.with(size: actionTitleFontSize, design: .round, weight: .semibold, traits: [.monospacedNumbers]), textColor:  interfaceState.theme.list.itemCheckColors.foregroundColor)
             }
             self.actionButtonTitleNode.attributedText = attributedTitle
-            self.actionButton.accessibilityLabel = actionTitle
+            self.actionButton.accessibilityLabel = actionTitle.isEmpty ? interfaceState.strings.Conversation_LinkDialogOpen : actionTitle
             self.actionButton.accessibilityTraits = [.button]
             
-            var actionButtonTitleSize = self.actionButtonTitleNode.updateLayout(CGSize(width: actionIconFileId != nil ? 150.0 - ChatPinnedPanelActionButtonLayout.iconSize.width - ChatPinnedPanelActionButtonLayout.iconSpacing : 150.0, height: .greatestFiniteMagnitude))
+            let iconWidth = actionIconFileId == nil ? 0.0 : ChatPinnedPanelActionButtonLayout.iconSize.width + ChatPinnedPanelActionButtonLayout.iconSpacing
+            let titleWidth = max(0.0, min(150.0, floor((width - leftInset - safeRight) * 0.45) - 20.0) - iconWidth)
+            var actionButtonTitleSize = self.actionButtonTitleNode.updateLayout(CGSize(width: titleWidth, height: .greatestFiniteMagnitude))
             if actionTitle.isEmpty {
                 // An emoji-only label.
                 actionButtonTitleSize = CGSize()
             }
             let actionButtonLayout = chatPinnedPanelActionButtonLayout(titleSize: actionButtonTitleSize, titleHasRTL: self.actionButtonTitleNode.cachedLayout?.hasRTL ?? false, hasIcon: actionIconFileId != nil)
-            let actionButtonFrame = CGRect(origin: CGPoint(x: buttonsContainerSize.width + 11.0 - actionButtonLayout.size.width, y: floor((panelHeight - actionButtonLayout.size.height) / 2.0)), size: actionButtonLayout.size)
-            actionButtonTransition.updateFrame(node: self.actionButton, frame: actionButtonFrame)
-            actionButtonTransition.updateFrame(node: self.actionButtonBackgroundNode, frame: CGRect(origin: CGPoint(), size: actionButtonFrame.size))
-            actionButtonTransition.updateFrame(node: self.actionButtonTitleNode, frame: actionButtonLayout.titleFrame)
-            
-            self.actionButtonIconFileId = actionIconFileId
+            let target = pinnedControlFrame(width: width, height: panelHeight, safeRight: safeRight, actionWidth: actionButtonLayout.size.width)
+            self.buttonsContainer.frame = target
+            let pill = CGRect(x: floor((target.width - actionButtonLayout.size.width) * 0.5), y: floor((panelHeight - actionButtonLayout.size.height) * 0.5), width: actionButtonLayout.size.width, height: actionButtonLayout.size.height)
+            actionButtonTransition.updateFrame(node: self.actionButton, frame: CGRect(origin: .zero, size: target.size))
+            actionButtonTransition.updateFrame(node: self.actionButtonBackgroundNode, frame: pill)
+            actionButtonTransition.updateFrame(node: self.actionButtonTitleNode, frame: actionButtonLayout.titleFrame.offsetBy(dx: pill.minX, dy: pill.minY))
+
             if let actionIconFileId, let iconFrame = actionButtonLayout.iconFrame {
                 let icon: ComponentView<Empty>
                 var iconTransition = actionButtonTransition
@@ -522,7 +480,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
                             themeColor: interfaceState.theme.list.itemCheckColors.foregroundColor,
                             loopMode: .forever
                         ),
-                        isVisibleForAnimations: true,
+                        isVisibleForAnimations: !reduceMotion && self.context.sharedContext.energyUsageSettings.loopEmoji,
                         action: nil
                     )),
                     environment: {},
@@ -533,45 +491,29 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
                         iconView.isUserInteractionEnabled = false
                         self.actionButton.view.addSubview(iconView)
                     }
-                    iconTransition.updateFrame(view: iconView, frame: iconFrame)
+                    iconTransition.updateFrame(view: iconView, frame: iconFrame.offsetBy(dx: pill.minX, dy: pill.minY))
                 }
             } else if let icon = self.actionButtonIcon {
                 self.actionButtonIcon = nil
                 icon.view?.removeFromSuperview()
             }
             
-            tapButtonRightInset = 18.0 + actionButtonFrame.width
+            tapButtonRightInset = width - target.minX
             
-            if animateButtonIn {
-                self.actionButton.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                self.actionButton.layer.animateScale(from: 0.01, to: 1.0, duration: 0.2)
-            }
         } else if !self.actionButton.isHidden {
             self.actionButton.isHidden = true
             self.actionButtonBackgroundNode.isHidden = true
             self.actionButtonTitleNode.isHidden = true
             
-            if transition.isAnimated {
-                if let buttonSnapshot = self.actionButton.view.snapshotView(afterScreenUpdates: false) {
-                    buttonSnapshot.frame = self.actionButton.frame
-                    self.actionButton.view.superview?.insertSubview(buttonSnapshot, belowSubview: self.actionButton.view)
-                    
-                    buttonSnapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak buttonSnapshot] _ in
-                        buttonSnapshot?.removeFromSuperview()
-                    })
-                    buttonSnapshot.layer.animateScale(from: 1.0, to: 0.01, duration: 0.2)
-                }
-            }
-            
             // A hidden emoji would keep animating.
-            self.actionButtonIconFileId = nil
             if let icon = self.actionButtonIcon {
                 self.actionButtonIcon = nil
                 icon.view?.removeFromSuperview()
             }
         }
         
-        transition.updateFrame(node: self.closeButton, frame: CGRect(origin: CGPoint(x: buttonsContainerSize.width - closeButtonSize.width + 1.0, y: floor((panelHeight - closeButtonSize.height) * 0.5)), size: closeButtonSize))
+        _ = self.closeButton.measure(controlFrame.size)
+        self.closeButton.frame = CGRect(origin: .zero, size: controlFrame.size)
         // closePressed unpins for a member who can manage pins, and hides the panel for everyone else.
         if let controller = self.interfaceInteraction?.chatController() as? ChatControllerImpl, controller.canManagePin() {
             self.closeButton.accessibilityLabel = interfaceState.strings.Conversation_Unpin
@@ -582,14 +524,14 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         self.listButton.accessibilityLabel = interfaceState.strings.Chat_PinnedListPreview_ShowAllMessages
         self.listButton.accessibilityTraits = [.button]
         
-        let listButtonSize = self.listButton.measure(CGSize(width: 100.0, height: 100.0))
-        transition.updateFrame(node: self.listButton, frame: CGRect(origin: CGPoint(x: buttonsContainerSize.width - listButtonSize.width + 4.0, y: floor((panelHeight - listButtonSize.height) * 0.5)), size: listButtonSize))
+        _ = self.listButton.measure(controlFrame.size)
+        self.listButton.frame = CGRect(origin: .zero, size: controlFrame.size)
         
         let indicatorSize = CGSize(width: 22.0, height: 22.0)
-        transition.updateFrame(node: self.activityIndicatorContainer, frame: CGRect(origin: CGPoint(x: width - rightInset - indicatorSize.width + 5.0, y: floor((panelHeight - indicatorSize.height) * 0.5)), size: indicatorSize))
+        transition.updateFrame(node: self.activityIndicatorContainer, frame: CGRect(origin: CGPoint(x: self.buttonsContainer.frame.midX - indicatorSize.width * 0.5, y: floor((panelHeight - indicatorSize.height) * 0.5)), size: indicatorSize))
         transition.updateFrame(node: self.activityIndicator, frame: CGRect(origin: CGPoint(), size: indicatorSize))
         
-        self.tapButton.frame = CGRect(origin: CGPoint(), size: CGSize(width: width - tapButtonRightInset, height: panelHeight))
+        self.tapButton.frame = CGRect(origin: CGPoint(), size: CGSize(width: max(0.0, width - tapButtonRightInset), height: panelHeight))
         
         self.clippingContainer.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: panelHeight))
         self.contentContainer.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: panelHeight))
@@ -621,7 +563,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
             
             if let currentMessage = self.currentMessage, let currentLayout = self.currentLayout {
                 self.dustNode?.update(revealed: false, animated: false)
-                self.enqueueTransition(width: currentLayout.0, panelHeight: panelHeight, leftInset: currentLayout.1, rightInset: currentLayout.2, transition: wasSkeleton ? .animated(duration: 0.2, curve: .easeInOut) : (messageUpdated ? .immediate : transition), animation: messageUpdatedAnimation, pinnedMessage: currentMessage, theme: interfaceState.theme, strings: interfaceState.strings, nameDisplayOrder: interfaceState.nameDisplayOrder, dateTimeFormat: interfaceState.dateTimeFormat, accountPeerId: self.context.account.peerId, firstTime: previousMessageWasNil, isReplyThread: isReplyThread, translateToLanguage: translateToLanguage?.toLang, fromSkeleton: wasSkeleton, fontSize: interfaceState.fontSize.baseDisplaySize)
+                self.enqueueTransition(width: currentLayout.0, panelHeight: panelHeight, leftInset: currentLayout.1, rightInset: currentLayout.2, transition: wasSkeleton && !reduceMotion ? .animated(duration: 0.2, curve: .easeInOut) : (messageUpdated ? .immediate : transition), animation: reduceMotion ? nil : messageUpdatedAnimation, pinnedMessage: currentMessage, theme: interfaceState.theme, strings: interfaceState.strings, nameDisplayOrder: interfaceState.nameDisplayOrder, dateTimeFormat: interfaceState.dateTimeFormat, accountPeerId: self.context.account.peerId, firstTime: previousMessageWasNil, isReplyThread: isReplyThread, translateToLanguage: translateToLanguage?.toLang, fromSkeleton: wasSkeleton && !reduceMotion, fontSize: interfaceState.fontSize.baseDisplaySize)
             } else if isSkeleton {
                 self.applySkeleton(width: width, panelHeight: panelHeight, leftInset: leftInset, rightInset: rightInset, theme: interfaceState.theme, strings: interfaceState.strings, fontSize: interfaceState.fontSize.baseDisplaySize)
             }
@@ -713,7 +655,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
     }
     
     private func updateIsLoading(isLoading: Bool) {
-        let transition: ContainedViewLayoutTransition = .animated(duration: 0.2, curve: .easeInOut)
+        let transition: ContainedViewLayoutTransition = self.reduceMotion ? .immediate : .animated(duration: 0.2, curve: .easeInOut)
         if isLoading {
             if self.activityIndicator.alpha.isZero {
                 transition.updateAlpha(node: self.activityIndicator, alpha: 1.0)
@@ -787,8 +729,8 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         
         let textRightInset: CGFloat = 0.0
         
-        if !self.actionButton.isHidden {
-            rightInset += self.actionButton.bounds.width - 14.0
+        if !self.actionButton.isHidden || !self.closeButton.isHidden || !self.listButton.isHidden {
+            rightInset = max(rightInset, width - self.buttonsContainer.frame.minX + 6.0)
         }
         
         var updatedMediaReference: AnyMediaReference?
@@ -919,10 +861,11 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
                 updateImageSignal = .single({ _ in return nil })
             }
         }
-        let (titleLayout, titleApply) = makeTitleLayout(CGSize(width: width - textLineInset - contentLeftInset - rightInset - textRightInset, height: CGFloat.greatestFiniteMagnitude), .zero, titleStrings)
+        let (titleLayout, titleApply) = makeTitleLayout(CGSize(width: max(1.0, width - textLineInset - contentLeftInset - rightInset - textRightInset), height: CGFloat.greatestFiniteMagnitude), .zero, titleStrings)
         
         let (textString, _, isText) = descriptionStringForMessage(contentSettings: context.currentContentSettings.with { $0 }, message: EngineMessage(message), strings: strings, nameDisplayOrder: nameDisplayOrder, dateTimeFormat: dateTimeFormat, accountPeerId: accountPeerId)
         
+        var hasTextSpoiler = false
         let messageText: NSAttributedString
         let textFont = Font.regular(floor(fontSize * 15.0 / 17.0))
         if let giveaway {
@@ -954,7 +897,10 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
             
             let entities = messageEntities.filter { entity in
                 switch entity.type {
-                case .Spoiler, .CustomEmoji:
+                case .Spoiler:
+                    hasTextSpoiler = true
+                    return true
+                case .CustomEmoji:
                     return true
                 default:
                     return false
@@ -972,7 +918,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
             messageText = renderInstantPagePreviewIcons(mutableTextString, font: textFont, textColor: textColor)
         }
         
-        let textConstrainedSize = CGSize(width: width - textLineInset - contentLeftInset - rightInset - textRightInset - 10.0, height: CGFloat.greatestFiniteMagnitude)
+        let textConstrainedSize = CGSize(width: max(1.0, width - textLineInset - contentLeftInset - rightInset - textRightInset - 10.0), height: CGFloat.greatestFiniteMagnitude)
         let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: messageText, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets(top: 2.0, left: 0.0, bottom: 2.0, right: 0.0)))
         
         let spoilerTextLayoutAndApply: (TextNodeLayout, (TextNodeWithEntities.Arguments?) -> TextNodeWithEntities)?
@@ -993,7 +939,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
                 return string.string
             }
         }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
-        strongSelf.tapButton.accessibilityValue = messageText.string
+        strongSelf.tapButton.accessibilityValue = hasTextSpoiler || !textLayout.spoilers.isEmpty ? strings.TextFormat_Spoiler : messageText.string
         if !strongSelf.isSkeleton {
             strongSelf.tapButton.accessibilityTraits = [.button]
         }

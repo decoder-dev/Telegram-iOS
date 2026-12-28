@@ -19,9 +19,17 @@ private func normalizeValue(_ value: CGFloat) -> CGFloat {
     return round(value * 10.0) / 10.0
 }
 
+private func mediaHeaderFonts(fontSize: CGFloat) -> (UIFont, UIFont) {
+    let titleSize = max(12.0, floor(fontSize * 13.0 / 17.0))
+    let subtitleSize = max(11.0, floor(fontSize * 11.0 / 17.0))
+    if UIAccessibility.isBoldTextEnabled {
+        return (Font.semibold(titleSize), Font.medium(subtitleSize))
+    }
+    return (Font.medium(titleSize), Font.regular(subtitleSize))
+}
+
 func mediaHeaderHeight(fontSize: CGFloat) -> CGFloat {
-    let title = Font.regular(floor(fontSize * 12.0 / 17.0))
-    let subtitle = Font.regular(floor(fontSize * 10.0 / 17.0))
+    let (title, subtitle) = mediaHeaderFonts(fontSize: fontSize)
     return max(44.0, ceil(title.lineHeight) + ceil(subtitle.lineHeight) + 9.0)
 }
 
@@ -54,8 +62,8 @@ private class MediaHeaderItemNode: ASDisplayNode {
     }
     
     func updateLayout(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, fontSize: CGFloat, playbackItem: SharedMediaPlaylistItem?, transition: ContainedViewLayoutTransition) -> (NSAttributedString?, NSAttributedString?, Bool) {
-        let titleFont = Font.regular(floor(fontSize * 12.0 / 17.0))
-        let subtitleFont = Font.regular(floor(fontSize * 10.0 / 17.0))
+        let subtitleColor = UIAccessibility.isDarkerSystemColorsEnabled ? theme.rootController.navigationBar.primaryTextColor : theme.rootController.navigationBar.secondaryTextColor
+        let (titleFont, subtitleFont) = mediaHeaderFonts(fontSize: fontSize)
         var rateButtonHidden = false
         var titleString: NSAttributedString?
         var subtitleString: NSAttributedString?
@@ -67,7 +75,7 @@ private class MediaHeaderItemNode: ASDisplayNode {
                     let subtitleText: String = performer ?? strings.MediaPlayer_UnknownArtist
                     
                     titleString = NSAttributedString(string: titleText, font: titleFont, textColor: theme.rootController.navigationBar.primaryTextColor)
-                    subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: theme.rootController.navigationBar.secondaryTextColor)
+                    subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: subtitleColor)
                 case let .voice(author, peer):
                     rateButtonHidden = false
                     let titleText: String = author?.displayTitle(strings: strings, displayOrder: nameDisplayOrder) ?? ""
@@ -87,7 +95,7 @@ private class MediaHeaderItemNode: ASDisplayNode {
                     }
                     
                     titleString = NSAttributedString(string: titleText, font: titleFont, textColor: theme.rootController.navigationBar.primaryTextColor)
-                    subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: theme.rootController.navigationBar.secondaryTextColor)
+                    subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: subtitleColor)
                 case let .instantVideo(author, peer, timestamp):
                     rateButtonHidden = false
                     let titleText: String = author?.displayTitle(strings: strings, displayOrder: nameDisplayOrder) ?? ""
@@ -109,7 +117,7 @@ private class MediaHeaderItemNode: ASDisplayNode {
                     }
                     
                     titleString = NSAttributedString(string: titleText, font: titleFont, textColor: theme.rootController.navigationBar.primaryTextColor)
-                    subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: theme.rootController.navigationBar.secondaryTextColor)
+                    subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: subtitleColor)
             }
         }
         let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
@@ -192,7 +200,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
             self.rateButton.accessibilityHint = self.strings.VoiceOver_Media_PlaybackRateChange
             self.rateButton.accessibilityValue = playbackBaseRate.stringValue
             
-             self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.theme.rootController.navigationBar.secondaryTextColor)))
+            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.theme.rootController.navigationBar.primaryTextColor)))
         }
     }
     
@@ -353,6 +361,9 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.scrollNode.view.showsHorizontalScrollIndicator = false
         self.scrollNode.view.showsVerticalScrollIndicator = false
         self.scrollNode.view.scrollsToTop = false
+        // The current track is exposed once, separately from the paged neighbours.
+        self.scrollNode.view.accessibilityElementsHidden = true
+        self.accessibilityAreaNode.view.accessibilityIdentifier = "media.header.title"
         
         let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
         self.tapRecognizer = tapRecognizer
@@ -396,7 +407,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.scrubbingNode.updateContent(.standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: self.theme.chat.inputPanel.panelControlColor, bufferingColor: self.theme.chat.inputPanel.panelControlColor.withAlphaComponent(0.5), chapters: []))
         
         if let playbackBaseRate = self.playbackBaseRate {
-            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.theme.rootController.navigationBar.secondaryTextColor)))
+            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.theme.rootController.navigationBar.primaryTextColor)))
         }
         if let (size, leftInset, rightInset) = self.validLayout {
             self.updateLayout(size: size, leftInset: leftInset, rightInset: rightInset, transition: .immediate)
@@ -429,6 +440,22 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.rateButton.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
     }
     
+    @objc private func previousTrack(_ action: UIAccessibilityCustomAction) -> Bool {
+        guard self.playbackItems?.1 != nil, let playPrevious = self.playPrevious else {
+            return false
+        }
+        playPrevious()
+        return true
+    }
+
+    @objc private func nextTrack(_ action: UIAccessibilityCustomAction) -> Bool {
+        guard self.playbackItems?.2 != nil, let playNext = self.playNext else {
+            return false
+        }
+        playNext()
+        return true
+    }
+
     private func changeTrack() {
         guard let initialContentOffset = self.initialContentOffset, abs(initialContentOffset - self.scrollNode.view.contentOffset.x) > self.scrollNode.view.bounds.width / 2.0 else {
             return
@@ -448,7 +475,17 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         let inset: CGFloat = 45.0 + max(leftInset, rightInset)
         let constrainedSize = CGSize(width: max(1.0, size.width - inset * 2.0), height: size.height)
         let (titleString, subtitleString, rateButtonHidden) = self.currentItemNode.updateLayout(size: constrainedSize, leftInset: leftInset, rightInset: rightInset, theme: self.theme, strings: self.strings, dateTimeFormat: self.dateTimeFormat, nameDisplayOrder: self.nameDisplayOrder, fontSize: self.fontSize, playbackItem: self.playbackItems?.0, transition: transition)
-        self.accessibilityAreaNode.accessibilityLabel = "\(titleString?.string ?? ""). \(subtitleString?.string ?? "")"
+        let label = [titleString?.string, subtitleString?.string].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". ")
+        self.accessibilityAreaNode.isAccessibilityElement = !label.isEmpty
+        self.accessibilityAreaNode.accessibilityLabel = label
+        var actions: [UIAccessibilityCustomAction] = []
+        if self.playbackItems?.1 != nil {
+            actions.append(UIAccessibilityCustomAction(name: self.strings.VoiceOver_Media_PreviousTrack, target: self, selector: #selector(self.previousTrack(_:))))
+        }
+        if self.playbackItems?.2 != nil {
+            actions.append(UIAccessibilityCustomAction(name: self.strings.VoiceOver_Media_NextTrack, target: self, selector: #selector(self.nextTrack(_:))))
+        }
+        self.accessibilityAreaNode.accessibilityCustomActions = actions
         self.rateButton.isHidden = rateButtonHidden
         
         let _ = self.previousItemNode.updateLayout(size: constrainedSize, leftInset: 0.0, rightInset: 0.0, theme: self.theme, strings: self.strings, dateTimeFormat: self.dateTimeFormat, nameDisplayOrder: self.nameDisplayOrder, fontSize: self.fontSize, playbackItem: self.playbackItems?.1, transition: transition)
@@ -670,21 +707,20 @@ private final class PlayPauseIconNode: ManagedAnimationNode {
 }
 
 private func optionsRateImage(rate: String, color: UIColor = .white) -> UIImage? {
-    let isLarge = "".isEmpty
-    return generateImage(isLarge ? CGSize(width: 30.0, height: 30.0) : CGSize(width: 24.0, height: 24.0), rotatedContext: { size, context in
+    return generateImage(CGSize(width: 30.0, height: 30.0), rotatedContext: { size, context in
         UIGraphicsPushContext(context)
 
         context.clear(CGRect(origin: CGPoint(), size: size))
 
-        if let image = generateTintedImage(image: UIImage(bundleImageName: isLarge ? "Chat/Context Menu/Playspeed30" : "Chat/Context Menu/Playspeed24"), color: color) {
+        if let image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Playspeed30"), color: color) {
             image.draw(at: CGPoint(x: 0.0, y: 0.0))
         }
 
-        let string = NSMutableAttributedString(string: rate, font: Font.with(size: isLarge ? 11.0 : 10.0, design: .round, weight: .semibold), textColor: color)
+        let string = NSMutableAttributedString(string: rate, font: Font.with(size: 11.0, design: .round, weight: .semibold), textColor: color)
 
         var offset = CGPoint(x: 1.0, y: 0.0)
         if rate.count >= 3 {
-            if rate == "0.5x" {
+            if rate == "0.5X" {
                 string.addAttribute(.kern, value: -0.8 as NSNumber, range: NSRange(string.string.startIndex ..< string.string.endIndex, in: string.string))
                 offset.x += -0.5
             } else {
@@ -693,11 +729,6 @@ private func optionsRateImage(rate: String, color: UIColor = .white) -> UIImage?
             }
         } else {
             offset.x += -0.3
-        }
-
-        if !isLarge {
-            offset.x *= 0.5
-            offset.y *= 0.5
         }
 
         let boundingRect = string.boundingRect(with: size, options: [], context: nil)

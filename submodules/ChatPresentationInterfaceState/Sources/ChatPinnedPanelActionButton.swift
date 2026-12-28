@@ -51,7 +51,7 @@ public func chatPinnedPanelActionButtonLayout(titleSize: CGSize, titleHasRTL: Bo
             contentWidth += ChatPinnedPanelActionButtonLayout.iconSpacing
         }
     }
-    let size = CGSize(width: max(contentWidth + 20.0, 40.0), height: 28.0)
+    let size = CGSize(width: max(contentWidth + 20.0, 40.0), height: max(28.0, ceil(titleSize.height) + 8.0))
     let contentX = floorToScreenPixels((size.width - contentWidth) / 2.0)
 
     var titleFrame = CGRect(origin: CGPoint(x: contentX, y: floorToScreenPixels((size.height - titleSize.height) / 2.0)), size: titleSize)

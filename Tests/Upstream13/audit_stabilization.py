@@ -246,6 +246,43 @@ for width in [0.0, 44.0, 240.0, 640.0] {
         self.assertNotIn("tip = .textSelection", menu)
         self.assertIn("tip = .messageCopyProtection", menu)
 
+    def test_pin_controls_and_large_rtl_titles_fit(self):
+        pin = read("submodules/TelegramUI/Sources/ChatPinnedMessageTitlePanelNode.swift")
+        action = read("submodules/ChatPresentationInterfaceState/Sources/ChatPinnedPanelActionButton.swift")
+        self.run_fixture([
+            function_body(pin, "private func pinnedControlFrame("),
+            function_body(action, "public struct ChatPinnedPanelActionButtonLayout"),
+            "func floorToScreenPixels(_ value: CGFloat) -> CGFloat { floor(value * 3) / 3 }",
+            function_body(action, "public func chatPinnedPanelActionButtonLayout("),
+        ], """
+for (width, safe) in [(CGFloat(320), CGFloat(0)), (390, 0), (844, 59)] {
+    let side = pinnedControlFrame(width: width, height: 50, safeRight: safe, actionWidth: nil)
+    precondition(side.width >= 44 && side.height >= 44 && side.maxX <= width - safe)
+    for rtl in [true, false] {
+        for h: CGFloat in [18, 24, 32] {
+            let layout = chatPinnedPanelActionButtonLayout(titleSize: CGSize(width: 96, height: h), titleHasRTL: rtl, hasIcon: true)
+            let frame = pinnedControlFrame(width: width, height: 2 * h + 14, safeRight: safe, actionWidth: layout.size.width)
+            let icon = layout.iconFrame!
+            precondition(frame.width >= 44 && frame.height >= layout.size.height)
+            precondition(frame.minX > safe + 100 && frame.maxX <= width - safe)
+            precondition(layout.titleFrame.minY >= 4 && layout.titleFrame.maxY <= layout.size.height - 4)
+            precondition(rtl ? icon.minX > layout.titleFrame.maxX : icon.maxX < layout.titleFrame.minX)
+        }
+    }
+}
+""")
+
+    def test_pin_and_player_voiceover(self):
+        pin = read("submodules/TelegramUI/Sources/ChatPinnedMessageTitlePanelNode.swift")
+        self.assertIn("hasTextSpoiler || !textLayout.spoilers.isEmpty ? strings.TextFormat_Spoiler", pin)
+        self.assertIn("animation: reduceMotion ? nil : messageUpdatedAnimation", pin)
+        player = read("submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/Sources/MediaNavigationAccessoryHeaderNode.swift")
+        for direction, index in [("previous", 1), ("next", 2)]:
+            method = function_body(player, "private func " + direction + "Track(")
+            self.assertIn(f"guard self.playbackItems?.{index} != nil", method)
+            self.assertIn("VoiceOver_Media_" + direction.title() + "Track", player)
+        self.assertIn("self.accessibilityAreaNode.accessibilityCustomActions = actions", player)
+
     def test_pin_grows_with_both_lines(self):
         source = read("submodules/TelegramUI/Sources/ChatPinnedMessageTitlePanelNode.swift")
         helper = function_body(source, "private static func panelHeight(")
