@@ -10,6 +10,28 @@ def source(path):
 
 
 class MediaAndThemes(unittest.TestCase):
+    def test_message_metadata_shares_menu_surface_and_preserves_read_state(self):
+        menu = source("submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift")
+        rows = menu.split("private final class ChatDeleteMessageContextItemNode", 1)[1]
+        self.assertNotIn("theme.contextMenu.itemBackgroundColor", rows)
+        receipt = rows.split("private final class ChatReadReportContextItemNode", 1)[1].split(
+            "final class ChatRateTranscriptionContextItem", 1)[0]
+        update = receipt.split("func updateStats(", 1)[1]
+        self.assertLess(update.index("self.currentStats = stats"), update.index("self.validLayout"))
+        self.assertNotIn("shimmer", receipt.lower())
+        self.assertIn("else if self.item.hasReadReports", receipt)
+        self.assertIn("Conversation_ChecksTooltip_Read", receipt)
+        self.assertIn("self.item.info == nil && self.buttonNode.isUserInteractionEnabled", receipt)
+
+    def test_russian_profile_and_receipt_fallbacks(self):
+        strings = source("submodules/TelegramPresentationData/Sources/PresentationData.swift")
+        self.assertIn('"PeerInfo.SavedMessagesTabTitle": "Избранное"', strings)
+        self.assertIn("[Избранное]()", strings)
+        for kind in ("Edit", "Seen", "Sent"):
+            for when in ("Date", "TodayAt", "YesterdayAt"):
+                key = f"Chat.PrivateMessage{kind}Timestamp.{when}"
+                self.assertRegex(strings, '"' + re.escape(key) + '": "[А-Яа-яёЁ ]+%@"')
+
     def test_message_menu_has_one_heart_and_no_recording_action(self):
         from tools.simulator_interactions import check_message_menu_accessibility
         heart = {"AXIdentifier": "message-reaction.❤️", "AXLabel": "❤️",

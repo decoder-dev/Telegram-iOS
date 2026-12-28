@@ -2659,11 +2659,6 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     actions.insert(.separator, at: 0)
                 }
                 
-                var readStats = readStats
-                if !(hasReadReports || reactionCount != 0) {
-                    readStats = MessageReadStats(reactionCount: 0, peers: [], readTimestamps: [:])
-                }
-
                 actions.insert(.custom(ChatReadReportContextItem(context: context, message: message, hasReadReports: hasReadReports, info: nil, stats: readStats, action: { c, f, stats, customReactionEmojiPacks, firstCustomEmojiReaction in
                     if message.id.peerId.namespace == Namespaces.Peer.CloudUser {
                         if let stats, stats.peers.isEmpty {
@@ -3351,7 +3346,6 @@ private final class ChatDeleteMessageContextItemNode: ASDisplayNode, ContextMenu
     private let getController: () -> ContextControllerProtocol?
     private let actionSelected: (ContextMenuActionResult) -> Void
     
-    private let backgroundNode: ASDisplayNode
     private let textNode: ImmediateTextNode
     private let statusNode: ImmediateTextNode
     private let iconNode: ASImageNode
@@ -3375,9 +3369,6 @@ private final class ChatDeleteMessageContextItemNode: ASDisplayNode, ContextMenu
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
         let subtextFont = Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)
         
-        self.backgroundNode = ASDisplayNode()
-        self.backgroundNode.isAccessibilityElement = false
-        self.backgroundNode.backgroundColor = presentationData.theme.contextMenu.itemBackgroundColor
         
         self.textNode = ImmediateTextNode()
         self.textNode.isAccessibilityElement = false
@@ -3407,7 +3398,6 @@ private final class ChatDeleteMessageContextItemNode: ASDisplayNode, ContextMenu
         
         super.init()
         
-        self.addSubnode(self.backgroundNode)
         self.addSubnode(self.textNode)
         self.addSubnode(self.statusNode)
         self.addSubnode(self.iconNode)
@@ -3482,13 +3472,11 @@ private final class ChatDeleteMessageContextItemNode: ASDisplayNode, ContextMenu
                 transition.updateFrameAdditive(node: self.iconNode, frame: CGRect(origin: CGPoint(x: iconSideInset + 12.0, y: floor((size.height - iconSize.height) / 2.0)), size: iconSize))
             }
             
-            transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
             transition.updateFrame(node: self.buttonNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
         })
     }
     
     func updateTheme(presentationData: PresentationData) {
-        self.backgroundNode.backgroundColor = presentationData.theme.contextMenu.itemBackgroundColor
         
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
         let subtextFont = Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)
@@ -3549,7 +3537,6 @@ private final class ChatMessageAuthorContextItemNode: ASDisplayNode, ContextMenu
     private let getController: () -> ContextControllerProtocol?
     private let actionSelected: (ContextMenuActionResult) -> Void
 
-    private let backgroundNode: ASDisplayNode
     private let placeholderCalculationTextNode: ImmediateTextNode
     private let textNode: ImmediateTextNode
     private let shimmerNode: ShimmerEffectNode
@@ -3569,9 +3556,6 @@ private final class ChatMessageAuthorContextItemNode: ASDisplayNode, ContextMenu
 
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
 
-        self.backgroundNode = ASDisplayNode()
-        self.backgroundNode.isAccessibilityElement = false
-        self.backgroundNode.backgroundColor = presentationData.theme.contextMenu.itemBackgroundColor
 
         self.placeholderCalculationTextNode = ImmediateTextNode()
         self.placeholderCalculationTextNode.attributedText = NSAttributedString(string: presentationData.strings.Conversation_ContextMenuSeen(11), font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
@@ -3593,7 +3577,6 @@ private final class ChatMessageAuthorContextItemNode: ASDisplayNode, ContextMenu
 
         super.init()
 
-        self.addSubnode(self.backgroundNode)
         self.addSubnode(self.shimmerNode)
         self.addSubnode(self.textNode)
         self.addSubnode(self.buttonNode)
@@ -3712,15 +3695,12 @@ private final class ChatMessageAuthorContextItemNode: ASDisplayNode, ContextMenu
             self.shimmerNode.updateAbsoluteRect(self.shimmerNode.frame, within: size)
             transition.updateAlpha(node: self.shimmerNode, alpha: self.peer == nil ? 1.0 : 0.0)
 
-            transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
             transition.updateFrame(node: self.buttonNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
         })
     }
 
     func updateTheme(presentationData: PresentationData) {
         self.presentationData = presentationData
-
-        self.backgroundNode.backgroundColor = presentationData.theme.contextMenu.itemBackgroundColor
 
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
 
@@ -3816,19 +3796,14 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
     private let getController: () -> ContextControllerProtocol?
     private let actionSelected: (ContextMenuActionResult) -> Void
 
-    private let backgroundNode: ASDisplayNode
-    private let placeholderCalculationTextNode: ImmediateTextNode
     private let textNode: ImmediateTextNode
     private var badgeBackground: UIImageView?
     private var badgeText: ImmediateTextNode?
-    private let shimmerNode: ShimmerEffectNode
     private let iconNode: ASImageNode
 
     private let avatarsNode: AnimatedAvatarSetNode
     private let avatarsContext: AnimatedAvatarSetContext
 
-    private let placeholderAvatarsNode: AnimatedAvatarSetNode
-    private let placeholderAvatarsContext: AnimatedAvatarSetContext
 
     private let buttonNode: HighlightTrackingButtonNode
 
@@ -3850,13 +3825,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
 
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
 
-        self.backgroundNode = ASDisplayNode()
-        self.backgroundNode.isAccessibilityElement = false
-        self.backgroundNode.backgroundColor = presentationData.theme.contextMenu.itemBackgroundColor
 
-        self.placeholderCalculationTextNode = ImmediateTextNode()
-        self.placeholderCalculationTextNode.attributedText = NSAttributedString(string: presentationData.strings.Conversation_ContextMenuSeen(11), font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
-        self.placeholderCalculationTextNode.maximumNumberOfLines = 1
 
         self.textNode = ImmediateTextNode()
         self.textNode.isAccessibilityElement = false
@@ -3864,10 +3833,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         self.textNode.displaysAsynchronously = false
         self.textNode.attributedText = NSAttributedString(string: " ", font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
         self.textNode.maximumNumberOfLines = 1
-        self.textNode.alpha = 0.0
 
-        self.shimmerNode = ShimmerEffectNode()
-        self.shimmerNode.clipsToBounds = true
 
         self.buttonNode = HighlightTrackingButtonNode()
         self.buttonNode.isAccessibilityElement = false
@@ -3897,17 +3863,12 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         self.avatarsNode = AnimatedAvatarSetNode()
         self.avatarsContext = AnimatedAvatarSetContext()
 
-        self.placeholderAvatarsNode = AnimatedAvatarSetNode()
-        self.placeholderAvatarsContext = AnimatedAvatarSetContext()
 
         super.init()
 
-        self.addSubnode(self.backgroundNode)
-        self.addSubnode(self.shimmerNode)
         self.addSubnode(self.textNode)
         self.addSubnode(self.iconNode)
         self.addSubnode(self.avatarsNode)
-        self.addSubnode(self.placeholderAvatarsNode)
         self.addSubnode(self.buttonNode)
 
         self.buttonNode.addTarget(self, action: #selector(self.buttonPressed), forControlEvents: .touchUpInside)
@@ -3994,7 +3955,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
                     return
                 }
                 if let value = value {
-                    strongSelf.updateStats(stats: value, transition: .animated(duration: 0.2, curve: .easeInOut))
+                    strongSelf.updateStats(stats: value, transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.2, curve: .easeInOut))
                 }
             })
         }
@@ -4070,11 +4031,11 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             self.buttonNode.isUserInteractionEnabled = self.item.action != nil && (!stats.peers.isEmpty || stats.reactionCount != 0)
         }
 
+        // The first response may arrive before the menu has a frame.
+        self.currentStats = stats
         guard let (calculatedWidth, maximumWidth, size) = self.validLayout else {
             return
         }
-
-        self.currentStats = stats
 
         let (_, apply) = self.layoutRow(constrainedWidth: calculatedWidth, maximumWidth: maximumWidth, constrainedHeight: size.height)
         apply(size, transition)
@@ -4195,7 +4156,16 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser {
                 actualFont = Font.regular(floor(self.presentationData.listsFontSize.baseDisplaySize * 0.8))
             }
-            self.textNode.attributedText = NSAttributedString(string: " ", font: actualFont, textColor: self.presentationData.theme.contextMenu.primaryColor)
+            // The receipt is already known. Only the exact time needs a server response.
+            let summary: String
+            if reactionCount > 0 && self.item.message.id.peerId.namespace != Namespaces.Peer.CloudUser {
+                summary = self.presentationData.strings.Chat_ContextReactionCount(Int32(reactionCount))
+            } else if self.item.hasReadReports {
+                summary = self.presentationData.strings.Conversation_ChecksTooltip_Read
+            } else {
+                summary = self.presentationData.strings.Channel_NotificationLoading
+            }
+            self.textNode.attributedText = NSAttributedString(string: summary, font: actualFont, textColor: self.presentationData.theme.contextMenu.primaryColor)
         }
 
         let spokenText = self.textNode.attributedText?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -4207,17 +4177,22 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
         // A row about the message itself (sent, edited, author) that this width cuts off widens the menu, as far as the
         // menu fits on screen, to show its text whole; every other row, and text this width shows whole, keeps it.
         var rowWidth = calculatedWidth
-        var textWidth = calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0
+        var textWidth = max(1.0, calculatedWidth - textOriginX - rightTextInset)
         if self.item.info != nil, let maximumWidth {
             let naturalTextWidth = self.textNode.updateLayout(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)).width
             let widths = chatReadReportInfoRowWidths(standardWidth: calculatedWidth, maximumWidth: maximumWidth, textOriginX: textOriginX, masterTextWidth: textWidth, naturalTextWidth: naturalTextWidth)
             rowWidth = widths.rowWidth
             textWidth = widths.textWidth
         }
+        let badgeGap: CGFloat = 5.0
+        let badgeInset: CGFloat = 5.0
+        let badgeSpacing = badgeGap + 2.0 * badgeInset
+        if showReadBadge {
+            textWidth = max(1.0, (textWidth - badgeSpacing) * 0.5)
+            self.buttonNode.accessibilityLabel = spokenText + ", " + self.presentationData.strings.Chat_ContextMenuReadDate_ReadAvailableBadge
+        }
         let textSize = self.textNode.updateLayout(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
 
-        let placeholderTextSize = self.placeholderCalculationTextNode.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0, height: .greatestFiniteMagnitude))
-        
         var badgeTextSize: CGSize?
         if showReadBadge {
             let badgeBackground: UIImageView
@@ -4242,7 +4217,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             
             badgeText.attributedText = NSAttributedString(string: self.presentationData.strings.Chat_ContextMenuReadDate_ReadAvailableBadge, font: Font.regular(self.presentationData.listsFontSize.baseDisplaySize * 11.0 / 17.0), textColor: self.presentationData.theme.contextMenu.primaryColor)
             
-            badgeTextSize = badgeText.updateLayout(CGSize(width: calculatedWidth - sideInset - rightTextInset - iconSize.width - 4.0 - textSize.width - 12.0, height: 100.0))
+            badgeTextSize = badgeText.updateLayout(CGSize(width: max(1.0, rowWidth - textOriginX - rightTextInset - textSize.width - badgeSpacing), height: 100.0))
         } else {
             if let badgeBackground = self.badgeBackground {
                 badgeBackground.removeFromSuperview()
@@ -4264,12 +4239,11 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             let textFrame = CGRect(origin: CGPoint(x: textOriginX, y: verticalOrigin), size: textSize)
             
             positionTransition.updateFrameAdditive(node: self.textNode, frame: textFrame)
-            transition.updateAlpha(node: self.textNode, alpha: self.currentStats == nil ? 0.0 : 1.0)
             
             if let badgeTextSize, let badgeText = self.badgeText, let badgeBackground = self.badgeBackground {
-                let backgroundSideInset: CGFloat = 5.0
+                let backgroundSideInset = badgeInset
                 let backgroundVerticalInset: CGFloat = 3.0
-                let badgeTextFrame = CGRect(origin: CGPoint(x: textFrame.maxX + 5.0 + backgroundSideInset, y: textFrame.minY + floor((textFrame.height - badgeTextSize.height) * 0.5)), size: badgeTextSize)
+                let badgeTextFrame = CGRect(origin: CGPoint(x: textFrame.maxX + badgeGap + backgroundSideInset, y: textFrame.minY + floor((textFrame.height - badgeTextSize.height) * 0.5)), size: badgeTextSize)
                 positionTransition.updateFrameAdditive(node: badgeText, frame: badgeTextFrame)
                 transition.updateAlpha(node: badgeText, alpha: self.currentStats == nil ? 0.0 : 1.0)
                 
@@ -4284,27 +4258,6 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
                 transition.updateAlpha(layer: badgeBackground.layer, alpha: self.currentStats == nil ? 0.0 : 1.0)
             }
 
-            let shimmerHeight: CGFloat = 8.0
-
-            self.shimmerNode.frame = CGRect(origin: CGPoint(x: textFrame.minX, y: floor((size.height - shimmerHeight) / 2.0)), size: CGSize(width: placeholderTextSize.width, height: shimmerHeight))
-            self.shimmerNode.cornerRadius = shimmerHeight / 2.0
-            let shimmeringForegroundColor: UIColor
-            let shimmeringColor: UIColor
-            if self.presentationData.theme.overallDarkAppearance {
-                let backgroundColor = self.presentationData.theme.contextMenu.backgroundColor.blitOver(self.presentationData.theme.list.plainBackgroundColor, alpha: 1.0)
-
-                shimmeringForegroundColor = self.presentationData.theme.contextMenu.primaryColor.blitOver(backgroundColor, alpha: 0.1)
-                shimmeringColor = self.presentationData.theme.list.itemBlocksBackgroundColor.withAlphaComponent(0.3)
-            } else {
-                let backgroundColor = self.presentationData.theme.contextMenu.backgroundColor.blitOver(self.presentationData.theme.list.plainBackgroundColor, alpha: 1.0)
-
-                shimmeringForegroundColor = self.presentationData.theme.contextMenu.primaryColor.blitOver(backgroundColor, alpha: 0.15)
-                shimmeringColor = self.presentationData.theme.list.itemBlocksBackgroundColor.withAlphaComponent(0.3)
-            }
-            self.shimmerNode.update(backgroundColor: self.presentationData.theme.list.plainBackgroundColor, foregroundColor: shimmeringForegroundColor, shimmeringColor: shimmeringColor, shapes: [.rect(rect: self.shimmerNode.bounds)], horizontal: true, size: self.shimmerNode.bounds.size)
-            self.shimmerNode.updateAbsoluteRect(self.shimmerNode.frame, within: size)
-            transition.updateAlpha(node: self.shimmerNode, alpha: self.currentStats == nil ? 1.0 : 0.0)
-
             if !iconSize.width.isZero {
                 var iconFrame = CGRect(origin: CGPoint(x: sideInset + 6.0, y: floor((size.height - iconSize.height) / 2.0)), size: iconSize)
                 if self.item.info != nil {
@@ -4314,7 +4267,6 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             }
 
             let avatarsContent: AnimatedAvatarSetContext.Content
-            let placeholderAvatarsContent: AnimatedAvatarSetContext.Content
 
             var avatarsPeers: [EnginePeer] = []
             if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser || self.item.info != nil {
@@ -4341,29 +4293,16 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
             }
             avatarsContent = self.avatarsContext.update(peers: avatarsPeers, animated: false)
             
-            if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser {
-                placeholderAvatarsContent = self.avatarsContext.updatePlaceholder(color: shimmeringForegroundColor, count: 0, animated: false)
-            } else {
-                placeholderAvatarsContent = self.avatarsContext.updatePlaceholder(color: shimmeringForegroundColor, count: 3, animated: false)
-            }
-
             let avatarsSize = self.avatarsNode.update(context: self.item.context, content: avatarsContent, itemSize: CGSize(width: 24.0, height: 24.0), customSpacing: 10.0, animated: false, synchronousLoad: true)
             self.avatarsNode.frame = CGRect(origin: CGPoint(x: floorToScreenPixels(size.width - sideInset - 4.0 - avatarsSize.width), y: floor((size.height - avatarsSize.height) / 2.0)), size: avatarsSize)
-            transition.updateAlpha(node: self.avatarsNode, alpha: self.currentStats == nil ? 0.0 : 1.0)
 
-            let placeholderAvatarsSize = self.placeholderAvatarsNode.update(context: self.item.context, content: placeholderAvatarsContent, itemSize: CGSize(width: 24.0, height: 24.0), customSpacing: 10.0, animated: false, synchronousLoad: true)
-            self.placeholderAvatarsNode.frame = CGRect(origin: CGPoint(x: size.width - sideInset - 4.0 - placeholderAvatarsSize.width, y: floor((size.height - placeholderAvatarsSize.height) / 2.0)), size: placeholderAvatarsSize)
-            transition.updateAlpha(node: self.placeholderAvatarsNode, alpha: self.currentStats == nil ? 1.0 : 0.0)
 
-            transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
             transition.updateFrame(node: self.buttonNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
         })
     }
 
     func updateTheme(presentationData: PresentationData) {
         self.presentationData = presentationData
-
-        self.backgroundNode.backgroundColor = presentationData.theme.contextMenu.itemBackgroundColor
 
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
 
@@ -4402,29 +4341,7 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
     }
 
     var isActionEnabled: Bool {
-        if self.item.action == nil {
-            return false
-        }
-        if self.item.info != nil {
-            return false
-        }
-        if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser {
-            if let stats = self.currentStats, stats.peers.isEmpty {
-            } else {
-                return false
-            }
-        }
-        var reactionCount = 0
-        for reaction in mergedMessageReactionsAndPeers(accountPeerId: self.item.context.account.peerId, accountPeer: nil, message: self.item.message).reactions {
-            reactionCount += Int(reaction.count)
-        }
-        if reactionCount >= 0 {
-            return true
-        }
-        guard let currentStats = self.currentStats else {
-            return false
-        }
-        return !currentStats.peers.isEmpty
+        return self.item.info == nil && self.buttonNode.isUserInteractionEnabled
     }
 
     func setIsHighlighted(_ value: Bool) {
@@ -4475,7 +4392,6 @@ private final class ChatRateTranscriptionContextItemNode: ASDisplayNode, Context
     private let actionSelected: (ContextMenuActionResult) -> Void
     private let action: (Bool) -> Void
 
-    private let backgroundNode: ASDisplayNode
     private let textNode: ImmediateTextNode
     
     private let upButtonImageNode: ASImageNode
@@ -4492,9 +4408,6 @@ private final class ChatRateTranscriptionContextItemNode: ASDisplayNode, Context
 
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize * 15.0 / 17.0)
 
-        self.backgroundNode = ASDisplayNode()
-        self.backgroundNode.isAccessibilityElement = false
-        self.backgroundNode.backgroundColor = presentationData.theme.contextMenu.itemBackgroundColor
 
         self.textNode = ImmediateTextNode()
         self.textNode.isAccessibilityElement = false
@@ -4519,7 +4432,6 @@ private final class ChatRateTranscriptionContextItemNode: ASDisplayNode, Context
 
         super.init()
 
-        self.addSubnode(self.backgroundNode)
         self.addSubnode(self.textNode)
         
         self.addSubnode(self.upButtonNode)
@@ -4574,14 +4486,11 @@ private final class ChatRateTranscriptionContextItemNode: ASDisplayNode, Context
                 self.downButtonImageNode.frame = CGRect(origin: CGPoint(x: floor(spacing / 2.0), y: floor((buttonArea.height - image.size.height) / 2.0)), size: image.size)
             }
 
-            transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
         })
     }
 
     func updateTheme(presentationData: PresentationData) {
         self.presentationData = presentationData
-
-        self.backgroundNode.backgroundColor = presentationData.theme.contextMenu.itemBackgroundColor
 
         let textFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
 

@@ -170,8 +170,9 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
         self.accessibilityLabel = text
         self.isAccessibilityElement = fraction > 0.01
         self.textNode.isAccessibilityElement = false
-        let titleSize = self.textNode.updateLayout(CGSize(width: max(1.0, size.width - 4.0), height: .greatestFiniteMagnitude))
-        let captionBottomInset: CGFloat = titleSize.height > 14.0 ? 4.0 : 9.0
+        let captionInset = min(8.0, max(4.0, floor(size.width * 0.1)))
+        let titleSize = self.textNode.updateLayout(CGSize(width: max(1.0, size.width - 2.0 * captionInset), height: .greatestFiniteMagnitude))
+        let captionBottomInset: CGFloat = titleSize.height > 20.0 ? 5.0 : 9.0
         let iconSide = max(1.0, min(size.width, iconSize.height, size.height - captionBottomInset - titleSize.height - 2.0))
 
         
