@@ -81,7 +81,10 @@ class SimulatorInputTests(unittest.TestCase):
                 sim.marker.return_value = Path(directory, "ui-test-playback.done")
                 Path(directory, "dark-round-video-playback.mp4").write_bytes(movie)
                 if timeout:
-                    sim.snapshot.side_effect = subprocess.TimeoutExpired(["simctl", "io", "qa", "screenshot"], 60)
+                    def fail_final_capture(name):
+                        if name.endswith("-round-video-playback"):
+                            raise subprocess.TimeoutExpired(["simctl", "io", "qa", "screenshot"], 60)
+                    sim.snapshot.side_effect = fail_final_capture
                 with patch("builtins.print"):
                     result = qa.run_signed_in(sim, qa.round_video_playback, "dark", None, True, Path(directory))
                 self.assertFalse(result["passed"])
@@ -161,33 +164,10 @@ class SimulatorInputTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 sim.wait("News", qa.has_label("News"), absent=True, required=qa.has_label("Chats"), timeout=0)
 
-    def test_host_output_is_scoped_and_stopped_on_failure(self):
+    def test_round_video_is_first_audio_fixture(self):
         from tools import simulator_interactions as qa
-        with patch.dict("os.environ", {"BANANA_QA_CREATED_UDID": "disposable"}), patch.object(
-                Path, "is_file", return_value=True), patch("subprocess.Popen") as launch, patch("time.sleep"):
-            with qa.active_host_audio("personal"):
-                launch.assert_not_called()
-            player = launch.return_value
-            player.poll.return_value = None
-            with self.assertRaisesRegex(RuntimeError, "playback failed"):
-                with qa.active_host_audio("disposable"):
-                    with qa.wave.open(launch.call_args.args[0][1], "rb") as sound:
-                        self.assertEqual(sound.getframerate(), 48000)
-                        self.assertEqual(sound.readframes(100), bytes(200))
-                    raise RuntimeError("playback failed")
-            player.terminate.assert_called_once()
-            player.wait.assert_called_once_with(timeout=5)
-
-    def test_round_video_cold_boot_preserves_appearance(self):
-        sim = Simulator("device", "bundle", "axe", Path("."))
-        sim.simctl = Mock()
-        sim.restart_media_device("dark")
-        self.assertEqual(sim.simctl.call_args_list, [
-            call("terminate", "bundle", check=False, timeout=15),
-            call("shutdown"), call("bootstatus", "-b", timeout=150),
-            call("ui", "appearance", "dark"),
-        ])
-        self.assertEqual(sim.appearance, "dark")
+        tests = [test for test, _ in qa.SIGNED_IN_TESTS]
+        self.assertLess(tests.index(qa.round_video_playback), tests.index(qa.profile_music_playback))
 
     def test_playback_diagnostics_are_scoped_to_the_fixture(self):
         sim = Simulator("device", "bundle", "axe", Path("."))

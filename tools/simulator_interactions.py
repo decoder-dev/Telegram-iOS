@@ -2,7 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -10,8 +10,6 @@ import re
 import signal
 import subprocess
 import time
-import tempfile
-import wave
 
 
 def descendants(tree):
@@ -72,37 +70,6 @@ def check_profile_targets(tree, call_frame, music_frame):
         right = x + width
 
 
-@contextmanager
-def active_host_audio(udid):
-    # The disposable Mac can stall in HALC_ProxyIOContext when the simulator
-    # opens a sleeping output. Keep the host device running through this test.
-    # Only the app's own PCM, render clock and pause markers count as evidence.
-    if os.environ.get("BANANA_QA_CREATED_UDID") != udid or not Path("/usr/bin/afplay").is_file():
-        yield
-        return
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "silence.wav"
-        with wave.open(str(path), "wb") as stream:
-            stream.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
-            silence = bytes(48000 * 2)
-            for _ in range(120):
-                stream.writeframesraw(silence)
-        player = subprocess.Popen(["/usr/bin/afplay", str(path)])
-        try:
-            time.sleep(1)
-            status = player.poll()
-            print(f"Host audio before round playback: {status if status is not None else 'active'}", flush=True)
-            yield
-        finally:
-            if player.poll() is None:
-                player.terminate()
-                try:
-                    player.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    player.kill()
-                    player.wait()
-
-
 class Simulator:
     def __init__(self, udid, bundle_id, axe, output):
         self.udid = udid
@@ -150,14 +117,6 @@ class Simulator:
         if appearance != self.appearance:
             self.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
         self.appearance = appearance
-
-    def restart_media_device(self, appearance):
-        # Killing a playing app can leave CoreSimulator's shared audio device
-        # blocked in HALC_ProxyIOContext when the next player enqueues PCM.
-        self.stop()
-        self.simctl("shutdown")
-        self.appearance = None
-        self.ensure_ready(appearance)
 
     def reset_test_keychain(self, appearance):
         self.stop()
@@ -674,8 +633,15 @@ def round_video_playback(sim):
     sim.launch_screen(screen, sim.appearance, "--ui-test-playback")
     marker = sim.marker("ui-test-playback.done")
     pause_marker = sim.marker("ui-test-paused.done")
-    x, y, width, height = frame(sim.wait("incoming round video", lambda node:
-        (node.get("AXUniqueId") or "").startswith("message.") and frame(node)[3] > 100))
+    def incoming_video(node):
+        return (node.get("AXUniqueId") or "").startswith("message.") and frame(node)[3] > 100
+
+    sim.wait("incoming round video", incoming_video)
+    # Capture the muted preview separately from the audible tap and re-read
+    # its bounds after the initial chat transition.
+    sim.wait("mini-player before tapping the muted preview", has_id("media.header.playPause"), absent=True)
+    sim.snapshot(f"{sim.appearance}-round-video-preview")
+    x, y, width, height = frame(sim.wait("round video after chat transition", incoming_video))
     sim.tap_at(x + min(width / 2, height / 2 + 12), y + height / 2)
     check_playback(sim, marker, screen, "round-video")
     toggle = has_id("media.header.playPause")
@@ -1326,8 +1292,10 @@ SIGNED_IN_TESTS = (
     (without_vpn_settings, "url:tg://settings/data/proxy"),
     (chat_profile_and_back, "chats"),
     (profile_music_and_avatar, None),
-    (profile_music_playback, None),
+    # Exercise the round video before any other fixture opens audio. Unlike
+    # profile music, this scenario explicitly closes its player before exit.
     (round_video_playback, None),
+    (profile_music_playback, None),
     (chat_list_edit, "chats"),
     (message_actions, "chats"),
     (forward_to_user, "chats"),
@@ -1368,8 +1336,7 @@ def run_test(sim, test, appearance, screen=None):
     started = time.monotonic()
     failure = None
     try:
-        audio = active_host_audio(sim.udid) if test is round_video_playback else nullcontext()
-        with audio, sim.recording(name):
+        with sim.recording(name):
             if screen:
                 sim.launch_screen(screen, appearance)
             test(sim)
@@ -1377,7 +1344,7 @@ def run_test(sim, test, appearance, screen=None):
     except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
         failure = str(error)
 
-    if failure and test is round_video_playback and not simulator_stopped(failure):
+    if failure and test in (round_video_playback, profile_music_playback) and not simulator_stopped(failure):
         sim.sample_playback_failure(name)
 
     if simulator_stopped(failure):
@@ -1526,8 +1493,6 @@ def main():
                     if disposable:
                         sim.ensure_ready(appearance)
                     if test in (profile_music_playback, round_video_playback):
-                        if disposable and test is round_video_playback:
-                            sim.restart_media_device(appearance)
                         sim.seed(media=True)
                     elif test is news_feed:
                         sim.seed(news=True)
