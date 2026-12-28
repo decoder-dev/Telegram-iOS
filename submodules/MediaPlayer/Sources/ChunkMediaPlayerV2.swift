@@ -244,8 +244,9 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     private let onVideoSampleBuffer: ((CMSampleBuffer) -> Void)?
     private weak var playerNode: MediaPlayerNode?
     private let videoEnabled: Bool
+    private let isRoundVideo: Bool
     #if targetEnvironment(simulator)
-    private var traceMusicClock = false
+    private var traceAudioClock = false
     private var audioStartup = SimulatorAudioStartup()
     #endif
     
@@ -349,11 +350,12 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         self.onAudioSessionDeactivated = onAudioSessionDeactivated
         self.onVideoSampleBuffer = onVideoSampleBuffer
         self.videoEnabled = video
+        self.isRoundVideo = video && isAudioVideoMessage
         self.playerNode = playerNode
         playerNode?.externalVideoRotationAngle = 0.0
         #if targetEnvironment(simulator)
-        let traceMusic = !video && CommandLine.arguments.contains("--ui-test-playback")
-        self.traceMusicClock = traceMusic
+        let traceAudio = CommandLine.arguments.contains("--ui-test-playback")
+        self.traceAudioClock = traceAudio
         #endif
         
         let forkEqualizerKind: ForkPlaybackEqualizerKind = !video ? .audio : (isAudioVideoMessage ? .roundVideo : .video)
@@ -361,7 +363,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             let data = LoadedPartsMediaData()
             data.forkEqualizer = ForkPlaybackEqualizer(kind: forkEqualizerKind)
             #if targetEnvironment(simulator)
-            data.traceFirstPCM = traceMusic
+            data.traceFirstPCM = traceAudio
             #endif
             return data
         })
@@ -546,6 +548,11 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         
         if self.isSoundEnabled && self.hasSound && self.hasAudioSession {
             if self.audioRenderer == nil {
+                if self.isRoundVideo && self.renderSynchronizerRate != 0.0 {
+                    // Activation can arrive in the same turn as the sound request.
+                    self.renderSynchronizerRate = 0.0
+                    self.renderSynchronizer.setRate(0.0, time: .invalid)
+                }
                 let audioRenderer = AVSampleBufferAudioRenderer()
                 audioRenderer.isMuted = self.isMuted
                 self.audioRenderer = audioRenderer
@@ -575,9 +582,9 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             timestamp = self.renderSynchronizer.currentTime()
         }
         #if targetEnvironment(simulator)
-        if self.traceMusicClock, self.pendingSeekTimestamp == nil, self.isPlaying,
+        if self.traceAudioClock, self.pendingSeekTimestamp == nil, self.isPlaying,
            let renderer = self.audioRenderer, renderer.status == .rendering, timestamp.seconds >= 0.5 {
-            self.traceMusicClock = false
+            self.traceAudioClock = false
             FileHandle.standardError.write(Data("[SimulatorMusic] clock=\(timestamp.seconds) status=\(renderer.status.rawValue)\n".utf8))
         }
         #endif
@@ -895,7 +902,11 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         // its first frame, and its end action runs once, below.
         let isTooShortToPlay = duration > 0.0 && duration <= ChunkMediaPlayerV2.endTolerance
 
-        let waitingForAudio = !self.videoEnabled && self.isPlaying && self.audioRenderer == nil
+        // A muted round preview can run on the video clock. Once the user
+        // requests sound, hold that clock until the audio session is attached.
+        // Otherwise the end timer can loop the preview during audio startup.
+        let waitingForAudio = self.isPlaying && self.audioRenderer == nil
+            && (!self.videoEnabled || (self.isRoundVideo && self.isSoundEnabled && self.hasSound))
         var effectiveRate: Double = 0.0
         if self.isPlaying {
             if !isBuffering && !isTooShortToPlay && !waitingForAudio {
@@ -980,7 +991,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             self.onSeeked?()
         }
 
-        if duration > 0.0 && timestampSeconds >= duration - ChunkMediaPlayerV2.endTolerance {
+        if !waitingForAudio && duration > 0.0 && timestampSeconds >= duration - ChunkMediaPlayerV2.endTolerance {
             if !self.stoppedAtEnd {
                 switch self.actionAtEnd {
                 case let .loop(f):

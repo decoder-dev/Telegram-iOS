@@ -284,10 +284,12 @@ class MediaAndThemes(unittest.TestCase):
 
         screens = source("submodules/TelegramUI/Sources/UITestScreens.swift")
         self.assertNotIn("playlistControl(.playback(.pause)", screens)
-        sim = Mock(appearance="light")
+        sim = Mock(appearance="light", output=Path("."))
         sim.wait.return_value = {"frame": {"x": 0, "y": 100, "width": 200, "height": 180}}
         with patch.object(qa, "check_playback"), patch.object(qa, "go_back"), patch.object(qa, "check_player_controls"):
-            qa.round_video_playback(sim)
+            with patch.object(qa, "verify_music_output") as verify:
+                qa.round_video_playback(sim)
+                verify.assert_called_once_with(Path("light-round-video.stderr.log"), "round video")
         sim.wait_for_marker.assert_called_once_with(sim.marker.return_value, "chat:user:1003", 8)
         self.assertIn('case .paused = state.status.status', screens)
         self.assertIn('ui-test-paused.done', screens)

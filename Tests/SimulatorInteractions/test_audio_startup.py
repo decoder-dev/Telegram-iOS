@@ -6,6 +6,40 @@ import unittest
 
 
 class AudioStartup(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("swiftc"), "requires Swift")
+    def test_only_audible_round_video_waits_for_output(self):
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "submodules/MediaPlayer/Sources/ChunkMediaPlayerV2.swift").read_text()
+        start = source.index("let waitingForAudio =")
+        end = source.index("var effectiveRate:", start)
+        fixture = """
+struct Player {
+    var isPlaying = true
+    var videoEnabled = true
+    var isRoundVideo = true
+    var isSoundEnabled = true
+    var hasSound = true
+    var audioRenderer: Int? = nil
+    var waiting: Bool {
+""" + source[start:end] + """
+        return waitingForAudio
+    }
+}
+precondition(Player().waiting)
+precondition(!Player(isPlaying: false).waiting)
+precondition(!Player(isRoundVideo: false).waiting)
+precondition(!Player(isSoundEnabled: false).waiting)
+precondition(!Player(hasSound: false).waiting)
+precondition(!Player(audioRenderer: 1).waiting)
+precondition(Player(videoEnabled: false, isRoundVideo: false).waiting)
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / "main.swift"
+            main.write_text(fixture)
+            executable = main.with_name("check")
+            subprocess.run(["swiftc", "-warnings-as-errors", str(main), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     @unittest.skipUnless(shutil.which("swiftc"), "Requires Swift")
     def test_only_stalled_active_startup_rebuilds_once(self):
         root = Path(__file__).resolve().parents[2]

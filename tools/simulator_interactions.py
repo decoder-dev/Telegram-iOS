@@ -118,6 +118,14 @@ class Simulator:
             self.simctl("ui", "appearance", "dark" if appearance in ("dark", "graphite", "halloween") else "light")
         self.appearance = appearance
 
+    def restart_media_device(self, appearance):
+        # Killing a playing app can leave CoreSimulator's shared audio device
+        # blocked in HALC_ProxyIOContext when the next player enqueues PCM.
+        self.stop()
+        self.simctl("shutdown")
+        self.appearance = None
+        self.ensure_ready(appearance)
+
     def reset_test_keychain(self, appearance):
         self.stop()
         self.simctl("keychain", "reset")
@@ -584,7 +592,7 @@ def check_playback(sim, marker, screen, name):
             (sim.output / f"{sim.appearance}-{name}.playback.log").write_bytes(log.read_bytes())
 
 
-def verify_music_output(log):
+def verify_music_output(log, name="profile music"):
     # A running player clock alone can come from a silent synchronizer.
     deadline = time.monotonic() + 3
     while True:
@@ -594,7 +602,7 @@ def verify_music_output(log):
         if pcm and clock and float(clock.group(1)) >= 0.5:
             return
         if time.monotonic() >= deadline:
-            raise AssertionError("profile music missing decoded PCM or advancing audio output")
+            raise AssertionError(f"{name} missing decoded PCM or advancing audio output")
         time.sleep(0.1)
 
 
@@ -640,6 +648,7 @@ def round_video_playback(sim):
     sim.tap("pause the playing round video", lambda node: toggle(node) and has_label("Pause")(node))
     paused = lambda node: toggle(node) and has_label("Play")(node)
     sim.wait_for_marker(pause_marker, screen, 8)
+    verify_music_output(sim.output / f"{sim.appearance}-round-video.stderr.log", "round video")
     sim.wait("round video paused in the chat", paused)
     sim.snapshot(f"{sim.appearance}-round-video-paused")
     go_back(sim)
@@ -1482,6 +1491,8 @@ def main():
                     if disposable:
                         sim.ensure_ready(appearance)
                     if test in (profile_music_playback, round_video_playback):
+                        if disposable and test is round_video_playback:
+                            sim.restart_media_device(appearance)
                         sim.seed(media=True)
                     elif test is news_feed:
                         sim.seed(news=True)

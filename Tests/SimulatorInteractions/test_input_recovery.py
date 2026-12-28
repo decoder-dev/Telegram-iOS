@@ -147,6 +147,17 @@ class SimulatorInputTests(unittest.TestCase):
         self.assertFalse(simulator_stopped("expected swipe did not appear"))
         self.assertFalse(simulator_stopped("playback marker timed out"))
 
+    def test_round_video_cold_boot_preserves_appearance(self):
+        sim = Simulator("device", "bundle", "axe", Path("."))
+        sim.simctl = Mock()
+        sim.restart_media_device("dark")
+        self.assertEqual(sim.simctl.call_args_list, [
+            call("terminate", "bundle", check=False, timeout=15),
+            call("shutdown"), call("bootstatus", "-b", timeout=150),
+            call("ui", "appearance", "dark"),
+        ])
+        self.assertEqual(sim.appearance, "dark")
+
     def test_playback_diagnostics_are_scoped_to_the_fixture(self):
         sim = Simulator("device", "bundle", "axe", Path("."))
         sim.run = Mock(return_value="bundle: 1234")
