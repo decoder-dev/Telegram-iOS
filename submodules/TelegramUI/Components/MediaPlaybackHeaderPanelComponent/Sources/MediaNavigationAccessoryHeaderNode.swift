@@ -247,6 +247,8 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.closeButton.displaysAsynchronously = false
         
         self.rateButton = AudioRateButton()
+        self.rateButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_PlaybackRate
+        self.rateButton.accessibilityHint = presentationData.strings.VoiceOver_Media_PlaybackRateChange
         self.rateButton.displaysAsynchronously = false
         
         self.accessibilityAreaNode = AccessibilityAreaNode()
@@ -354,7 +356,16 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         
         let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
         self.tapRecognizer = tapRecognizer
-        self.view.addGestureRecognizer(tapRecognizer)
+        // Only the title opens the full player. Do not compete with the
+        // speed button's context gesture or the transport controls.
+        self.scrollNode.view.addGestureRecognizer(tapRecognizer)
+        for button in [self.actionButton, self.rateButton, self.closeButton] {
+            button.isAccessibilityElement = true
+            button.accessibilityTraits = .button
+        }
+        self.actionButton.view.accessibilityIdentifier = "media.header.playPause"
+        self.rateButton.view.accessibilityIdentifier = "media.header.rate"
+        self.closeButton.view.accessibilityIdentifier = "media.header.close"
     }
     
     public func updatePresentationData(_ presentationData: PresentationData) {

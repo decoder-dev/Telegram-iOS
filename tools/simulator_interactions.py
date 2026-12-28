@@ -594,14 +594,42 @@ def profile_music_playback(sim):
     verify_music_output(sim.output / f"{sim.appearance}-profile-music.stderr.log")
 
 
+def check_player_controls(tree):
+    nodes = list(descendants(tree))
+    controls = []
+    for name in ("playPause", "rate", "close"):
+        matches = [n for n in nodes if has_id("media.header." + name)(n) and frame(n)[2] > 0]
+        if len(matches) != 1:
+            raise AssertionError(f"Expected one visible {name} control, got {len(matches)}")
+        target = matches[0]
+        x, y, width, height = frame(target)
+        if min(width, height) < 44 or not (target.get("AXLabel") or "").strip():
+            raise AssertionError(f"Small or unlabeled {name} control: {frame(target)}")
+        if any(min(x + width, a + w) > max(x, a) and min(y + height, b + h) > max(y, b)
+               for a, b, w, h in controls):
+            raise AssertionError(f"Overlapping player controls: {controls} and {frame(target)}")
+        controls.append(frame(target))
+
+
 def round_video_playback(sim):
     screen = "chat:user:1003"
-    sim.launch_screen(screen, sim.appearance, "--ui-test-playback")
+    sim.launch_screen(screen, sim.appearance, "--ui-test-playback", "--ui-test-inspect-player")
     marker = sim.marker("ui-test-playback.done")
     x, y, width, height = frame(sim.wait("incoming round video", lambda node:
         (node.get("AXUniqueId") or "").startswith("message.") and frame(node)[3] > 100))
     sim.tap_at(x + min(width / 2, height / 2 + 12), y + height / 2)
     check_playback(sim, marker, screen, "round-video")
+    go_back(sim)
+    sim.wait("chat list while the recording is paused", MARIA)
+    close = has_id("media.header.close")
+    sim.wait("mini-player after leaving the chat", close)
+    time.sleep(0.5)
+    check_player_controls(sim.screen())
+    sim.snapshot(f"{sim.appearance}-mini-player")
+    sim.tap("close only the mini-player", close)
+    sim.wait("mini-player closed", close, absent=True)
+    sim.wait("chat list remains available", MARIA)
+    sim.snapshot(f"{sim.appearance}-mini-player-closed")
 
 
 def saved_chats_and_links(sim):
@@ -916,13 +944,12 @@ def message_actions(sim):
     message = open_chat(sim)
     x, y, width, height = frame(message)
     sim.hold_at(x + width / 2, y + height / 2)
-    sim.wait("Copy in the text selection menu", has_label("Copy"))
-    sim.tap_at(x + width / 2, y - 100)
-    sim.wait("text selection menu dismissed", has_label("Copy"), absent=True)
-
-    # Press the timestamp inside the bubble to open actions for the whole message.
-    sim.hold_at(x + width - 28, y + height * 0.62)
+    # A hold on text must enter message actions directly. Copy also
+    # exists in the old quick-selection bar and cannot distinguish them.
+    sim.wait("Reply after holding message text", has_label("Reply"))
+    sim.wait("Copy alongside the message actions", has_label("Copy"))
     sim.wait("Select in the message actions menu", has_label("Select"))
+    sim.snapshot(f"{sim.appearance}-message-actions-on-text")
     sim.tap("Select the message", has_label("Select"))
     sim.wait("message action menu closed", has_label("Copy"), absent=True)
     sim.wait("attachment control replaced by selection toolbar", ATTACHMENT, absent=True)
@@ -1021,11 +1048,9 @@ def long_message_menu_with_keyboard(sim):
 
     x, y, width, height = edited_message()
     sim.hold_at(x + width * 0.35, y + height * 0.34)
-    sim.wait("Copy in text selection with the keyboard open", has_label("Copy"))
-    sim.tap_at(x + width / 2, max(118, y - 100))
-    sim.wait("dismissed the text selection menu", has_label("Copy"), absent=True)
-
-    reply = open_edited_menu()
+    reply = frame(sim.wait("Reply after a hold on text with keyboard open", has_label("Reply")))
+    sim.wait("Copy in the full message menu", has_label("Copy"))
+    sim.snapshot(f"{sim.appearance}-message-actions-keyboard")
     sim.wait("message actions contain editing", has_label("Edit"))
     heart = has_id("message-reaction.❤️")
     reaction = frame(sim.wait("heart in the classic reaction strip", heart))
@@ -1051,26 +1076,24 @@ def keyboard_sticker_switch(sim):
     editor = seeded_composer_draft
     # The first AXe read after boot can consume an entire 30 s subprocess timeout.
     # Allow a second complete read before any gesture, without relaxing draft checks.
-    sim.wait("native composer with the seeded draft", editor, timeout=75)
-    wait_for_keyboard(sim, "keyboard is visible before switching panels")
-    stickers = has_label("Stickers")
-    tap_composer_toggle(sim, "open stickers from the focused composer", stickers)
-    keyboard = has_label("Keyboard")
-    sim.wait("keyboard toggle while stickers are open", keyboard, bottom=True)
-    sim.wait("draft remains visible while stickers are open", editor)
-    tap_composer_toggle(sim, "restore the system keyboard", keyboard)
-    wait_for_keyboard(sim, "system keyboard returns after switching panels")
-    sim.wait("draft remains visible after the keyboard returns", editor)
-    # One initial round trip plus four more = ten panel changes.
-    for _ in range(4):
-        tap_composer_toggle(sim, "switch to sticker panel again", stickers)
-        sim.wait("toggle for returning to keyboard", keyboard, bottom=True)
-        sim.wait("both lines preserved in sticker mode", editor)
-        tap_composer_toggle(sim, "restore keyboard again", keyboard)
-        key = wait_for_keyboard(sim, "visible first keyboard row")
-        field = sim.wait("unchanged draft after repeated switches", editor)
+    def check_clearance(field, key):
         if frame(field)[1] + frame(field)[3] > frame(key)[1]:
             raise AssertionError("Draft overlaps the first row of keys")
+
+    initial = sim.wait("native composer with the seeded draft", editor, timeout=75)
+    check_clearance(initial, wait_for_keyboard(sim, "keyboard is visible before switching panels"))
+    stickers = has_label("Stickers")
+    keyboard = has_label("Keyboard")
+    for index in range(5):
+        tap_composer_toggle(sim, "switch to sticker panel", stickers)
+        sim.wait("toggle for returning to keyboard", keyboard, bottom=True)
+        sim.wait("both lines preserved in sticker mode", editor)
+        if index == 0:
+            sim.snapshot(f"{sim.appearance}-draft-stickers")
+        tap_composer_toggle(sim, "restore the system keyboard", keyboard)
+        key = wait_for_keyboard(sim, "visible first keyboard row")
+        field = sim.wait("unchanged draft after switch", editor)
+        check_clearance(field, key)
     sim.snapshot(f"{sim.appearance}-keyboard-sticker-switch")
 
 

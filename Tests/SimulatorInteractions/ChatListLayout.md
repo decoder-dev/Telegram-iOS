@@ -54,3 +54,12 @@ Record a narrow phone in portrait and landscape. Repeat with Bold Text and the l
 - Place the caption above and below a photo. Record typing through a line break and swapping emoji and text keyboards on a narrow phone. The send control, counter and field should move together without jumping to the top. Repeat with a star price.
 - Try the exact caption limit and one character beyond it, including a multi-scalar emoji. Check normal, silent, scheduled and when-online delivery in a test chat. Over-limit text must remain editable without submission. Under Reduce Motion the field should not shake.
 - Swipe VoiceOver focus through folders and horizontally scrolling search results. The focus frame should track the full tappable slot, including its badge, as the row scrolls.
+
+### Playback header and message actions
+
+Review labelled video frames in light and dark appearance. Compare the resting frames with the matching screenshots.
+
+- In `round-video-playback`, wait for half a second of audible playback before the fixture pauses. On returning to Chats, the controls and glass should move together with the navigation header. During the roughly 300 ms transition there should be no detached buttons, clipped progress line or overlap with the first row. Closing the player should restore the list position in one motion without opening the full player.
+- Hold the words of the incoming message and the edited reply with the keyboard open. Reply, Copy and the reaction strip should appear together on the first hold without a separate selection toolbar flashing first. Check the timestamp path after choosing a reaction.
+- In `keyboard-sticker-switch`, compare the first and fifth return to the keyboard. The same two lines must stay visible, the bottom edge must track the keyboard through each transition and the final position must settle without a second jump.
+- Repeat with Reduce Motion and large text on a device. Check VoiceOver order and long press on playback speed separately. Screenshots cannot establish those results.

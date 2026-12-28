@@ -20,6 +20,30 @@ class MediaAndThemes(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "recording"):
             check_message_menu_accessibility([heart, {"AXLabel": "Stop Recording"}])
 
+    def test_mini_player_requires_separate_labeled_targets(self):
+        from tools.simulator_interactions import check_player_controls
+        def button(name, x):
+            return {"AXIdentifier": "media.header." + name, "AXLabel": name,
+                    "frame": {"x": x, "y": 110, "width": 44, "height": 44}}
+        play, rate, close = button("playPause", 16), button("rate", 284), button("close", 328)
+        check_player_controls([play, rate, close])
+        for invalid in ([], [close, close], [button("close", 327)], [dict(close, AXLabel="")],
+                        [dict(close, frame=dict(close["frame"], height=43))]):
+            with self.assertRaises(AssertionError):
+                check_player_controls([play, rate, *invalid])
+
+    def test_first_long_press_opens_full_menu(self):
+        from unittest.mock import Mock, patch
+        from tools import simulator_interactions as qa
+        sim = Mock(appearance="light")
+        with patch.object(qa, "open_chat", return_value={"frame": {"width": 180, "height": 50}}):
+            qa.message_actions(sim)
+        sim.hold_at.assert_called_once()
+        sim.tap_at.assert_not_called()
+        first = sim.wait.call_args_list[0].args[1]
+        self.assertTrue(first({"AXLabel": "Reply"}))
+        self.assertFalse(first({"AXLabel": "Copy"}))
+
     def test_profile_button_bounds(self):
         from tools.simulator_interactions import check_profile_targets
         call = {"AXLabel": "Call", "frame": {"x": 16, "y": 382, "width": 68, "height": 58}}
