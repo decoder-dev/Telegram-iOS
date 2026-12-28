@@ -118,13 +118,16 @@ class ChatNavigationContractTests(unittest.TestCase):
         )
         for contract in (
             'accessibilityIdentifier = "chat.input"',
-            "inputHitTestSlop",
-            "accessibilityInputView.accessibilityContainer as? UIView",
-            "accessibilityFrameInContainerSpace = richTextInputNode.inputView.convert(accessibilityBounds, to: container)",
+            "richTextInputNode.inputHitTestSlop = UIEdgeInsets(",
+            "let accessibilityInputView = accessibilityTextInputView(in: richTextInputNode.inputView)",
             "accessibilityRespondsToUserInteraction = true",
             "UIAccessibility.post(notification: .layoutChanged, argument: new.inputView)",
         ):
             self.assertIn(contract, contents)
+        # A cached screen frame goes stale on keyboard transitions. Container-space
+        # properties belong to UIAccessibilityElement, not the native editor UIView.
+        self.assertNotIn("accessibilityInputView.accessibilityFrame", contents)
+        self.assertNotIn("accessibilityInputView.accessibilityContainer", contents)
 
 
 class FocusPersistenceContractTests(unittest.TestCase):

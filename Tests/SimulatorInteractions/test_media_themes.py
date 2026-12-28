@@ -205,9 +205,13 @@ class MediaAndThemes(unittest.TestCase):
         sim.wait.return_value = {"frame": {"y": 200, "height": 80}}
         with patch.object(qa, "tap_composer_toggle") as toggle, patch.object(
                 qa, "wait_for_keyboard", return_value={"frame": {"y": 300}}):
+            # Before the keyboard appears, the field may still be at the bottom.
+            from itertools import chain, repeat
+            sim.wait.side_effect = chain([{"frame": {"y": 758, "height": 91}}], repeat(sim.wait.return_value))
             qa.keyboard_sticker_switch(sim)
             self.assertEqual(toggle.call_count, 10)
-            self.assertEqual(sum(c.args[1] is qa.seeded_composer_draft for c in sim.wait.call_args_list), 11)
+            self.assertEqual(sum(c.args[1] is qa.seeded_composer_draft for c in sim.wait.call_args_list), 12)
+            sim.wait.side_effect = None
             sim.wait.return_value = {"frame": {"y": 230, "height": 80}}
             with self.assertRaisesRegex(AssertionError, "overlaps"):
                 qa.keyboard_sticker_switch(sim)

@@ -3920,13 +3920,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // inside it would animate the text twice.
             richTextInputNode.updateLayout(size: textFieldFrame.size, caretReveal: .ifNeeded(.immediate))
             let accessibilityInputView = accessibilityTextInputView(in: richTextInputNode.inputView)
-            let accessibilityBounds = richTextInputNode.inputView.bounds.inset(by: richTextInputNode.inputHitTestSlop)
+            // UIKit tracks the native text input as the keyboard moves the panel.
+            // Keep the expanded touch area in inputHitTestSlop, independent of VoiceOver.
             accessibilityInputView.accessibilityIdentifier = "chat.input"
-            // The panel moves after this layout pass when the keyboard appears.
-            // Keep the enlarged target relative to the editor's live container.
-            if let container = (accessibilityInputView.accessibilityContainer as? UIView) ?? accessibilityInputView.superview {
-                accessibilityInputView.accessibilityFrameInContainerSpace = richTextInputNode.inputView.convert(accessibilityBounds, to: container)
-            }
             accessibilityInputView.accessibilityRespondsToUserInteraction = true
             self.updateInputField(textInputFrame: textFieldFrame, transition: ComponentTransition(transition))
             if shouldUpdateLayout {

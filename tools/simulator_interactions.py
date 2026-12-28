@@ -1080,8 +1080,11 @@ def keyboard_sticker_switch(sim):
         if frame(field)[1] + frame(field)[3] > frame(key)[1]:
             raise AssertionError("Draft overlaps the first row of keys")
 
-    initial = sim.wait("native composer with the seeded draft", editor, timeout=75)
-    check_clearance(initial, wait_for_keyboard(sim, "keyboard is visible before switching panels"))
+    sim.wait("native composer with the seeded draft", editor, timeout=75)
+    key = wait_for_keyboard(sim, "keyboard is visible before switching panels")
+    # The first snapshot can precede keyboard presentation. Measure the editor
+    # after the keys appear, just as we do on each subsequent return.
+    check_clearance(sim.wait("draft above the presented keyboard", editor), key)
     stickers = has_label("Stickers")
     keyboard = has_label("Keyboard")
     for index in range(5):
