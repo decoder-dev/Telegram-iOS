@@ -181,6 +181,21 @@ class SimulatorInputTests(unittest.TestCase):
         self.assertIsNone(sim.playback_pid)
         self.assertFalse(any(arg.startswith("--stderr=") for arg in sim.run.call_args.args[0]))
 
+    def test_audio_logs_follow_only_the_current_playback_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sim = Simulator("device", "bundle", "axe", Path(directory))
+            sim.run = Mock(side_effect=["bundle: 4321", "audio events", RuntimeError("launch failed")])
+            sim.launch("--ui-test-playback")
+            sim.save_audio_diagnostics("round")
+            args = sim.run.call_args.args[0]
+            self.assertIn("processID == 4321 AND", args[args.index("--predicate") + 1])
+            self.assertEqual(Path(directory, "round.coreaudio.log").read_text(), "audio events")
+            with self.assertRaises(RuntimeError):
+                sim.launch("--ui-test-playback")
+            sim.save_audio_diagnostics("next")
+            self.assertEqual(sim.run.call_count, 3)
+            self.assertFalse(Path(directory, "next.coreaudio.log").exists())
+
     def test_keyboard_geometry_and_shift(self):
         for label, y, visible in [("q", 600, True), ("Q", 600, True), ("Q", 959, False),
                                   ("q", 850, False), ("w", 610, False)]:

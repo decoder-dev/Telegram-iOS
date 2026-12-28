@@ -131,6 +131,7 @@ class Simulator:
             print(f"Simulator cleanup timed out: {error}", flush=True)
 
     def launch(self, *args):
+        self.playback_pid = None
         diagnostics = []
         if "--ui-test-playback" in args:
             kind = "profile-music" if "chat:user:1001:profile" in args else "round-video"
@@ -144,6 +145,21 @@ class Simulator:
 
         match = re.fullmatch(re.escape(self.bundle_id) + r":\s*([1-9]\d*)", launch_output) if isinstance(launch_output, str) else None
         self.playback_pid = int(match[1]) if diagnostics and match else None
+
+    def save_audio_diagnostics(self, name):
+        # Collect the same Core Audio events for a passing track and a stalled
+        # video. Limit the query to the current playback fixture on this Mac.
+        pid = getattr(self, "playback_pid", None)
+        if not pid:
+            return
+        predicate = (f'processID == {pid} AND (subsystem BEGINSWITH "com.apple.audio" '
+                     'OR subsystem BEGINSWITH "com.apple.coremedia" OR senderImagePath ENDSWITH "/CoreAudio")')
+        try:
+            events = self.run(["/usr/bin/log", "show", "--style", "compact", "--info",
+                               "--last", "90s", "--predicate", predicate], timeout=12)
+            (self.output / f"{name}.coreaudio.log").write_text(events[-256000:], encoding="utf-8")
+        except (OSError, RuntimeError, subprocess.TimeoutExpired, UnicodeError) as error:
+            print(f"Audio diagnostics unavailable: {error}", flush=True)
 
     def sample_playback_failure(self, name):
         # Only sample our own launched simulator process. Diagnostics are optional.
@@ -1371,6 +1387,8 @@ def run_test(sim, test, appearance, screen=None):
 
     print(f"{'FAIL ' + failure if failure else 'PASS'} {name}", flush=True)
     result = {"scenario": name, "passed": failure is None, "failure": failure, "seconds": round(time.monotonic() - started, 2)}
+    if test in (round_video_playback, profile_music_playback):
+        sim.save_audio_diagnostics(name)
     if capture_stalled:
         result["simulator_capture_stalled"] = True
     return result

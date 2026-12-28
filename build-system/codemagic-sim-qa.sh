@@ -117,6 +117,14 @@ for attempt in 1 2; do
   fi
 done
 echo "UDID=$UDID"
+# Attach the Simulator audio host to this disposable phone. A headless boot
+# can leave the first audio queue waiting for HAL device registration.
+simulator_app="$(xcode-select -p)/Applications/Simulator.app"
+if /usr/bin/open -g "$simulator_app" --args -CurrentDeviceUDID "$UDID"; then
+  echo "Simulator host requested for $UDID" > "$QA_OUT/audio-host.txt"
+else
+  echo "Simulator host unavailable, continuing headless with full checks" > "$QA_OUT/audio-host.txt"
+fi
 xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
 xcrun simctl spawn "$UDID" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true || true
 apply_status_bar() {
