@@ -308,6 +308,8 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     private var audioSessionGeneration = 0
     private var videoIsRequestingMediaData: Bool = false
     private var audioIsRequestingMediaData: Bool = false
+    private var primingRoundAudio = false
+    private var drainingRoundAudio = false
     private var videoRearmNotBefore: Double = 0.0
     private var audioRearmNotBefore: Double = 0.0
     private var videoStarvationBackoff: Double = 0.0
@@ -556,6 +558,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                 let audioRenderer = AVSampleBufferAudioRenderer()
                 audioRenderer.isMuted = self.isMuted
                 self.audioRenderer = audioRenderer
+                self.primingRoundAudio = self.isRoundVideo
                 self.renderSynchronizer.addRenderer(audioRenderer)
                 // A muted preview may already be playing on the video clock.
                 // Apply the current rate once when the audio clock takes over.
@@ -902,11 +905,13 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         // its first frame, and its end action runs once, below.
         let isTooShortToPlay = duration > 0.0 && duration <= ChunkMediaPlayerV2.endTolerance
 
-        // A muted round preview can run on the video clock. Once the user
-        // requests sound, hold that clock until the audio session is attached.
-        // Otherwise the end timer can loop the preview during audio startup.
-        let waitingForAudio = self.isPlaying && self.audioRenderer == nil
-            && (!self.videoEnabled || (self.isRoundVideo && self.isSoundEnabled && self.hasSound))
+        // The first enqueue can block in Core Audio. Don't let the clock reach
+        // a loop seek and take the same renderer lock on the main thread.
+        let waitingForAudio = self.isPlaying && (
+            (!self.videoEnabled && self.audioRenderer == nil)
+            || (self.isRoundVideo && self.isSoundEnabled && self.hasSound
+                && (self.audioRenderer == nil || self.primingRoundAudio))
+        )
         var effectiveRate: Double = 0.0
         if self.isPlaying {
             if !isBuffering && !isTooShortToPlay && !waitingForAudio {
@@ -949,7 +954,10 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         }
         #endif
 
-        if effectiveRate != 0.0 || (isTooShortToPlay && self.isPlaying) {
+        let reachedEnd = !waitingForAudio && duration > 0.0 && timestampSeconds >= duration - ChunkMediaPlayerV2.endTolerance
+        let needsAudioPrimer = self.primingRoundAudio && self.isPlaying && !isBuffering
+        let finishingRound = self.isRoundVideo && reachedEnd && !isTooShortToPlay
+        if !finishingRound && (effectiveRate != 0.0 || needsAudioPrimer || (isTooShortToPlay && self.isPlaying)) {
             self.triggerRequestMediaData(now: now)
         }
         
@@ -991,7 +999,28 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             self.onSeeked?()
         }
 
-        if !waitingForAudio && duration > 0.0 && timestampSeconds >= duration - ChunkMediaPlayerV2.endTolerance {
+        if finishingRound, !self.stoppedAtEnd, self.audioIsRequestingMediaData || self.drainingRoundAudio, let renderer = self.audioRenderer {
+            // Drain any outstanding enqueue on its own serial queue. Calling
+            // setRate(time:) here while Core Audio holds the renderer lock
+            // would block the main thread, including the pause button.
+            if !self.drainingRoundAudio {
+                self.drainingRoundAudio = true
+                let seekId = self.seekId
+                self.dataQueue.async { [weak self] in
+                    renderer.stopRequestingMediaData()
+                    Queue.mainQueue().async { [weak self] in
+                        guard let self, self.seekId == seekId, self.audioRenderer === renderer else {
+                            return
+                        }
+                        self.drainingRoundAudio = false
+                        self.audioIsRequestingMediaData = false
+                        self.updateInternalState()
+                    }
+                }
+            }
+            return
+        }
+        if reachedEnd {
             if !self.stoppedAtEnd {
                 switch self.actionAtEnd {
                 case let .loop(f):
@@ -1144,6 +1173,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         }
         
         self.seekId += 1
+        self.drainingRoundAudio = false
         self.hasClockMovedSinceSeek = false
         self.seekTimestamp = timestamp
         let seekId = self.seekId
@@ -1332,23 +1362,34 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             })
         }
         
-        if !self.audioIsRequestingMediaData, now >= self.audioRearmNotBefore, let audioRenderer = self.audioRenderer {
+        if !self.drainingRoundAudio, !self.audioIsRequestingMediaData, now >= self.audioRearmNotBefore, let audioRenderer = self.audioRenderer {
             self.audioIsRequestingMediaData = true
             let loadedPartsMediaData = self.loadedPartsMediaData
             let audioTarget = audioRenderer
+            let priming = self.primingRoundAudio
             let seekId = self.seekId
             audioTarget.stopRequestingMediaData()
             audioTarget.requestMediaDataWhenReady(on: self.dataQueue.queue, using: { [weak self] in
                 if let loadedPartsMediaData = loadedPartsMediaData.unsafeGet() {
-                    let bufferFillResult = ChunkMediaPlayerV2.fillRendererBuffer(bufferTarget: audioTarget, loadedPartsMediaData: loadedPartsMediaData, isVideo: false)
-                    if bufferFillResult.bufferIsReadyForMoreData {
+                    let bufferFillResult = ChunkMediaPlayerV2.fillRendererBuffer(bufferTarget: audioTarget, loadedPartsMediaData: loadedPartsMediaData, isVideo: false, singleSample: priming)
+                    if priming || bufferFillResult.bufferIsReadyForMoreData {
                         audioTarget.stopRequestingMediaData()
                         let didEnqueue = bufferFillResult.didEnqueue
+                        // A seek near the end can leave only video samples.
+                        let exhausted = priming && !didEnqueue && (
+                            loadedPartsMediaData.directMediaData?.audio?.isFinished == true
+                            || (!loadedPartsMediaData.ids.isEmpty && loadedPartsMediaData.ids.allSatisfy { id in
+                                loadedPartsMediaData.parts[id]?.audio?.isFinished == true
+                            })
+                        )
                         Queue.mainQueue().async {
                             guard let self, self.audioRenderer === audioTarget, self.seekId == seekId else {
                                 return
                             }
                             self.audioIsRequestingMediaData = false
+                            if priming && (didEnqueue || exhausted) {
+                                self.primingRoundAudio = false
+                            }
                             self.noteAudioStarvation(didEnqueue: didEnqueue)
                         }
                     }
@@ -1362,6 +1403,8 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             return
         }
         self.audioRenderer = nil
+        self.drainingRoundAudio = false
+        self.primingRoundAudio = false
         audioRenderer.stopRequestingMediaData()
         self.audioIsRequestingMediaData = false
         self.renderSynchronizer.removeRenderer(audioRenderer, at: .invalid)
@@ -1371,7 +1414,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         self.resetMediaDataStarvation()
     }
 
-    private static func fillRendererBuffer(bufferTarget: AVQueuedSampleBufferRendering, loadedPartsMediaData: LoadedPartsMediaData, isVideo: Bool, onEnqueue: ((CMSampleBuffer) -> Void)? = nil) -> (bufferIsReadyForMoreData: Bool, didEnqueue: Bool, videoRotationAngle: Double?) {
+    private static func fillRendererBuffer(bufferTarget: AVQueuedSampleBufferRendering, loadedPartsMediaData: LoadedPartsMediaData, isVideo: Bool, singleSample: Bool = false, onEnqueue: ((CMSampleBuffer) -> Void)? = nil) -> (bufferIsReadyForMoreData: Bool, didEnqueue: Bool, videoRotationAngle: Double?) {
         var bufferIsReadyForMoreData = true
         var didEnqueue = false
         outer: while true {
@@ -1445,6 +1488,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                     }
                     bufferTarget.enqueue(sampleBuffer)
                     didEnqueue = true
+                    if singleSample { break outer }
                     hasData = true
                     continue outer
                 case .waitingForMoreData, .endOfStream, .error:
@@ -1509,6 +1553,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                     }*/
                     bufferTarget.enqueue(sampleBuffer)
                     didEnqueue = true
+                    if singleSample { break outer }
                     hasData = true
                     continue outer
                 case .waitingForMoreData:

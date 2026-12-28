@@ -6,6 +6,16 @@ import unittest
 
 
 class AudioStartup(unittest.TestCase):
+    def test_round_loop_drains_on_media_queue_before_end_action(self):
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "submodules/MediaPlayer/Sources/ChunkMediaPlayerV2.swift").read_text()
+        drain = source.split("if finishingRound,", 1)[1].split("if reachedEnd {", 1)[0]
+        self.assertLess(drain.index("self.dataQueue.async"), drain.index("renderer.stopRequestingMediaData()"))
+        self.assertLess(drain.index("renderer.stopRequestingMediaData()"), drain.index("Queue.mainQueue().async"))
+        self.assertIn("self.seekId == seekId, self.audioRenderer === renderer", drain)
+        self.assertIn("if !self.drainingRoundAudio, !self.audioIsRequestingMediaData", source)
+        self.assertEqual(source.count("if singleSample { break outer }"), 2)
+
     @unittest.skipUnless(shutil.which("swiftc"), "requires Swift")
     def test_only_audible_round_video_waits_for_output(self):
         root = Path(__file__).resolve().parents[2]
@@ -20,6 +30,7 @@ struct Player {
     var isSoundEnabled = true
     var hasSound = true
     var audioRenderer: Int? = nil
+    var primingRoundAudio = false
     var waiting: Bool {
 """ + source[start:end] + """
         return waitingForAudio
@@ -30,6 +41,9 @@ precondition(!Player(isPlaying: false).waiting)
 precondition(!Player(isRoundVideo: false).waiting)
 precondition(!Player(isSoundEnabled: false).waiting)
 precondition(!Player(hasSound: false).waiting)
+precondition(Player(audioRenderer: 1, primingRoundAudio: true).waiting)
+precondition(!Player(isPlaying: false, audioRenderer: 1, primingRoundAudio: true).waiting)
+precondition(!Player(isSoundEnabled: false, audioRenderer: 1, primingRoundAudio: true).waiting)
 precondition(!Player(audioRenderer: 1).waiting)
 precondition(Player(videoEnabled: false, isRoundVideo: false).waiting)
 """
