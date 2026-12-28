@@ -149,11 +149,14 @@ class SimulatorInputTests(unittest.TestCase):
 
     def test_playback_diagnostics_are_scoped_to_the_fixture(self):
         sim = Simulator("device", "bundle", "axe", Path("."))
-        sim.run = Mock()
+        sim.run = Mock(return_value="bundle: 1234")
         sim.launch("--ui-test-screen", "chat:user:1001:profile", "--ui-test-playback")
         args = sim.run.call_args.args[0]
         self.assertTrue(any(arg.startswith("--stderr=") and arg.endswith("light-profile-music.stderr.log") for arg in args))
+        sim.sample_playback_failure("round-video")
+        self.assertEqual(sim.run.call_args.args[0][:2], ["/usr/bin/sample", "1234"])
         sim.launch("--ui-test-screen", "chats")
+        self.assertIsNone(sim.playback_pid)
         self.assertFalse(any(arg.startswith("--stderr=") for arg in sim.run.call_args.args[0]))
 
     def test_keyboard_geometry_and_shift(self):

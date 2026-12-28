@@ -137,8 +137,24 @@ class Simulator:
             stderr = self.output.resolve() / f"{self.appearance}-{kind}.stderr.log"
             stderr.unlink(missing_ok=True)
             diagnostics = [f"--stderr={stderr}"]
-        self.run(["xcrun", "simctl", "launch", "--terminate-running-process", *diagnostics, self.udid, self.bundle_id,
-                  "--ui-test", *args, "--ui-test-skip-permission-prompts"])
+        launch_output = self.run([
+            "xcrun", "simctl", "launch", "--terminate-running-process", *diagnostics,
+            self.udid, self.bundle_id, "--ui-test", *args, "--ui-test-skip-permission-prompts",
+        ])
+
+        match = re.fullmatch(re.escape(self.bundle_id) + r":\s*([1-9]\d*)", launch_output) if isinstance(launch_output, str) else None
+        self.playback_pid = int(match[1]) if diagnostics and match else None
+
+    def sample_playback_failure(self, name):
+        # Only sample our own launched simulator process. Diagnostics are optional.
+        pid = getattr(self, "playback_pid", None)
+        if not pid:
+            return
+        try:
+            self.run(["/usr/bin/sample", str(pid), "2", "-file", str(self.output / f"{name}.sample.txt")],
+                     timeout=12)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            print(f"Player sample unavailable: {error}", flush=True)
 
     def marker(self, name):
         data = Path(self.simctl("get_app_container", self.bundle_id, "data"))
@@ -615,6 +631,7 @@ def round_video_playback(sim):
     screen = "chat:user:1003"
     sim.launch_screen(screen, sim.appearance, "--ui-test-playback")
     marker = sim.marker("ui-test-playback.done")
+    pause_marker = sim.marker("ui-test-paused.done")
     x, y, width, height = frame(sim.wait("incoming round video", lambda node:
         (node.get("AXUniqueId") or "").startswith("message.") and frame(node)[3] > 100))
     sim.tap_at(x + min(width / 2, height / 2 + 12), y + height / 2)
@@ -622,6 +639,7 @@ def round_video_playback(sim):
     toggle = has_id("media.header.playPause")
     sim.tap("pause the playing round video", lambda node: toggle(node) and has_label("Pause")(node))
     paused = lambda node: toggle(node) and has_label("Play")(node)
+    sim.wait_for_marker(pause_marker, screen, 8)
     sim.wait("round video paused in the chat", paused)
     sim.snapshot(f"{sim.appearance}-round-video-paused")
     go_back(sim)
@@ -1314,6 +1332,9 @@ def run_test(sim, test, appearance, screen=None):
             time.sleep(0.35)
     except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
         failure = str(error)
+
+    if failure and test is round_video_playback and not simulator_stopped(failure):
+        sim.sample_playback_failure(name)
 
     if simulator_stopped(failure):
         # There is no screen to capture. Preserve the original failure.

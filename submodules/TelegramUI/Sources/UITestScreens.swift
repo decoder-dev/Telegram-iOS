@@ -35,28 +35,32 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         let isMusic = screen == "chat:user:1001:profile"
         let diagnosticURL = documents.appendingPathComponent("ui-test-player.log")
         try? Data().write(to: diagnosticURL)
-        let _ = (context.sharedContext.mediaManager.globalMediaPlayerState
-        |> deliverOnMainQueue
-        |> filter { value in
-            var line = "idle"
-            if let (_, playback, type) = value {
-                line = "\(type) loading"
-                if case let .state(state) = playback {
-                    line = "\(type) \(state.status.status) \(state.status.timestamp)/\(state.status.duration) sound=\(state.status.soundEnabled)"
-                }
-            }
-            try? Data(line.utf8).write(to: diagnosticURL, options: .atomic)
+        // Keep observing through the actual pause. Do not synchronously tear down
+        // the player subscription from inside its first qualifying state delivery.
+        var confirmedPlayback = false
+        let observation = (context.sharedContext.mediaManager.globalMediaPlayerState
+        |> deliverOnMainQueue).startStandalone(next: { value in
             guard let (_, playback, type) = value, case let .state(state) = playback,
-                  type == (isMusic ? .music : .voice), case .playing = state.status.status else {
-                return false
+                  type == (isMusic ? .music : .voice), abs(state.status.duration - 8.0) < 0.5 else {
+                return
             }
-            return state.status.soundEnabled && state.status.timestamp >= 0.5 && abs(state.status.duration - 8.0) < 0.5
-        }
-        |> take(1)).startStandalone(next: { _ in
-            // Report playback independently. The simulator taps the actual pause
-            // control and checks its state before navigating back to the chat list.
-            try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-playback.done"), options: .atomic)
+            if !confirmedPlayback {
+                let line = "\(type) \(state.status.status) \(state.status.timestamp)/\(state.status.duration) sound=\(state.status.soundEnabled)"
+                try? Data(line.utf8).write(to: diagnosticURL, options: .atomic)
+                guard case .playing = state.status.status,
+                      state.status.soundEnabled && state.status.timestamp >= 0.5 else {
+                    return
+                }
+                confirmedPlayback = true
+                try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-playback.done"), options: .atomic)
+            } else if !isMusic, case .paused = state.status.status,
+                      state.status.timestamp >= 0.5, state.status.timestamp < state.status.duration {
+                try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-paused.done"), options: .atomic)
+            }
         })
+        Queue.mainQueue().after(90.0) {
+            observation.dispose()
+        }
     }
     #endif
     if let languageIndex = arguments.firstIndex(of: "--ui-test-language"), languageIndex + 1 < arguments.count {
