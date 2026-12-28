@@ -242,7 +242,7 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                             return
                         }
                         switch variant {
-                        case "mini-app":
+                        case "mini-app", "file-actions", "profile":
                             // The navigation callback can run before the chat joins the window.
                             func presentWhenVisible(_ attemptsLeft: Int) {
                                 guard chat.isViewLoaded, chat.view.window != nil else {
@@ -251,6 +251,14 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                                             presentWhenVisible(attemptsLeft - 1)
                                         }
                                     }
+                                    return
+                                }
+                                if variant == "file-actions" {
+                                    chat.presentFileMediaPickerOptions(editingMessage: false)
+                                    return
+                                }
+                                if variant == "profile" {
+                                    chat.openPeer(peer: peer, navigation: .info(nil), fromMessage: nil)
                                     return
                                 }
                                 let colors = BotAppSettings(placeholderData: nil, backgroundColor: 0xf0f0f3, backgroundDarkColor: 0x242426, headerColor: 0xeff4fa, headerDarkColor: 0x242426)
@@ -271,16 +279,6 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                             }
                             Queue.mainQueue().after(1.0) {
                                 presentWhenVisible(40)
-                            }
-                            return
-                        case "file-actions":
-                            Queue.mainQueue().after(1.0) {
-                                chat.presentFileMediaPickerOptions(editingMessage: false)
-                            }
-                            return
-                        case "profile":
-                            Queue.mainQueue().after(1.0) {
-                                chat.openPeer(peer: peer, navigation: .info(nil), fromMessage: nil)
                             }
                             return
                         case "reply", "reply-roundtrip":

@@ -287,6 +287,19 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     private var isSoundEnabled: Bool
     private var isMuted: Bool
     private var isAmbientMode: Bool
+    private let mixWithOthers: Bool
+    private var playAndRecord: Bool
+    private var forceAudioToSpeaker = false
+    private weak var audioSessionControl: ManagedAudioSessionControl?
+
+    private var managedAudioSessionType: ManagedAudioSessionType {
+        if self.isAmbientMode {
+            return .ambient
+        } else if self.playAndRecord {
+            return self.mixWithOthers ? .playWithPossiblePortOverrideAndMixWithOthers : .playWithPossiblePortOverride
+        }
+        return .play(mixWithOthers: self.mixWithOthers)
+    }
     private var continuePlayingWithoutSoundOnLostAudioSession: Bool
 
     private var seekId: Int = 0
@@ -377,6 +390,8 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         self.isSoundEnabled = enableSound
         self.isMuted = soundMuted
         self.isAmbientMode = ambient
+        self.mixWithOthers = mixWithOthers
+        self.playAndRecord = playAndRecord
         self.continuePlayingWithoutSoundOnLostAudioSession = continuePlayingWithoutSoundOnLostAudioSession
         self.baseRate = baseRate
 
@@ -463,8 +478,10 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
             if self.audioSessionDisposable == nil {
                 self.audioSessionGeneration += 1
                 let audioSessionGeneration = self.audioSessionGeneration
+                let requestedSpeaker = self.forceAudioToSpeaker
                 self.audioSessionDisposable = self.audioSessionManager.push(params: ManagedAudioSessionClientParams(
-                    audioSessionType: self.isAmbientMode ? .ambient : .play(mixWithOthers: false),
+                    audioSessionType: self.managedAudioSessionType,
+                    outputMode: requestedSpeaker ? .speakerIfNoHeadphones : .system,
                     activateImmediately: false,
                     // Activation below restarts the audio: it re-applies the rate the system zeroed when
                     // it stopped the session's I/O (as CallKit's deactivation does at a call's end).
@@ -474,6 +491,10 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                             Queue.mainQueue().async {
                                 guard let self, self.audioSessionGeneration == audioSessionGeneration else {
                                     return
+                                }
+                                self.audioSessionControl = control
+                                if !self.hasAudioSession && self.forceAudioToSpeaker != requestedSpeaker {
+                                    control.setOutputMode(self.forceAudioToSpeaker ? .speakerIfNoHeadphones : .system)
                                 }
                                 var restartsAudio = false
                                 if self.hasAudioSession {
@@ -559,6 +580,13 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                     self.renderSynchronizerRate = 0.0
                     self.renderSynchronizer.setRate(0.0, time: .invalid)
                 }
+                #if targetEnvironment(simulator)
+                if CommandLine.arguments.contains("--ui-test-playback") {
+                    let session = AVAudioSession.sharedInstance()
+                    let ports = session.currentRoute.outputs.map { $0.portType.rawValue }
+                    FileHandle.standardError.write(Data("[SimulatorAudio] round=\(self.isRoundVideo) category=\(session.category.rawValue) mode=\(session.mode.rawValue) options=\(session.categoryOptions.rawValue) ports=\(ports) hz=\(session.sampleRate)\n".utf8))
+                }
+                #endif
                 let audioRenderer = AVSampleBufferAudioRenderer()
                 audioRenderer.isMuted = self.isMuted
                 self.audioRenderer = audioRenderer
@@ -1067,10 +1095,15 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     }
 
     public func playOnceWithSound(playAndRecord: Bool, seek: MediaPlayerSeek) {
+        let previousType = self.managedAudioSessionType
+        self.playAndRecord = playAndRecord
         self.isPlaying = true
         self.isSoundEnabled = true
         self.resetMediaDataStarvation()
 
+        if previousType != self.managedAudioSessionType, self.audioSessionDisposable != nil {
+            self.replaceAudioSession()
+        }
         switch seek {
         case .automatic, .none:
             self.updateInternalState()
@@ -1092,19 +1125,24 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
 
     public func continueWithOverridingAmbientMode(isAmbient: Bool) {
         if self.isAmbientMode != isAmbient {
-            let timestamp = self.pendingSeekTimestamp ?? self.currentTime
-            let hadQueuedAudio = self.audioRenderer != nil
             self.isAmbientMode = isAmbient
-            self.audioSessionGeneration += 1
-            self.hasAudioSession = false
-            let previous = self.audioSessionDisposable
-            self.audioSessionDisposable = nil
-            previous?.dispose()
-            self.removeAudioRenderer()
-            // Refill the replacement renderer from the playhead, not from the
-            // end of the buffers already handed to the previous renderer.
-            self.seek(timestamp: timestamp, play: nil, notify: false, force: hadQueuedAudio)
+            self.replaceAudioSession()
         }
+    }
+
+    private func replaceAudioSession() {
+        let timestamp = self.pendingSeekTimestamp ?? self.currentTime
+        let hadQueuedAudio = self.audioRenderer != nil
+        self.audioSessionGeneration += 1
+        self.hasAudioSession = false
+        self.audioSessionControl = nil
+        let previous = self.audioSessionDisposable
+        self.audioSessionDisposable = nil
+        previous?.dispose()
+        self.removeAudioRenderer()
+        // Refill the replacement renderer from the playhead, not from the
+        // end of the buffers already handed to the previous renderer.
+        self.seek(timestamp: timestamp, play: nil, notify: false, force: hadQueuedAudio)
     }
 
     public func continuePlayingWithoutSound(seek: MediaPlayerSeek) {
@@ -1128,6 +1166,13 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     }
 
     public func setForceAudioToSpeaker(_ value: Bool) {
+        guard self.forceAudioToSpeaker != value else {
+            return
+        }
+        self.forceAudioToSpeaker = value
+        if self.hasAudioSession {
+            self.audioSessionControl?.setOutputMode(value ? .speakerIfNoHeadphones : .system)
+        }
     }
 
     public func setKeepAudioSessionWhilePaused(_ value: Bool) {

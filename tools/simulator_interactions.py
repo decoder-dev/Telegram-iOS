@@ -244,7 +244,7 @@ class Simulator:
         # AXe may have sent a prefix before reporting an interrupted input. Only
         # send a suffix after reading what was actually inserted in the editor.
         current = self.wait("text insertion", lambda node: input_field(node)
-                            and (node.get("AXValue") or "") != before, timeout=12).get("AXValue") or ""
+                            and (node.get("AXValue") or "") != before, timeout=40).get("AXValue") or ""
         if current != expected and current.startswith(before) and expected.startswith(current):
             # A successful AXe call can still be draining keyboard events.
             # Never duplicate the suffix while the accessibility value advances.

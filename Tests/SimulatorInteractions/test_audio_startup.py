@@ -85,3 +85,39 @@ precondition(!paused.shouldRebuild(now: 16, position: 0, active: true))
             executable = main.with_name("check")
             subprocess.run(["swiftc", "-warnings-as-errors", str(main), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
+
+    @unittest.skipUnless(shutil.which("swiftc"), "requires Swift")
+    def test_session_policy_on_round_preview_upgrade(self):
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "submodules/MediaPlayer/Sources/ChunkMediaPlayerV2.swift").read_text()
+        start = source.index("private var managedAudioSessionType:")
+        end = source.index("\n    }", start) + 6
+        fixture = """
+enum ManagedAudioSessionType: Equatable {
+    case ambient, play(mixWithOthers: Bool)
+    case playWithPossiblePortOverride, playWithPossiblePortOverrideAndMixWithOthers
+}
+struct Player {
+    var isAmbientMode = false
+    var playAndRecord = false
+    var mixWithOthers = false
+""" + source[start:end] + """
+    mutating func verify() {
+        precondition(managedAudioSessionType == .play(mixWithOthers: mixWithOthers))
+        playAndRecord = true
+        precondition(managedAudioSessionType == (mixWithOthers ? .playWithPossiblePortOverrideAndMixWithOthers : .playWithPossiblePortOverride))
+        isAmbientMode = true
+        precondition(managedAudioSessionType == .ambient)
+    }
+}
+for mix in [false, true] {
+    var player = Player(mixWithOthers: mix)
+    player.verify()
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / "main.swift"
+            main.write_text(fixture)
+            executable = main.with_name("check")
+            subprocess.run(["swiftc", "-warnings-as-errors", str(main), "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
