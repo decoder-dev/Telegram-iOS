@@ -112,14 +112,15 @@ class ChatNavigationContractTests(unittest.TestCase):
         ):
             self.assertIn(contract, history)
 
-    def test_input_exposes_stable_hit_target_and_screen_frame(self) -> None:
+    def test_input_hit_target_moves_with_keyboard_container(self) -> None:
         contents = source(
             "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift"
         )
         for contract in (
             'accessibilityIdentifier = "chat.input"',
             "inputHitTestSlop",
-            "UIAccessibility.convertToScreenCoordinates",
+            "accessibilityInputView.accessibilityContainer as? UIView",
+            "accessibilityFrameInContainerSpace = richTextInputNode.inputView.convert(accessibilityBounds, to: container)",
             "accessibilityRespondsToUserInteraction = true",
             "UIAccessibility.post(notification: .layoutChanged, argument: new.inputView)",
         ):

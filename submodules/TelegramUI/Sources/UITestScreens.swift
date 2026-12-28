@@ -53,12 +53,14 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             return state.status.soundEnabled && state.status.timestamp >= 0.5 && abs(state.status.duration - 8.0) < 0.5
         }
         |> take(1)).startStandalone(next: { _ in
-            // Keep the eight-second fixture available across slow accessibility
-            // reads. Pause only after the real playback assertion has passed.
-            if !isMusic && arguments.contains("--ui-test-inspect-player") {
-                context.sharedContext.mediaManager.playlistControl(.playback(.pause), type: .voice)
+            // A synchronous pause publishes another player state while take(1)
+            // is still delivering the first one. Let delivery unwind first.
+            Queue.mainQueue().async {
+                if !isMusic && arguments.contains("--ui-test-inspect-player") {
+                    context.sharedContext.mediaManager.playlistControl(.playback(.pause), type: .voice)
+                }
+                try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-playback.done"), options: .atomic)
             }
-            try? Data(screen.utf8).write(to: documents.appendingPathComponent("ui-test-playback.done"), options: .atomic)
         })
     }
     #endif

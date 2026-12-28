@@ -252,6 +252,13 @@ class MediaAndThemes(unittest.TestCase):
         manager = source("submodules/AccountContext/Sources/MediaManager.swift")
         self.assertIn("UInt32(bitPattern: messageId)", manager)
 
+    def test_inspection_pauses_outside_playback_callback(self):
+        from pathlib import Path
+        source = (Path(__file__).resolve().parents[2] / "submodules/TelegramUI/Sources/UITestScreens.swift").read_text()
+        callback = source.split("|> take(1)).startStandalone(next:", 1)[1].split("        })", 1)[0]
+        queued = callback.split("Queue.mainQueue().async {", 1)[1]
+        self.assertLess(queued.index("playlistControl(.playback(.pause)"), queued.index("ui-test-playback.done"))
+
     def test_round_video_tap_matches_upstream_fetch_and_toggle(self):
         video = source("submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Sources/ChatMessageInteractiveInstantVideoNode.swift")
         tap = video.split("private func activateVideoPlayback()", 1)[1].split("override", 1)[0]
