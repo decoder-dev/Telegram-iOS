@@ -344,7 +344,11 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         onVideoSampleBuffer: ((CMSampleBuffer) -> Void)? = nil,
         playerNode: MediaPlayerNode?
     ) {
-        self.dataQueue = ChunkMediaPlayerV2.sharedDataQueue
+        // A blocked Core Audio enqueue must not stall every other player's
+        // readers. Keep a round video's audio and video serialized together.
+        self.dataQueue = (video && isAudioVideoMessage)
+            ? Queue(name: "ChunkMediaPlayerV2-RoundVideo")
+            : ChunkMediaPlayerV2.sharedDataQueue
         
         self.mediaDataReaderParams = params
         self.audioSessionManager = audioSessionManager

@@ -147,6 +147,37 @@ class SimulatorInputTests(unittest.TestCase):
         self.assertFalse(simulator_stopped("expected swipe did not appear"))
         self.assertFalse(simulator_stopped("playback marker timed out"))
 
+    def test_free_account_requires_live_tab_bar_in_same_snapshot(self):
+        from tools import simulator_interactions as qa
+        sim = Simulator("device", "bundle", "axe", Path("."))
+        def tab(name):
+            return {"AXLabel": name, "frame": {"width": 50, "height": 44}}
+        with patch.object(qa, "MARIA", return_value=True), patch("time.sleep"):
+            sim.screen = Mock(side_effect=[[tab("Chats")], [tab("Settings")], [tab("Chats")]])
+            qa.news_hidden_without_premium(sim)
+            self.assertEqual(sim.screen.call_count, 3)
+        for tree in ([tab("News"), tab("Chats")], [tab("Settings")], []):
+            sim.screen = Mock(return_value=tree)
+            with self.assertRaises(AssertionError):
+                sim.wait("News", qa.has_label("News"), absent=True, required=qa.has_label("Chats"), timeout=0)
+
+    def test_host_output_is_scoped_and_stopped_on_failure(self):
+        from tools import simulator_interactions as qa
+        with patch.dict("os.environ", {"BANANA_QA_CREATED_UDID": "disposable"}), patch.object(
+                Path, "is_file", return_value=True), patch("subprocess.Popen") as launch, patch("time.sleep"):
+            with qa.active_host_audio("personal"):
+                launch.assert_not_called()
+            player = launch.return_value
+            player.poll.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "playback failed"):
+                with qa.active_host_audio("disposable"):
+                    with qa.wave.open(launch.call_args.args[0][1], "rb") as sound:
+                        self.assertEqual(sound.getframerate(), 48000)
+                        self.assertEqual(sound.readframes(100), bytes(200))
+                    raise RuntimeError("playback failed")
+            player.terminate.assert_called_once()
+            player.wait.assert_called_once_with(timeout=5)
+
     def test_round_video_cold_boot_preserves_appearance(self):
         sim = Simulator("device", "bundle", "axe", Path("."))
         sim.simctl = Mock()

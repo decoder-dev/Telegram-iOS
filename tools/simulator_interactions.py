@@ -2,7 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -10,6 +10,8 @@ import re
 import signal
 import subprocess
 import time
+import tempfile
+import wave
 
 
 def descendants(tree):
@@ -68,6 +70,37 @@ def check_profile_targets(tree, call_frame, music_frame):
         if min(width, height) < 44 or x < right - 0.5 or y + height > music_frame[1] + 0.5:
             raise AssertionError(f"Profile action too small or overlapping: {buttons}, music {music_frame}")
         right = x + width
+
+
+@contextmanager
+def active_host_audio(udid):
+    # The disposable Mac can stall in HALC_ProxyIOContext when the simulator
+    # opens a sleeping output. Keep the host device running through this test.
+    # Only the app's own PCM, render clock and pause markers count as evidence.
+    if os.environ.get("BANANA_QA_CREATED_UDID") != udid or not Path("/usr/bin/afplay").is_file():
+        yield
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "silence.wav"
+        with wave.open(str(path), "wb") as stream:
+            stream.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+            silence = bytes(48000 * 2)
+            for _ in range(120):
+                stream.writeframesraw(silence)
+        player = subprocess.Popen(["/usr/bin/afplay", str(path)])
+        try:
+            time.sleep(1)
+            status = player.poll()
+            print(f"Host audio before round playback: {status if status is not None else 'active'}", flush=True)
+            yield
+        finally:
+            if player.poll() is None:
+                player.terminate()
+                try:
+                    player.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    player.kill()
+                    player.wait()
 
 
 class Simulator:
@@ -215,7 +248,7 @@ class Simulator:
     def screen(self, timeout=30):
         return json.loads(self.input("describe-ui", "--minimal-keys", timeout=timeout))
 
-    def wait(self, description, predicate, *, absent=False, bottom=False, timeout=40):
+    def wait(self, description, predicate, *, absent=False, bottom=False, timeout=40, required=None):
         deadline = time.monotonic() + timeout
         last_error = None
         while True:
@@ -226,7 +259,8 @@ class Simulator:
                 candidates = [node for node in nodes if predicate(node) and frame(node)[2] > 0 and frame(node)[3] > 0]
                 if not absent and candidates:
                     return max(candidates, key=lambda node: frame(node)[1]) if bottom else candidates[0]
-                if absent and nodes and not candidates:
+                if absent and nodes and not candidates and (required is None or any(
+                        required(node) and frame(node)[2] > 0 and frame(node)[3] > 0 for node in nodes)):
                     return None
             except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
                 if simulator_stopped(str(error)):
@@ -938,8 +972,8 @@ def local_channel_news(sim):
 
 def news_hidden_without_premium(sim):
     sim.wait("free account chat list loaded", MARIA)
-    sim.wait("Chats tab on a free account", has_label("Chats"), bottom=True)
-    sim.wait("News hidden even when the server enables it", has_label("News"), absent=True, timeout=5)
+    # A slow AX read or a blank tree must never pass as an absent Premium tab.
+    sim.wait("News tab on a free account", has_label("News"), absent=True, required=has_label("Chats"))
 
 
 def news_feed(sim):
@@ -1334,7 +1368,8 @@ def run_test(sim, test, appearance, screen=None):
     started = time.monotonic()
     failure = None
     try:
-        with sim.recording(name):
+        audio = active_host_audio(sim.udid) if test is round_video_playback else nullcontext()
+        with audio, sim.recording(name):
             if screen:
                 sim.launch_screen(screen, appearance)
             test(sim)
