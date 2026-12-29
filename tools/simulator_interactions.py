@@ -1416,9 +1416,13 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
     stopped = simulator_stopped(failure)
     if test is phone_entry and not stopped:
         return result
-    feed_timeout = test is news_feed and any(token in failure for token in ("describe-ui", "timed out", ".mp4 is empty"))
+    # recording() checks this exact filename only after every UI assertion passed.
+    # Require independent file evidence, never retry a failed gesture assertion.
+    movie = output / f"{result['scenario']}.mp4"
+    empty_movie = failure == f"{movie.name} is empty" and (not movie.exists() or movie.stat().st_size == 0)
+    feed_timeout = test is news_feed and any(token in failure for token in ("describe-ui", "timed out"))
     accessibility_timeout = "describe-ui" in failure and "timed out" in failure
-    if not stopped and not feed_timeout and not accessibility_timeout and not result.get("simulator_capture_stalled"):
+    if not stopped and not empty_movie and not feed_timeout and not accessibility_timeout and not result.get("simulator_capture_stalled"):
         return result
 
     name = result["scenario"]

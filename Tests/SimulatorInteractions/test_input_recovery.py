@@ -26,6 +26,26 @@ class SimulatorInputTests(unittest.TestCase):
                 self.assertEqual(sim.ensure_ready.call_count, attempts - 1)
                 sim.seed.assert_not_called()
 
+    def test_archive_recording_retry_requires_empty_video_and_disposable_device(self):
+        from tools import simulator_interactions as qa
+        name = "light-archive-gestures"
+        empty = f"{name}.mp4 is empty"
+        for disposable, video, failure, attempts in (
+            (True, b"", empty, 2), (False, b"", empty, 1),
+            (True, b"recorded", empty, 1), (True, b"", "archive missing", 1),
+        ):
+            with self.subTest(disposable=disposable, failure=failure, video=video), tempfile.TemporaryDirectory() as directory:
+                sim = Mock()
+                output = Path(directory)
+                (output / f"{name}.mp4").write_bytes(video)
+                first = dict(scenario=name, passed=False, failure=failure)
+                second = dict(first, failure="gesture failed")
+                with patch.object(qa, "run_test", side_effect=[first, second]) as run:
+                    result = qa.run_signed_in(sim, qa.archive_gestures, "light", "chats", disposable, output)
+                self.assertIs(result, second if attempts == 2 else first)
+                self.assertEqual(run.call_count, attempts)
+                self.assertEqual(sim.seed.call_count, attempts - 1)
+
     def test_screenshot_timeout_restarts_complete_disposable_scenario(self):
         import subprocess
         from contextlib import nullcontext
