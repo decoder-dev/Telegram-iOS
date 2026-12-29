@@ -129,12 +129,18 @@ public final class HeaderPanelContainerComponent: Component {
             self.addSubview(self.backgroundContainer)
             
             self.backgroundView.contentView.addSubview(self.contentContainer)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshMaterial(_:)), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshMaterial(_:)), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
         }
         
         required public init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
         }
         
+        @objc private func refreshMaterial(_ notification: Notification) {
+            self.state?.updated(transition: .immediate, isLocal: true)
+        }
+
         func update(component: HeaderPanelContainerComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
             let transition: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : transition
             var isAnimatingReplacement = false
@@ -285,8 +291,8 @@ public final class HeaderPanelContainerComponent: Component {
                 cornerRadius = 0.0
             } else if component.style == .chat {
                 cornerRadius = min(16.0, backgroundFrame.height * 0.5)
-            } else if panelCount == 1 && backgroundFrame.height <= 50.0 {
-                cornerRadius = backgroundFrame.height * 0.5
+            } else if panelCount == 1 && (component.hasPlayer || backgroundFrame.height <= 50.0) {
+                cornerRadius = min(backgroundFrame.width, backgroundFrame.height) * 0.5
             } else {
                 cornerRadius = 20.0
             }
@@ -294,13 +300,13 @@ public final class HeaderPanelContainerComponent: Component {
             transition.setFrame(view: self.backgroundView, frame: backgroundFrame)
             let tint: GlassBackgroundView.TintColor.Kind
             let hasPlayer = component.hasPlayer
-            let needsSolidPlayer = hasPlayer && (UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled)
-            if needsSolidPlayer || (component.style != .floating && !hasPlayer) {
+            let needsSolidBackground = (hasPlayer || component.style == .floating) && (UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled)
+            if needsSolidBackground || (component.style != .floating && !hasPlayer) {
                 tint = .custom(style: .default, color: component.theme.rootController.navigationBar.opaqueBackgroundColor)
             } else {
                 tint = component.preferClearGlass ? .clear : .panel
             }
-            self.backgroundView.update(size: backgroundFrame.size, cornerRadius: cornerRadius, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: tint), isInteractive: component.style == .floating && !needsSolidPlayer, transition: transition)
+            self.backgroundView.update(size: backgroundFrame.size, cornerRadius: cornerRadius, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: tint), isInteractive: component.style == .floating && !needsSolidBackground, transition: transition)
             
             transition.setAlpha(view: self.backgroundContainer, alpha: (component.tabs != nil || !component.panels.isEmpty) ? 1.0 : 0.0)
             

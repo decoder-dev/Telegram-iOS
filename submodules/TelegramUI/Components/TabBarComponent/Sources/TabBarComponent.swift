@@ -684,6 +684,7 @@ public final class TabBarComponent: Component {
             self.contextGestureContainerView.isGestureEnabled = true
             
             super.init(frame: frame)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshAccessibilityAppearance(_:)), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(self.refreshAccessibilityAppearance(_:)), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(self.refreshAccessibilityAppearance(_:)), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
             

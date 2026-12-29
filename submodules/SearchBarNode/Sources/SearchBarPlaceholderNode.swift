@@ -134,7 +134,9 @@ public final class SearchBarPlaceholderContentView: UIView {
                 self.addSubview(glassBackgroundView)
             }
             
-            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshIdleGlass), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+            for name in [UIAccessibility.reduceTransparencyStatusDidChangeNotification, UIAccessibility.darkerSystemColorsStatusDidChangeNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(self.refreshIdleGlass(_:)), name: name, object: nil)
+            }
             glassBackgroundView.contentView.addSubview(self.iconNode.view)
             glassBackgroundView.contentView.addSubview(self.labelNode.view)
         }
@@ -144,7 +146,7 @@ public final class SearchBarPlaceholderContentView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
     
-    @objc private func refreshIdleGlass() {
+    @objc private func refreshIdleGlass(_ notification: Notification) {
         guard let params = self.appliedParams, params.displayGlassBackgroundWhenInactive, !params.isActive else { return }
         let _ = self.updateLayout(params: params, transition: .immediate)
     }

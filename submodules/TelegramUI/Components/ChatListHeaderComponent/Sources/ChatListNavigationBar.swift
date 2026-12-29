@@ -401,6 +401,7 @@ public final class ChatListNavigationBar: Component {
             self.edgeEffectView.isUserInteractionEnabled = false
             self.contentView.addSubview(self.edgeEffectView)
             self.edgeEffectView.addSubview(self.headerSeparator)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshHeaderContrast(_:)), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
             self.contentView.addSubview(self.bottomContentsContainer)
             self.largeTitleContainer.clipsToBounds = true
             self.largeTitleContainer.isUserInteractionEnabled = false
@@ -731,7 +732,7 @@ public final class ChatListNavigationBar: Component {
             transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
             self.edgeEffectView.update(size: edgeEffectFrame.size, transition: transition.containedViewLayoutTransition)
             // Floating controls already define the lower edge. Keep the divider for search results.
-            self.headerSeparator.isHidden = component.search?.displayGlassBackgroundWhenInactive == true && component.activeSearch == nil && !UIAccessibility.isDarkerSystemColorsEnabled
+            self.updateHeaderContrast(component)
             self.headerSeparator.backgroundColor = component.theme.rootController.navigationBar.separatorColor
             transition.setFrame(view: self.headerSeparator, frame: CGRect(x: 0.0, y: edgeEffectHeight - UIScreenPixel, width: edgeEffectFrame.width, height: UIScreenPixel))
             
@@ -1171,6 +1172,16 @@ public final class ChatListNavigationBar: Component {
             }
         }
         
+        @objc private func refreshHeaderContrast(_ notification: Notification) {
+            if let component = self.component {
+                self.updateHeaderContrast(component)
+            }
+        }
+
+        private func updateHeaderContrast(_ component: ChatListNavigationBar) {
+            self.headerSeparator.isHidden = component.search?.displayGlassBackgroundWhenInactive == true && component.activeSearch == nil && !UIAccessibility.isDarkerSystemColorsEnabled
+        }
+
         private func updateEdgeEffectColor(transition: ComponentTransition) {
             guard let component = self.component else {
                 return

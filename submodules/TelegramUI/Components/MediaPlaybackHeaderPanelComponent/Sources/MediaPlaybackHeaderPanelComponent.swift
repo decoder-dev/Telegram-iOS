@@ -73,6 +73,7 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
         
         public override init(frame: CGRect) {
             super.init(frame: frame)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshPlayerContrast(_:)), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
         }
         
         required public init?(coder: NSCoder) {
@@ -81,6 +82,11 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
         
         deinit {
             self.playlistPreloadDisposable?.dispose()
+        }
+
+        @objc private func refreshPlayerContrast(_ notification: Notification) {
+            guard let component = self.component else { return }
+            self.panel?.containerNode.updatePresentationData(component.presentationData)
         }
 
         private func performAction(_ action: @escaping () -> Void) {
