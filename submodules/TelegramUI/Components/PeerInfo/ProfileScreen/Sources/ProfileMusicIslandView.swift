@@ -90,6 +90,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         self.disablesInteractiveTransitionGestureRecognizer = true
 
         self.isAccessibilityElement = true
+        NotificationCenter.default.addObserver(self, selector: #selector(self.updateBarsLink), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) {
@@ -103,7 +104,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
     /// The text's attributes: title semibold 12, " - artist" regular 12 at 65 % (system font, standard kerning).
     private static func text(_ content: Content, ink: UIColor) -> NSAttributedString {
         let string = NSMutableAttributedString(string: content.title, attributes: [.font: UIFont.systemFont(ofSize: ProfileMusicIslandMetrics.fontSize, weight: .semibold), .foregroundColor: ink])
-        string.append(NSAttributedString(string: " - " + content.artist, attributes: [.font: UIFont.systemFont(ofSize: ProfileMusicIslandMetrics.fontSize), .foregroundColor: ink.withAlphaComponent(0.65)]))
+        string.append(NSAttributedString(string: " - " + content.artist, attributes: [.font: UIFont.systemFont(ofSize: ProfileMusicIslandMetrics.fontSize), .foregroundColor: ink.withAlphaComponent(UIAccessibility.isDarkerSystemColorsEnabled ? 1.0 : 0.8)]))
         return string
     }
 
@@ -135,8 +136,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         let colorTransition: ComponentTransition = self.fillLayer.backgroundColor == nil ? .immediate : transition
         let textX = ProfileMusicIslandMetrics.inset + ProfileMusicIslandMetrics.barsWidth + ProfileMusicIslandMetrics.barsGap
         let labelWidth = max(0.0, size.width - textX - ProfileMusicIslandMetrics.inset)
-        // Every pass (the width truncates the text; unchanged colours return early). The artist is the ink at 0.65: its
-        // run's alpha, under the one tint.
+        // Keep both runs legible when Increase Contrast is enabled.
         // 1 pt of slack: the island is as wide as TextKit measured the text, and TextNode truncates a text not strictly
         // narrower than its room, so a title that fits could otherwise gain an ellipsis.
         self.label.update(text: ProfileMusicIslandView.text(content, ink: style.ink), color: style.ink, transition: colorTransition, maxWidth: max(1.0, labelWidth + 1.0))
@@ -254,7 +254,21 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// The bars move while playing and settle back into the ▶ glyph after; a 30 Hz clock only then.
-    private func updateBarsLink() {
+    @objc private func updateBarsLink() {
+        if UIAccessibility.isReduceMotionEnabled {
+            self.barsLink?.invalidate()
+            self.barsLink = nil
+            let pose = profileMusicBarTargets(isPlaying: self.isPlaying, bass: 0.5, beat: 0.5, energy: 0.5, step: 0.5)
+            self.barVelocities = [0, 0, 0]
+            if self.barHeights != pose {
+                self.barHeights = pose
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.layoutBars()
+                CATransaction.commit()
+            }
+            return
+        }
         let needsLink = !self.isHidden && self.window != nil && (self.isPlaying || zip(self.barHeights, [12.0, 8.0, 4.0]).contains(where: { abs($0 - $1) > 0.05 }) || self.barVelocities.contains(where: { abs($0) > 0.05 }))
         if needsLink && self.barsLink == nil {
             self.barsLink = SharedDisplayLinkDriver.shared.add(framesPerSecond: .fps(30), { [weak self] dt in
@@ -270,10 +284,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
         let dt = min(max(dt, 0.0), 1.0 / 30.0)
         self.barsTime += dt
         let targets: [CGFloat]
-        if UIAccessibility.isReduceMotionEnabled {
-            // Still under Reduce Motion (spec §7): a steady playing pose, apart from the ▶ glyph.
-            targets = profileMusicBarTargets(isPlaying: self.isPlaying, bass: 0.5, beat: 0.5, energy: 0.5, step: 0.5)
-        } else if let pulse = self.pulseProvider?() {
+        if let pulse = self.pulseProvider?() {
             // The analysed music (slice 8c, `Music.swift:705-715`).
             targets = profileMusicBarTargets(isPlaying: self.isPlaying, bass: pulse.bass, beat: pulse.beat, energy: pulse.energy, step: pulse.step)
         } else {

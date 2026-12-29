@@ -327,7 +327,7 @@ capture() {
   xcrun simctl bootstatus "$UDID" -b
   apply_status_bar
   case "$theme" in
-    day|dayModern|neutral|cream|snow) system=light ;;
+    day|dayModern|neutral|cream|snow|customLight) system=light ;;
     *) system=dark ;;
   esac
   xcrun simctl ui "$UDID" appearance "$system"
@@ -430,13 +430,23 @@ capture_palette() {
     night) appearance=dark ;;
   esac
   case "$theme" in
-    day|dayModern|neutral|cream|snow) system=light ;;
+    day|dayModern|neutral|cream|snow|customLight) system=light ;;
     *) system=dark ;;
   esac
   xcrun simctl ui "$UDID" appearance "$system"
   for target in "$@"; do capture "$appearance" "$theme" "$target"; done
 }
+# Compare custom overrides with their built-in bases before the folders pass restores them.
 for pass in default folders; do
+  if [ "$pass" = folders ]; then
+    for palette in customLight customDark; do
+      capture_palette "$palette" extras:chatList chat:user:1001:profile chat:user:1002:reply
+      base=dayModern
+      if [ "$palette" = customDark ]; then base=nightAccent; fi
+      jq -e -s '.[0].outgoingFill != .[1].outgoingFill or .[0].listAccent != .[1].listAccent' \
+        "$QA_OUT/traits/$palette-extras-chatList.json" "$QA_OUT/traits/$base-extras-chatList.json" >/dev/null
+    done
+  fi
   for theme in day dayModern neutral cream snow night nightAccent neutralNight graphite halloween; do
     if [ "$pass" = folders ]; then
       capture_palette "$theme" chats-folders

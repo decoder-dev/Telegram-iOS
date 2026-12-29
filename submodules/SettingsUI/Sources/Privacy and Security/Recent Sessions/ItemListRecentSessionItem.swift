@@ -129,9 +129,6 @@ func iconForSession(_ session: RecentAccountSession) -> (UIImage?, UIColor?, Str
     if device.contains("chrome") && !device.contains("chromebook") {
         return (PresentationResourcesDevices.chrome, UIColor(rgb: 0x35c759), "device_chrome", ["Vector 20.Vector 20.Обводка 1", "Ellipse 18.Ellipse 18.Обводка 1"])
     }
-    if device.contains("brave") {
-        return (UIImage(bundleImageName: "Settings/Devices/Brave"), UIColor(rgb: 0xff9500), nil, nil)
-    }
     if device.contains("vivaldi") {
         return (UIImage(bundleImageName: "Settings/Devices/Vivaldi"), UIColor(rgb: 0xff3c30), nil, nil)
     }

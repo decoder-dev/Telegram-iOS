@@ -26,6 +26,10 @@ private final class AudioPlayerRendererBufferContext {
     var updatedLevel: (Float) -> Void
     var notifiedLowWater = false
     var renderTimestampTick: Int64 = 0
+    #if targetEnvironment(simulator)
+    var traceRoundOutput = false
+    var outputFrames = 0
+    #endif
     /// Fork (Ghostgram): this renderer's playback equalizer; nil for service sounds (`ForkPlaybackEqualizer`).
     var forkEqualizer: ForkPlaybackEqualizer?
     
@@ -131,6 +135,22 @@ private func rendererInputProc(refCon: UnsafeMutableRawPointer, ioActionFlags: U
                                 let consumeCount = bufferDataSize - dataOffset
                                 
                                 let actualConsumedCount = rendererBuffer.dequeue(bufferData.advanced(by: dataOffset), count: consumeCount)
+                                #if targetEnvironment(simulator)
+                                if context.traceRoundOutput && actualConsumedCount >= 4 {
+                                    // Count only decoded stereo PCM consumed by AudioUnit, never padded silence.
+                                    context.outputFrames += actualConsumedCount / 4
+                                    if context.outputFrames >= 22050 {
+                                        let clock = CMTimebaseGetTime(context.timebase).seconds
+                                        if clock.isFinite && clock >= 0.5 && CMTimebaseGetRate(context.timebase) > 0 {
+                                            let frames = context.outputFrames
+                                            context.traceRoundOutput = false
+                                            audioPlayerRendererQueue.async {
+                                                FileHandle.standardError.write(Data("[SimulatorRound] renderedPCM=\(frames) hz=44100 clock=\(clock)\n".utf8))
+                                            }
+                                        }
+                                    }
+                                }
+                                #endif
                                 // Fork (Ghostgram): the playback equalizer, in place (44.1 kHz stereo Int16).
                                 context.forkEqualizer?.process(samples: bufferData.advanced(by: dataOffset), byteCount: actualConsumedCount, channels: 2, sampleRate: 44100)
                                 
@@ -400,6 +420,11 @@ private final class AudioPlayerRendererContext {
         if let forkEqualizer = ForkPlaybackEqualizer(kind: forkEqualizerKind) {
             self.bufferContext.with { $0.forkEqualizer = forkEqualizer }
         }
+        #if targetEnvironment(simulator)
+        if forkEqualizerKind == .roundVideo && CommandLine.arguments.contains("--ui-test-playback") {
+            self.bufferContext.with { $0.traceRoundOutput = true }
+        }
+        #endif
         self.bufferContextId = registerPlayerRendererBufferContext(self.bufferContext)
         
         notifyLowWater = { [weak self] in

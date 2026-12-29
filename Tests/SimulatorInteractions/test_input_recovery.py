@@ -123,6 +123,35 @@ class SimulatorInputTests(unittest.TestCase):
             sim.wait("menu", lambda _: True)
         sim.screen.assert_called_once()
 
+    def test_round_output_needs_pcm_and_active_clock(self):
+        from tools.simulator_interactions import verify_music_output
+        with tempfile.TemporaryDirectory() as output:
+            log = Path(output, "round.stderr.log")
+            for frames, clock in ((0, 0.52), (22049, 0.52), (22050, 0.0)):
+                log.write_text(f"[SimulatorRound] renderedPCM={frames} hz=44100 clock={clock}")
+                with patch("time.monotonic", side_effect=[0, 4]), self.assertRaises(AssertionError):
+                    verify_music_output(log, "round video")
+            log.write_text("[SimulatorRound] renderedPCM=23000 hz=44100 clock=0.51")
+            verify_music_output(log, "round video")
+            with patch("time.monotonic", side_effect=[0, 4]), self.assertRaises(AssertionError):
+                verify_music_output(log)
+
+    def test_release_runs_everything_except_round_video(self):
+        from tools import simulator_interactions as qa
+        def collect(options):
+            events = []
+            def run(sim, test, appearance, screen=None):
+                events.append((test.__name__, appearance))
+                return {"passed": True}
+            with tempfile.TemporaryDirectory() as output, patch.object(qa, "Simulator"), patch.object(qa, "run_test", run), patch("builtins.print"):
+                with patch("sys.argv", ["qa", "--udid", "mock", "--bundle-id", "app", "--axe", "axe", "--output", output] + options):
+                    self.assertEqual(qa.main(), 0)
+            return events
+        release = collect(["--skip-round-video"])
+        diagnostics = collect(["--scenarios", "round_video_playback"])
+        self.assertEqual(diagnostics, [("round_video_playback", "light"), ("round_video_playback", "dark")])
+        self.assertCountEqual(release + diagnostics, collect([]))
+
     def test_music_requires_pcm_and_rendering_clock_from_current_launch(self):
         from tools.simulator_interactions import verify_music_output
         first = "[SimulatorMusic] first PCM pts=0.0 frames=1024\n"

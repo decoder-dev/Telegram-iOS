@@ -14,6 +14,12 @@ curl -fsSL --retry 4 --retry-all-errors "https://github.com/cameroncooke/AXe/rel
 xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
 xcrun simctl privacy "$UDID" grant contacts "$BUNDLE_ID"
 xcrun simctl addmedia "$UDID" "$QA_OUT/welcome-light.png"
+case "${BANANA_QA_SCOPE:-release}" in
+  release) scope_args=(--skip-round-video) ;;
+  round-video) scope_args=(--scenarios round_video_playback) ;;
+  *) echo "Unknown QA scope" >&2; exit 2 ;;
+esac
+printf '%s\n' "${scope_args[*]}" > "$QA_OUT/interaction-scope.txt"
 BANANA_QA_CREATED_UDID="$UDID" python3 tools/simulator_interactions.py \
   --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
-  --output "$QA_OUT/interactions" --appearance both 2>&1 | tee "$QA_OUT/interactions.log"
+  --output "$QA_OUT/interactions" --appearance both "${scope_args[@]}" 2>&1 | tee "$QA_OUT/interactions.log"

@@ -371,7 +371,7 @@ final class CaptionsWordHighlightTests: XCTestCase {
     func testRendererDrawsPlateBehindHighlightedWordOnly() {
         let fontSize: CGFloat = 24
         let style = highlightStyle(fontSize: fontSize)
-        let items: [(String, Double, Double)] = [("Hello", 0, 0.5), ("brave", 0.5, 1.0), ("world", 1.0, 1.5)]
+        let items: [(String, Double, Double)] = [("Hello", 0, 0.5), ("bright", 0.5, 1.0), ("world", 1.0, 1.5)]
         let layout = CaptionsLayout(words: words(items), style: style, width: 400, measurer: CoreTextCaptionsMeasurer())
         let state = layout.state(at: 0.9, trimRange: nil)
         XCTAssertEqual(state.runs.count, 3)
@@ -384,12 +384,12 @@ final class CaptionsWordHighlightTests: XCTestCase {
             return alpha[y * width + x]
         }
         // Left of the highlighted word's glyphs, inside the plate's outset: the plate's ink (0.3 of opaque).
-        let brave = state.runs[1].frame
-        let plateInk = at(CGPoint(x: brave.minX - fontSize * 0.1, y: brave.midY))
+        let bright = state.runs[1].frame
+        let plateInk = at(CGPoint(x: bright.minX - fontSize * 0.1, y: bright.midY))
         XCTAssertGreaterThan(plateInk, 50)
         XCTAssertLessThan(plateInk, 110)
         // The plate's horizontal outset ends at 0.18 × font size (the previous word's shadow may reach here faintly).
-        XCTAssertLessThan(at(CGPoint(x: brave.minX - fontSize * 0.25, y: brave.midY)), 15)
+        XCTAssertLessThan(at(CGPoint(x: bright.minX - fontSize * 0.25, y: bright.midY)), 15)
         // Around the other words: no plate.
         let world = state.runs[2].frame
         XCTAssertLessThan(at(CGPoint(x: world.maxX + fontSize * 0.1, y: world.midY)), 10)
@@ -401,8 +401,8 @@ final class CaptionsWordHighlightTests: XCTestCase {
         plain.highlight = nil
         let plainImage = CaptionsCanvas.image(plain, style: style, boxSize: layout.boxSize, scale: 2.0)!
         let (_, plainAlpha) = alphaPlane(plainImage)
-        let x = Int(((brave.minX - fontSize * 0.1 + margin) * 2.0).rounded(.down))
-        let y = Int(((brave.midY + margin) * 2.0).rounded(.down))
+        let x = Int(((bright.minX - fontSize * 0.1 + margin) * 2.0).rounded(.down))
+        let y = Int(((bright.midY + margin) * 2.0).rounded(.down))
         XCTAssertLessThan(plainAlpha[y * width + x], 10)
     }
 }

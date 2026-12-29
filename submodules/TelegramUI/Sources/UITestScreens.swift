@@ -70,7 +70,12 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
     // screenshot needs the dark theme selected: `--ui-test-theme <palette>`.
     if let themeIndex = arguments.firstIndex(of: "--ui-test-theme"), themeIndex + 1 < arguments.count {
         let builtin: PresentationBuiltinThemeReference?
-        switch arguments[themeIndex + 1] {
+        let palette = arguments[themeIndex + 1]
+        switch palette {
+        #if targetEnvironment(simulator)
+        case "customLight": builtin = .day
+        case "customDark": builtin = .nightAccent
+        #endif
         case "day": builtin = .dayClassic
         case "night": builtin = .night
         case "dayModern": builtin = .day
@@ -86,7 +91,21 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         if let builtin {
             let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { settings in
                 // Pin the requested palette even when the simulator uses dark appearance.
-                return settings.withUpdatedTheme(.builtin(builtin)).withUpdatedAutomaticThemeSwitchSetting(
+                var selected = settings.withUpdatedTheme(.builtin(builtin))
+                #if targetEnvironment(simulator)
+                // Exercise the same accent and bubble overrides that a user saves.
+                let fixtureIndex: Int32 = -90321
+                var accents = settings.themeSpecificAccentColors
+                let index = selected.theme.index
+                if palette == "customLight" || palette == "customDark" {
+                    let dark = palette == "customDark"
+                    accents[index] = PresentationThemeAccentColor(index: fixtureIndex, baseColor: .custom, accentColor: dark ? 0x8457a8 : 0xe8b963, bubbleColors: dark ? [0x422154, 0x4a396e] : [0xffe6b5, 0xffd698])
+                } else if accents[index]?.index == fixtureIndex {
+                    accents.removeValue(forKey: index)
+                }
+                selected = selected.withUpdatedThemeSpecificAccentColors(accents)
+                #endif
+                return selected.withUpdatedAutomaticThemeSwitchSetting(
                     AutomaticThemeSwitchSetting(force: false, trigger: .explicitNone, theme: settings.automaticThemeSwitchSetting.theme)
                 )
             }).startStandalone()
@@ -126,6 +145,8 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                 let renderedTheme = context.sharedContext.currentPresentationData.with { $0 }.theme
                 let evidence: [String: Any] = [
                     "renderedThemeIndex": renderedTheme.index,
+                    "listAccent": renderedTheme.list.itemAccentColor.rgb,
+                    "listBackground": renderedTheme.list.itemBlocksBackgroundColor.rgb,
                     "outgoingFill": renderedTheme.chat.message.outgoing.bubble.withWallpaper.fill.map { $0.rgb },
                     "screen": screen,
                     "width": rootController.view.bounds.width,

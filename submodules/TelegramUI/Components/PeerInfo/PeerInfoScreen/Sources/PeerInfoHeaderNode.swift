@@ -2876,8 +2876,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         if let currentSavedMusic {
             // The row sits directly on the cover. The shared mask below the actions only colors their buttons.
             let isOverlay = self.isAvatarExpanded || hasBackground
-            let musicPrimaryColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemAccentColor
-            let musicSecondaryColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemSecondaryTextColor
+            let musicSurface = presentationData.theme.list.itemBlocksBackgroundColor
+            let musicPrimaryColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemAccentColor.readableThemeColor(on: musicSurface, minimumRatio: 4.5)
+            let musicSecondaryColor: UIColor = isOverlay ? .white : presentationData.theme.list.itemSecondaryTextColor.readableThemeColor(on: musicSurface, minimumRatio: 4.5)
             let musicBandWidth = max(0.0, backgroundFrame.width - stripLeft - stripRight - 2.0 * buttonSideInset)
             var artist = presentationData.strings.MediaPlayer_UnknownArtist
             var track: String?

@@ -456,9 +456,11 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                         strongSelf.topStripeNode.backgroundColor = itemSeparatorColor
                         strongSelf.bottomStripeNode.backgroundColor = itemSeparatorColor
                         strongSelf.backgroundNode.backgroundColor = itemBackgroundColor
-                        strongSelf.switchNode.frameColor = item.presentationData.theme.list.itemSwitchColors.frameColor
-                        strongSelf.switchNode.contentColor = item.presentationData.theme.list.itemSwitchColors.contentColor
-                        strongSelf.switchNode.handleColor = item.presentationData.theme.list.itemSwitchColors.handleColor
+                        let colors = item.presentationData.theme.list.itemSwitchColors
+                        let active = colors.contentColor.readableThemeColor(on: itemBackgroundColor, minimumRatio: 3)
+                        strongSelf.switchNode.frameColor = colors.frameColor.readableThemeColor(on: itemBackgroundColor, minimumRatio: 3)
+                        strongSelf.switchNode.contentColor = active
+                        strongSelf.switchNode.handleColor = colors.handleColor.readableThemeColor(on: active, minimumRatio: 3)
                         strongSelf.switchNode.positiveContentColor = item.presentationData.theme.list.itemSwitchColors.positiveColor
                         strongSelf.switchNode.negativeContentColor = item.presentationData.theme.list.itemSwitchColors.negativeColor
                         strongSelf.highlightedBackgroundNode.backgroundColor = item.presentationData.theme.list.itemHighlightedBackgroundColor

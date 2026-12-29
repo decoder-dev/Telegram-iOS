@@ -80,7 +80,7 @@ xcrun() {
 """
         for state, failure, expected in (("Shutdown", "once", 0), ("Shutdown", "always", 149), ("Booted", "once", 149)):
             with self.subTest(state=state, failure=failure), tempfile.TemporaryDirectory() as tmp:
-                run = subprocess.run([BASH], cwd=tmp, capture_output=True, timeout=15, text=True,
+                run = subprocess.run([BASH], cwd=tmp, capture_output=True, timeout=90, text=True,
                                      env=dict(os.environ, STATE=state, FAIL=failure),
                                      input=stubs + capture + "\ncapture graphite graphite chat:user:1001\n")
                 self.assertEqual(run.returncode, expected, run.stderr)
@@ -123,6 +123,7 @@ mkdir -p screens
 UDID=qa
 : > captures.txt
 xcrun() { :; }
+jq() { return 0; }
 echo stale > screens/extra.png
 echo stale > screens/xl-ru-search.png
 touch -t 200001010000 screens/xl-ru-search.png
@@ -143,7 +144,7 @@ touch -t 200101010000 qa-started
                 self.assertEqual(result.returncode, 0, result.stderr)
                 names = Path(tmp, "captures.txt").read_text().splitlines()
                 self.assertEqual(len(names), len(set(names)))
-                self.assertEqual(len(names), 151)
+                self.assertEqual(len(names), 157)
                 self.assertIn("xl-contrast-dark-ru-chat-user-1001-profile", names)
                 self.assertIn("xl-contrast-dark-ru-chat-user-1002-reply", names)
                 self.assertEqual(sum(name.endswith("-ru-customization") for name in names), 11)

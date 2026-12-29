@@ -1879,7 +1879,6 @@ plist_fragment(
         <string>dgis</string>
         <string>casva</string>
         <string>microsoft-edge-http</string>
-        <string>brave</string>
         <string>onionhttp</string>
         <string>ucbrowser</string>
         <string>dolphin</string>

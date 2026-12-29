@@ -487,7 +487,9 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
             self.seek(startTimestamp)
         }
         
-        var useLegacyImplementation = false
+        // Round messages switch from a silent video timeline to proximity-routed
+        // audio. Use the AudioUnit player for that transition, keeping AV1 on V2.
+        var useLegacyImplementation = isAudioVideoMessage
         for attribute in fileReference.media.attributes {
             if case let .Video(_, _, _, _, _, videoCodec) = attribute {
                 if videoCodec == "av1" || videoCodec == "av01" {

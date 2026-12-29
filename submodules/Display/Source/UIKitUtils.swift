@@ -184,6 +184,40 @@ public extension UIColor {
         }
     }
     
+    /// Adjust the rendered color locally, preserving the stored theme and any already legible ink.
+    func readableThemeColor(on background: UIColor, minimumRatio: CGFloat) -> UIColor {
+        func luminance(_ color: UIColor) -> CGFloat {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+            guard color.getRed(&r, green: &g, blue: &b, alpha: nil) else { return 0 }
+            func linear(_ channel: CGFloat) -> CGFloat {
+                let c = max(0, min(1, channel))
+                return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        let surface = background.withAlphaComponent(1)
+        let base = luminance(surface)
+        func readable(_ color: UIColor) -> Bool {
+            let value = luminance(color)
+            return max(base, value) + 0.05 >= minimumRatio * (min(base, value) + 0.05)
+        }
+        let opaque = self.withAlphaComponent(1)
+        let visible = surface.mixedWith(opaque, alpha: self.cgColor.alpha)
+        if readable(visible) { return self }
+        if readable(opaque) { return opaque }
+        let endpoint: UIColor = base > 0.179 ? .black : .white
+        var lo: CGFloat = 0, hi: CGFloat = 1
+        for _ in 0 ..< 9 {
+            let mid = (lo + hi) / 2
+            if readable(opaque.mixedWith(endpoint, alpha: mid)) {
+                hi = mid
+            } else {
+                lo = mid
+            }
+        }
+        return opaque.mixedWith(endpoint, alpha: hi)
+    }
+
     func contrastRatio(with other: UIColor) -> CGFloat {
         let l1 = self.lightness
         let l2 = other.lightness

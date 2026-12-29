@@ -608,6 +608,10 @@ def verify_music_output(log, name="profile music"):
         lines = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
         pcm = re.search(r"\[SimulatorMusic\] first PCM pts=\S+ frames=[1-9]\d*\b", lines)
         clock = re.search(r"\[SimulatorMusic\] clock=([0-9]+(?:\.[0-9]+)?) status=1\b", lines)
+        if name == "round video":
+            output = re.search(r"\[SimulatorRound\] renderedPCM=(\d+) hz=44100 clock=([0-9]+(?:\.[0-9]+)?)\b", lines)
+            if output and int(output.group(1)) >= 22050 and float(output.group(2)) >= 0.5:
+                return
         if pcm and clock and float(clock.group(1)) >= 0.5:
             return
         if time.monotonic() >= deadline:
@@ -1444,6 +1448,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--appearance", choices=("both", "light", "dark", "brand"), default="both")
     parser.add_argument("--scenarios", default="", help="Comma-separated scenario names for a focused rerun")
+    parser.add_argument("--skip-round-video", action="store_true", help="Run release QA without the separate round playback diagnostic")
     args = parser.parse_args()
     appearances = {
         "both": ("light", "dark"),
@@ -1451,6 +1456,9 @@ def main():
     }.get(args.appearance, (args.appearance,))
     disposable = os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("BANANA_QA_CREATED_UDID") == args.udid
     signed_in_tests = SIGNED_IN_TESTS
+    if args.skip_round_video:
+        print("Round video playback excluded from release QA. Run --scenarios round_video_playback separately.", flush=True)
+        signed_in_tests = tuple(case for case in signed_in_tests if case[0] is not round_video_playback)
     run_phone_entry = "light" in appearances
     if args.scenarios:
         valid_names = {test.__name__ for test, _ in signed_in_tests}

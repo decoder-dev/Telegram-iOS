@@ -15,6 +15,11 @@ import TelegramNotices
 import TooltipUI
 import SliderContextItem
 
+private func mediaControlColor(_ theme: PresentationTheme) -> UIColor {
+    let bar = theme.rootController.navigationBar
+    return bar.primaryTextColor.readableThemeColor(on: bar.opaqueBackgroundColor, minimumRatio: 4.5)
+}
+
 private func normalizeValue(_ value: CGFloat) -> CGFloat {
     return round(value * 10.0) / 10.0
 }
@@ -62,7 +67,9 @@ private class MediaHeaderItemNode: ASDisplayNode {
     }
     
     func updateLayout(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, fontSize: CGFloat, playbackItem: SharedMediaPlaylistItem?, transition: ContainedViewLayoutTransition) -> (NSAttributedString?, NSAttributedString?, Bool) {
-        let subtitleColor = UIAccessibility.isDarkerSystemColorsEnabled ? theme.rootController.navigationBar.primaryTextColor : theme.rootController.navigationBar.secondaryTextColor
+        let bar = theme.rootController.navigationBar
+        let titleColor = mediaControlColor(theme)
+        let subtitleColor = UIAccessibility.isDarkerSystemColorsEnabled ? titleColor : bar.secondaryTextColor.readableThemeColor(on: bar.opaqueBackgroundColor, minimumRatio: 4.5)
         let (titleFont, subtitleFont) = mediaHeaderFonts(fontSize: fontSize)
         var rateButtonHidden = false
         var titleString: NSAttributedString?
@@ -74,7 +81,7 @@ private class MediaHeaderItemNode: ASDisplayNode {
                     let titleText: String = title ?? strings.MediaPlayer_UnknownTrack
                     let subtitleText: String = performer ?? strings.MediaPlayer_UnknownArtist
                     
-                    titleString = NSAttributedString(string: titleText, font: titleFont, textColor: theme.rootController.navigationBar.primaryTextColor)
+                    titleString = NSAttributedString(string: titleText, font: titleFont, textColor: titleColor)
                     subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: subtitleColor)
                 case let .voice(author, peer):
                     rateButtonHidden = false
@@ -94,7 +101,7 @@ private class MediaHeaderItemNode: ASDisplayNode {
                         subtitleText = strings.MusicPlayer_VoiceNote
                     }
                     
-                    titleString = NSAttributedString(string: titleText, font: titleFont, textColor: theme.rootController.navigationBar.primaryTextColor)
+                    titleString = NSAttributedString(string: titleText, font: titleFont, textColor: titleColor)
                     subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: subtitleColor)
                 case let .instantVideo(author, peer, timestamp):
                     rateButtonHidden = false
@@ -116,7 +123,7 @@ private class MediaHeaderItemNode: ASDisplayNode {
                         subtitleText = humanReadableStringForTimestamp(strings: strings, dateTimeFormat: dateTimeFormat, timestamp: timestamp).string
                     }
                     
-                    titleString = NSAttributedString(string: titleText, font: titleFont, textColor: theme.rootController.navigationBar.primaryTextColor)
+                    titleString = NSAttributedString(string: titleText, font: titleFont, textColor: titleColor)
                     subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: subtitleColor)
             }
         }
@@ -200,7 +207,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
             self.rateButton.accessibilityHint = self.strings.VoiceOver_Media_PlaybackRateChange
             self.rateButton.accessibilityValue = playbackBaseRate.stringValue
             
-            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.theme.rootController.navigationBar.primaryTextColor)))
+            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: mediaControlColor(self.theme))))
         }
     }
     
@@ -241,7 +248,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.closeButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_PlaybackStop
         self.closeButton.setImage(generateImage(CGSize(width: 12.0, height: 12.0), contextGenerator: { size, context in
             context.clear(CGRect(origin: CGPoint(), size: size))
-            context.setStrokeColor(presentationData.theme.chat.inputPanel.panelControlColor.cgColor)
+            context.setStrokeColor(mediaControlColor(presentationData.theme).cgColor)
             context.setLineWidth(1.33)
             context.setLineCap(.round)
             context.move(to: CGPoint(x: 1.0, y: 1.0))
@@ -266,9 +273,9 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.actionButton.displaysAsynchronously = false
         
         self.playPauseIconNode = PlayPauseIconNode()
-        self.playPauseIconNode.customColor = self.theme.chat.inputPanel.panelControlColor
+        self.playPauseIconNode.customColor = mediaControlColor(self.theme)
         
-        self.scrubbingNode = MediaPlayerScrubbingNode(content: .standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: self.theme.chat.inputPanel.panelControlColor, bufferingColor: self.theme.chat.inputPanel.panelControlColor.withAlphaComponent(0.5), chapters: []))
+        self.scrubbingNode = MediaPlayerScrubbingNode(content: .standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: mediaControlColor(self.theme), bufferingColor: mediaControlColor(self.theme).withAlphaComponent(0.5), chapters: []))
         
         super.init()
         
@@ -393,7 +400,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.rateButton.accessibilityHint = self.strings.VoiceOver_Media_PlaybackRateChange
         self.closeButton.setImage(generateImage(CGSize(width: 12.0, height: 12.0), contextGenerator: { size, context in
             context.clear(CGRect(origin: CGPoint(), size: size))
-            context.setStrokeColor(presentationData.theme.chat.inputPanel.panelControlColor.cgColor)
+            context.setStrokeColor(mediaControlColor(presentationData.theme).cgColor)
             context.setLineWidth(1.33)
             context.setLineCap(.round)
             context.move(to: CGPoint(x: 1.0, y: 1.0))
@@ -403,11 +410,11 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
             context.addLine(to: CGPoint(x: 1.0, y: size.height - 1.0))
             context.strokePath()
         }), for: [])
-        self.playPauseIconNode.customColor = self.theme.chat.inputPanel.panelControlColor
-        self.scrubbingNode.updateContent(.standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: self.theme.chat.inputPanel.panelControlColor, bufferingColor: self.theme.chat.inputPanel.panelControlColor.withAlphaComponent(0.5), chapters: []))
+        self.playPauseIconNode.customColor = mediaControlColor(self.theme)
+        self.scrubbingNode.updateContent(.standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: mediaControlColor(self.theme), bufferingColor: mediaControlColor(self.theme).withAlphaComponent(0.5), chapters: []))
         
         if let playbackBaseRate = self.playbackBaseRate {
-            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.theme.rootController.navigationBar.primaryTextColor)))
+            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: mediaControlColor(self.theme))))
         }
         if let (size, leftInset, rightInset) = self.validLayout {
             self.updateLayout(size: size, leftInset: leftInset, rightInset: rightInset, transition: .immediate)

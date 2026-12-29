@@ -79,7 +79,7 @@ public final class MarqueeComponent: Component {
         }
 
         @objc private func refreshMotion() {
-            let stationary = self.isOverflowing && UIAccessibility.isReduceMotionEnabled
+            let stationary = self.isOverflowing && (UIAccessibility.isReduceMotionEnabled || UIAccessibility.isVoiceOverRunning)
             self.staticLabel.isHidden = !stationary
             self.containerLayer.isHidden = stationary
             if self.window != nil && self.isOverflowing && !stationary {
@@ -101,6 +101,7 @@ public final class MarqueeComponent: Component {
             self.staticLabel.isHidden = true
             self.addSubview(self.staticLabel)
             NotificationCenter.default.addObserver(self, selector: #selector(self.refreshMotion), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshMotion), name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
             self.containerLayer.masksToBounds = true
             self.layer.addSublayer(self.containerLayer)
             
