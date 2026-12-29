@@ -401,10 +401,10 @@ def archived_peer_search(sim):
     sim.tap("open global search", SEARCH_OPEN)
     sim.tap("focus search", SEARCH_FIELD)
     result = has_label("Robin Park", prefix=True)
-    for query in ("Robin", "@tripfixture"):
+    for query in ("robin", "@tripfixture"):
         sim.type_append(SEARCH_FIELD, query)
         sim.wait("unlocked archived user for " + query, result)
-        if query == "Robin":
+        if query == "robin":
             sim.tap("clear archived name", has_id("search.clear"))
             sim.wait("previous archived result removed", result, absent=True)
     sim.tap("open archived chat from username search", result)
@@ -419,11 +419,11 @@ def search(sim):
     if not 0 < y < 180:
         raise AssertionError(f"Search is outside the top navigation: y={y}")
     sim.tap("active search field", SEARCH_FIELD)
-    sim.type_append(SEARCH_FIELD, "BananaGram")
-    sim.wait("query typed in search field", lambda node: SEARCH_FIELD(node) and has_text("BananaGram")(node))
+    sim.type_append(SEARCH_FIELD, "bananagram")
+    sim.wait("query typed in search field", lambda node: SEARCH_FIELD(node) and has_text("bananagram")(node))
     sim.wait("local BananaGram result", has_label("Команда BananaGram", prefix=True))
     sim.tap("clear search", has_id("search.clear"))
-    sim.wait("query cleared", lambda node: SEARCH_FIELD(node) and not has_text("BananaGram")(node))
+    sim.wait("query cleared", lambda node: SEARCH_FIELD(node) and not has_text("bananagram")(node))
     sim.tap("close search", lambda node: has_id("search.cancel")(node) or has_label("Cancel")(node))
     sim.wait("active search field after closing", SEARCH_FIELD, absent=True)
     sim.wait("top search placeholder restored", SEARCH_OPEN)
@@ -748,8 +748,8 @@ def reply_and_cancel(sim):
     if close[1] + close[3] > editor[1] + 8:
         raise AssertionError(f"Reply row overlaps the editor: {close} and {editor}")
     sim.tap("reply editor", INPUT)
-    sim.type_append(INPUT, "Reply draft")
-    draft = lambda node: INPUT(node) and has_text("Reply draft")(node)
+    sim.type_append(INPUT, "reply draft")
+    draft = lambda node: INPUT(node) and has_text("reply draft")(node)
     sim.wait("reply draft typed", draft)
     sim.tap("clear the reply", ACCESSORY_CLOSE)
     sim.wait("reply row disappeared", ACCESSORY_CLOSE, absent=True)
@@ -761,12 +761,12 @@ def composer(sim):
     # The editor view is created lazily when the empty input field gets focus.
     x, y, width, height = frame(sim.wait("attachment control beside the empty input", ATTACHMENT))
     sim.tap_at(x + width + 30, y + height / 2)
-    sim.type_append(INPUT, "Simulator QAZ")
-    sim.wait("first typed draft", lambda node: INPUT(node) and has_text("Simulator QAZ")(node))
+    sim.type_append(INPUT, "simulator qaz")
+    sim.wait("first typed draft", lambda node: INPUT(node) and has_text("simulator qaz")(node))
     sim.input("key", "42")  # USB keyboard Backspace
     sim.input("key-combo", "--modifiers", "225", "--key", "40")  # Shift+Return inserts a new line
-    sim.type_append(INPUT, "Second line")
-    draft = lambda node: INPUT(node) and has_text("Simulator QA\nSecond line")(node)
+    sim.type_append(INPUT, "second line")
+    draft = lambda node: INPUT(node) and has_text("simulator qa\nsecond line")(node)
     sim.wait("edited multiline draft", draft)
     go_back(sim)
     sim.wait("chat list after saving draft", MARIA)
@@ -792,8 +792,8 @@ def automatic_ai_composer(sim):
     attachment = sim.wait("chat attachment control", ATTACHMENT)
     x, y, width, height = frame(attachment)
     sim.tap_at(x + width + 30, y + height / 2)
-    detail = " The simulator checks that editing and sending preserve the entire text, including this longer sentence that wraps across three lines."
-    first_draft = "AI first draft." + detail
+    detail = " the simulator checks that editing and sending preserve the entire text, including this longer sentence that wraps across three lines."
+    first_draft = "ai first draft." + detail
     sim.type_append(INPUT, first_draft)
     sim.tap("AI Editor", editor)
     sim.tap("Fix grammar", fix)
@@ -802,8 +802,8 @@ def automatic_ai_composer(sim):
     sim.tap("Apply edited draft", has_label("Apply"))
     sim.wait("AI output was applied to the composer", lambda node: INPUT(node) and node.get("AXValue") == "Edited: " + first_draft)
     sim.tap("Send manually edited draft", send, bottom=True)
-    sim.wait("manual AI result sent exactly once", lambda node: not INPUT(node) and has_text("Edited: AI first draft")(node))
-    sim.wait("manual result was not edited again", has_text("Edited: Edited: AI first draft"), absent=True)
+    sim.wait("manual AI result sent exactly once", lambda node: not INPUT(node) and has_text("Edited: ai first draft")(node))
+    sim.wait("manual result was not edited again", has_text("Edited: Edited: ai first draft"), absent=True)
 
     def type_draft(text):
         x, y, width, height = frame(sim.wait("attachment control", ATTACHMENT))
@@ -813,34 +813,34 @@ def automatic_ai_composer(sim):
     def message(text):
         return lambda node: (node.get("AXUniqueId") or "").startswith("message.") and has_text(text)(node)
 
-    type_draft("AI automatic draft")
+    type_draft("ai automatic draft")
     sim.tap("Send new draft", send, bottom=True)
     try:
-        sim.wait("automatically edited message", message("Edited: AI automatic draft"))
+        sim.wait("automatically edited message", message("Edited: ai automatic draft"))
     finally:
         data = Path(sim.simctl("get_app_container", sim.bundle_id, "data"))
         flags = data / "Documents" / "ui-test-ai.log"
         if flags.exists():
             (sim.output / f"{sim.appearance}-automatic-ai.log").write_bytes(flags.read_bytes())
-    type_draft("AI offline failure")
+    type_draft("ai offline failure")
     sim.tap("Send with offline AI", send, bottom=True)
     original = has_label("Send Original")
     sim.wait("offline confirmation", original)
-    sim.wait("offline draft was not sent", message("AI offline failure"), absent=True)
+    sim.wait("offline draft was not sent", message("ai offline failure"), absent=True)
     sim.snapshot(f"{sim.appearance}-automatic-ai-offline")
     sim.tap("Cancel sending original", has_label("Cancel"))
-    sim.wait("original draft remains", lambda node: INPUT(node) and has_text("AI offline failure")(node))
+    sim.wait("original draft remains", lambda node: INPUT(node) and has_text("ai offline failure")(node))
     sim.tap("Retry with offline AI", send, bottom=True)
     sim.tap("Send original explicitly", original)
-    sim.wait("original was sent", message("AI offline failure"))
+    sim.wait("original was sent", message("ai offline failure"))
 
-    type_draft("AI editing disabled." + detail)
+    type_draft("ai editing disabled." + detail)
     sim.tap("Reopen AI Editor", editor)
     change_style(False)
     sim.tap("Close the editor without applying", has_label("Close"))
     sim.tap("Send with automatic editing disabled", send, bottom=True)
-    sim.wait("message after disabling auto AI", message("AI editing disabled"))
-    sim.wait("no AI output after disabling", message("Edited: AI editing disabled"), absent=True)
+    sim.wait("message after disabling auto AI", message("ai editing disabled"))
+    sim.wait("no AI output after disabling", message("Edited: ai editing disabled"), absent=True)
 
 
 def visible_keyboard_key(node, screen_height):
