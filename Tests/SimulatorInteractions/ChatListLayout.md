@@ -63,3 +63,7 @@ Review labelled video frames in light and dark appearance. Compare the resting f
 - Hold the words of the incoming message and the edited reply with the keyboard open. Reply, Copy and the reaction strip should appear together on the first hold without a separate selection toolbar flashing first. Check the timestamp path after choosing a reaction.
 - In `keyboard-sticker-switch`, compare the first and fifth return to the keyboard. The same two lines must stay visible, the bottom edge must track the keyboard through each transition and the final position must settle without a second jump.
 - Repeat with Reduce Motion and large text on a device. Check VoiceOver order and long press on playback speed separately. Screenshots cannot establish those results.
+
+### Floating search and playback
+
+In both appearances, the inactive search field should be one capsule with no square fill or hairline beneath it. During the 550 ms upward drag it folds with the header. Reverse the drag to restore it. The tab backing should follow the lens through the 300 ms resize without a second outline or a trailing rectangle. With playback visible, check that the track has rounded ends, 3 pt below it and at least 2 pt between it and the last text line. A visible player should leave 8 pt to the list. There should be no extra gap once it closes. In increased contrast or reduced transparency, the resting search field should use the plain fill.

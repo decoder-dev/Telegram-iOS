@@ -64,3 +64,5 @@ workflows:
       - qa-artifacts/simulator-build.log
       - qa-artifacts/environment.txt
       - qa-artifacts/interactions/results.json
+      - qa-artifacts/interactions/*-tab-bar-scroll.mp4
+      - qa-artifacts/interactions/*-profile-music-playback.mp4

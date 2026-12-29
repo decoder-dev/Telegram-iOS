@@ -323,13 +323,17 @@ for width in 64...440 {
     }
 }
 print("Reply thresholds, accessory height, sheet dismissal and bidirectional title layout passed")
-for title in 10...32 {
-    for subtitle in 0...26 {
-        let layout = mediaHeaderTextLayout(height: 40, titleHeight: CGFloat(title), subtitleHeight: CGFloat(subtitle))
-        precondition(layout.showSubtitle == (subtitle > 0 && title + 1 + subtitle <= 38))
-        let visible = title + (layout.showSubtitle ? 1 + subtitle : 0)
-        precondition(layout.titleY >= 0 && layout.titleY + CGFloat(visible) <= 38)
-        precondition(abs(2 * layout.titleY + CGFloat(visible) - 38) <= 1)
+for height in [40, 44, 49, 56, 68] {
+    let trackTop = CGFloat(height - 5)
+    let available = trackTop - 2
+    for title in 10...32 {
+        for subtitle in 0...26 {
+            let layout = mediaHeaderTextLayout(height: CGFloat(height), titleHeight: CGFloat(title), subtitleHeight: CGFloat(subtitle))
+            precondition(layout.showSubtitle == (subtitle > 0 && CGFloat(title + 1 + subtitle) <= available))
+            let visible = CGFloat(title + (layout.showSubtitle ? 1 + subtitle : 0))
+            precondition(layout.titleY >= 0 && layout.titleY + visible <= trackTop - 2)
+            precondition(abs(2 * layout.titleY + visible - available) <= 1)
+        }
     }
 }
 precondition(searchCancelWidthLimit(contentWidth: 160, minimum: 44) == 44)

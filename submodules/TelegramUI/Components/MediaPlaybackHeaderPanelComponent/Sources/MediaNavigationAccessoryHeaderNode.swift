@@ -35,12 +35,12 @@ private func mediaHeaderFonts(fontSize: CGFloat) -> (UIFont, UIFont) {
 
 func mediaHeaderHeight(fontSize: CGFloat) -> CGFloat {
     let (title, subtitle) = mediaHeaderFonts(fontSize: fontSize)
-    return max(44.0, ceil(title.lineHeight) + ceil(subtitle.lineHeight) + 9.0)
+    return max(44.0, ceil(title.lineHeight) + ceil(subtitle.lineHeight) + 12.0)
 }
 
-// Reserve the bottom two points for the scrubber. VoiceOver always gets both strings.
+// Leave two points above the rounded track and three below it. VoiceOver gets both strings.
 private func mediaHeaderTextLayout(height: CGFloat, titleHeight: CGFloat, subtitleHeight: CGFloat) -> (titleY: CGFloat, showSubtitle: Bool) {
-    let available = max(0.0, height - 2.0)
+    let available = max(0.0, height - 7.0)
     let combined = titleHeight + 1.0 + subtitleHeight
     let showSubtitle = subtitleHeight > 0.0 && combined <= available
     return (max(0.0, floor((available - (showSubtitle ? combined : titleHeight)) * 0.5)), showSubtitle)
@@ -275,7 +275,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.playPauseIconNode = PlayPauseIconNode()
         self.playPauseIconNode.customColor = mediaControlColor(self.theme)
         
-        self.scrubbingNode = MediaPlayerScrubbingNode(content: .standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: mediaControlColor(self.theme), bufferingColor: mediaControlColor(self.theme).withAlphaComponent(0.5), chapters: []))
+        self.scrubbingNode = MediaPlayerScrubbingNode(content: .standard(lineHeight: 2.0, lineCap: .round, scrubberHandle: .none, backgroundColor: mediaControlColor(self.theme).withAlphaComponent(0.16), foregroundColor: mediaControlColor(self.theme), bufferingColor: mediaControlColor(self.theme).withAlphaComponent(0.5), chapters: []))
         
         super.init()
         
@@ -411,7 +411,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
             context.strokePath()
         }), for: [])
         self.playPauseIconNode.customColor = mediaControlColor(self.theme)
-        self.scrubbingNode.updateContent(.standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: mediaControlColor(self.theme), bufferingColor: mediaControlColor(self.theme).withAlphaComponent(0.5), chapters: []))
+        self.scrubbingNode.updateContent(.standard(lineHeight: 2.0, lineCap: .round, scrubberHandle: .none, backgroundColor: mediaControlColor(self.theme).withAlphaComponent(0.16), foregroundColor: mediaControlColor(self.theme), bufferingColor: mediaControlColor(self.theme).withAlphaComponent(0.5), chapters: []))
         
         if let playbackBaseRate = self.playbackBaseRate {
             self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: mediaControlColor(self.theme))))
@@ -532,7 +532,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         transition.updateFrame(node: self.actionButton, frame: CGRect(x: leftInset, y: 0.0, width: buttonWidth, height: minHeight))
         // Keep both ends of the progress line inside the capsule's bottom edge.
         let progressInset = min(minHeight * 0.5, size.width * 0.5)
-        transition.updateFrame(node: self.scrubbingNode, frame: CGRect(x: progressInset, y: minHeight - 2.0, width: max(0.0, size.width - progressInset * 2.0), height: 2.0))
+        transition.updateFrame(node: self.scrubbingNode, frame: CGRect(x: progressInset, y: minHeight - 5.0, width: max(0.0, size.width - progressInset * 2.0), height: 2.0))
         
         self.accessibilityAreaNode.frame = CGRect(origin: CGPoint(x: self.actionButton.frame.maxX, y: 0.0), size: CGSize(width: max(0.0, (rateButtonHidden ? self.closeButton.frame.minX : self.rateButton.frame.minX) - self.actionButton.frame.maxX), height: minHeight))
     }

@@ -134,6 +134,7 @@ public final class SearchBarPlaceholderContentView: UIView {
                 self.addSubview(glassBackgroundView)
             }
             
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshIdleGlass), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
             glassBackgroundView.contentView.addSubview(self.iconNode.view)
             glassBackgroundView.contentView.addSubview(self.labelNode.view)
         }
@@ -143,6 +144,11 @@ public final class SearchBarPlaceholderContentView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
     
+    @objc private func refreshIdleGlass() {
+        guard let params = self.appliedParams, params.displayGlassBackgroundWhenInactive, !params.isActive else { return }
+        let _ = self.updateLayout(params: params, transition: .immediate)
+    }
+
     @objc private func closePressed() {
         self.onCancel?()
     }
@@ -334,8 +340,10 @@ public final class SearchBarPlaceholderContentView: UIView {
             transition.updateCornerRadius(layer: self.plainBackgroundView.layer, cornerRadius: cornerRadius)
         }
         
+        let showIdleGlass = params.displayGlassBackgroundWhenInactive && self.glassBackgroundView != nil
+            && !UIAccessibility.isReduceTransparencyEnabled && !UIAccessibility.isDarkerSystemColorsEnabled
         var plainBackgroundAlpha = outerAlpha
-        if params.isActive || params.displayGlassBackgroundWhenInactive {
+        if params.isActive || showIdleGlass {
             plainBackgroundAlpha = 0.0
         }
         if self.plainBackgroundView.alpha != plainBackgroundAlpha {
@@ -375,12 +383,12 @@ public final class SearchBarPlaceholderContentView: UIView {
             if backgroundFrame.height < 16.0 {
                 backgroundAlpha = max(0.0, min(1.0, backgroundFrame.height / 16.0))
             }
-            if !params.isActive && !params.displayGlassBackgroundWhenInactive {
+            if !params.isActive && !showIdleGlass {
                 backgroundAlpha = 0.0
             }
             ComponentTransition(transition).setAlpha(view: backgroundAlphaView, alpha: backgroundAlpha)
             let isDark = params.backgroundColor.hsb.b < 0.5
-            if params.isActive || params.displayGlassBackgroundWhenInactive {
+            if params.isActive || showIdleGlass {
                 self.glassBackgroundContainerView?.update(size: backgroundFrame.size, isDark: isDark, transition: ComponentTransition(transition))
                 let tint: GlassBackgroundView.TintColor.Kind = params.isActive ? .custom(style: .default, color: params.foregroundColor) : (params.preferClearGlass ? .clear : .panel)
                 let cornerRadius = min(backgroundFrame.width, backgroundFrame.height) * 0.5

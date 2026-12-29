@@ -730,6 +730,8 @@ public final class ChatListNavigationBar: Component {
             let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: currentLayout.size.width, height: edgeEffectHeight))
             transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
             self.edgeEffectView.update(size: edgeEffectFrame.size, transition: transition.containedViewLayoutTransition)
+            // Floating controls already define the lower edge. Keep the divider for search results.
+            self.headerSeparator.isHidden = component.search?.displayGlassBackgroundWhenInactive == true && component.activeSearch == nil && !UIAccessibility.isDarkerSystemColorsEnabled
             self.headerSeparator.backgroundColor = component.theme.rootController.navigationBar.separatorColor
             transition.setFrame(view: self.headerSeparator, frame: CGRect(x: 0.0, y: edgeEffectHeight - UIScreenPixel, width: edgeEffectFrame.width, height: UIScreenPixel))
             
@@ -1283,7 +1285,9 @@ public final class ChatListNavigationBar: Component {
                     })
                 }
             }
-            headersContentHeight += 3.0
+            // Include the gap in the measured list inset so it survives folding the search field.
+            let floatingPanels = component.search?.displayGlassBackgroundWhenInactive == true && headersContentHeight > 0.0
+            headersContentHeight += floatingPanels ? 8.0 : 3.0
             transition.setBounds(view: self.bottomContentsContainer, bounds: CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: headersContentHeight)))
             
             if let activeSearch = component.activeSearch, !activeSearch.isExternal {

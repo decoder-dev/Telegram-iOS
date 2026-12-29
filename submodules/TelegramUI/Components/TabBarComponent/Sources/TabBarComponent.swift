@@ -648,6 +648,7 @@ public final class TabBarComponent: Component {
     public final class View: UIView, UIGestureRecognizerDelegate {
         private let backgroundContainer: GlassBackgroundContainerView
         private var liquidLensView: LiquidLensView?
+        private let lensBacking = UIView()
         private var classicBackground: (node: NavigationBackgroundNode, separator: UIView)?
         private let contextGestureContainerView: ContextControllerSourceView
         
@@ -696,6 +697,8 @@ public final class TabBarComponent: Component {
             self.isAccessibilityElement = false
             self.accessibilityTraits = .tabBar
             
+            self.lensBacking.isUserInteractionEnabled = false
+            self.addSubview(self.lensBacking)
             self.addSubview(self.backgroundContainer)
             self.backgroundContainer.contentView.addSubview(self.contextGestureContainerView)
             
@@ -975,6 +978,7 @@ public final class TabBarComponent: Component {
         func update(component: TabBarComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
             let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
             let usesClassicAppearance = component.usesClassicAppearance || reduceTransparency
+            self.lensBacking.isHidden = usesClassicAppearance || component.axis != .horizontal || component.search?.isActive == true
             if usesClassicAppearance {
                 if let lens = self.liquidLensView {
                     self.liquidLensView = nil
@@ -1224,6 +1228,14 @@ public final class TabBarComponent: Component {
                 tabsFrame.origin.x = -component.outerInsets.left - tabsFrame.width
             }
 
+            // Soften the rows behind the glass without adding another backdrop filter.
+            // Track the actual tab capsule, excluding the detached search button and safe area.
+            if !self.lensBacking.isHidden {
+                let opacity: CGFloat = UIAccessibility.isDarkerSystemColorsEnabled ? 0.65 : 0.24
+                self.lensBacking.backgroundColor = component.theme.rootController.tabBar.backgroundColor.withAlphaComponent(opacity)
+                transition.setFrame(view: self.lensBacking, frame: tabsFrame)
+                transition.setCornerRadius(layer: self.lensBacking.layer, cornerRadius: tabsFrame.height * 0.5)
+            }
             transition.setFrame(view: self.contextGestureContainerView, frame: tabsFrame)
             if let liquidLensView = self.liquidLensView {
                 transition.setFrame(view: liquidLensView, frame: CGRect(origin: CGPoint(), size: tabsSize))
