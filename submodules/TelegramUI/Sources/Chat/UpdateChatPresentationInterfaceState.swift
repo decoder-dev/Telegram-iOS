@@ -511,6 +511,7 @@ func updateChatPresentationInterfaceStateImpl(
     }
     
     selfController.presentationInterfaceState = updatedChatPresentationInterfaceState
+    selfController.dismissObstructingRecordingHint()
     
     selfController.updateSlowmodeStatus()
     

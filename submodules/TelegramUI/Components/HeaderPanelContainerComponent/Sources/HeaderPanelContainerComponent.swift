@@ -290,7 +290,7 @@ public final class HeaderPanelContainerComponent: Component {
             if component.style == .list {
                 cornerRadius = 0.0
             } else if component.style == .chat {
-                cornerRadius = min(16.0, backgroundFrame.height * 0.5)
+                cornerRadius = min(panelCount == 1 ? 22.0 : 18.0, backgroundFrame.height * 0.5)
             } else if panelCount == 1 && (component.hasPlayer || backgroundFrame.height <= 50.0) {
                 cornerRadius = min(backgroundFrame.width, backgroundFrame.height) * 0.5
             } else {
@@ -300,8 +300,8 @@ public final class HeaderPanelContainerComponent: Component {
             transition.setFrame(view: self.backgroundView, frame: backgroundFrame)
             let tint: GlassBackgroundView.TintColor.Kind
             let hasPlayer = component.hasPlayer
-            let needsSolidBackground = (hasPlayer || component.style == .floating) && (UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled)
-            if needsSolidBackground || (component.style != .floating && !hasPlayer) {
+            let needsSolidBackground = UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled
+            if needsSolidBackground || (component.style == .list && !hasPlayer) {
                 tint = .custom(style: .default, color: component.theme.rootController.navigationBar.opaqueBackgroundColor)
             } else {
                 tint = component.preferClearGlass ? .clear : .panel

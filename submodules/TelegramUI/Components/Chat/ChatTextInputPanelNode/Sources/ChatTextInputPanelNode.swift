@@ -1375,8 +1375,15 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.dictationStorage?.stopListening()
     }
     
+    @objc private func refreshComposerGlass(_ notification: Notification) {
+        self.requestLayout(transition: .immediate)
+    }
+
     override public func didLoad() {
         super.didLoad()
+        for name in [UIAccessibility.reduceTransparencyStatusDidChangeNotification, UIAccessibility.darkerSystemColorsStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshComposerGlass(_:)), name: name, object: nil)
+        }
         
         let emptyAreaTapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.emptyAreaTap(_:)))
         emptyAreaTapRecognizer.delegate = self
@@ -2160,15 +2167,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         let previousAdditionalSideInsets = self.validLayout?.4
         self.validLayout = (width, leftInset, rightInset, bottomInset, additionalSideInsets, maxHeight, maxOverlayHeight, metrics, isSecondary, isMediaInputExpanded, deviceMetrics)
         
-        let defaultGlassTintColor: GlassBackgroundView.TintColor
-        let defaultGlassTintWithInnerColor: GlassBackgroundView.TintColor
-        if case .clear = interfaceState.preferredGlassType, !UIAccessibility.isReduceTransparencyEnabled, !UIAccessibility.isDarkerSystemColorsEnabled {
-            defaultGlassTintColor = .init(kind: .clear)
-            defaultGlassTintWithInnerColor = .init(kind: .clear, innerColor: interfaceState.theme.list.itemCheckColors.fillColor)
-        } else {
-            defaultGlassTintColor = .init(kind: .panel)
-            defaultGlassTintWithInnerColor = .init(kind: .panel, innerColor: interfaceState.theme.list.itemCheckColors.fillColor)
-        }
+        let defaultGlassTintColor = GlassBackgroundView.TintColor.chatControl(
+            preferClear: interfaceState.preferredGlassType == .clear,
+            opaqueColor: interfaceState.theme.rootController.navigationBar.opaqueBackgroundColor
+        )
+        let defaultGlassTintWithInnerColor = GlassBackgroundView.TintColor(kind: defaultGlassTintColor.kind, innerColor: interfaceState.theme.list.itemCheckColors.fillColor)
         
         var leftInset = leftInset
         var rightInset = rightInset

@@ -66,3 +66,6 @@ workflows:
       - qa-artifacts/interactions/results.json
       - qa-artifacts/interactions/*-tab-bar-scroll.mp4
       - qa-artifacts/interactions/*-profile-music-playback.mp4
+      - qa-artifacts/interactions/*-reply-and-cancel.mp4
+      - qa-artifacts/interactions/*-forward-to-user.mp4
+      - qa-artifacts/interactions/*-attachment-picker.mp4

@@ -745,6 +745,8 @@ def reply_and_cancel(sim):
     sim.tap("Reply in the message actions menu", has_label("Reply"))
     close = frame(sim.wait("close button on the reply row", ACCESSORY_CLOSE))
     editor = frame(sim.wait("editor beneath the reply row", INPUT))
+    if min(close[2:]) < 44:
+        raise AssertionError(f"Reply close target smaller than 44 pt: {close}")
     if close[1] + close[3] > editor[1] + 8:
         raise AssertionError(f"Reply row overlaps the editor: {close} and {editor}")
     sim.tap("reply editor", INPUT)

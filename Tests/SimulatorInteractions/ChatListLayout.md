@@ -67,3 +67,7 @@ Review labelled video frames in light and dark appearance. Compare the resting f
 ### Floating search and playback
 
 In both appearances, the inactive search field should be one capsule with no square fill or hairline beneath it. During the 550 ms upward drag it folds with the header. Reverse the drag to restore it. The tab backing should follow the lens through the 300 ms resize without a second outline or a trailing rectangle. With playback visible, check that the track has rounded ends, 3 pt below it and at least 2 pt between it and the last text line. A visible player should leave 8 pt to the list. There should be no extra gap once it closes. In increased contrast or reduced transparency, the resting search field should use the plain fill.
+
+### Conversation controls
+
+Record the reply, forward and attachment flows in light and dark. During keyboard presentation the preview, accent line and dismiss control should travel with the composer and settle without a second outline. At rest both preview lines should be visible with no microphone teaching bubble covering them. The 44 pt close target should stay clear of the editable text. Dismissing a reply should remove the preview together with its tint and leave the typed draft in place. Check pinned content against patterned wallpaper and repeat on the narrow phone, with large text and increased contrast.

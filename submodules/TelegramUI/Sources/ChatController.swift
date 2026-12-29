@@ -8529,7 +8529,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             } else if counter < 3 && arc4random_uniform(4) == 1 {
                                 displayTip = true
                             }
-                            if displayTip {
+                            // The composer may have changed while the notice counter was loading.
+                            if displayTip, strongSelf.canPresentRecordingHint, strongSelf.chatDisplayNode.frameForInputActionButton() != nil {
                                 let _ = ApplicationSpecificNotice.incrementChatMediaMediaRecordingTips(accountManager: strongSelf.context.sharedContext.accountManager).startStandalone()
                                 strongSelf.displayMediaRecordingTooltip()
                             }
@@ -11089,7 +11090,22 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedReportReason(ChatPresentationInterfaceState.ReportReasonData(title: reason.title, option: reason.option, message: reason.message)).updatedInterfaceState { $0.withUpdatedSelectedMessages([]) } })
     }
     
+    func dismissObstructingRecordingHint() {
+        if let hint = self.mediaRecordingModeTooltipController, !self.canPresentRecordingHint {
+            hint.dismissImmediately()
+        }
+    }
+
+    private var canPresentRecordingHint: Bool {
+        let state = self.presentationInterfaceState.interfaceState
+        return state.replyMessageSubject == nil && state.editMessage == nil && state.forwardMessageIds == nil
+            && state.effectiveInputState.isEmpty && self.isNodeLoaded
+            && self.chatDisplayNode.textInputPanelNode?.accessoryPanelView == nil
+            && self.chatDisplayNode.accessoryPanelNode == nil
+    }
+
     func displayMediaRecordingTooltip() {
+        guard self.canPresentRecordingHint else { return }
         guard let peer = self.presentationInterfaceState.renderedPeer?.peer else {
             return
         }

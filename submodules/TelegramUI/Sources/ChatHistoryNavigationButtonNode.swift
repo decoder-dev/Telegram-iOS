@@ -121,7 +121,11 @@ class ChatHistoryNavigationButtonNode: ContextControllerSourceNode {
         self.containerNode.contentNode.view.addSubview(self.backgroundView)
 
         self.backgroundView.frame = CGRect(origin: CGPoint(), size: size)
-        self.backgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: self.preferClearGlass ? .clear : .panel), isInteractive: true, transition: .immediate)
+        self.hitTestSlop = UIEdgeInsets(top: -2.0, left: -2.0, bottom: -2.0, right: -2.0)
+        self.updateMaterial()
+        for name in [UIAccessibility.reduceTransparencyStatusDidChangeNotification, UIAccessibility.darkerSystemColorsStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshNavigationGlass(_:)), name: name, object: nil)
+        }
         self.imageView.tintColor = theme.chat.inputPanel.panelControlColor
 
         self.backgroundView.contentView.addSubview(self.imageView)
@@ -137,6 +141,15 @@ class ChatHistoryNavigationButtonNode: ContextControllerSourceNode {
         self.accessibilityTraits = .button
     }
     
+    @objc private func refreshNavigationGlass(_ notification: Notification) {
+        self.updateMaterial()
+    }
+
+    private func updateMaterial() {
+        let size = self.backgroundView.bounds.size
+        self.backgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: self.theme.overallDarkAppearance, tintColor: .chatControl(preferClear: self.preferClearGlass, opaqueColor: self.theme.rootController.navigationBar.opaqueBackgroundColor), isInteractive: true, transition: .immediate)
+    }
+
     override func accessibilityActivate() -> Bool {
         guard self.isEnabled, let tapped = self.tapped else {
             return false
@@ -150,7 +163,7 @@ class ChatHistoryNavigationButtonNode: ContextControllerSourceNode {
             self.theme = theme
             self.preferClearGlass = preferClearGlass
 
-            self.backgroundView.update(size: self.backgroundView.bounds.size, cornerRadius: self.backgroundView.bounds.size.height * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: self.preferClearGlass ? .clear : .panel), transition: .immediate)
+            self.updateMaterial()
             self.imageView.tintColor = theme.chat.inputPanel.panelControlColor
             
             switch self.type {

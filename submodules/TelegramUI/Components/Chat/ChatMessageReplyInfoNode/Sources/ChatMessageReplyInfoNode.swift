@@ -780,7 +780,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             if let imageDimensions = imageDimensions {
                 let boundingSize = CGSize(width: imageSide, height: imageSide)
                 leftInset += imageSide + 6.0
-                var radius: CGFloat = 4.0
+                var radius: CGFloat = min(8.0, imageSide * 0.25)
                 var imageSize = imageDimensions.aspectFilled(boundingSize)
                 if hasRoundImage {
                     radius = boundingSize.width / 2.0

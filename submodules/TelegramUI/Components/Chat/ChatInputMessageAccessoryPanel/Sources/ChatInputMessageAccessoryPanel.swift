@@ -292,6 +292,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
         private let closeButtonIcon: GlassBackgroundView.ContentImageView
         private let longPressGestureRecognizer: UILongPressGestureRecognizer
         
+        private let previewFill = UIView()
         private let lineView: UIImageView
         private let imageNode: TransformImageNode
         private var previousMediaReference: AnyMediaReference?
@@ -349,6 +350,11 @@ public final class ChatInputMessageAccessoryPanel: Component {
             
             super.init(frame: frame)
             
+            self.previewFill.isUserInteractionEnabled = false
+            self.previewFill.layer.cornerRadius = 14.0
+            self.previewFill.layer.cornerCurve = .continuous
+            self.addSubview(self.previewFill)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refreshPreviewContrast(_:)), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
             self.addSubview(self.lineView)
             self.addSubview(self.imageNode.view)
             self.addSubview(self.titleNode.view)
@@ -462,6 +468,10 @@ public final class ChatInputMessageAccessoryPanel: Component {
             return true
         }
 
+        @objc private func refreshPreviewContrast(_ notification: Notification) {
+            self.state?.updated(transition: .immediate, isLocal: true)
+        }
+
         @objc private func closeButtonPressed() {
             guard let component = self.component else {
                 return
@@ -543,12 +553,23 @@ public final class ChatInputMessageAccessoryPanel: Component {
             let italic14 = environment.boldText ? Font.semiboldItalic(environment.fontSize) : Font.italic(environment.fontSize)
             let size = CGSize(width: availableSize.width, height: chatAccessoryHeight(lineHeight: regular14.lineHeight))
             
+            // Keep the preview in the field's material. A second glass surface here
+            // would sample the composer itself during a reply transition.
+            let panel = environment.theme.chat.inputPanel
+            let increasedContrast = UIAccessibility.isDarkerSystemColorsEnabled
+            let previewColor = panel.panelControlAccentColor.withAlphaComponent(increasedContrast ? 0.12 : 0.065)
+            self.previewFill.backgroundColor = previewColor
+            let previewFrame = CGRect(origin: .zero, size: size).insetBy(dx: 4.0, dy: 3.0)
+            transition.setFrame(view: self.previewFill, frame: previewFrame)
+            let surface = environment.theme.rootController.navigationBar.opaqueBackgroundColor.mixedWith(panel.panelControlAccentColor, alpha: previewColor.cgColor.alpha)
+            let previewAccent = panel.panelControlAccentColor.readableThemeColor(on: surface, minimumRatio: 4.5)
+            let secondaryTextColor = increasedContrast ? panel.primaryTextColor : panel.inputPlaceholderColor.readableThemeColor(on: surface, minimumRatio: 4.5)
             let containerInsets = UIEdgeInsets(top: 8.0, left: 12.0, bottom: 6.0, right: 0.0)
             
             let lineSize = CGSize(width: 2.0, height: size.height - containerInsets.top - containerInsets.bottom)
             let lineFrame = CGRect(origin: CGPoint(x: containerInsets.left, y: containerInsets.top), size: lineSize)
             transition.setFrame(view: self.lineView, frame: lineFrame)
-            self.lineView.tintColor = environment.theme.chat.inputPanel.panelControlAccentColor
+            self.lineView.tintColor = previewAccent
             
             let closeButtonSize = CGSize(width: 44.0, height: 44.0)
             let closeButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - closeButtonSize.width, y: floor((size.height - closeButtonSize.height) * 0.5)), size: closeButtonSize)
@@ -560,9 +581,9 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 let closeButtonIconFrame = image.size.centered(in: closeButtonFrame)
                 transition.setFrame(view: self.closeButtonIcon, frame: closeButtonIconFrame)
             }
-            self.closeButtonIcon.tintColor = environment.theme.chat.inputPanel.inputControlColor
+            self.closeButtonIcon.tintColor = panel.inputControlColor.readableThemeColor(on: surface, minimumRatio: 3.0)
             
-            let secondaryTextColor = UIAccessibility.isDarkerSystemColorsEnabled ? environment.theme.chat.inputPanel.primaryTextColor : environment.theme.chat.inputPanel.inputPlaceholderColor
+
             
             
             var textString: NSAttributedString
@@ -678,12 +699,12 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 } else {
                     titleStringValue = environment.strings.Conversation_EditingMessagePanelTitle
                 }
-                titleText = [.text(NSAttributedString(string: titleStringValue, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                titleText = [.text(NSAttributedString(string: titleStringValue, font: medium14, textColor: previewAccent))]
                 textString = renderInstantPagePreviewIcons(textString, font: regular14, textColor: environment.theme.chat.inputPanel.primaryTextColor)
             case let .reply(reply):
                 if let peer = self.messages.first?.peers[reply.id.peerId] as? TelegramChannel, case .broadcast = peer.info {
                     let icon: UIImage?
-                    icon = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/PanelTextChannelIcon"), color: environment.theme.chat.inputPanel.panelControlAccentColor)
+                    icon = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/PanelTextChannelIcon"), color: previewAccent)
                     
                     if let icon {
                         let rawString: PresentationStrings.FormattedString
@@ -697,16 +718,16 @@ public final class ChatInputMessageAccessoryPanel: Component {
                             
                             let rawNsString = rawString.string as NSString
                             if nameRange.range.lowerBound != 0 {
-                                titleText.append(.text(NSAttributedString(string: rawNsString.substring(with: NSRange(location: 0, length: nameRange.range.lowerBound)), font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                                titleText.append(.text(NSAttributedString(string: rawNsString.substring(with: NSRange(location: 0, length: nameRange.range.lowerBound)), font: medium14, textColor: previewAccent)))
                             }
                             titleText.append(.icon(icon, .zero))
-                            titleText.append(.text(NSAttributedString(string: peer.debugDisplayTitle, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                            titleText.append(.text(NSAttributedString(string: peer.debugDisplayTitle, font: medium14, textColor: previewAccent)))
                             
                             if nameRange.range.upperBound != rawNsString.length {
-                                titleText.append(.text(NSAttributedString(string: rawNsString.substring(with: NSRange(location: nameRange.range.upperBound, length: rawNsString.length - nameRange.range.upperBound)), font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                                titleText.append(.text(NSAttributedString(string: rawNsString.substring(with: NSRange(location: nameRange.range.upperBound, length: rawNsString.length - nameRange.range.upperBound)), font: medium14, textColor: previewAccent)))
                             }
                         } else {
-                            titleText.append(.text(NSAttributedString(string: rawString.string, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                            titleText.append(.text(NSAttributedString(string: rawString.string, font: medium14, textColor: previewAccent)))
                         }
                     }
                 } else {
@@ -723,21 +744,21 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     
                     if case .todoItem = reply.innerSubject {
                         let string = environment.strings.Chat_ReplyPanel_ReplyToTodoItem
-                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: previewAccent))]
                     } else if case .pollOption = reply.innerSubject {
                         let string = environment.strings.Chat_ReplyPanel_ReplyToPollOption
-                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: previewAccent))]
                     } else if let _ = reply.quote {
                         let string = environment.strings.Chat_ReplyPanel_ReplyToQuoteBy(authorName).string
-                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: previewAccent))]
                     } else {
                         let string = environment.strings.Conversation_ReplyMessagePanelTitle(authorName).string
-                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                        titleText = [.text(NSAttributedString(string: string, font: medium14, textColor: previewAccent))]
                     }
                     
                     if reply.id.namespace == Namespaces.Message.EphemeralLocal {
                         let icon = UIImage(bundleImageName: "Chat/Message/Hidden")
-                        if let iconImage = generateTintedImage(image: icon, color: environment.theme.chat.inputPanel.panelControlAccentColor) {
+                        if let iconImage = generateTintedImage(image: icon, color: previewAccent) {
                             titleText.insert(.icon(iconImage, CGPoint(x: 0.0, y: -4.0 + UIScreenPixel)), at: 0)
                         }
                     } else if reply.id.peerId != component.chatPeerId {
@@ -748,9 +769,9 @@ public final class ChatInputMessageAccessoryPanel: Component {
                             } else {
                                 icon = UIImage(bundleImageName: "Chat/Input/Accessory Panels/PanelTextGroupIcon")
                             }
-                            if let iconImage = generateTintedImage(image: icon, color: environment.theme.chat.inputPanel.panelControlAccentColor) {
+                            if let iconImage = generateTintedImage(image: icon, color: previewAccent) {
                                 titleText.append(.icon(iconImage, .zero))
-                                titleText.append(.text(NSAttributedString(string: peer.debugDisplayTitle, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                                titleText.append(.text(NSAttributedString(string: peer.debugDisplayTitle, font: medium14, textColor: previewAccent)))
                             }
                         }
                     }
@@ -820,7 +841,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 }
                 text = NSMutableAttributedString(attributedString: renderInstantPagePreviewIcons(text, font: regular14, textColor: secondaryTextColor))
                 
-                titleText = [.text(NSAttributedString(string: title, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                titleText = [.text(NSAttributedString(string: title, font: medium14, textColor: previewAccent))]
                 textString = text
             case let .linkPreview(linkPreview):
                 var authorName = ""
@@ -861,13 +882,13 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     }
                 }
                 
-                titleText = [.text(NSAttributedString(string: authorName, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor))]
+                titleText = [.text(NSAttributedString(string: authorName, font: medium14, textColor: previewAccent))]
                 textString = NSAttributedString(string: text, font: regular14, textColor: environment.theme.chat.inputPanel.primaryTextColor)
             case let .suggestPost(suggestPost):
                 if suggestPost.state.editingOriginalMessageId != nil {
-                    titleText.append(.text(NSAttributedString(string: environment.strings.Chat_PostSuggestion_Suggest_InputEditTitle, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                    titleText.append(.text(NSAttributedString(string: environment.strings.Chat_PostSuggestion_Suggest_InputEditTitle, font: medium14, textColor: previewAccent)))
                 } else {
-                    titleText.append(.text(NSAttributedString(string: environment.strings.Chat_PostSuggestion_Suggest_InputTitle, font: medium14, textColor: environment.theme.chat.inputPanel.panelControlAccentColor)))
+                    titleText.append(.text(NSAttributedString(string: environment.strings.Chat_PostSuggestion_Suggest_InputTitle, font: medium14, textColor: previewAccent)))
                 }
                 
                 let textFont = regular14
@@ -1033,7 +1054,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                     }
                 }
                 
-                var radius: CGFloat = 2.0
+                var radius: CGFloat = 8.0
                 var fittedImageSize = thumbnailDimensions.aspectFilled(imageSize)
                 if isRoundThumbnail {
                     radius = floor(imageSize.width / 2.0)

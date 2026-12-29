@@ -422,12 +422,10 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         // Keep a 40-point control around the send icon. A paid-send button also reserves room for its title.
         var resultSize = size
         
-        let defaultGlassTintColor: GlassBackgroundView.TintColor
-        if case .clear = interfaceState.preferredGlassType {
-            defaultGlassTintColor = .init(kind: .clear)
-        } else {
-            defaultGlassTintColor = .init(kind: .panel)
-        }
+        let defaultGlassTintColor = GlassBackgroundView.TintColor.chatControl(
+            preferClear: interfaceState.preferredGlassType == .clear,
+            opaqueColor: interfaceState.theme.rootController.navigationBar.opaqueBackgroundColor
+        )
         
         var starsAmount: Int64?
         if let sendPaidMessageStars = interfaceState.sendPaidMessageStars, interfaceState.interfaceState.editMessage == nil {

@@ -331,6 +331,14 @@ public class GlassBackgroundView: UIView {
             self.innerInset = innerInset
         }
 
+        /// Chat controls share one material over wallpaper, including during accessibility changes.
+        public static func chatControl(preferClear: Bool, opaqueColor: UIColor) -> TintColor {
+            if UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled {
+                return TintColor(kind: .custom(style: .default, color: opaqueColor.withAlphaComponent(1.0)))
+            }
+            return TintColor(kind: preferClear ? .clear : .panel)
+        }
+
         /// The native glass effect this tint gives: whether its style is `.clear` (else `.regular`), and its tint color.
         func nativeEffect(isDark: Bool) -> (isClear: Bool, color: UIColor?) {
             switch self.kind {

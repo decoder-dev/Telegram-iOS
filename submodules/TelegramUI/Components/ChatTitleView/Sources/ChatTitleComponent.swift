@@ -605,6 +605,9 @@ public final class ChatTitleComponent: Component {
             self.contentContainer.clipsToBounds = true
             
             super.init(frame: frame)
+            for name in [UIAccessibility.reduceTransparencyStatusDidChangeNotification, UIAccessibility.darkerSystemColorsStatusDidChangeNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(self.refreshTitleGlass(_:)), name: name, object: nil)
+            }
             
             self.presenceManager = PeerPresenceStatusManager(update: { [weak self] in
                 guard let self else {
@@ -664,6 +667,10 @@ public final class ChatTitleComponent: Component {
             }))
         }
         
+        @objc private func refreshTitleGlass(_ notification: Notification) {
+            self.state?.updated(transition: .immediate)
+        }
+
         @objc private func onTapGesture(_ recognizer: TapLongTapOrDoubleTapGestureRecognizer) {
             if let (gesture, _) = recognizer.lastRecognizedGestureAndLocation {
                 switch gesture {
@@ -989,6 +996,8 @@ public final class ChatTitleComponent: Component {
             }
             
             let subtitleFont = Font.regular(floor(chatTitleCappedFontSize(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize) * 12.0 / 17.0))
+            let navigationTheme = component.theme.rootController.navigationBar
+            let statusTextColor = UIAccessibility.isDarkerSystemColorsEnabled ? navigationTheme.primaryTextColor : component.theme.chat.inputPanel.inputControlColor.readableThemeColor(on: navigationTheme.opaqueBackgroundColor, minimumRatio: 4.5)
             var state: ChatTitleActivityNodeState = .none
             switch component.networkState {
             case .waitingForNetwork, .connecting, .updating:
@@ -1005,7 +1014,7 @@ public final class ChatTitleComponent: Component {
                 case .online, .none:
                     infoText = ""
                 }
-                state = .info(NSAttributedString(string: infoText, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor), .generic)
+                state = .info(NSAttributedString(string: infoText, font: subtitleFont, textColor: statusTextColor), .generic)
             case .online, .none:
                 if let inputActivities = component.activities, !inputActivities.items.isEmpty, inputActivitiesAllowed {
                     var stringValue = ""
@@ -1078,31 +1087,31 @@ public final class ChatTitleComponent: Component {
                     switch component.content {
                     case let .peer(peerView, customTitle, customSubtitle, onlineMemberCount, isScheduledMessages, _, customMessageCount, _, _):
                         if let customSubtitle {
-                            let string = NSAttributedString(string: customSubtitle, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                            let string = NSAttributedString(string: customSubtitle, font: subtitleFont, textColor: statusTextColor)
                             state = .info(string, .generic)
                         } else if let customMessageCount = customMessageCount, customMessageCount != 0 {
-                            let string = NSAttributedString(string: component.strings.Conversation_Messages(Int32(customMessageCount)), font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                            let string = NSAttributedString(string: component.strings.Conversation_Messages(Int32(customMessageCount)), font: subtitleFont, textColor: statusTextColor)
                             state = .info(string, .generic)
                         } else if let peer = peerView.peer {
                             let servicePeer = isServicePeer(peer)
                             if peer.id == component.context.account.peerId || isScheduledMessages || peer.id.isRepliesOrVerificationCodes {
-                                let string = NSAttributedString(string: "", font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                let string = NSAttributedString(string: "", font: subtitleFont, textColor: statusTextColor)
                                 state = .info(string, .generic)
                             } else if let user = peer as? TelegramUser {
                                 if user.isDeleted {
                                     state = .none
                                 } else if servicePeer {
-                                    let string = NSAttributedString(string: "", font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                    let string = NSAttributedString(string: "", font: subtitleFont, textColor: statusTextColor)
                                     state = .info(string, .generic)
                                 } else if user.flags.contains(.isSupport) {
                                     let statusText = component.strings.Bot_GenericSupportStatus
-                                    let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                    let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: statusTextColor)
                                     state = .info(string, .generic)
                                 } else if let _ = user.botInfo, isAgentBotPeer(appConfiguration: component.context.currentAppConfiguration.with({ $0 }), peerId: user.id) {
                                     self.observeAgentSettings(context: component.context)
                                     // Until the agent's settings are known, a bot's usual status.
                                     let statusText = self.agentModelName ?? component.strings.Bot_GenericBotStatus
-                                    let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                    let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: statusTextColor)
                                     state = .info(string, .generic)
                                 } else if let _ = user.botInfo {
                                     let statusText: String
@@ -1112,7 +1121,7 @@ public final class ChatTitleComponent: Component {
                                         statusText = component.strings.Bot_GenericBotStatus
                                     }
                                     
-                                    let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                    let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: statusTextColor)
                                     state = .info(string, .generic)
                                 } else if let peer = peerView.peer {
                                     let timestamp = CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970
@@ -1124,10 +1133,10 @@ public final class ChatTitleComponent: Component {
                                         userPresence = TelegramUserPresence(status: .none, lastActivity: 0)
                                     }
                                     let (string, activity) = stringAndActivityForUserPresence(strings: component.strings, dateTimeFormat: component.dateTimeFormat, presence: EnginePeer.Presence(userPresence), relativeTo: Int32(timestamp))
-                                    let attributedString = NSAttributedString(string: string, font: subtitleFont, textColor: activity ? component.theme.rootController.navigationBar.accentTextColor : component.theme.chat.inputPanel.inputControlColor)
+                                    let attributedString = NSAttributedString(string: string, font: subtitleFont, textColor: activity ? component.theme.rootController.navigationBar.accentTextColor : statusTextColor)
                                     state = .info(attributedString, activity ? .online : .lastSeenTime)
                                 } else {
-                                    let string = NSAttributedString(string: "", font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                    let string = NSAttributedString(string: "", font: subtitleFont, textColor: statusTextColor)
                                     state = .info(string, .generic)
                                 }
                             } else if let group = peer as? TelegramGroup {
@@ -1149,32 +1158,32 @@ public final class ChatTitleComponent: Component {
                                 if onlineCount > 1 {
                                     let string = NSMutableAttributedString()
                                     
-                                    string.append(NSAttributedString(string: "\(component.strings.Conversation_StatusMembers(Int32(group.participantCount))), ", font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor))
-                                    string.append(NSAttributedString(string: component.strings.Conversation_StatusOnline(Int32(onlineCount)), font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor))
+                                    string.append(NSAttributedString(string: "\(component.strings.Conversation_StatusMembers(Int32(group.participantCount))), ", font: subtitleFont, textColor: statusTextColor))
+                                    string.append(NSAttributedString(string: component.strings.Conversation_StatusOnline(Int32(onlineCount)), font: subtitleFont, textColor: statusTextColor))
                                     state = .info(string, .generic)
                                 } else {
-                                    let string = NSAttributedString(string: component.strings.Conversation_StatusMembers(Int32(group.participantCount)), font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                    let string = NSAttributedString(string: component.strings.Conversation_StatusMembers(Int32(group.participantCount)), font: subtitleFont, textColor: statusTextColor)
                                     state = .info(string, .generic)
                                 }
                             } else if let channel = peer as? TelegramChannel {
                                 if channel.isForumOrMonoForum, customTitle != nil {
-                                    let string = NSAttributedString(string: EnginePeer(peer).displayTitle(strings: component.strings, displayOrder: component.nameDisplayOrder), font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                    let string = NSAttributedString(string: EnginePeer(peer).displayTitle(strings: component.strings, displayOrder: component.nameDisplayOrder), font: subtitleFont, textColor: statusTextColor)
                                     state = .info(string, .generic)
                                 } else if let cachedChannelData = peerView.cachedData as? CachedChannelData, let memberCount = onlineMemberCount.total ?? cachedChannelData.participantsSummary.memberCount {
                                     if memberCount == 0 {
                                         let string: NSAttributedString
                                         if case .group = channel.info {
-                                            string = NSAttributedString(string: component.strings.Group_Status, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                            string = NSAttributedString(string: component.strings.Group_Status, font: subtitleFont, textColor: statusTextColor)
                                         } else {
-                                            string = NSAttributedString(string: component.strings.Channel_Status, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                            string = NSAttributedString(string: component.strings.Channel_Status, font: subtitleFont, textColor: statusTextColor)
                                         }
                                         state = .info(string, .generic)
                                     } else {
                                         if case .group = channel.info, let onlineMemberCount = onlineMemberCount.recent, onlineMemberCount > 1 {
                                             let string = NSMutableAttributedString()
                                             
-                                            string.append(NSAttributedString(string: "\(component.strings.Conversation_StatusMembers(Int32(memberCount))), ", font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor))
-                                            string.append(NSAttributedString(string: component.strings.Conversation_StatusOnline(Int32(onlineMemberCount)), font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor))
+                                            string.append(NSAttributedString(string: "\(component.strings.Conversation_StatusMembers(Int32(memberCount))), ", font: subtitleFont, textColor: statusTextColor))
+                                            string.append(NSAttributedString(string: component.strings.Conversation_StatusOnline(Int32(onlineMemberCount)), font: subtitleFont, textColor: statusTextColor))
                                             state = .info(string, .generic)
                                         } else {
                                             let membersString: String
@@ -1183,24 +1192,24 @@ public final class ChatTitleComponent: Component {
                                             } else {
                                                 membersString = component.strings.Conversation_StatusSubscribers(memberCount)
                                             }
-                                            let string = NSAttributedString(string: membersString, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                            let string = NSAttributedString(string: membersString, font: subtitleFont, textColor: statusTextColor)
                                             state = .info(string, .generic)
                                         }
                                     }
                                 } else {
                                     switch channel.info {
                                     case .group:
-                                        let string = NSAttributedString(string: component.strings.Group_Status, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                        let string = NSAttributedString(string: component.strings.Group_Status, font: subtitleFont, textColor: statusTextColor)
                                         state = .info(string, .generic)
                                     case .broadcast:
-                                        let string = NSAttributedString(string: component.strings.Channel_Status, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                                        let string = NSAttributedString(string: component.strings.Channel_Status, font: subtitleFont, textColor: statusTextColor)
                                         state = .info(string, .generic)
                                     }
                                 }
                             }
                         }
                     case let .custom(_, subtitle?, _):
-                        let string = NSAttributedString(string: subtitle, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
+                        let string = NSAttributedString(string: subtitle, font: subtitleFont, textColor: statusTextColor)
                         state = .info(string, .generic)
                     default:
                         break
@@ -1225,7 +1234,7 @@ public final class ChatTitleComponent: Component {
                     transition: rightIconTransition,
                     component: AnyComponent(TitleIconComponent(
                         kind: titleRightIcon,
-                        color: component.theme.chat.inputPanel.inputControlColor
+                        color: statusTextColor
                     )),
                     environment: {},
                     containerSize: CGSize(width: 100.0, height: 100.0)
@@ -1636,7 +1645,7 @@ public final class ChatTitleComponent: Component {
                     backgroundView.isHidden = self.isGlassPillDetached || self.lentExpansionLabels != nil
                 }
                 transition.setFrame(view: backgroundView, frame: containerFrame)
-                backgroundView.update(size: containerFrame.size, cornerRadius: containerFrame.height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: .init(kind: component.preferClearGlass ? .clear : .panel), isInteractive: isEnabled, isVisible: !hidesGlass, transition: transition)
+                backgroundView.update(size: containerFrame.size, cornerRadius: containerFrame.height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: .chatControl(preferClear: component.preferClearGlass, opaqueColor: component.theme.rootController.navigationBar.opaqueBackgroundColor), isInteractive: isEnabled, isVisible: !hidesGlass, transition: transition)
                 // Not while an expansion has it (`lendExpansionLabels`): the expansion places it. Lent to a navigation
                 // transition (`lendGlassPillContent`), whose wrapper the transition places and may resize (the wrapper
                 // keeps it on its centre), it takes the pill's new size about the wrapper's centre: a pill that changes
