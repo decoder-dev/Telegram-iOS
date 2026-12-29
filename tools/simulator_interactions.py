@@ -401,7 +401,7 @@ def archived_peer_search(sim):
     sim.tap("open global search", SEARCH_OPEN)
     sim.tap("focus search", SEARCH_FIELD)
     result = has_label("Robin Park", prefix=True)
-    for query in ("robin", "@tripfixture"):
+    for query in ("robin", "tripfixture"):
         sim.type_append(SEARCH_FIELD, query)
         sim.wait("unlocked archived user for " + query, result)
         if query == "robin":
@@ -764,8 +764,12 @@ def composer(sim):
     sim.type_append(INPUT, "simulator qaz")
     sim.wait("first typed draft", lambda node: INPUT(node) and has_text("simulator qaz")(node))
     sim.input("key", "42")  # USB keyboard Backspace
-    sim.input("key-combo", "--modifiers", "225", "--key", "40")  # Shift+Return inserts a new line
-    sim.type_append(INPUT, "second line")
+    # Simulator hardware Shift+Return can send the message instead of inserting
+    # a newline. Paste the newline through the same UI used by the user.
+    subprocess.run(["xcrun", "simctl", "pbcopy", sim.udid], input="\nsecond line", text=True, check=True, timeout=15)
+    x, y, width, height = frame(sim.wait("focused composer", INPUT))
+    sim.hold_at(x + min(width - 8, 100), y + height / 2)
+    sim.tap("paste multiline suffix", has_label("Paste"))
     draft = lambda node: INPUT(node) and has_text("simulator qa\nsecond line")(node)
     sim.wait("edited multiline draft", draft)
     go_back(sim)

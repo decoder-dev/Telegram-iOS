@@ -873,7 +873,7 @@ public enum TelegramAIComposeMessageError {
 func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mode: TelegramComposeAIMessageMode, chatStyle: AiComposeChatStyle? = nil) -> Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError> {
     #if targetEnvironment(simulator)
     if test_usesOfflineAIComposer(account: account), case let .plain(value, _) = text {
-        if chatStyle != nil && value == "AI offline failure" {
+        if chatStyle != nil && value.lowercased() == "ai offline failure" {
             return .fail(.generic)
         }
         return .single(TelegramAIComposeMessageResult(text: .plain(text: "Edited: " + value, entities: []), diffRanges: []))
