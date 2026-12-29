@@ -7,6 +7,27 @@ from tools.simulator_interactions import Simulator, gallery_photo, select_galler
 
 
 class SimulatorInputTests(unittest.TestCase):
+    def test_screenshot_timeout_restarts_complete_disposable_scenario(self):
+        import subprocess
+        from contextlib import nullcontext
+        from tools import simulator_interactions as qa
+        with tempfile.TemporaryDirectory() as directory:
+            sim = Mock()
+            sim.recording.return_value = nullcontext()
+            sim.snapshot.side_effect = [subprocess.TimeoutExpired(["simctl", "screenshot"], 60), None]
+            test = Mock(__name__="chat_profile_and_back")
+            with patch("builtins.print"):
+                result = qa.run_signed_in(sim, test, "light", "chats", True, Path(directory))
+            self.assertTrue(result["passed"])
+            self.assertEqual(test.call_count, 2)
+            sim.ensure_ready.assert_called_once_with("light")
+            self.assertTrue(Path(directory, "light-chat-profile-and-back-interruption.json").exists())
+
+    def test_core_simulator_server_death_is_an_interruption(self):
+        from tools.simulator_interactions import simulator_stopped
+        self.assertTrue(simulator_stopped("domain=NSMachErrorDomain, code=-308: (ipc/mig) server died"))
+        self.assertFalse(simulator_stopped("missing decoded PCM"))
+
     def test_interrupted_phone_restarts_scenario_but_does_not_mask_a_failure(self):
         from tools import simulator_interactions as qa
 

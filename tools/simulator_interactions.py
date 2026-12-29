@@ -1349,7 +1349,7 @@ SIGNED_IN_TESTS = (
 def simulator_stopped(failure):
     return bool(failure and any(token in failure.lower() for token in (
         "current state: shutdown", "is not booted", "current state: shutting down", "| shutdown |", "| shutting down |",
-        "mach port invalid, device disconnected"
+        "mach port invalid, device disconnected", "nsmacherrordomain, code=-308", "(ipc/mig) server died"
     )))
 
 
@@ -1385,7 +1385,10 @@ def run_test(sim, test, appearance, screen=None):
         # evidence that both independent simctl capture operations stalled.
         if (isinstance(error, subprocess.TimeoutExpired) and isinstance(error.cmd, (tuple, list))
                 and "screenshot" in error.cmd):
-            capture_stalled = screen is not None and failure == f"ui-test-screen.started did not confirm {screen}"
+            # Two independent screenshot attempts have timed out. This is an
+            # infrastructure interruption even if the UI assertion passed.
+            # A disposable simulator must rerun the entire scenario after reboot.
+            capture_stalled = failure is None or (screen is not None and failure == f"ui-test-screen.started did not confirm {screen}")
             if failure and failure.startswith("ui-test-playback.done did not confirm "):
                 movie = sim.output / f"{name}.mp4"
                 capture_stalled = movie.is_file() and movie.stat().st_size == 0
@@ -1410,7 +1413,8 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
     failure = result["failure"] or ""
     stopped = simulator_stopped(failure)
     feed_timeout = test is news_feed and any(token in failure for token in ("describe-ui", "timed out", ".mp4 is empty"))
-    if not stopped and not feed_timeout and not result.get("simulator_capture_stalled"):
+    accessibility_timeout = "describe-ui" in failure and "timed out" in failure
+    if not stopped and not feed_timeout and not accessibility_timeout and not result.get("simulator_capture_stalled"):
         return result
 
     name = result["scenario"]
