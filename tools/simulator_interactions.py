@@ -1414,6 +1414,8 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
         return result
     failure = result["failure"] or ""
     stopped = simulator_stopped(failure)
+    if test is phone_entry and not stopped:
+        return result
     feed_timeout = test is news_feed and any(token in failure for token in ("describe-ui", "timed out", ".mp4 is empty"))
     accessibility_timeout = "describe-ui" in failure and "timed out" in failure
     if not stopped and not feed_timeout and not accessibility_timeout and not result.get("simulator_capture_stalled"):
@@ -1436,6 +1438,9 @@ def run_signed_in(sim, test, appearance, screen, disposable, output):
 
     # Rebuild the exact fixture. Never replay an individual tap or resume a
     # partially entered password. The second result is final even on shutdown.
+    if test is phone_entry:
+        # launch() starts a fresh signed-out fixture. Never seed chat history here.
+        return run_test(sim, test, appearance, screen)
     if test is individual_chat_lock:
         sim.reset_test_keychain(appearance)
         sim.seed()
@@ -1511,7 +1516,7 @@ def main():
             if disposable:
                 sim.ensure_ready("light")
             sim.simctl("ui", "appearance", "light")
-            record_result(run_test(sim, phone_entry, "light"))
+            record_result(run_signed_in(sim, phone_entry, "light", None, disposable, args.output))
         if signed_in_tests:
             for appearance in appearances:
                 if disposable and appearance != appearances[0]:

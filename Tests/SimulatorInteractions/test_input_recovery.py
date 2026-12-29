@@ -7,6 +7,25 @@ from tools.simulator_interactions import Simulator, gallery_photo, select_galler
 
 
 class SimulatorInputTests(unittest.TestCase):
+    def test_phone_entry_restarts_only_after_disposable_simulator_shutdown(self):
+        from tools import simulator_interactions as qa
+        for disposable, failure, attempts in (
+            (True, "axe describe-ui | Shutting Down | iPhone is not booted", 2),
+            (False, "is not booted", 1),
+            (True, "country code input missing", 1),
+            (True, "axe describe-ui timed out", 1),
+        ):
+            with self.subTest(failure=failure, disposable=disposable), tempfile.TemporaryDirectory() as directory:
+                sim = Mock()
+                first = dict(scenario="light-phone-entry", passed=False, failure=failure)
+                second = dict(first, failure="is not booted")
+                with patch.object(qa, "run_test", side_effect=[first, second]) as run:
+                    result = qa.run_signed_in(sim, qa.phone_entry, "light", None, disposable, Path(directory))
+                self.assertIs(result, second if attempts == 2 else first)
+                self.assertEqual(run.call_count, attempts)
+                self.assertEqual(sim.ensure_ready.call_count, attempts - 1)
+                sim.seed.assert_not_called()
+
     def test_screenshot_timeout_restarts_complete_disposable_scenario(self):
         import subprocess
         from contextlib import nullcontext
