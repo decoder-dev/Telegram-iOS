@@ -93,24 +93,61 @@ public enum BarkNotificationSettings {
                 }
             }
             inFlight.insert(id)
-            let _ = (context.engine.accountData.setBarkWebPush(subscription: token, enabled: enabled)
-            |> timeout(20.0, queue: Queue.mainQueue(), alternate: .single(false))
-            |> deliverOnMainQueue).startStandalone(next: { ok in
+            let waiting = russian ? "Ждём ответа Telegram…" : "Waiting for Telegram…"
+            let progress = UIAlertController(title: title, message: waiting, preferredStyle: .alert)
+            progress.addAction(UIAlertAction(title: "OK", style: .default))
+            forkExtrasPresentNativeController(progress, context: context)
+
+            // Update the same alert even for an immediate reply. If it was closed,
+            // keep the last acknowledgement with the exact subscription in Keychain.
+            let request = context.engine.accountData.setBarkWebPush(subscription: token, enabled: enabled)
+            |> then(.single(false))
+            |> take(1)
+            |> map { value -> Bool? in value }
+            |> timeout(20.0, queue: Queue.mainQueue(), alternate: .single(nil))
+            |> deliverOnMainQueue
+            let _ = request.startStandalone(next: { ok in
                 inFlight.remove(id)
-                guard ok else {
-                    explain(failure)
-                    return
+                let message: String
+                if ok == nil {
+                    message = russian ? "Telegram не ответил за 20 секунд. Повторите попытку в настройках Bark." : "Telegram did not respond within 20 seconds. Retry in Bark settings."
+                } else if ok != true {
+                    message = failure
+                } else if enabled {
+                    // Match the token too, so a late reply cannot confirm a replacement.
+                    var match = query(id)
+                    match[kSecReturnData as String] = true
+                    var current: CFTypeRef?
+                    if SecItemCopyMatching(match as CFDictionary, &current) == errSecSuccess,
+                       (current as? Data) == Data(token.utf8),
+                       SecItemUpdate(query(id) as CFDictionary, [kSecAttrGeneric as String: Data([1])] as CFDictionary) == errSecSuccess {
+                        message = russian ? "Telegram подтвердил подписку. Для проверки сверните приложение и попросите прислать сообщение." : "Telegram confirmed registration. Background the app and have someone send a message to test delivery."
+                    } else {
+                        message = russian ? "Telegram подтвердил подписку, но сохранить статус в связке ключей не удалось." : "Telegram confirmed registration, but Keychain could not save the status."
+                    }
+                } else if remove(accountId: id) {
+                    message = russian ? "Подписка отключена." : "Subscription disabled."
+                } else {
+                    message = storageFailure
                 }
-                guard enabled || remove(accountId: id) else { explain(storageFailure); return }
-                explain(enabled ? (russian ? "Подписка включена." : "Subscription enabled.") : (russian ? "Подписка отключена." : "Subscription disabled."))
+                progress.message = message
+                if progress.viewIfLoaded?.window != nil {
+                    UIAccessibility.post(notification: .announcement, argument: message)
+                }
             })
         }
         var lookup = query(id)
         lookup[kSecReturnData as String] = true
+        lookup[kSecReturnAttributes as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(lookup as CFDictionary, &result)
-        if status == errSecSuccess, let bytes = result as? Data, let token = String(data: bytes, encoding: .utf8) {
-            let alert = UIAlertController(title: title, message: russian ? "Подписка сохранена для этого аккаунта." : "A subscription is saved for this account.", preferredStyle: .alert)
+        if status == errSecSuccess, let item = result as? [String: Any],
+           let bytes = item[kSecValueData as String] as? Data, let token = String(data: bytes, encoding: .utf8) {
+            let confirmed = (item[kSecAttrGeneric as String] as? Data) == Data([1])
+            let message = confirmed
+                ? (russian ? "Telegram ранее подтвердил подписку для этого аккаунта." : "Telegram previously confirmed registration for this account.")
+                : (russian ? "Подписка сохранена без подтверждения Telegram. Повторите подключение." : "Subscription saved without confirmation from Telegram. Retry registration.")
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: russian ? "Повторить подключение" : "Retry registration", style: .default) { [weak alert] _ in
                 afterDismissal(alert) { apply(token, enabled: true) }
             })
