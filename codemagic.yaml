@@ -69,3 +69,4 @@ workflows:
       - qa-artifacts/interactions/*-reply-and-cancel.mp4
       - qa-artifacts/interactions/*-forward-to-user.mp4
       - qa-artifacts/interactions/*-attachment-picker.mp4
+      - qa-artifacts/interactions/*-customization.mp4

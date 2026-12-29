@@ -48,10 +48,13 @@ let point = Data([4] + Array(repeating:1, count:64)).base64EncodedString().repla
 let sub = BarkSubscription(endpoint:endpoint, keys:.init(p256dh:point, auth:String(repeating:"A",count:22)))
 let token = String(decoding: try JSONEncoder().encode(sub), as: UTF8.self)
 precondition(BarkSubscription.parse(token)?.endpoint == endpoint)
-for bad in [token + "x", token.replacingOccurrences(of:"https",with:"http"), token.replacingOccurrences(of:point,with:"a"), token.replacingOccurrences(of:"relay.example",with:"user@relay.example"), token.replacingOccurrences(of:sub.keys.auth,with:"A")] {
+let padded = token.replacingOccurrences(of:point,with:point+"=").replacingOccurrences(of:sub.keys.auth,with:sub.keys.auth+"==")
+precondition(BarkSubscription.parse(padded)?.keys.auth == sub.keys.auth)
+precondition(BarkSubscription.parse(padded)?.keys.p256dh == point)
+for bad in ["https://api.day.app/device", "deviceKey", token.replacingOccurrences(of:point,with:point+"=="), token + "x", token.replacingOccurrences(of:"https",with:"http"), token.replacingOccurrences(of:point,with:"a"), token.replacingOccurrences(of:"relay.example",with:"user@relay.example"), token.replacingOccurrences(of:sub.keys.auth,with:"A")] {
     precondition(BarkSubscription.parse(bad) == nil)
 }
-print("128 thermal transitions, 9 media signatures and 6 pairing inputs passed")
+print("128 thermal transitions, 9 media signatures and 10 pairing inputs passed")
 '''
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "main.swift"

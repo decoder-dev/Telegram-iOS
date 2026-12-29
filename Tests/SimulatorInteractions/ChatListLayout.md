@@ -71,3 +71,10 @@ In both appearances, the inactive search field should be one capsule with no squ
 ### Conversation controls
 
 Record the reply, forward and attachment flows in light and dark. During keyboard presentation the preview, accent line and dismiss control should travel with the composer and settle without a second outline. At rest both preview lines should be visible with no microphone teaching bubble covering them. The 44 pt close target should stay clear of the editable text. Dismissing a reply should remove the preview together with its tint and leave the typed draft in place. Check pinned content against patterned wallpaper and repeat on the narrow phone, with large text and increased contrast.
+
+## Customization
+
+Review indexed frames of both customization recordings against the static theme captures.
+Expect aligned swatches and text as the theme changes, a single trailing checkmark
+on the rendered choice, and the same neutral choice after relaunch. Check the distinct
+BananaGram group and text wrapping at large type. A startup frame is not a selection.

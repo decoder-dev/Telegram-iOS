@@ -40,3 +40,29 @@ test('rejects invalid subscriptions and damaged payloads',async()=>{
   const bytes=Buffer.from(await req.arrayBuffer());bytes[bytes.length-1]^=1;
   assert.equal((await handle(new Request(req.url,{method:'POST',headers:req.headers,body:bytes}),env,assert.fail)).status,400);
 });
+
+for (const version of ['aes128gcm', 'aesgcm']) {
+  test(version + ' forwards Telegram data envelopes once, without private fields', async () => {
+    const data = {loc_key: 'CHAT_MESSAGE_CONTACT', loc_args: ['Alice'], custom: {chat_id: 89272}};
+    let calls = 0;
+    const result = await handle(fixture(version, {data}), env, async (url, params) => {
+      calls++;
+      assert.equal(url, 'https://api.day.app/push');
+      const body = JSON.parse(params.body);
+      assert.equal(body.body, 'Новое сообщение');
+      assert.deepEqual(Object.keys(body).sort(), ['body','device_key','id','isArchive','title']);
+      return Response.json({code: 200});
+    });
+    assert.equal(result.status, 201);
+    assert.equal(calls, 1);
+  });
+
+  test(version + ' honors mute at either level and rejects unknown notifications', async () => {
+    const data = {loc_key: 'MESSAGE_TEXT'};
+    for (const payload of [{data, silent: true}, {data, custom: {mute: '1'}},
+        {data: {...data, silent: 1}}, {data: {...data, custom: {mute: true}}},
+        {data: {loc_key: 'READ_HISTORY'}}]) {
+      assert.equal((await handle(fixture(version, payload), env, assert.fail)).status, 204);
+    }
+  });
+}

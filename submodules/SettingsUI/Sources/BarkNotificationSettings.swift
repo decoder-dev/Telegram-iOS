@@ -18,16 +18,21 @@ struct BarkSubscription: Codable {
     static func parse(_ text: String) -> BarkSubscription? {
         guard text.utf8.count <= 1024,
               let value = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
-              value.endpoint.range(of: #"^https://[a-zA-Z0-9.-]+/p/[a-zA-Z0-9_-]{32}$"#, options: .regularExpression) != nil,
+              value.endpoint.range(of: #"^https://[a-zA-Z0-9.-]+/p/[a-zA-Z0-9_-]{32}\z"#, options: .regularExpression) != nil,
               URL(string: value.endpoint)?.host != nil else { return nil }
-        func decoded(_ key: String) -> Data? {
-            guard key.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) != nil else { return nil }
-            let base64 = key.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-            return Data(base64Encoded: base64 + String(repeating: "=", count: (4 - base64.count % 4) % 4))
+        func normalized(_ key: String, length: Int) -> String? {
+            guard key.range(of: #"^[a-zA-Z0-9_-]+={0,2}\z"#, options: .regularExpression) != nil else { return nil }
+            let raw = String(key.prefix { $0 != "=" })
+            let padded = raw + String(repeating: "=", count: (4 - raw.count % 4) % 4)
+            let base64 = padded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            guard key == raw || key == padded, let bytes = Data(base64Encoded: base64),
+                  bytes.count == length, bytes.base64EncodedString() == base64,
+                  length != 65 || bytes.first == 4 else { return nil }
+            return raw
         }
-        guard let point = decoded(value.keys.p256dh), point.count == 65, point.first == 4,
-              decoded(value.keys.auth)?.count == 16 else { return nil }
-        return value
+        guard let point = normalized(value.keys.p256dh, length: 65),
+              let auth = normalized(value.keys.auth, length: 16) else { return nil }
+        return Self(endpoint: value.endpoint, keys: Keys(p256dh: point, auth: auth))
     }
 }
 
@@ -52,11 +57,23 @@ public enum BarkNotificationSettings {
         let russian = ForkPresentationLanguage.prefersRussianStrings
         let title = russian ? "Уведомления через Bark" : "Bark Notifications"
         let cancel = context.sharedContext.currentPresentationData.with { $0 }.strings.Common_Cancel
+        // UIKit dismisses an alert automatically after its action handler. Wait for
+        // that transition before asking the root controller to present another one.
+        func afterDismissal(_ alert: UIAlertController?, _ action: @escaping () -> Void) {
+            DispatchQueue.main.async {
+                if let coordinator = alert?.transitionCoordinator,
+                   coordinator.animate(alongsideTransition: nil, completion: { _ in action() }) {
+                    return
+                }
+                action()
+            }
+        }
         func explain(_ text: String) {
             let alert = UIAlertController(title: title, message: text, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "OK", style: .default))
             forkExtrasPresentNativeController(alert, context: context)
         }
+        let storageFailure = russian ? "Нет доступа к связке ключей. Разблокируйте устройство и повторите попытку." : "Cannot access Keychain. Unlock the device and try again."
         let failure = russian ? "Не удалось подтвердить изменение. Проверьте подключение и повторите попытку." : "Change unconfirmed. Check your connection and retry."
         guard !inFlight.contains(id) else {
             explain(russian ? "Дождитесь ответа Telegram." : "Waiting for Telegram.")
@@ -71,7 +88,7 @@ public enum BarkNotificationSettings {
                 // Keep the exact token even on timeout: registration may have reached
                 // Telegram, and revocation requires the same byte sequence.
                 guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else {
-                    explain(failure)
+                    explain(storageFailure)
                     return
                 }
             }
@@ -80,10 +97,11 @@ public enum BarkNotificationSettings {
             |> timeout(20.0, queue: Queue.mainQueue(), alternate: .single(false))
             |> deliverOnMainQueue).startStandalone(next: { ok in
                 inFlight.remove(id)
-                guard ok, enabled || remove(accountId: id) else {
+                guard ok else {
                     explain(failure)
                     return
                 }
+                guard enabled || remove(accountId: id) else { explain(storageFailure); return }
                 explain(enabled ? (russian ? "Подписка включена." : "Subscription enabled.") : (russian ? "Подписка отключена." : "Subscription disabled."))
             })
         }
@@ -93,19 +111,23 @@ public enum BarkNotificationSettings {
         let status = SecItemCopyMatching(lookup as CFDictionary, &result)
         if status == errSecSuccess, let bytes = result as? Data, let token = String(data: bytes, encoding: .utf8) {
             let alert = UIAlertController(title: title, message: russian ? "Подписка сохранена для этого аккаунта." : "A subscription is saved for this account.", preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: russian ? "Повторить подключение" : "Retry registration", style: .default) { _ in
-                apply(token, enabled: true)
+            alert.addAction(UIAlertAction(title: russian ? "Повторить подключение" : "Retry registration", style: .default) { [weak alert] _ in
+                afterDismissal(alert) { apply(token, enabled: true) }
             })
-            alert.addAction(UIAlertAction(title: russian ? "Отключить" : "Disable", style: .destructive) { _ in apply(token, enabled: false) })
+            alert.addAction(UIAlertAction(title: russian ? "Отключить" : "Disable", style: .destructive) { [weak alert] _ in
+                afterDismissal(alert) { apply(token, enabled: false) }
+            })
             alert.addAction(UIAlertAction(title: cancel, style: .cancel))
             forkExtrasPresentNativeController(alert, context: context)
             return
         }
-        guard status == errSecItemNotFound else { explain(failure); return }
+        guard status == errSecItemNotFound else { explain(storageFailure); return }
         let input = UIAlertController(title: title, message: russian ? "Установите Bark и вставьте JSON подписки своего сервера. Для каждого аккаунта нужен отдельный код." : "Install Bark and paste the subscription JSON from your server. Use a separate code for each account.", preferredStyle: .alert)
         input.addTextField { field in
-            field.placeholder = russian ? "Код подключения" : "Pairing code"
+            field.placeholder = russian ? "JSON подписки" : "Subscription JSON"
             field.isSecureTextEntry = true
+            field.smartQuotesType = .no
+            field.smartDashesType = .no
             field.autocorrectionType = .no
             field.autocapitalizationType = .none
         }
@@ -114,14 +136,18 @@ public enum BarkNotificationSettings {
             guard let text = input?.textFields?.first?.text, let subscription = BarkSubscription.parse(text),
                   let data = try? JSONEncoder().encode(subscription), let token = String(data: data, encoding: .utf8),
                   let host = URL(string: subscription.endpoint)?.host else {
-                explain(russian ? "Некорректный код подключения." : "Invalid pairing code.")
+                afterDismissal(input) {
+                    explain(russian ? "Нужно содержимое файла .pair-….json с вашего сервера. Ключ устройства и ссылка из Bark для этого не подходят." : "Paste the contents of the .pair-….json file from your relay. A Bark device key or URL cannot be used here.")
+                }
                 return
             }
             let consent = russian ? "Сервер \(host) сможет читать текст уведомлений и пересылать их в Bark. Подключайте только свой сервер и свой код." : "The server at \(host) can read notification text and forward it to Bark. Use only your own server and pairing code."
             let confirmation = UIAlertController(title: title, message: consent, preferredStyle: .alert)
             confirmation.addAction(UIAlertAction(title: cancel, style: .cancel))
-            confirmation.addAction(UIAlertAction(title: russian ? "Подключить" : "Enable", style: .default) { _ in apply(token, enabled: true, save: true) })
-            DispatchQueue.main.async { forkExtrasPresentNativeController(confirmation, context: context) }
+            confirmation.addAction(UIAlertAction(title: russian ? "Подключить" : "Enable", style: .default) { [weak confirmation] _ in
+                afterDismissal(confirmation) { apply(token, enabled: true, save: true) }
+            })
+            afterDismissal(input) { forkExtrasPresentNativeController(confirmation, context: context) }
         })
         forkExtrasPresentNativeController(input, context: context)
     }

@@ -20,10 +20,15 @@ export function receive(route, bytes, headers) {
     options.dh = parameter(headers, 'crypto-key', 'dh');
     options.salt = parameter(headers, 'encryption', 'salt');
   } else if (version !== 'aes128gcm') throw Error();
-  const data = JSON.parse(ece.decrypt(bytes, options).toString('utf8'));
-  if (!data || typeof data !== 'object') throw Error();
-  const flags = [data.silent, data.mute, data.custom?.silent, data.custom?.mute];
-  if (flags.some(value => [1, true, 'true', '1'].includes(value))) return false;
+  const envelope = JSON.parse(ece.decrypt(bytes, options).toString('utf8'));
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) throw Error();
+  // Telegram documents data.loc_key. Older pushes also arrive unwrapped.
+  const data = typeof envelope.loc_key === 'string' ? envelope : (envelope.data ?? envelope);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error();
+  for (const part of [envelope, data]) {
+    const flags = [part.silent, part.mute, part.custom?.silent, part.custom?.mute];
+    if (flags.some(value => [1, true, 'true', '1'].includes(value))) return false;
+  }
   return typeof data.loc_key === 'string' && /^(MESSAGE_|CHAT_|CHANNEL_|REACT_|CHAT_REACT_)/.test(data.loc_key);
 }
 
