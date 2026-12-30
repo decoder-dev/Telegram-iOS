@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import time
@@ -16,12 +17,20 @@ from simulator_interactions import (Simulator, descendants, frame, has_id, has_l
 
 PREFIX="banana.roundVideo."
 FIXTURE={"accountId":777001,"screen":"round-video-gallery","source":"round-gallery-source.mp4","noNetworkEnqueue":True}
-SOURCE_SHA="eab1949f32f314f7c72028b5a79c0af83b6e2c3707382c23ef6a7b323699f152"
+SOURCE_SHA="4ea36ac8b4239b0542453cc23dad422dd0178cfe5c259a1c263b7a17fcfe5399"
 LAYOUTS={"mobile":("cream","en"),"narrow":("graphite","ru"),"tablet":("cream","en")}
 
 
 def write_json(path,value):
     path.write_text(json.dumps(value,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+
+
+def trim_tenths(value,language):
+    separator="," if language=="ru" else "."
+    parsed=re.fullmatch(r"(\d+):([0-5]\d)([.,])(\d)",str(value))
+    if not parsed or parsed.group(3)!=separator:
+        return None
+    return (int(parsed.group(1))*60+int(parsed.group(2)))*10+int(parsed.group(4))
 
 
 def wait_json(path,timeout=90):
@@ -92,7 +101,7 @@ def check_fixture(sim,layout,language,theme,source,stage):
     write_json(sim.output/(stage+"-traits.json"),traits)
     # Wait for actual AVAsset duration via slider's real accessibility value.
     fully_visible(sim,"end",scroll=True)
-    sim.wait("native local video is 4 seconds",lambda n: has_id(PREFIX+"end")(n) and str(n.get("AXValue"))=="0:04")
+    sim.wait("native local video is 4 seconds",lambda n: has_id(PREFIX+"end")(n) and trim_tenths(n.get("AXValue"),language)==40)
     sim.snapshot(stage+"-initial-end")
     player=fully_visible(sim,"player",scroll=True)
     _,_,w,h=frame(player)
@@ -104,29 +113,34 @@ def check_fixture(sim,layout,language,theme,source,stage):
     sim.snapshot(stage+"-preview")
 
 
-def slider_drag(sim,suffix,from_right,fraction,expected,stage):
+def slider_drag(sim,suffix,from_right,fraction,limits,language,stage):
     slider=fully_visible(sim,suffix,scroll=True)
     x,y,w,h=frame(slider)
     if min(w,h)<44:
         raise AssertionError("Native trim target smaller than 44pt")
     sim.input("swipe","--start-x",str(round(x+w-14 if from_right else x+14)),"--start-y",str(round(y+h/2)),
               "--end-x",str(round(x+w*fraction)),"--end-y",str(round(y+h/2)),"--duration","0.5")
-    sim.wait("actual "+suffix+" trim value",lambda n: has_id(PREFIX+suffix)(n) and str(n.get("AXValue"))==expected)
+    def value_in_range(n):
+        v=trim_tenths(n.get("AXValue"),language)
+        return has_id(PREFIX+suffix)(n) and v is not None and limits[0]<=v<=limits[1]
+    observed=sim.wait("actual precise "+suffix+" trim value",value_in_range)
     sim.snapshot(stage+"-"+suffix)
+    return trim_tenths(observed.get("AXValue"),language)
 
 
-def trim(sim,stage):
-    # Source is precisely 4 seconds. Exercise BOTH actual UISliders.
-    slider_drag(sim,"start",False,.40,"0:01",stage)
-    slider_drag(sim,"end",True,.80,"0:03",stage)
-    # On compact XL the rows may require separate scrolling; each checkpoint
-    # contains the actual full target before/after the native drag.
-    if str(fully_visible(sim,"start",scroll=True).get("AXValue"))!="0:01":
+def trim(sim,stage,language):
+    # Physically move both sliders, retain actual locale-specific tenths.
+    # Thumb geometry differs by device; the observed precise values, not a guessed
+    # fixed time, define the independent expected duration.
+    start=slider_drag(sim,"start",False,.40,(10,19),language,stage)
+    end=slider_drag(sim,"end",True,.80,(30,39),language,stage)
+    if trim_tenths(fully_visible(sim,"start",scroll=True).get("AXValue"),language)!=start:
         raise AssertionError("Actual start trim was not retained after end edit")
-    if str(fully_visible(sim,"end",scroll=True).get("AXValue"))!="0:03":
+    if trim_tenths(fully_visible(sim,"end",scroll=True).get("AXValue"),language)!=end:
         raise AssertionError("Actual end trim was not retained")
-    player=fully_visible(sim,"player",scroll=True)
+    fully_visible(sim,"player",scroll=True)
     sim.snapshot(stage+"-trimmed-preview")
+    return (end-start)/10
 
 
 def conversion(sim,layout,language,theme,source):
@@ -134,7 +148,7 @@ def conversion(sim,layout,language,theme,source):
     result=docs/"round-gallery-result.json"; cancel=docs/"round-gallery-cancelled"; encoded=docs/"round-gallery-encoded.mp4"
     stem=theme+"-round-gallery-conversion"
     check_fixture(sim,layout,language,theme,source,stem+"-cancel")
-    trim(sim,stem+"-cancel")
+    trim(sim,stem+"-cancel",language)
     tap_node(sim,fully_visible(sim,"cancel"))
     sim.wait_for_marker(cancel,"cancelled",15)
     sim.wait("cancel dismissed actual circular player",has_id(PREFIX+"player"),absent=True)
@@ -149,7 +163,7 @@ def conversion(sim,layout,language,theme,source):
     check_fixture(sim,layout,language,theme,source,stem+"-export")
     if cancel.exists() or result.exists() or encoded.exists():
         raise AssertionError("Stale native output after new fixture launch")
-    trim(sim,stem+"-export")
+    expected_duration=trim(sim,stem+"-export",language)
     play=fully_visible(sim,"play",scroll=True)
     tap_node(sim,play)
     pause="Пауза" if language=="ru" else "Pause"
@@ -163,9 +177,9 @@ def conversion(sim,layout,language,theme,source):
     # The app fixture callback builds the real round media, never enqueues.
     tap_node(sim,send)
     out=wait_json(result,90)
-    if out.get("round") is not True or out.get("audio") is not True or out.get("enqueued") is not False:
+    if out.get("round") is not True or out.get("audio") is not True or out.get("enqueued") is not False or out.get("privateMetadata") is not False:
         raise AssertionError("Native round export metadata incorrect or unsafe: "+str(out))
-    if out.get("width")!=out.get("height") or not 16<=out.get("width",0)<=480 or not .3<out.get("duration",0)<3.2:
+    if out.get("width")!=out.get("height") or not 16<=out.get("width",0)<=480 or not .3<out.get("duration",0)<3.2 or abs(out["duration"]-expected_duration)>.25:
         raise AssertionError("Native round crop/trim metadata wrong")
     if not encoded.is_file() or encoded.stat().st_size!=out.get("size") or cancel.exists():
         raise AssertionError("Native export file absent, inconsistent size or cancelled")
@@ -198,7 +212,7 @@ def actual_gallery_cancel(sim,theme):
     sim.snapshot(stem+"-menu")
     sim.tap("open actual production round preview",menu)
     fully_visible(sim,"end",scroll=True)
-    sim.wait("real 4 second synthetic gallery asset",lambda n: has_id(PREFIX+"end")(n) and str(n.get("AXValue"))=="0:04")
+    sim.wait("real 4 second synthetic gallery asset",lambda n: has_id(PREFIX+"end")(n) and trim_tenths(n.get("AXValue"),"en")==40)
     sim.snapshot(stem+"-initial-end")
     fully_visible(sim,"player",scroll=True)
     sim.snapshot(stem+"-preview")

@@ -15,7 +15,7 @@ xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
 xcrun simctl privacy "$UDID" grant contacts "$BUNDLE_ID"
 if [ "${BANANA_QA_SCOPE:-release}" = round-gallery ]; then
   # Only the exact generated 4-second synthetic video, not the usual welcome PNG.
-  echo "eab1949f32f314f7c72028b5a79c0af83b6e2c3707382c23ef6a7b323699f152  Tests/Camera/round-gallery-source.mp4" | shasum -a 256 -c -
+  echo "4ea36ac8b4239b0542453cc23dad422dd0178cfe5c259a1c263b7a17fcfe5399  Tests/Camera/round-gallery-source.mp4" | shasum -a 256 -c -
   xcrun simctl addmedia "$UDID" Tests/Camera/round-gallery-source.mp4
   printf '%s\n' '--round-gallery' > "$QA_OUT/interaction-scope.txt"
   BANANA_QA_CREATED_UDID="$UDID" python3 tools/signature_round_gallery_qa.py \

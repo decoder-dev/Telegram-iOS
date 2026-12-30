@@ -15,9 +15,51 @@ from signature_evidence import descendants
 
 LAYOUTS=(("mobile","cream","en",""),("narrow","graphite","ru","layouts/narrow/"),("tablet","cream","en","layouts/tablet/"))
 FIXTURE={"accountId":777001,"screen":"round-video-gallery","source":"round-gallery-source.mp4","noNetworkEnqueue":True}
-SOURCE_SHA="eab1949f32f314f7c72028b5a79c0af83b6e2c3707382c23ef6a7b323699f152"
+SOURCE_SHA="4ea36ac8b4239b0542453cc23dad422dd0178cfe5c259a1c263b7a17fcfe5399"
 ID="banana.roundVideo."
 MAX_BYTES=32*1024*1024
+SYNTHETIC_PRIVATE_TAGS={
+    "location":"+00.0000+000.0000/",
+    "location-eng":"+00.0000+000.0000/",
+    "make":"Banana Synthetic Fixture",
+    "model":"QA-Not-a-Device",
+    "title":"synthetic location marker",
+}
+PRIVATE_KEY_PARTS=("location","iso6709","gps","latitude","longitude","device","serial","make","model","author","artist","title","source","©xyz","©mak","©mod")
+
+
+def trim_tenths(value,language):
+    parsed=re.fullmatch(r"(\d+):([0-5]\d)([.,])(\d)",str(value))
+    if not parsed or parsed.group(3)!=("," if language=="ru" else "."):
+        raise ValueError("Actual locale-specific round trim tenths missing")
+    return (int(parsed.group(1))*60+int(parsed.group(2)))*10+int(parsed.group(4))
+
+
+def all_media_tags(data):
+    if isinstance(data,list):
+        for item in data:yield from all_media_tags(item)
+    elif isinstance(data,dict):
+        for key,value in data.items():
+            if key=="tags" and isinstance(value,dict):
+                yield from ((str(k),str(v)) for k,v in value.items())
+            else:yield from all_media_tags(value)
+
+
+def verify_private_metadata(before,after,source,encoded):
+    # The source must really carry all deliberately fake location/device tags.
+    if any(before.get("formatTags",{}).get(k)!=v for k,v in SYNTHETIC_PRIVATE_TAGS.items()):
+        raise ValueError("Actual generated source missing deliberately synthetic location/device/title tags")
+    # FFprobe scans stream/format/chapter/program metadata. Also reject literal
+    # sentinels in raw output bytes even when a tag parser fails to expose the atom.
+    sentinels={v.lower() for v in SYNTHETIC_PRIVATE_TAGS.values()}
+    for key,value in after.get("tags",[]):
+        if any(part in key.lower() for part in PRIVATE_KEY_PARTS) or any(marker in value.lower() for marker in sentinels) or re.search(r"[+-]\d+\.\d+[+-]\d+\.\d+(?:[+-]\d+\.\d+)?/?",value):
+            raise ValueError("Actual exported MP4 retains private location/device/source/title metadata")
+    raw_lower=encoded.lower()
+    if any(marker.encode("utf-8") in raw_lower for marker in sentinels):
+        raise ValueError("Actual output retained a raw synthetic private tag sentinel")
+
+
 
 
 def getid(nodes, identifier):
@@ -56,8 +98,7 @@ def probe_media(raw):
     with tempfile.TemporaryDirectory() as directory:
         file=Path(directory)/"media.mp4"
         file.write_bytes(raw)
-        proc=subprocess.run(["ffprobe","-v","error","-show_entries",
-                             "format=format_name,duration,size:stream=codec_type,codec_name,width,height,duration",
+        proc=subprocess.run(["ffprobe","-v","error","-show_format","-show_streams","-show_chapters","-show_programs",
                              "-of","json",str(file)],capture_output=True,text=True,timeout=30,check=True)
         data=json.loads(proc.stdout)
     video=[s for s in data["streams"] if s.get("codec_type")=="video"]
@@ -68,7 +109,8 @@ def probe_media(raw):
     if not math.isfinite(duration) or duration<=0 or int(data["format"]["size"])!=len(raw):
         raise ValueError("Actual media duration/size invalid")
     return {"width":int(video[0]["width"]),"height":int(video[0]["height"]),"duration":duration,
-            "audio":True,"size":len(raw),"videoCodec":video[0]["codec_name"],"audioCodec":audio[0]["codec_name"]}
+            "audio":True,"size":len(raw),"videoCodec":video[0]["codec_name"],"audioCodec":audio[0]["codec_name"],
+            "formatTags":data["format"].get("tags",{}),"tags":list(all_media_tags(data))}
 
 
 def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id):
@@ -122,6 +164,7 @@ def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id
                 if len(movie)<12 or movie[4:8]!=b"ftyp":raise ValueError("Missing real interaction movie "+name)
             video(stem)
             viewport=None
+            export_duration=None
             for stage in ("cancel","export"):
                 case=stem+"-"+stage
                 marker=obj(case+"-fixture.json")
@@ -137,16 +180,21 @@ def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id
                 viewport=size
                 full_end=getid(capture(case+"-initial-end"),ID+"end")
                 target(full_end,viewport)
-                if str(full_end.get("AXValue"))!="0:04":
+                if trim_tenths(full_end.get("AXValue"),language)!=40:
                     raise ValueError("Actual initial four-second trim extent missing")
                 initial=capture(case+"-preview")
                 player(initial,viewport,language)
                 for suffix in ("send","cancel"):
                     target(getid(initial,ID+suffix),viewport)
-                for suffix,expected in (("start","0:01"),("end","0:03")):
+                actual={}
+                for suffix,limits in (("start",(10,19)),("end",(30,39))):
                     n=getid(capture(case+"-"+suffix),ID+suffix)
                     target(n,viewport)
-                    if str(n.get("AXValue"))!=expected:raise ValueError("Actual "+suffix+" trim value absent")
+                    observed=trim_tenths(n.get("AXValue"),language)
+                    if not limits[0]<=observed<=limits[1]:raise ValueError("Actual "+suffix+" trim value absent")
+                    actual[suffix]=observed
+                if stage=="export":
+                    export_duration=(actual["end"]-actual["start"])/10
                 player(capture(case+"-trimmed-preview"),viewport,language)
             if read(prefix+"round-gallery-cancelled").strip()!=b"cancelled" or obj(prefix+"cancel-observation.json")!={"encodedAbsent":True,"resultAbsent":True}:
                 raise ValueError("Cancellation not independently observed without output")
@@ -165,14 +213,18 @@ def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id
             before=probe_media(source); after=probe_media(encoded)
             if before["width"]!=320 or before["height"]!=240 or abs(before["duration"]-4)>0.1:
                 raise ValueError("Unexpected synthetic source actual media")
+            verify_private_metadata(before,after,source,encoded)
             native=obj(prefix+"round-gallery-result.json")
-            if native.get("round") is not True or native.get("audio") is not True or native.get("enqueued") is not False:
-                raise ValueError("Missing native instantRoundVideo flag or no-enqueue proof")
+            if native.get("round") is not True or native.get("audio") is not True or native.get("enqueued") is not False or native.get("privateMetadata") is not False:
+                raise ValueError("Missing native instantRoundVideo flag, no-enqueue or private metadata proof")
             if not (16<=after["width"]==after["height"]<=480 and .3<after["duration"]<3.2 and 0<after["size"]<=MAX_BYTES
                     and after["width"]==native.get("width") and after["height"]==native.get("height") and after["size"]==native.get("size")
-                    and type(native.get("duration")) in (int,float) and math.isfinite(native["duration"]) and abs(after["duration"]-native["duration"])<=.25):
+                    and type(native.get("duration")) in (int,float) and math.isfinite(native["duration"]) and abs(after["duration"]-native["duration"])<=.25
+                    and export_duration is not None and abs(after["duration"]-export_duration)<=.25):
                 raise ValueError("Actual decoded export does not match native square/trim/size metadata")
-            summary.append({"layout":layout,"theme":theme,"language":language,"native_round_flag":True,"actual_export":after})
+            summary.append({"layout":layout,"theme":theme,"language":language,"native_round_flag":True,
+                            "source_private_markers_verified":True,"export_private_metadata":False,"actual_trim_seconds":export_duration,
+                            "actual_export":{k:v for k,v in after.items() if k not in ("formatTags","tags")}})
             if layout=="mobile":
                 menu=prefix+theme+"-round-gallery-menu-cancel"
                 video(menu)
@@ -184,7 +236,7 @@ def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id
                     raise ValueError("Original gallery More round action missing")
                 full_end=getid(capture(menu+"-initial-end"),ID+"end")
                 target(full_end,viewport)
-                if str(full_end.get("AXValue"))!="0:04":
+                if trim_tenths(full_end.get("AXValue"),language)!=40:
                     raise ValueError("Actual original synthetic gallery video extent missing")
                 player(capture(menu+"-preview"),viewport,language)
                 returned=capture(menu+"-returned")
