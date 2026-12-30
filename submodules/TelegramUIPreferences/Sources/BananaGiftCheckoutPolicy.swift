@@ -18,17 +18,21 @@ public struct BananaGiftCheckoutPolicy {
         case idle
         case topUp
         case confirming
-        case paying
+        case preparing
+        case submitted
         case sent
         case verificationRequired
+        case unconfirmed
     }
     public enum PaymentResult {
         case confirmed
         case verificationRequired
-        case failed
+        case definiteFailure
+        case ambiguous
     }
 
     public private(set) var stage: Stage = .idle
+    public private(set) var attemptId: UUID?
     public init() {}
 
     public static func action(price: Int64?, balance: Balance, available: Bool) -> Action {
@@ -71,24 +75,59 @@ public struct BananaGiftCheckoutPolicy {
         if stage == .confirming { stage = .idle }
     }
 
-    @discardableResult public mutating func confirm(action: Action) -> Bool {
-        guard stage == .confirming else { return false }
-        guard action == .send else {
+    /// A confirmed quote is not yet a submitted payment. Cancellation invalidates
+    /// this generation before the asynchronous invoice can reach the payment API.
+    @discardableResult public mutating func confirm(action: Action, snapshotMatches: Bool) -> UUID? {
+        guard stage == .confirming else { return nil }
+        guard action == .send, snapshotMatches else {
             stage = .idle
+            return nil
+        }
+        let id = UUID()
+        attemptId = id
+        stage = .preparing
+        return id
+    }
+
+    public static func matchesSnapshot<T: Equatable>(_ confirmed: T?, _ current: T?) -> Bool {
+        guard let confirmed, let current else { return false }
+        return confirmed == current
+    }
+
+    public mutating func cancelBeforeSubmission() {
+        if stage == .topUp || stage == .confirming || stage == .preparing {
+            stage = .idle
+            attemptId = nil
+        }
+    }
+
+    public mutating func failPreparation(id: UUID) {
+        guard stage == .preparing, attemptId == id else { return }
+        stage = .idle
+        attemptId = nil
+    }
+
+    @discardableResult public mutating func submit(id: UUID, action: Action, snapshotMatches: Bool, visibleAuthorizedContext: Bool, invoiceMatches: Bool) -> Bool {
+        guard stage == .preparing, attemptId == id else { return false }
+        guard action == .send, snapshotMatches, visibleAuthorizedContext, invoiceMatches else {
+            failPreparation(id: id)
             return false
         }
-        stage = .paying
+        stage = .submitted
         return true
     }
 
-    public mutating func finish(_ result: PaymentResult) {
-        guard stage == .paying else { return }
+    public mutating func finish(id: UUID, _ result: PaymentResult) {
+        guard stage == .submitted, attemptId == id else { return }
+        attemptId = nil
         switch result {
         case .confirmed: stage = .sent
         case .verificationRequired: stage = .verificationRequired
-        case .failed: stage = .idle
+        case .definiteFailure: stage = .idle
+        case .ambiguous: stage = .unconfirmed
         }
     }
+
 }
 
 /// The fork ships its additional EN/RU phrases locally, using the active app
@@ -110,10 +149,36 @@ public enum BananaGiftCheckoutCopy {
     public static func insufficient(_ language: String, missing: String) -> String {
         russian(language) ? "Не хватает ★ \(missing). Пополните баланс, затем подтвердите отправку." : "★ \(missing) needed. Top up, then review and confirm sending."
     }
-    public static func confirmation(_ language: String, price: String, isSelf: Bool) -> String {
-        if russian(language) { return isSelf ? "Купить этот подарок за ★ \(price)?" : "Отправить этот подарок за ★ \(price)?" }
-        return isSelf ? "Buy this gift for ★ \(price)?" : "Send this gift for ★ \(price)?"
+    public static func starGift(_ language: String) -> String { russian(language) ? "Подарок за звёзды" : "Star gift" }
+    public static func includedUpgrade(_ language: String) -> String { russian(language) ? "Улучшение включено" : "Upgrade included" }
+    public static func starsUnit(_ language: String, amount: Int64) -> String {
+        if russian(language) {
+            let lastTwo = amount % 100
+            if lastTwo >= 11 && lastTwo <= 14 { return "звёзд" }
+            switch amount % 10 {
+            case 1: return "звезда"
+            case 2...4: return "звезды"
+            default: return "звёзд"
+            }
+        }
+        return amount == 1 ? "Star" : "Stars"
     }
+    public static func confirmation(_ language: String, gift: String, recipient: String, price: String, amount: Int64, isSelf: Bool) -> String {
+        let amountText = "★ \(price) \(starsUnit(language, amount: amount))"
+        if russian(language) {
+            return isSelf ? "\(gift) для себя (\(recipient)). Стоимость: \(amountText). Подтвердить покупку?" : "\(gift). Получатель: \(recipient). Стоимость: \(amountText). Подтвердить отправку?"
+        }
+        return isSelf ? "\(gift) for yourself (\(recipient)). Price: \(amountText). Confirm purchase?" : "\(gift). Recipient: \(recipient). Price: \(amountText). Confirm sending?"
+    }
+    public static func confirmButton(_ language: String, isSelf: Bool) -> String {
+        if russian(language) { return isSelf ? "Подтвердить покупку" : "Подтвердить отправку" }
+        return isSelf ? "Confirm purchase" : "Confirm send"
+    }
+    public static func preparing(_ language: String) -> String { russian(language) ? "Проверяем стоимость и баланс. Можно отменить." : "Checking price and balance. You can cancel." }
+    public static func submitted(_ language: String) -> String { russian(language) ? "Оплата обрабатывается. Дождитесь результата." : "Payment is processing. Wait for the result." }
+    public static func submittedStorePurchase(_ language: String) -> String { russian(language) ? "Покупка обрабатывается в App Store. Можно закрыть экран и проверить статус покупки позже." : "App Store purchase processing. You can close and check its status later." }
+    public static func unconfirmed(_ language: String) -> String { russian(language) ? "Статус оплаты неизвестен. Проверьте чат и историю звёзд перед повторной попыткой." : "Payment status is unknown. Check the chat and Stars history before trying again." }
+    public static func unconfirmedTitle(_ language: String) -> String { russian(language) ? "Статус оплаты неизвестен" : "Payment not confirmed" }
     public static func verification(_ language: String) -> String {
         russian(language) ? "Оплата требует подтверждения. Подарок ещё не подтверждён; проверьте баланс и статус подарка перед повторной попыткой." : "Payment requires verification. The gift is not confirmed; check your balance and gift status before trying again."
     }

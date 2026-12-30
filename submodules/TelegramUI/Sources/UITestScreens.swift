@@ -186,7 +186,7 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         case "gift-preview-insufficient", "gift-preview-sufficient", "gift-preview-unknown":
             // Actual GiftSetupScreen over the offline synthetic recipient. The balance
             // is confined to this screen and the fixture guard blocks every payment.
-            guard arguments.contains("--ui-test-fixture"),
+            guard arguments.contains("--ui-test-gift-fixture"),
                   context.account.peerId == EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777001)),
                   let bytes = ["anim_gift", "GiftUpgraded"].compactMap({ AnimatedStickerNodeLocalFileSource(name: $0).path }).compactMap({ try? Data(contentsOf: URL(fileURLWithPath: $0)) }).first else { break }
             let fileId: Int64 = 777399
@@ -203,6 +203,14 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             default: balance = .unknown
             }
             let recipient = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(1001))
+            if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let balanceValue: Any
+                if case let .known(value, _) = balance { balanceValue = value } else { balanceValue = NSNull() }
+                let evidence: [String: Any] = ["accountId": 777001, "recipientId": 1001, "price": 50, "balance": balanceValue, "noNetworkCheckout": true, "screen": screen]
+                if let data = try? JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys]) {
+                    try? data.write(to: documents.appendingPathComponent("gift-fixture.json"), options: .atomic)
+                }
+            }
             rootController.pushViewController(GiftSetupScreen(context: context, peerId: recipient, subject: .starGift(gift, false), offlineFixtureBalance: balance))
         case "recordings":
             rootController.pushViewController(bananaRecordingsController(context: context))

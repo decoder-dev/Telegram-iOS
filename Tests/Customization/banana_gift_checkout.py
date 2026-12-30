@@ -29,40 +29,105 @@ precondition(!p.beginConfirmation(action: decision(low)))
 precondition(p.beginTopUp(action: decision(low)))
 precondition(p.stage == .topUp)
 precondition(!p.beginTopUp(action: decision(low)))
-precondition(!p.confirm(action: .send))
-p.finish(.confirmed)
+precondition(p.confirm(action: .send, snapshotMatches: true) == nil)
+p.finish(id: UUID(), .confirmed)
 precondition(p.stage == .topUp)
 p.returnFromTopUp()
 precondition(p.stage == .idle)
 p.returnFromTopUp()
 precondition(p.stage == .idle)
-precondition(!p.confirm(action: decision(available)))
+precondition(p.confirm(action: decision(available), snapshotMatches: true) == nil)
 precondition(!p.beginConfirmation(action: decision(.pending)))
 precondition(p.beginConfirmation(action: decision(available)))
 precondition(!p.beginConfirmation(action: decision(available)))
 p.cancelConfirmation()
 precondition(p.stage == .idle)
 precondition(p.beginConfirmation(action: decision(available)))
-precondition(!p.confirm(action: decision(low)) && p.stage == .idle)
+precondition(p.confirm(action: decision(low), snapshotMatches: true) == nil && p.stage == .idle)
 precondition(p.beginConfirmation(action: decision(exact)))
-precondition(!p.confirm(action: decision(.unknown)) && p.stage == .idle)
+precondition(p.confirm(action: decision(.unknown), snapshotMatches: true) == nil && p.stage == .idle)
 precondition(p.beginConfirmation(action: .send))
-precondition(p.confirm(action: .send) && p.stage == .paying)
-precondition(!p.confirm(action: .send))
-p.finish(.failed)
+precondition(p.confirm(action: .send, snapshotMatches: false) == nil && p.stage == .idle)
+precondition(p.beginConfirmation(action: .send))
+let cancelled = p.confirm(action: .send, snapshotMatches: true)!
+precondition(p.stage == .preparing)
+p.cancelBeforeSubmission()
+precondition(p.stage == .idle && p.attemptId == nil)
+precondition(!p.submit(id: cancelled, action: .send, snapshotMatches: true, visibleAuthorizedContext: true, invoiceMatches: true))
+precondition(p.beginConfirmation(action: .send))
+let next = p.confirm(action: .send, snapshotMatches: true)!
+precondition(next != cancelled)
+p.failPreparation(id: cancelled)
+precondition(p.stage == .preparing)
+precondition(!p.submit(id: cancelled, action: .send, snapshotMatches: true, visibleAuthorizedContext: true, invoiceMatches: true))
+precondition(p.stage == .preparing && p.attemptId == next)
+precondition(!p.submit(id: next, action: .send, snapshotMatches: true, visibleAuthorizedContext: false, invoiceMatches: true))
 precondition(p.stage == .idle)
-precondition(p.beginConfirmation(action: .send) && p.confirm(action: .send))
-p.finish(.verificationRequired)
-precondition(p.stage == .verificationRequired)
-p.finish(.confirmed)
-precondition(p.stage == .verificationRequired)
-precondition(!p.beginConfirmation(action: .send))
-var confirmed = P()
-precondition(confirmed.beginConfirmation(action: .send))
-precondition(confirmed.confirm(action: .send))
-confirmed.finish(.confirmed)
+for failure in 0..<4 {
+    precondition(p.beginConfirmation(action: .send))
+    let id = p.confirm(action: .send, snapshotMatches: true)!
+    let attempted = p.submit(id: id, action: failure == 0 ? .checkBalance : .send,
+        snapshotMatches: failure != 1, visibleAuthorizedContext: failure != 2, invoiceMatches: failure != 3)
+    precondition(!attempted && p.stage == .idle)
+}
+precondition(p.beginConfirmation(action: .send))
+let id = p.confirm(action: .send, snapshotMatches: true)!
+precondition(p.submit(id: id, action: .send, snapshotMatches: true, visibleAuthorizedContext: true, invoiceMatches: true))
+precondition(p.stage == .submitted)
+precondition(!p.submit(id: id, action: .send, snapshotMatches: true, visibleAuthorizedContext: true, invoiceMatches: true))
+p.cancelBeforeSubmission()
+precondition(p.stage == .submitted && p.attemptId == id)
+p.failPreparation(id: id)
+precondition(p.stage == .submitted)
+p.finish(id: UUID(), .confirmed)
+precondition(p.stage == .submitted)
+p.finish(id: id, .definiteFailure)
+precondition(p.stage == .idle)
+func submitted() -> (P, UUID) {
+    var result = P()
+    precondition(result.beginConfirmation(action: .send))
+    let attempt = result.confirm(action: .send, snapshotMatches: true)!
+    precondition(result.submit(id: attempt, action: .send, snapshotMatches: true, visibleAuthorizedContext: true, invoiceMatches: true))
+    return (result, attempt)
+}
+var (verification, verifyId) = submitted()
+verification.finish(id: verifyId, .verificationRequired)
+precondition(verification.stage == .verificationRequired)
+verification.finish(id: verifyId, .confirmed)
+precondition(verification.stage == .verificationRequired)
+precondition(!verification.beginConfirmation(action: .send))
+var (unknown, unknownId) = submitted()
+unknown.finish(id: unknownId, .ambiguous)
+precondition(unknown.stage == .unconfirmed)
+precondition(!unknown.beginConfirmation(action: .send))
+unknown.finish(id: unknownId, .confirmed)
+precondition(unknown.stage == .unconfirmed)
+var (confirmed, confirmedId) = submitted()
+confirmed.finish(id: confirmedId, .confirmed)
 precondition(confirmed.stage == .sent)
 precondition(!confirmed.beginConfirmation(action: .send))
+struct Snapshot: Equatable {
+    var account: Int
+    var recipient: Int
+    var price: Int64
+    var gift: Int
+    var upgrade: Bool
+    var hideName: Bool
+    var draft: String
+    var entities: [Int]
+}
+let quote = Snapshot(account: 1, recipient: 2, price: 50, gift: 5, upgrade: false, hideName: false, draft: "hello", entities: [1])
+precondition(P.matchesSnapshot(quote, quote))
+precondition(!P.matchesSnapshot(quote, Optional<Snapshot>.none))
+precondition(!P.matchesSnapshot(Optional<Snapshot>.none, Optional<Snapshot>.none))
+var current = quote; current.recipient = 3; precondition(!P.matchesSnapshot(quote, current))
+current = quote; current.account = 4; precondition(!P.matchesSnapshot(quote, current))
+current = quote; current.price = 51; precondition(!P.matchesSnapshot(quote, current))
+current = quote; current.gift = 6; precondition(!P.matchesSnapshot(quote, current))
+current = quote; current.upgrade = true; precondition(!P.matchesSnapshot(quote, current))
+current = quote; current.hideName = true; precondition(!P.matchesSnapshot(quote, current))
+current = quote; current.draft = "changed"; precondition(!P.matchesSnapshot(quote, current))
+current = quote; current.entities = [2]; precondition(!P.matchesSnapshot(quote, current))
 precondition(P.matchesInvoice(currency: "XTR", amounts: [50], confirmedPrice: 50))
 precondition(P.matchesInvoice(currency: "XTR", amounts: [40, 10], confirmedPrice: 50))
 precondition(!P.matchesInvoice(currency: "USD", amounts: [50], confirmedPrice: 50))
@@ -75,6 +140,14 @@ precondition(BananaGiftCheckoutCopy.notSent("en") == "Not sent yet")
 precondition(BananaGiftCheckoutCopy.notSent("ru-RU") == "Ещё не отправлен")
 precondition(BananaGiftCheckoutCopy.topUp("en").contains("Stars"))
 precondition(BananaGiftCheckoutCopy.insufficient("ru", missing: "9").contains("9"))
+precondition(BananaGiftCheckoutCopy.starsUnit("ru", amount: 1) == "звезда")
+precondition(BananaGiftCheckoutCopy.starsUnit("ru", amount: 12) == "звёзд")
+precondition(BananaGiftCheckoutCopy.starsUnit("ru", amount: 23) == "звезды")
+let fullPrice = String(Int64.max)
+let consent = BananaGiftCheckoutCopy.confirmation("en", gift: "Star gift", recipient: "Recipient", price: fullPrice, amount: Int64.max, isSelf: false)
+precondition(consent.contains(fullPrice) && consent.contains("Recipient") && consent.contains("Stars"))
+let selfConsent = BananaGiftCheckoutCopy.confirmation("ru", gift: "Подарок", recipient: "Я", price: "50", amount: 50, isSelf: true)
+precondition(selfConsent.contains("Я") && selfConsent.contains("50") && selfConsent.contains("покупку"))
 print("Gift policy: 41/50, exact, sufficient, fractional, unknown, pending, cancellation, duplicate taps, new confirmation, failed/external/confirmed and checked invoice all pass.")
 """
 with tempfile.TemporaryDirectory() as directory:
@@ -105,30 +178,58 @@ assert "self.balanceDisposable.set((starsContext.state" in setup
 assert "state.flags.contains(.isPendingBalance)" in setup
 assert "self.awaitingBalanceRefresh" in setup
 assert "self.checkoutPolicy.beginConfirmation(action: action)" in setup
-assert "self.requiredStars() == price, self.checkoutPolicy.confirm(action: latestAction)" in setup
+assert "self.checkoutPolicy.confirm(action: latestAction, snapshotMatches: snapshotMatches)" in setup
+assert "snapshot.recipientName" in setup and "presentationStringsFormattedNumber(snapshot.price," in setup
+assert "parseMarkdown: false" in setup
+assert "recipient: snapshot.recipientName, price: priceString, amount: snapshot.price" in setup
+assert "let entities: [MessageTextEntity]" in setup
+assert "self.checkoutContextDisposable.set((combineLatest(" in setup
+assert "accounts.primary === component.context" in setup
+assert "window.windowScene?.activationState == .foregroundActive" in setup
+assert "navigationController.viewControllers.last === controller" in setup
+assert "self.invoicePreparationDisposable.dispose()" in setup
+assert "self.invoicePreparationDisposable.set(nil)" in setup
+assert "self.attemptNavigation = " in setup and "componentView.blocksDismissalForSubmittedPayment" in setup
 assert "dismissOnOutsideTap: false" in setup
 topup = setup[setup.index("private func openTopUp("):setup.index("@objc private func proceed()")]
 assert "starsContext?.add(balance:" in topup
 assert "self?.requestBalanceRefresh()" in topup
 assert "sendStarsPaymentForm" not in topup and "proceedWithStarGift" not in topup
 assert "self.checkoutPolicy.beginTopUp(action: action)" in topup
-send = setup[setup.index("private func proceedWithStarGift()"):setup.index("@objc private func previewTap()")]
+send = setup[setup.index("private func proceedWithStarGift("):setup.index("@objc private func previewTap()")]
 assert "component.fixtureBalance == nil" in send
-assert "self.checkoutPolicy.stage == .paying" in send
+assert "self.checkoutPolicy.stage == .preparing" in send
+assert "self.invoicePreparationDisposable.set((BotCheckoutController.InputData.fetch" in send
+assert "|> deliverOnMainQueue).start(next: { [weak self] inputData in" in send
+assert "self.checkoutPolicy.submit(id: attemptId," in send
+assert "visibleAuthorizedContext: visibleContext, invoiceMatches: invoiceMatches" in send
+assert "BananaGiftCheckoutPolicy.matchesSnapshot(snapshot, self.currentCheckoutSnapshot())" in send
+assert "self.submittedPaymentDisposable = " in send
+assert "startStandalone(next: { [weak self] result in" in send
+assert "snapshot.recipientId" in send and "snapshot.text" in send and "snapshot.entities" in send
 assert "BananaGiftCheckoutPolicy.matchesInvoice" in send
-assert send.index("BananaGiftCheckoutPolicy.matchesInvoice") < send.index("sendStarsPaymentForm")
-assert "case .done:" in send and "checkoutPolicy.finish(.confirmed)" in send
-assert "case .externalVerificationRequired:" in send and "checkoutPolicy.finish(.verificationRequired)" in send
+assert send.index("BananaGiftCheckoutPolicy.matchesInvoice") < send.index("self.checkoutPolicy.submit") < send.index("sendStarsPaymentForm")
+assert "case .done:" in send and "checkoutPolicy.finish(id: attemptId, .confirmed)" in send
+assert "case .externalVerificationRequired:" in send and "checkoutPolicy.finish(id: attemptId, .verificationRequired)" in send
+assert "checkoutPolicy.finish(id: attemptId, .ambiguous)" in send
+assert "checkoutPolicy.finish(id: attemptId, .definiteFailure)" in send
+assert "self.checkoutPolicy.stage == .submitted" in send
+assert "self.checkoutPolicy.cancelBeforeSubmission()" in setup
+assert "UIAccessibility.isReduceMotionEnabled ? .immediate : transition" in setup
 assert "starsContext.onUpdate" not in send
 assert 'accessibilityIdentifier = "gift.checkout.action"' in setup
 assert 'accessibilityIdentifier = "gift.checkout.summary"' in setup
 assert 'accessibilityIdentifier = "gift.preview"' in setup
 assert 'accessibilityIdentifier = "gift.close"' in setup
 assert 'accessibilityIdentifier = "gift.keyboard.done"' in setup
+assert 'inputTextView?.accessibilityIdentifier = "gift.message"' in setup
+assert "self.giftDescription(component: component, strings: environment.strings)" in setup
 assert "self?.deactivateInput()" in setup
 assert "isShimmering: false" in setup
 assert "buttonFill" in setup and "foregroundColor.readableThemeColor(on: buttonFill, minimumRatio: 4.5)" in setup
 assert "offlineFixtureBalance" in setup and "777001" in setup
+assert '--ui-test-gift-fixture' in setup and '--ui-test-gift-fixture' in fixture_src
+assert '"gift-fixture.json"' in fixture_src and '"noNetworkCheckout": true' in fixture_src
 assert "gift-preview-insufficient" in fixture_src and "gift-preview-sufficient" in fixture_src and "gift-preview-unknown" in fixture_src
 assert 'context.account.peerId == EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777001))' in fixture_src
 assert 'subject: .starGift(gift, false), offlineFixtureBalance: balance' in fixture_src
