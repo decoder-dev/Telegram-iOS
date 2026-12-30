@@ -31,7 +31,7 @@ public enum BananaBookmarkReminders {
     }
 
     private static func readStorage() -> BananaReminderStorage {
-        guard let data = UserDefaults.standard.data(forKey: key), data.count <= 64 * 1024 else { return BananaReminderStorage() }
+        guard let data = UserDefaults.standard.data(forKey: key), data.count <= 128 * 1024 else { return BananaReminderStorage() }
         if let storage = try? JSONDecoder().decode(BananaReminderStorage.self, from: data) { return storage }
         // The previous local reminder format was an array. Retain every record.
         if let records = try? JSONDecoder().decode([BananaReminderRecord].self, from: data) { return BananaReminderStorage(records: records) }
@@ -41,7 +41,7 @@ public enum BananaBookmarkReminders {
     private static func read() -> [BananaReminderRecord] { readStorage().records }
 
     private static func writeStorage(_ storage: BananaReminderStorage) -> Bool {
-        guard let data = try? JSONEncoder().encode(storage) else { return false }
+        guard let data = try? JSONEncoder().encode(storage), data.count <= 128 * 1024 else { return false }
         UserDefaults.standard.set(data, forKey: key)
         return true
     }
@@ -70,10 +70,51 @@ public enum BananaBookmarkReminders {
         return id.hasPrefix(BananaReminderLedger.identifierPrefix)
     }
 
-    public static func contains(accountId: Int64, accountPeerId: Int64, identity: String) -> Bool {
+    public static func scheduledDate(accountId: Int64, accountPeerId: Int64, identity: String) -> Date? {
         lock.lock()
         defer { lock.unlock() }
-        return read().contains { $0.accountId == accountId && $0.accountPeerId == accountPeerId && $0.bookmarkIdentity == identity }
+        let key = BananaReminderOperationKey(accountId: accountId, accountPeerId: accountPeerId, identity: identity)
+        return BananaReminderLedger.scheduledDate(records: read(), key: key, now: Date())
+    }
+
+    public static func contains(accountId: Int64, accountPeerId: Int64, identity: String) -> Bool {
+        return scheduledDate(accountId: accountId, accountPeerId: accountPeerId, identity: identity) != nil
+    }
+
+    public static func isScheduling(accountId: Int64, accountPeerId: Int64, identity: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let key = BananaReminderOperationKey(accountId: accountId, accountPeerId: accountPeerId, identity: identity)
+        return operations.busyKeys.contains(key) || read().contains { $0.operationKey == key && $0.pending == true }
+    }
+
+    /// A user tapped an opaque OS notification. Consume only that UUID and
+    /// return its local account ID for a generic, same-account, unlock-gated route.
+    public static func consumeForUserTap(identifier: String) -> Int64? {
+        lock.lock()
+        let records = read()
+        guard let record = records.first(where: { $0.identifier == identifier }) else {
+            lock.unlock()
+            return nil
+        }
+        let result = BananaReminderLedger.cancelRecord(records: records, id: record.id)
+        let saved = write(result.records, removing: result.removed)
+        lock.unlock()
+        guard saved else { return nil }
+        cancelOS(result.removed)
+        recoverInterruptedIfNeeded()
+        return record.accountId
+    }
+
+    /// Existing account/foreground lifecycle and explicit scheduling only.
+    public static func retireExpired() {
+        lock.lock()
+        let records = read()
+        let result = BananaReminderLedger.retireExpired(records: records, now: Date())
+        let saved = result.records == records || write(result.records, removing: result.removed)
+        lock.unlock()
+        if saved { cancelOS(result.removed) }
+        recoverInterruptedIfNeeded()
     }
 
     public static func cancelBookmark(accountPeerId: Int64, identity: String) {
@@ -105,7 +146,7 @@ public enum BananaBookmarkReminders {
         if !removal.removed.isEmpty { _ = write(removal.records, removing: removal.removed) }
         lock.unlock()
         cancelOS(removal.removed)
-        recoverInterruptedIfNeeded()
+        retireExpired()
     }
 
     private static func recoverInterruptedIfNeeded() {
@@ -114,8 +155,12 @@ public enum BananaBookmarkReminders {
         let storage = readStorage()
         let requestedIds = storage.cancellationIds
         let addingAtSnapshot = addingIds
+        let now = Date()
+        let retiredAtSnapshot = Set(storage.records.filter {
+            $0.retiredAt != nil && now.timeIntervalSince($0.fireAt) >= BananaReminderLedger.retiredAbsenceGrace
+        }.map { $0.identifier })
         guard !recoveringInterrupted,
-              !requestedIds.isEmpty || storage.records.contains(where: { $0.pending == true && !busyKeys.contains($0.operationKey) }) else {
+              !requestedIds.isEmpty || !retiredAtSnapshot.isEmpty || storage.records.contains(where: { $0.pending == true && !busyKeys.contains($0.operationKey) }) else {
             lock.unlock()
             return
         }
@@ -132,11 +177,14 @@ public enum BananaBookmarkReminders {
                 recoveringInterrupted = false
                 let storage = readStorage()
                 let result = BananaReminderLedger.recover(records: storage.records, availableIDs: available, busyKeys: operations.busyKeys)
-                let updated = storage.replacing(records: result.records, removing: result.removed)
+                let expired = BananaReminderLedger.retireExpired(records: result.records, now: Date())
+                let pruned = BananaReminderLedger.pruneAbsentRetired(records: expired.records, snapshotIds: retiredAtSnapshot, availableIDs: available, addingIds: addingAtSnapshot.union(addingIds), now: Date())
+                let removed = result.removed + expired.removed + pruned.removed
+                let updated = storage.replacing(records: pruned.records, removing: removed)
                     .confirmingAbsent(requested: requestedIds, available: available, adding: addingAtSnapshot.union(addingIds))
                 let persisted = writeStorage(updated)
                 lock.unlock()
-                if persisted { cancelOS(result.removed) }
+                if persisted { cancelOS(removed) }
                 // Newly discovered tombstones remain durable for the next explicit
                 // action or startup; do not poll or recursively query the OS.
             }
@@ -154,6 +202,7 @@ public enum BananaBookmarkReminders {
     /// Always initiated by an explicit UI choice, never just by viewing a bookmark.
     /// stillEligible is main-thread-only and must recheck the bookmark and its protection.
     public static func schedule(accountId: Int64, accountPeerId: Int64, identity: String, delay: TimeInterval, russian: Bool, stillEligible: @escaping () -> Bool, completion: @escaping (Bool) -> Void) {
+        retireExpired()
         let center = UNUserNotificationCenter.current()
         let operation = BananaReminderOperationKey(accountId: accountId, accountPeerId: accountPeerId, identity: identity)
         guard let token = beginOperation(operation) else {
@@ -172,15 +221,18 @@ public enum BananaBookmarkReminders {
                 lock.lock()
                 let now = Date()
                 let storage = readStorage()
-                let records = storage.records
+                let retirement = BananaReminderLedger.retireExpired(records: storage.records, now: now)
+                let retiredSaved = retirement.records == storage.records || write(retirement.records, removing: retirement.removed)
+                let records = retirement.records
                 let plan = activeAccounts.contains(accountId) && operations.isCurrent(operation, token) ? BananaReminderLedger.plan(records: records, accountId: accountId, accountPeerId: accountPeerId, bookmarkIdentity: identity, fireAt: now.addingTimeInterval(delay), now: now, authorized: granted) : nil
-                let saved = storage.cancellationIds.count < 96 && records.count < BananaReminderLedger.maxReminders * 2 && (plan.map { write(BananaReminderLedger.staged(records: records, plan: $0)) } ?? false)
+                let saved = retiredSaved && readStorage().cancellationIds.count < 96 && records.count < BananaReminderLedger.maxJournalRecords && (plan.map { write(BananaReminderLedger.staged(records: records, plan: $0)) } ?? false)
                 if saved, let plan { addingIds.insert(plan.scheduled.identifier) }
                 lock.unlock()
+                if retiredSaved { cancelOS(retirement.removed) }
                 guard saved, let plan else { finish(false); return }
                 let content = UNMutableNotificationContent()
                 content.title = "BananaGram"
-                content.body = russian ? "Пора вернуться к отложенному ответу. Откройте Фокус." : "Time to revisit a saved reply. Open Focus Queue."
+                content.body = russian ? "Пора вернуться к отложенному ответу." : "Time to revisit a saved reply."
                 // No sound override, category, userInfo, sensitive identifiers or notification attachments.
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
                 center.add(UNNotificationRequest(identifier: plan.scheduled.identifier, content: content, trigger: trigger)) { error in

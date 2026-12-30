@@ -70,6 +70,39 @@ precondition(confirmed.cancellationIds.isEmpty && confirmed.records == successSt
 let roundTrip = try! JSONDecoder().decode(BananaReminderStorage.self, from: JSONEncoder().encode(committedStorage))
 precondition(roundTrip.cancellationIds == committedStorage.cancellationIds && roundTrip.records == committedStorage.records)
 
+let expiredNow = now.addingTimeInterval(3601)
+let expired = BananaReminderLedger.retireExpired(records: full, now: expiredNow)
+precondition(expired.records.count == 24 && expired.removed.isEmpty)
+precondition(expired.records.allSatisfy { $0.retiredAt != nil && $0.pending != true })
+precondition(BananaReminderLedger.scheduledDate(records: full, key: full[0].operationKey, now: now) == full[0].fireAt)
+precondition(BananaReminderLedger.scheduledDate(records: full, key: full[0].operationKey, now: expiredNow) == nil)
+precondition(BananaReminderLedger.scheduledDate(records: expired.records, key: full[0].operationKey, now: now) == nil)
+let afterExpiry = BananaReminderLedger.plan(records: full, accountId: 1, accountPeerId: 101, bookmarkIdentity: "new", fireAt: expiredNow.addingTimeInterval(3600), now: expiredNow, authorized: true)!
+precondition(afterExpiry.records.count == 25 && afterExpiry.records.filter { $0.retiredAt == nil }.count == 1)
+precondition(BananaReminderLedger.plan(records: full, accountId: 1, accountPeerId: 101, bookmarkIdentity: "new", fireAt: now.addingTimeInterval(7200), now: now, authorized: true) == nil)
+let pendingFull = full.map { $0.withPending(true) }
+let pendingExpired = BananaReminderLedger.retireExpired(records: pendingFull, now: expiredNow)
+precondition(pendingExpired.records == pendingFull && pendingExpired.removed.isEmpty)
+precondition(BananaReminderLedger.scheduledDate(records: pendingFull, key: pendingFull[0].operationKey, now: now) == nil)
+precondition(BananaReminderLedger.plan(records: pendingFull, accountId: 1, accountPeerId: 101, bookmarkIdentity: "new", fireAt: expiredNow.addingTimeInterval(3600), now: expiredNow, authorized: true) == nil)
+let expiredLogout = BananaReminderLedger.cancelInactiveAccounts(records: expired.records, activeAccountIds: [])
+precondition(expiredLogout.records.isEmpty && expiredLogout.removed.count == 24)
+let available = Set([expired.records[0].identifier])
+let allRetired = Set(expired.records.map { $0.identifier })
+let graceRetained = BananaReminderLedger.pruneAbsentRetired(records: expired.records, snapshotIds: allRetired, availableIDs: [], addingIds: [], now: expiredNow)
+precondition(graceRetained.records == expired.records)
+let later = expiredNow.addingTimeInterval(BananaReminderLedger.retiredAbsenceGrace)
+let snapshotOnly = Set(expired.records.dropLast().map { $0.identifier })
+let pruned = BananaReminderLedger.pruneAbsentRetired(records: expired.records, snapshotIds: snapshotOnly, availableIDs: available, addingIds: [expired.records[1].identifier], now: later)
+precondition(pruned.records == [expired.records[0], expired.records[1], expired.records.last!])
+let aged = BananaReminderLedger.retireExpired(records: expired.records, now: expiredNow.addingTimeInterval(BananaReminderLedger.retiredRetention))
+precondition(aged.records.isEmpty && aged.removed.count == 24)
+let retiredStorage = BananaReminderStorage(records: expired.records)
+let retiredRoundTrip = try! JSONDecoder().decode(BananaReminderStorage.self, from: JSONEncoder().encode(retiredStorage))
+precondition(retiredRoundTrip.records == expired.records)
+let oldFormat = try! JSONEncoder().encode(full)
+precondition((try! JSONDecoder().decode([BananaReminderRecord].self, from: oldFormat)) == full)
+
 var ops = BananaReminderOperations()
 let key = BananaReminderOperationKey(accountId: 1, accountPeerId: 101, identity: "same")
 let other = BananaReminderOperationKey(accountId: 2, accountPeerId: 101, identity: "same")
@@ -93,3 +126,18 @@ with tempfile.TemporaryDirectory() as tmp:
     binary = Path(tmp) / "run"
     subprocess.run(["swiftc", str(source), str(main), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
+
+bridge = (ROOT / "submodules/TelegramUIPreferences/Sources/BananaBookmarkReminders.swift").read_text()
+assert 'public static func retireExpired()' in bridge
+assert 'consumeForUserTap(identifier: String)' in bridge and 'BananaReminderLedger.cancelRecord(records: records, id: record.id)' in bridge
+assert 'retiredAtSnapshot' in bridge and 'addingAtSnapshot.union(addingIds)' in bridge
+assert 'Open Focus Queue.' not in bridge and 'content.userInfo =' not in bridge
+delegate = (ROOT / "submodules/TelegramUI/Sources/AppDelegate.swift").read_text()
+assert 'BananaBookmarkReminders.retireExpired()' in delegate
+assert 'self.enqueueBananaAppShortcut(.focusQueue, expectedAccountId: accountId)' in delegate
+route = delegate.split('func enqueueBananaAppShortcut(', 1)[1].split('func handleShortcutItem', 1)[0]
+assert route.count('authorized.context.account.id.int64 == expectedAccountId') >= 2
+assert 'lock.isCurrentlyLocked' in route and 'UIApplication.shared.applicationState == .active' in route
+menu = (ROOT / "submodules/SettingsUI/Sources/ForkMessageBookmarksController.swift").read_text()
+assert 'BananaBookmarkReminders.scheduledDate(' in menu and 'DateFormatter.localizedString(from: scheduledDate' in menu
+print("Expired cap retirement, retained delivery, scoped tap routing and actual scheduled date source contract passed.")

@@ -7,17 +7,20 @@ public struct BananaReminderRecord: Codable, Equatable {
     public let bookmarkIdentity: String
     public let fireAt: Date
     public let pending: Bool?
+    public let retiredAt: Date?
 
-    public init(id: UUID, accountId: Int64, accountPeerId: Int64, bookmarkIdentity: String, fireAt: Date, pending: Bool? = nil) {
+    public init(id: UUID, accountId: Int64, accountPeerId: Int64, bookmarkIdentity: String, fireAt: Date, pending: Bool? = nil, retiredAt: Date? = nil) {
         self.id = id
         self.accountId = accountId
         self.accountPeerId = accountPeerId
         self.bookmarkIdentity = bookmarkIdentity
         self.fireAt = fireAt
         self.pending = pending
+        self.retiredAt = retiredAt
     }
     public var operationKey: BananaReminderOperationKey { BananaReminderOperationKey(accountId: accountId, accountPeerId: accountPeerId, identity: bookmarkIdentity) }
-    public func withPending(_ value: Bool) -> BananaReminderRecord { BananaReminderRecord(id: id, accountId: accountId, accountPeerId: accountPeerId, bookmarkIdentity: bookmarkIdentity, fireAt: fireAt, pending: value ? true : nil) }
+    public func withPending(_ value: Bool) -> BananaReminderRecord { BananaReminderRecord(id: id, accountId: accountId, accountPeerId: accountPeerId, bookmarkIdentity: bookmarkIdentity, fireAt: fireAt, pending: value ? true : nil, retiredAt: retiredAt) }
+    public func retiring(at now: Date) -> BananaReminderRecord { BananaReminderRecord(id: id, accountId: accountId, accountPeerId: accountPeerId, bookmarkIdentity: bookmarkIdentity, fireAt: fireAt, pending: pending, retiredAt: retiredAt ?? now) }
     public var identifier: String { BananaReminderLedger.identifierPrefix + id.uuidString }
 }
 
@@ -37,14 +40,53 @@ public struct BananaReminderRemoval {
 public enum BananaReminderLedger {
     public static let identifierPrefix = "banana-bookmark-reminder-"
     public static let maxReminders = 24
+    public static let maxJournalRecords = maxReminders * 2 + 96
+    public static let retiredRetention: TimeInterval = 30 * 24 * 3600
+    public static let retiredAbsenceGrace: TimeInterval = 24 * 3600
+
+    public static func scheduledDate(records: [BananaReminderRecord], key: BananaReminderOperationKey, now: Date) -> Date? {
+        return records.last { $0.operationKey == key && $0.pending != true && $0.retiredAt == nil && $0.fireAt > now }?.fireAt
+    }
+
+    /// Committed due records no longer occupy a live scheduling slot, but keep
+    /// their scoped identity so delivered notifications can be tapped or cancelled.
+    /// Do not touch in-flight stages. Retire old OS notifications after a generous
+    /// 30-day opportunity to tap, and keep their durable cancellation tombstones.
+    public static func retireExpired(records: [BananaReminderRecord], now: Date) -> BananaReminderRemoval {
+        var retained: [BananaReminderRecord] = []
+        var removed: [BananaReminderRecord] = []
+        for record in records {
+            guard record.pending != true, record.retiredAt != nil || record.fireAt <= now else {
+                retained.append(record)
+                continue
+            }
+            if now.timeIntervalSince(record.fireAt) >= retiredRetention {
+                removed.append(record)
+            } else {
+                retained.append(record.retiring(at: now))
+            }
+        }
+        return BananaReminderRemoval(records: retained, removed: removed)
+    }
+
+    /// A snapshot may discard only its own previously retired, absent IDs after
+    /// the grace window, never a newer or still-adding notification.
+    public static func pruneAbsentRetired(records: [BananaReminderRecord], snapshotIds: Set<String>, availableIDs: Set<String>, addingIds: Set<String>, now: Date) -> BananaReminderRemoval {
+        return remove(records) {
+            $0.pending != true && $0.retiredAt != nil && now.timeIntervalSince($0.fireAt) >= retiredAbsenceGrace &&
+            snapshotIds.contains($0.identifier) && !availableIDs.contains($0.identifier) && !addingIds.contains($0.identifier)
+        }
+    }
     public static func plan(records: [BananaReminderRecord], accountId: Int64, accountPeerId: Int64, bookmarkIdentity: String, fireAt: Date, now: Date, authorized: Bool) -> BananaReminderPlan? {
         let seconds = fireAt.timeIntervalSince(now)
         guard authorized, seconds.isFinite, seconds >= 1, seconds <= 30 * 24 * 3600,
               !bookmarkIdentity.isEmpty, bookmarkIdentity.utf8.count <= 128 else { return nil }
-        let update = remove(records) { $0.accountId == accountId && $0.accountPeerId == accountPeerId && $0.bookmarkIdentity == bookmarkIdentity }
-        guard update.records.count < maxReminders else { return nil }
+        let retirement = retireExpired(records: records, now: now)
+        let update = remove(retirement.records) { $0.accountId == accountId && $0.accountPeerId == accountPeerId && $0.bookmarkIdentity == bookmarkIdentity }
+        let liveCount = update.records.filter { $0.pending == true || ($0.retiredAt == nil && $0.fireAt > now) }.count
+        guard liveCount < maxReminders, update.records.count < maxJournalRecords else { return nil }
         let record = BananaReminderRecord(id: UUID(), accountId: accountId, accountPeerId: accountPeerId, bookmarkIdentity: bookmarkIdentity, fireAt: fireAt)
-        return BananaReminderPlan(records: update.records + [record], removed: update.removed, scheduled: record)
+        return BananaReminderPlan(records: update.records + [record], removed: retirement.removed + update.removed, scheduled: record)
     }
 
     public static func cancelBookmark(records: [BananaReminderRecord], accountPeerId: Int64, identity: String) -> BananaReminderRemoval {

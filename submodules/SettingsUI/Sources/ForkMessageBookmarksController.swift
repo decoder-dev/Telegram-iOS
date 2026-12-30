@@ -217,8 +217,17 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
             let reminderAccountId = context.account.id.int64
             let reminderPeerId = accountPeerId.toInt64()
             if bookmark.readingState == .later {
-                let scheduled = BananaBookmarkReminders.contains(accountId: reminderAccountId, accountPeerId: reminderPeerId, identity: bookmark.identity)
-                if scheduled {
+                let scheduledDate = BananaBookmarkReminders.scheduledDate(accountId: reminderAccountId, accountPeerId: reminderPeerId, identity: bookmark.identity)
+                let scheduled = scheduledDate != nil
+                let scheduling = BananaBookmarkReminders.isScheduling(accountId: reminderAccountId, accountPeerId: reminderPeerId, identity: bookmark.identity)
+                if let scheduledDate {
+                    let formatted = DateFormatter.localizedString(from: scheduledDate, dateStyle: .medium, timeStyle: .short)
+                    actions.append(ActionSheetTextItem(title: (russian ? "Напоминание: " : "Reminder: ") + formatted, parseMarkdown: false))
+                }
+                if scheduling {
+                    actions.append(ActionSheetTextItem(title: russian ? "Проверяем напоминание…" : "Checking reminder…"))
+                }
+                if scheduled || scheduling {
                     actions.append(ActionSheetButtonItem(title: russian ? "Отменить напоминание" : "Cancel Reminder", action: { [weak sheet] in
                         sheet?.dismissAnimated()
                         BananaBookmarkReminders.cancel(accountId: reminderAccountId, accountPeerId: reminderPeerId, identity: bookmark.identity)
@@ -232,7 +241,7 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
                         (russian ? "Через 3 часа" : "In 3 Hours", 10800),
                         (russian ? "Через 24 часа" : "In 24 Hours", 86400)
                     ]
-                    var items: [ActionSheetItem] = [ActionSheetTextItem(title: scheduled ? (russian ? "Изменение отменяет прежнее напоминание. Новое уведомление не содержит текста сообщения или названия чата." : "Changing a reminder cancels the previous one. The new notification contains no message or chat name.") : (russian ? "Локальное напоминание без текста сообщения или названия чата." : "A local reminder without the message text or chat name."))]
+                    var items: [ActionSheetItem] = [ActionSheetTextItem(title: scheduled ? (russian ? "Прежнее напоминание действует, пока новое не принято. Уведомление не содержит текста сообщения или названия чата." : "The previous reminder stays active until the new one is accepted. The notification contains no message or chat name.") : (russian ? "Локальное напоминание без текста сообщения или названия чата." : "A local reminder without the message text or chat name."))]
                     for (label, delay) in durations {
                         items.append(ActionSheetButtonItem(title: label, action: { [weak choices] in
                             choices?.dismissAnimated()
@@ -242,7 +251,14 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
                                       let current = ForkMessageBookmarks.find(accountPeerId: accountPeerId, peerId: bookmark.peerId, messageNamespace: bookmark.messageNamespace, messageId: bookmark.messageId) else { return false }
                                 return current.readingState == .later
                             }, completion: { ok in
-                                let text = ok ? (russian ? "Напоминание запланировано." : "Reminder Scheduled.") : (russian ? "Не удалось запланировать напоминание. Проверьте разрешения на уведомления и число активных напоминаний." : "Could not schedule reminder. Check notification permissions and the number of active reminders.")
+                                let text: String
+                                if ok, let date = BananaBookmarkReminders.scheduledDate(accountId: reminderAccountId, accountPeerId: reminderPeerId, identity: bookmark.identity) {
+                                    text = (russian ? "Напоминание запланировано." : "Reminder Scheduled.") + "\n" + DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .short)
+                                } else if ok {
+                                    text = russian ? "Активного напоминания больше нет." : "There is no longer an active reminder."
+                                } else {
+                                    text = russian ? "Не удалось запланировать напоминание. Проверьте разрешения на уведомления и число активных напоминаний." : "Could not schedule reminder. Check notification permissions and the number of active reminders."
+                                }
                                 presentImpl?(textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
                             })
                         }))

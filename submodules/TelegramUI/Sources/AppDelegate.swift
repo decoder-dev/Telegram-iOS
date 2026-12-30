@@ -2570,6 +2570,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         self.isInForegroundPromise.set(true)
         self.isActiveValue = true
         self.isActivePromise.set(true)
+        BananaBookmarkReminders.retireExpired()
         self.chatReadHold.didBecomeActive()
 
         self.resetBadge()
@@ -3467,7 +3468,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     /// Only the latest explicit request is retained while the foreground app becomes
     /// ready. Authentication is required by AppIntents; the app's own passcode,
     /// active scene and authorized account gate are still mandatory independently.
-    func enqueueBananaAppShortcut(_ destination: BananaAppShortcutDestination) {
+    func enqueueBananaAppShortcut(_ destination: BananaAppShortcutDestination, expectedAccountId: Int64? = nil) {
         self.bananaAppShortcutDisposable.set((self.sharedContextPromise.get()
         |> take(1)
         |> mapToSignal { [weak self] shared -> Signal<AuthorizedApplicationContext?, NoError> in
@@ -3476,7 +3477,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             |> filter { $0 != nil || $1 != nil }
             |> take(1)
             |> mapToSignal { authorized, _ -> Signal<AuthorizedApplicationContext?, NoError> in
-                guard let authorized else { return .single(nil) }
+                guard let authorized, expectedAccountId == nil || authorized.context.account.id.int64 == expectedAccountId else { return .single(nil) }
                 return combineLatest(authorized.isReady.get(), lock.isCurrentlyLocked, self.isActivePromise.get(), self.context.get())
                 |> deliverOnMainQueue
                 |> filter { ready, locked, active, current in
@@ -3498,12 +3499,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         |> deliverOnMainQueue).start(next: { [weak self] authorized in
             guard let self, let authorized, self.contextValue === authorized, self.isActiveValue,
+                  expectedAccountId == nil || authorized.context.account.id.int64 == expectedAccountId,
                   UIApplication.shared.applicationState == .active else { return }
             switch destination {
             case .bookmarks:
                 authorized.rootController.pushViewController(forkMessageBookmarksController(context: authorized.context))
             case .newDraft:
                 authorized.openRootCompose()
+            case .focusQueue:
+                authorized.rootController.pushViewController(bananaFocusQueueController(context: authorized.context))
             }
         }))
     }
@@ -3723,7 +3727,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         if BananaBookmarkReminders.isReminderIdentifier(response.notification.request.identifier) {
-            // The normal app/lock-screen launch path remains in charge. No private account or chat is opened automatically.
+            if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+               let accountId = BananaBookmarkReminders.consumeForUserTap(identifier: response.notification.request.identifier) {
+                // The UUID is looked up locally. Do not switch accounts or jump
+                // to a private chat; only the same account's generic Focus Queue
+                // may open after the existing active/ready/passcode gates.
+                self.enqueueBananaAppShortcut(.focusQueue, expectedAccountId: accountId)
+            }
             completionHandler()
             return
         }

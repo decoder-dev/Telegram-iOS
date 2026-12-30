@@ -5,6 +5,8 @@ import UIKit
 public enum BananaAppShortcutDestination: String {
     case bookmarks
     case newDraft
+    // Internal notification destination; no AppIntent publishes it.
+    case focusQueue
 }
 
 /// Called by the main app's authenticated, foreground AppIntents target.
