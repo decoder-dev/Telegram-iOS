@@ -135,6 +135,10 @@ def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id
                     raise ValueError("Actual device geometry wrong")
                 if viewport and viewport!=size:raise ValueError("Actual viewport changed between cancel and export")
                 viewport=size
+                full_end=getid(capture(case+"-initial-end"),ID+"end")
+                target(full_end,viewport)
+                if str(full_end.get("AXValue"))!="0:04":
+                    raise ValueError("Actual initial four-second trim extent missing")
                 initial=capture(case+"-preview")
                 player(initial,viewport,language)
                 for suffix in ("send","cancel"):
@@ -178,6 +182,10 @@ def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id
                 menu_nodes=capture(menu+"-menu")
                 if not any(str(n.get("AXLabel","")).casefold()=="send as video message" for n in menu_nodes):
                     raise ValueError("Original gallery More round action missing")
+                full_end=getid(capture(menu+"-initial-end"),ID+"end")
+                target(full_end,viewport)
+                if str(full_end.get("AXValue"))!="0:04":
+                    raise ValueError("Actual original synthetic gallery video extent missing")
                 player(capture(menu+"-preview"),viewport,language)
                 returned=capture(menu+"-returned")
                 if getid(returned,"attachments.selected").get("AXLabel")!="1 Selected" or any(ID+"player" in (n.get("AXIdentifier"),n.get("AXUniqueId")) for n in returned):

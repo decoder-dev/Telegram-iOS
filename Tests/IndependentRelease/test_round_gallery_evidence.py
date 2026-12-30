@@ -56,7 +56,7 @@ def fixture():
             case=stem+"-"+stage
             files[case+"-fixture.json"]=json.dumps(FIXTURE).encode()
             files[case+"-traits.json"]=json.dumps(dict(screen="round-video-gallery",tablet=layout=="tablet",largestText=layout!="mobile",highContrast=layout!="mobile",width={"mobile":402,"narrow":390,"tablet":1024}[layout],height=844)).encode()
-            cap(case+"-preview",initial);cap(case+"-start",[start]);cap(case+"-end",[end]);cap(case+"-trimmed-preview",[player])
+            cap(case+"-preview",initial);cap(case+"-initial-end",[{**end,"AXValue":"0:04"}]);cap(case+"-start",[start]);cap(case+"-end",[end]);cap(case+"-trimmed-preview",[player])
         files[prefix+"round-gallery-cancelled"]=b"cancelled"
         files[prefix+"cancel-observation.json"]=json.dumps(dict(encodedAbsent=True,resultAbsent=True)).encode()
         cap(stem+"-cancel-dismissed",[node("chat.title")])
@@ -69,7 +69,7 @@ def fixture():
             selected=node("attachments.selected","1 Selected")
             cap(menu,[selected]);files[menu+".mp4"]=MOV
             cap(menu+"-selected",[selected]);cap(menu+"-menu",[node("round","Send as Video Message")])
-            cap(menu+"-preview",[player]);cap(menu+"-returned",[selected])
+            cap(menu+"-initial-end",[{**end,"AXValue":"0:04"}]);cap(menu+"-preview",[player]);cap(menu+"-returned",[selected])
     return files,static
 
 

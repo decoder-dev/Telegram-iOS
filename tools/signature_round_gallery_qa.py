@@ -63,7 +63,7 @@ def fully_visible(sim,suffix,scroll=False):
             y1,y2=y2,y1
         # Swipe near the content's leading edge away from slider thumbs;
         # only the real scroll view is affected.
-        signature_swipe(sim,sw*.10,y1,y2)
+        signature_swipe(sim,min(14,sw*.10),y1,y2)
         time.sleep(.45)
     raise AssertionError("Round preview control not fully visible: "+suffix)
 
@@ -91,7 +91,9 @@ def check_fixture(sim,layout,language,theme,source,stage):
     write_json(sim.output/(stage+"-fixture.json"),evidence)
     write_json(sim.output/(stage+"-traits.json"),traits)
     # Wait for actual AVAsset duration via slider's real accessibility value.
+    fully_visible(sim,"end",scroll=True)
     sim.wait("native local video is 4 seconds",lambda n: has_id(PREFIX+"end")(n) and str(n.get("AXValue"))=="0:04")
+    sim.snapshot(stage+"-initial-end")
     player=fully_visible(sim,"player",scroll=True)
     _,_,w,h=frame(player)
     if abs(w-h)>1 or w>280.5:
@@ -195,8 +197,10 @@ def actual_gallery_cancel(sim,theme):
     sim.wait("actual gallery action Send as Video Message",menu)
     sim.snapshot(stem+"-menu")
     sim.tap("open actual production round preview",menu)
-    fully_visible(sim,"player",scroll=True)
+    fully_visible(sim,"end",scroll=True)
     sim.wait("real 4 second synthetic gallery asset",lambda n: has_id(PREFIX+"end")(n) and str(n.get("AXValue"))=="0:04")
+    sim.snapshot(stem+"-initial-end")
+    fully_visible(sim,"player",scroll=True)
     sim.snapshot(stem+"-preview")
     # Never press Send on this original gallery route.
     tap_node(sim,fully_visible(sim,"cancel"))
