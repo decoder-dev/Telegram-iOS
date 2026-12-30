@@ -215,12 +215,31 @@ private func parseRecentlyUsedInlineBots(_ result: Api.contacts.TopPeers?) -> (A
     return (AccumulatedPeers(), [])
 }
 
+/// Inline and guest-bot categories can contain the same peer. Ordered item lists require
+/// unique IDs; keep the best rating, and the first encounter as a deterministic tie-breaker.
+private func uniqueRankedRecentBots<ID: Hashable>(_ entries: [(ID, Double)]) -> [(ID, Double)] {
+    var positions: [ID: Int] = [:]
+    var unique: [(ID, Double)] = []
+    for (id, rating) in entries {
+        if let index = positions[id] {
+            if rating > unique[index].1 { unique[index].1 = rating }
+        } else {
+            positions[id] = unique.count
+            unique.append((id, rating))
+        }
+    }
+    return unique.enumerated().sorted { lhs, rhs in
+        if lhs.element.1 != rhs.element.1 { return lhs.element.1 > rhs.element.1 }
+        return lhs.offset < rhs.offset
+    }.map { $0.element }
+}
+
 private func storeRecentlyUsedInlineBots(postbox: Postbox, accountPeerId: PeerId, parsed: (AccumulatedPeers, [(PeerId, Double)])) -> Signal<Void, NoError> {
     let (parsedPeers, peersWithRating) = parsed
     return postbox.transaction { transaction -> Void in
         updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
         
-        let sortedPeersWithRating = peersWithRating.sorted(by: { $0.1 > $1.1 })
+        let sortedPeersWithRating = uniqueRankedRecentBots(peersWithRating)
         
         transaction.replaceOrderedItemListItems(collectionId: Namespaces.OrderedItemList.CloudRecentInlineBots, items: sortedPeersWithRating.compactMap { (peerId, rating) in
             if let entry = CodableEntry(RecentPeerItem(rating: rating)) {

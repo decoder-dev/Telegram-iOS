@@ -1522,13 +1522,23 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     public func updateIslandBackgroundSource(_ source: PortalSourceView?, transition: ContainedViewLayoutTransition) {
     }
 
-    /// Only stored: the layout that follows in the same pass applies it with its transition and the new theme (resolved
-    /// against the previous one, unpinning a coloured profile faded to the pinned theme's grey before the gradient; the
-    /// review of 3035f543cb, I1).
+    /// Explicit page colors can arrive without a layout during the wallpaper reveal.
+    /// A nil color is resolved against the next theme in layout (3035f543cb, I1).
     public func updateIslandMaskColor(_ color: UIColor?, transition: ContainedViewLayoutTransition) {
         self.receivesPageColor = true
         self.pageColor = color
         self.giftsListView.pageColor = color
+        if let color, self.currentParams != nil {
+            // Unlike a nil color, the explicit reveal color does not depend on the next theme.
+            peerInfoApplyPageColor(layer: self.backgroundNode.layer, keyPath: "backgroundColor", previous: self.backgroundNode.backgroundColor?.cgColor, color: color, transition: transition, set: {
+                self.backgroundNode.backgroundColor = color
+            })
+            if let edgeEffect = self.panelEdgeEffectView {
+                peerInfoApplyPageColor(layer: edgeEffect.colorLayer, keyPath: "backgroundColor", previous: edgeEffect.colorLayer.backgroundColor, color: color, transition: transition, set: {
+                    edgeEffect.updateColor(color: color, transition: .immediate)
+                })
+            }
+        }
     }
 
     /// v2's look switch (set by the pane container with its other v2 switches): the cells' and chips' colours animate

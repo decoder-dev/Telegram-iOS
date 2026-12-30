@@ -5,6 +5,7 @@ import SwiftSignalKit
 import ComponentFlow
 import TelegramCore
 import TelegramPresentationData
+import TelegramUIPreferences
 import AccountContext
 import ChatListUI
 import ChatListFilterTabContainerNode
@@ -72,19 +73,22 @@ extension ChatListV2Screen {
                 }
             }
             let order = chatListV2FolderOrder(items: items, isPremium: isPremium)
-            let first: ChatListV2FolderId
-            switch countAndFilterItems.1.first?.0 ?? .allChats {
-            case .allChats:
-                first = .all
-            case let .filter(id, _, _, _):
-                first = .filter(id)
-            }
             let previousOrder = self.shared.folders?.order ?? []
             let wasInitialized = self.shared.folders != nil
-            let selected = chatListV2ResolvedFolderSelection(selected: wasInitialized ? self.shared.selectedFolder : nil, previousOrder: previousOrder, order: order, first: first)
-            let selectionChanged = selected != self.shared.selectedFolder
             let filtersLimit = isPremium == false ? limits.maxFoldersCount : nil
             let folders = ChatListV2FolderState(order: order, filters: filters, tabEntries: tabEntries, limit: filtersLimit)
+            var remembered: ChatListV2FolderId?
+            var canOpenRemembered = false
+            if !wasInitialized, ForkExtrasHotFlags.rememberLastFolder, case .chatList(groupId: .root) = self.location {
+                let storedId = ForkLastChatListFilter.storedId(accountPeerId: accountPeerId)
+                let id: ChatListV2FolderId = storedId == 0 ? .all : .filter(storedId)
+                remembered = id
+                // A saved Premium-only folder does not bypass the real free-account limit.
+                canOpenRemembered = id == .all || isPremium == true || (folders.folderIndex(id).map { $0 < Int(limits.maxFoldersCount) } ?? false)
+            }
+            let first = chatListV2InitialFolder(order: order, remembered: remembered, canOpenRemembered: canOpenRemembered)
+            let selected = chatListV2ResolvedFolderSelection(selected: wasInitialized ? self.shared.selectedFolder : nil, previousOrder: previousOrder, order: order, first: first)
+            let selectionChanged = selected != self.shared.selectedFolder
 
             if selectionChanged && wasInitialized {
                 // The selected folder is gone: the tabs switch as a tap would, among the folders as they were (its page and
@@ -499,6 +503,9 @@ extension ChatListV2Screen {
     /// "Show Unread" stays on across tabs, but ends on a folder that shows only unread chats by itself, or that has
     /// nothing unread (CLC:611-620).
     func folderBecameCurrent(_ id: ChatListV2FolderId) {
+        if ForkExtrasHotFlags.rememberLastFolder, case .chatList(groupId: .root) = self.location {
+            ForkLastChatListFilter.setStoredId(id.filterId ?? 0, accountPeerId: self.context.account.peerId)
+        }
         guard self.isUnreadOnly else {
             return
         }

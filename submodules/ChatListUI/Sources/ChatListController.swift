@@ -4162,14 +4162,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 resolvedItems = []
             }
             
-            let firstItem = countAndFilterItems.1.first?.0 ?? .allChats
-            let firstItemEntryId: ChatListFilterTabEntryId
-            switch firstItem {
-                case .allChats:
-                    firstItemEntryId = .all
-                case let .filter(id, _, _, _):
-                    firstItemEntryId = .filter(id)
-            }
+            // The displayed order can differ from the server order for a non-premium account.
+            let firstItemEntryId = resolvedItems.first?.id ?? .all
             
             var rememberedEntryId: ChatListFilterTabEntryId?
             if ForkExtrasHotFlags.rememberLastFolder {

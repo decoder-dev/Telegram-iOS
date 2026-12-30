@@ -609,6 +609,11 @@ public final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode, Pee
         // transition and the new theme. Applied here, nil resolved against the previous theme: unpinning a coloured
         // profile faded the masks to the pinned theme's grouped grey before they cleared (review of 3035f543cb, I1).
         if self.animatesThemeChanges {
+            // The wallpaper reveal can change the mask without a new layout pass.
+            // A nil color still waits for the incoming theme; an explicit color is complete.
+            if let color, self.currentParams != nil {
+                peerInfoApplyPageTint(view: self.listMaskView, color: color, transition: transition)
+            }
             return
         }
         if let blocksBackgroundColor = self.appliedBlocksBackgroundColor {

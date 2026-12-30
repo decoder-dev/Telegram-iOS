@@ -46,6 +46,14 @@ public func chatListV2ResolvedFolderSelection(selected: ChatListV2FolderId?, pre
     return .all
 }
 
+/// Default to the first displayed tab, not a server entry reordered by entitlement rules.
+public func chatListV2InitialFolder(order: [ChatListV2FolderId], remembered: ChatListV2FolderId?, canOpenRemembered: Bool) -> ChatListV2FolderId {
+    if let remembered, canOpenRemembered, order.contains(remembered) {
+        return remembered
+    }
+    return order.first ?? .all
+}
+
 /// The pages that exist: the selected folder and its neighbours (`ChatListContainerNode`, CLCN:1170-1183).
 public func chatListV2PageIds(order: [ChatListV2FolderId], selected: ChatListV2FolderId) -> [ChatListV2FolderId] {
     guard let index = order.firstIndex(of: selected) else {
