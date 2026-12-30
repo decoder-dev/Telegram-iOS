@@ -26,7 +26,7 @@ final class ProfileV2KillswitchTests: XCTestCase {
         }))
     }
 
-    /// Profile v2 is off by default (the user, 2026-11-17): Debug Settings ▸ "Profile v2" turns it on, and the server's
+    /// An explicit opt-out keeps the legacy route; an opt-in allows v2, and the server's
     /// killswitch still switches it off.
     func test_v2OnlyWithTheDebugFlag() {
         XCTAssertFalse(ProfileV2Killswitch.opensProfileV2(debugFlag: false, botHasProfileWidget: false, appConfigurationValue: { _ in nil }))

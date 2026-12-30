@@ -1543,7 +1543,16 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             // whole page. Measuring the full-size text against the bar's gap cut names (and the username and phone
             // line, which shares this width) to a third of the page in Settings, whose bar has two buttons.
             let collapsedWidthLimit = (width - rightButtonsReserve * 2.0) / peerInfoCollapsedTitleScale - trailingIconsWidth
-            titleConstrainedSize.width = max(60.0, min(titleConstrainedSize.width, collapsedWidthLimit))
+            let expandedLimit = titleConstrainedSize.width
+            let collapsedLimit = max(0.0, min(expandedLimit, collapsedWidthLimit))
+            if self.isSettings && !self.isAvatarExpanded && !isMediaOnly {
+                // The unscrolled name is below the bar, not between its two controls.
+                // Narrow it continuously just before the title enters their vertical band.
+                let clearance = avatarFrame.maxY + 9.0 - contentOffset - navigationHeight
+                titleConstrainedSize.width = peerInfoTitleWidth(expanded: expandedLimit, collapsed: collapsedLimit, clearance: clearance)
+            } else {
+                titleConstrainedSize.width = max(60.0, collapsedLimit)
+            }
         }
         
         // VoiceOver reads the badge drawn beside the name, as a chat list row does (ChatListItem).

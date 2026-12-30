@@ -493,7 +493,7 @@ extension ChatListV2Screen {
         if let id, ChatListV2FolderId(id) != self.shared.selectedFolder {
             self.selectTab(id: id)
         }
-        self.headerContentUpdated(transition: .animated(duration: 0.4, curve: .spring))
+        self.headerContentUpdated(transition: UIAccessibility.isReduceMotionEnabled ? .immediate : .animated(duration: 0.4, curve: .spring))
     }
 
     /// "Show Unread" stays on across tabs, but ends on a folder that shows only unread chats by itself, or that has

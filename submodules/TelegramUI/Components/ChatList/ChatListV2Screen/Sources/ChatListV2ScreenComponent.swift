@@ -1571,7 +1571,7 @@ final class ChatListV2ScreenComponent: Component {
                         return
                     }
                     self.inlineAwaitsPinnedFraction = false
-                    if transition.animation.isImmediate {
+                    if transition.animation.isImmediate && !UIAccessibility.isReduceMotionEnabled {
                         transition = ComponentTransition(animation: .curve(duration: 0.5, curve: .spring))
                     }
                 }

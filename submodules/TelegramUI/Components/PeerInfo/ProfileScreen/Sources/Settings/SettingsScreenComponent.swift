@@ -261,8 +261,11 @@ final class SettingsScreenComponent: Component {
                 }
             } else {
                 core.cardColorAtScreenY = nil
-                cardColors = ProfileInfoCardView.Colors(label: theme.list.itemSecondaryTextColor, value: theme.list.itemPrimaryTextColor, extra: theme.list.itemSecondaryTextColor, accentAction: theme.list.itemAccentColor, destructiveAction: theme.list.itemDestructiveColor, icon: theme.list.itemAccentColor, separator: theme.list.itemBlocksSeparatorColor, highlight: theme.list.itemHighlightedBackgroundColor, linkHighlight: theme.list.itemAccentColor.withAlphaComponent(0.2))
                 let cellColor = theme.list.itemBlocksBackgroundColor
+                let contrast: CGFloat = UIAccessibility.isDarkerSystemColorsEnabled ? 7.0 : 4.5
+                let secondary = theme.list.itemSecondaryTextColor.readableThemeColor(on: cellColor, minimumRatio: contrast)
+                let accent = theme.list.itemAccentColor.readableThemeColor(on: cellColor, minimumRatio: contrast)
+                cardColors = ProfileInfoCardView.Colors(label: secondary, value: theme.list.itemPrimaryTextColor, extra: secondary, accentAction: accent, destructiveAction: theme.list.itemDestructiveColor.readableThemeColor(on: cellColor, minimumRatio: contrast), icon: accent, separator: theme.list.itemBlocksSeparatorColor, highlight: theme.list.itemHighlightedBackgroundColor, linkHighlight: theme.list.itemAccentColor.withAlphaComponent(0.2))
                 cardBackground = { _, _ in
                     return cellColor
                 }

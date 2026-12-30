@@ -189,7 +189,8 @@ private final class PeerInfoScreenDisclosureItemNode: PeerInfoScreenItemNode {
         let leftInset = (item.icon == nil && item.iconSignal == nil ? sideInset : sideInset + 29.0 + 16.0)
         let rightInset = sideInsetRight + (item.hasArrow ? 18.0 : 0.0)
         let separatorInset = item.icon == nil && item.iconSignal == nil ? sideInset : leftInset - 1.0
-        let titleFont = Font.regular(17.0)
+        let fontSize = presentationData.listsFontSize.baseDisplaySize
+        let titleFont = Font.regular(fontSize)
         let usesLargeTextLayout = titleFont.pointSize >= PresentationLayoutMetrics.multilineTextThreshold
         let stacksLabel: Bool
         switch item.label {
@@ -204,7 +205,8 @@ private final class PeerInfoScreenDisclosureItemNode: PeerInfoScreenItemNode {
         let textColorValue: UIColor = presentationData.theme.list.itemPrimaryTextColor
         let labelColorValue: UIColor
         let labelFont: UIFont
-        let fontSize = presentationData.listsFontSize.baseDisplaySize
+        let surface = presentationData.theme.list.itemBlocksBackgroundColor
+        let contrast: CGFloat = UIAccessibility.isDarkerSystemColorsEnabled ? 7.0 : 4.5
         if case let .semitransparentBadge(_, color) = item.label {
             labelColorValue = color
             labelFont = Font.semibold(floor(fontSize * 14.0 / 17.0))
@@ -220,13 +222,13 @@ private final class PeerInfoScreenDisclosureItemNode: PeerInfoScreenItemNode {
         } else if case let .coloredText(_, color) = item.label {
             switch color {
             case .generic:
-                labelColorValue = presentationData.theme.list.itemSecondaryTextColor
+                labelColorValue = presentationData.theme.list.itemSecondaryTextColor.readableThemeColor(on: surface, minimumRatio: contrast)
             case .accent:
-                labelColorValue = presentationData.theme.list.itemAccentColor
+                labelColorValue = presentationData.theme.list.itemAccentColor.readableThemeColor(on: surface, minimumRatio: contrast)
             }
             labelFont = titleFont
         } else {
-            labelColorValue = presentationData.theme.list.itemSecondaryTextColor
+            labelColorValue = presentationData.theme.list.itemSecondaryTextColor.readableThemeColor(on: surface, minimumRatio: contrast)
             labelFont = titleFont
         }
         

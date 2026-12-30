@@ -117,7 +117,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
     /// Debug Settings ▸ "Wallet: fake transfers", offered to dev accounts only (and only honoured for them): a send
     /// from the transfer form sends nothing and closes as a registered transfer would, against a fixed balance.
     public var fakeWalletTransfers: Bool
-    /// Debug Settings ▸ "Profile v2": profiles open on the v2 screen (`ProfileScreen`), off by default
+    /// Debug Settings ▸ "Profile v2": profiles open on the v2 screen (`ProfileScreen`), on by default
     /// (`ProfileV2Killswitch.opensProfileV2`). Read at every open.
     public var profileV2: Bool
     /// Debug Settings ▸ "Chat list: legacy screen [Restart App]": this device keeps the old chat list
@@ -143,6 +143,9 @@ public struct ExperimentalUISettings: Codable, Equatable {
     /// because the audio session is created before these settings load.
     public var concurrentAudioSession: Bool
     
+    // Missing means the account never stored this preference. A saved false remains an opt-out.
+    private static let defaultProfileV2 = true
+
     public static let concurrentAudioSessionDefaultsKey = "telegram.experimental.concurrentAudioSession"
 
     public static var defaultSettings: ExperimentalUISettings {
@@ -214,7 +217,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
             springSendAnimation: false,
             chatCompanion: false,
             fakeWalletTransfers: false,
-            profileV2: false,
+            profileV2: Self.defaultProfileV2,
             chatListLegacy: false,
             settingsV2: false,
             useModernVideoMessagePipeline: nil,
@@ -452,7 +455,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.springSendAnimation = try container.decodeIfPresent(Bool.self, forKey: "springSendAnimation") ?? false
         self.chatCompanion = try container.decodeIfPresent(Bool.self, forKey: "chatCompanion") ?? false
         self.fakeWalletTransfers = try container.decodeIfPresent(Bool.self, forKey: "fakeWalletTransfers") ?? false
-        self.profileV2 = try container.decodeIfPresent(Bool.self, forKey: "profileV2") ?? false
+        self.profileV2 = try container.decodeIfPresent(Bool.self, forKey: "profileV2") ?? Self.defaultProfileV2
         self.chatListLegacy = try container.decodeIfPresent(Bool.self, forKey: "chatListLegacy") ?? false
         self.settingsV2 = try container.decodeIfPresent(Bool.self, forKey: "settingsV2") ?? false
         self.showCrashReportAlerts = try container.decodeIfPresent(Bool.self, forKey: "showCrashReportAlerts")

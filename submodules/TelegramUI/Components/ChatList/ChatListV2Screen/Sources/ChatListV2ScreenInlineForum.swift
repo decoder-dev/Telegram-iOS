@@ -11,6 +11,7 @@ import ChatListUI
 // forum's title as its secondary content. A swipe right or the back button closes it.
 extension ChatListV2Screen {
     public func setInlineChatList(location: ChatListControllerLocation?, animated: Bool = true) {
+        let animated = animated && !UIAccessibility.isReduceMotionEnabled
         if let location {
             let presentationData = self.presentationData
             let data = ChatListV2PageData(context: self.context, location: location, filter: nil, presentationData: ChatListPresentationData(theme: presentationData.theme, fontSize: presentationData.listsFontSize, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, nameSortOrder: presentationData.nameSortOrder, nameDisplayOrder: presentationData.nameDisplayOrder, disableAnimations: true), isSideList: false)

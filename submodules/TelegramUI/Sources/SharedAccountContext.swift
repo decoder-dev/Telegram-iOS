@@ -6137,16 +6137,19 @@ private enum ProfileScreenRoute {
     case v2IfBotWidgetPage
 }
 
-/// Profile v2 is off unless Debug Settings ▸ "Profile v2" turns it on, or a bot's profile is its widget page; the
-/// server's killswitch still switches it off.
+/// Honor the device’s saved preference, the widget-only bot exception, and the server killswitch.
 private func profileScreenRoute(context: AccountContext, peer: EnginePeer) -> ProfileScreenRoute {
     let appConfigurationValue: (String) -> Any? = { key in
         return context.getAppConfigValue(key)
     }
     var debugFlag = context.sharedContext.immediateExperimentalUISettings.profileV2
     #if targetEnvironment(simulator)
-    if CommandLine.arguments.contains("--ui-test") && CommandLine.arguments.contains("--ui-test-profile-v2") {
-        debugFlag = true
+    if CommandLine.arguments.contains("--ui-test") {
+        if CommandLine.arguments.contains("--ui-test-profile-legacy") {
+            debugFlag = false
+        } else if CommandLine.arguments.contains("--ui-test-profile-v2") {
+            debugFlag = true
+        }
     }
     #endif
     if ProfileV2Killswitch.opensProfileV2(debugFlag: debugFlag, botHasProfileWidget: false, appConfigurationValue: appConfigurationValue) {

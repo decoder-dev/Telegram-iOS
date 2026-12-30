@@ -123,16 +123,18 @@ private final class PeerInfoScreenActionItemNode: PeerInfoScreenItemNode {
         }
         let rightInset = sideInsetRight
         let separatorInset = item.icon == nil ? sideInset : leftInset - 1.0
-        let titleFont = Font.regular(17.0)
+        let titleFont = Font.regular(presentationData.listsFontSize.baseDisplaySize)
+        let surface = presentationData.theme.list.itemBlocksBackgroundColor
+        let contrast: CGFloat = UIAccessibility.isDarkerSystemColorsEnabled ? 7.0 : 4.5
         
         self.bottomSeparatorNode.backgroundColor = presentationData.theme.list.itemBlocksSeparatorColor
         
         let textColorValue: UIColor
         switch item.color {
         case .accent:
-            textColorValue = presentationData.theme.list.itemAccentColor
+            textColorValue = presentationData.theme.list.itemAccentColor.readableThemeColor(on: surface, minimumRatio: contrast)
         case .destructive:
-            textColorValue = presentationData.theme.list.itemDestructiveColor
+            textColorValue = presentationData.theme.list.itemDestructiveColor.readableThemeColor(on: surface, minimumRatio: contrast)
         }
         
         self.textNode.maximumNumberOfLines = titleFont.pointSize >= PresentationLayoutMetrics.multilineTextThreshold ? 0 : 1

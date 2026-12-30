@@ -536,10 +536,14 @@ final class ChatListV2PageView: UIView {
 
     /// Scroll to top's motion (design section 8): the 0.5 s spring at which CoreList and ComponentFlow emit the same
     /// system spring, so the header opening on it lands with the content.
-    static let scrollToTopTransition: CoreListTransition = .spring(duration: 0.5)
+    static var scrollToTopTransition: CoreListTransition {
+        return UIAccessibility.isReduceMotionEnabled ? .immediate : .spring(duration: 0.5)
+    }
 
     /// ListView's insertion animation (`insertionAnimationDuration`, a 0.4 s spring), for the changes a user makes.
-    static let userChangeTransition = CoreListTransition(animation: .curve(duration: 0.4, curve: .spring))
+    static var userChangeTransition: CoreListTransition {
+        return UIAccessibility.isReduceMotionEnabled ? .immediate : CoreListTransition(animation: .curve(duration: 0.4, curve: .spring))
+    }
 
     /// To the top of the list, the search field shown; through a window at the top when this one is not.
     func scrollToTop() {

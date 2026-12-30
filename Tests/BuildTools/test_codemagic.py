@@ -144,7 +144,16 @@ touch -t 200101010000 qa-started
                 self.assertEqual(result.returncode, 0, result.stderr)
                 names = Path(tmp, "captures.txt").read_text().splitlines()
                 self.assertEqual(len(names), len(set(names)))
-                self.assertEqual(len(names), 157)
+                # Preserve every earlier capture, not only their count. The two profile-layout
+                # captures were added in 8e5059be; 1d13f0a9 added the two custom theme pickers.
+                baseline = set((ROOT / "Tests/BuildTools/fixtures/simulator-captures-0c1c9bb0.txt").read_text().splitlines())
+                self.assertEqual(len(baseline), 157)
+                self.assertEqual(set(names), baseline | {
+                    "saved-profile-light-chat-user-1001-profile",
+                    "saved-profile-dark-chat-user-1001-profile",
+                    "customLight-customization",
+                    "customDark-customization",
+                })
                 self.assertIn("xl-contrast-dark-ru-chat-user-1001-profile", names)
                 self.assertIn("xl-contrast-dark-ru-chat-user-1002-reply", names)
                 self.assertEqual(sum(name.endswith("-ru-customization") for name in names), 11)

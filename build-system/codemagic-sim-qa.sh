@@ -253,7 +253,12 @@ capture_once() {
   fi
   local args=(--ui-test --ui-test-keep-data --ui-test-theme "$theme" --ui-test-screen "$target")
   if [ -n "$language" ]; then args+=(--ui-test-language "$language"); fi
-  if [[ "$appearance" == saved-profile-* ]]; then args+=(--ui-test-profile-v2); fi
+  # Exercise both layouts even though a clean install now defaults to v2.
+  if [[ "$appearance" == saved-profile-* ]]; then
+    args+=(--ui-test-profile-v2)
+  elif [[ "$target" == chat:user:1001:profile && ( "$appearance" == light || "$appearance" == dark ) ]]; then
+    args+=(--ui-test-profile-legacy)
+  fi
   if [ "$appearance" = landscape ]; then args+=(--ui-test-landscape); fi
   xcrun simctl launch "$UDID" "$BUNDLE_ID" "${args[@]}" >/dev/null || return $?
   for _ in $(seq 1 250); do

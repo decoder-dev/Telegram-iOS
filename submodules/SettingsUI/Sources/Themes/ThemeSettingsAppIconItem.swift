@@ -164,9 +164,7 @@ private final class ThemeSettingsAppIconNode : ASDisplayNode {
         self.activateAreaNode.accessibilityLabel = title.string
         var accessibilityTraits: UIAccessibilityTraits = [.button]
         if locked {
-            self.activateAreaNode.accessibilityTraits = [.button, .notEnabled]
-        } else {
-            self.activateAreaNode.accessibilityTraits = selected ? [.button, .selected] : [.button]
+            accessibilityTraits.insert(.notEnabled)
         }
         if selected {
             // The current icon (the accent border and title on screen).
