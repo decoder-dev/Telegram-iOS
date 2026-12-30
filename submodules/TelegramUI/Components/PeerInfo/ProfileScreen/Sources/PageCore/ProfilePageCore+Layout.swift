@@ -265,8 +265,13 @@ extension ProfilePageCore {
         self.hasGradient = gradient != nil
         if let gradient {
             let headerTint = UIColor(gradient.top)
-            let whiteInk = UIColor.white.readableThemeColor(on: headerTint, minimumRatio: 4.5)
-            self.ownGlass = whiteInk == .white ? .tinted(headerTint.withAlphaComponent(0.55)) : .lightTinted(headerTint.withAlphaComponent(0.72))
+            // The rendered glass is lighter than its raw header tint. Give the keys their own
+            // contrast-safe tinted surface, keeping the underlying user-selected cover intact.
+            if self.presentationData?.theme.overallDarkAppearance == true {
+                self.ownGlass = .tinted(headerTint.mixedWith(.black, alpha: 0.70).withAlphaComponent(0.90))
+            } else {
+                self.ownGlass = .lightTinted(headerTint.mixedWith(.white, alpha: 0.72).withAlphaComponent(0.90))
+            }
         } else {
             self.ownGlass = .plain
         }

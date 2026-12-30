@@ -40,8 +40,18 @@ assert "self.isAccessibilityElement = true" in view and 'self.accessibilityIdent
 assert "height: ProfileMusicIslandMetrics.height" in view and "frame: visualFrame" in view
 page = (ROOT / "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Music.swift").read_text()
 assert "PeerInfo.ProfileMusic.Expanded" in page
-assert "backing = color.mixedWith(.black, alpha: 0.65)" in page
+assert "backing = color.mixedWith(.black, alpha: 0.75)" in page
 menu = (ROOT / "submodules/TelegramUI/Components/ContextControllerImpl/Sources/ContextControllerExtractedPresentationNode.swift").read_text()
 assert menu.count("contextMenuDownwardReferenceTop(") == 2
 assert "if let morphMenuAnchor, !morphMenuAnchor.growsUpward" in menu and "defaultScrollY = 0.0" in menu
 print("Actual profile visual/AX and downward menu scroll wiring passed.")
+
+layout = (ROOT / "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Layout.swift").read_text()
+assert "headerTint.mixedWith(.black, alpha: 0.70).withAlphaComponent(0.90)" in layout
+assert "headerTint.mixedWith(.white, alpha: 0.72).withAlphaComponent(0.90)" in layout
+# Conservative linear-light compositing of maximum/minimum tint channels.
+linear = lambda v: v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+assert 1.05 / (linear(.3) * .9 + .1 + .05) >= 4.5
+assert (linear(.72) * .9 + .05) / .05 >= 4.5
+assert 1.05 / (linear(.25) * .88 + .12 + .05) >= 4.5
+print("Local profile glass and music progress worst-case contrast bounds passed.")

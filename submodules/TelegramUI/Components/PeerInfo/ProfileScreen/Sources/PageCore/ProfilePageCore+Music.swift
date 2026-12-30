@@ -338,7 +338,7 @@ extension ProfilePageCore {
             tint = color.withAlphaComponent(0.55)
             // The localized opaque tint keeps white text and the progress ink
             // readable even on bright custom headers. The rest of the header stays unchanged.
-            backing = color.mixedWith(.black, alpha: 0.65)
+            backing = color.mixedWith(.black, alpha: 0.75)
             fill = UIColor.white.withAlphaComponent(0.12)
             effectiveInk = .white
         } else {
