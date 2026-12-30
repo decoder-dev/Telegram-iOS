@@ -17,6 +17,36 @@ final class LiquidThemeTests: XCTestCase {
         return try XCTUnwrap(makePresentationTheme(mediaBox: Self.mediaBox, themeReference: .builtin(reference), accentColor: accent, bubbleColors: bubbles, wallpaper: wallpaper))
     }
 
+    func testDarkIncomingSemanticInkOnActualBubbleFill() {
+        func luminance(_ color: UIColor) -> CGFloat {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+            XCTAssertTrue(color.getRed(&r, green: &g, blue: &b, alpha: nil))
+            func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        func ratio(_ color: UIColor, on surface: UIColor) -> CGFloat {
+            let composite = surface.mixedWith(color.withAlphaComponent(1), alpha: color.cgColor.alpha)
+            let a = luminance(composite), b = luminance(surface)
+            return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        }
+        let accent = UIColor(rgb: 0x8357a8)
+        let tinted = customizeDefaultDarkTintedPresentationTheme(theme: makeDefaultDarkTintedPresentationTheme(preview: false), editing: true, title: nil, accentColor: accent, backgroundColors: [], bubbleColors: [0x8357a8], animateBubbleColors: false)
+        let night = customizeDefaultDarkPresentationTheme(theme: makeDefaultDarkPresentationTheme(preview: false), editing: true, title: nil, accentColor: accent, backgroundColors: [], bubbleColors: [0x8357a8], animateBubbleColors: false)
+        XCTAssertEqual(tinted.chat.message.incoming.bubble.withoutWallpaper.fill.first?.rgb, 0x2c2c2e)
+        for theme in [tinted, night, makeDefaultDarkTintedPresentationTheme(preview: false), makeDefaultDarkPresentationTheme(preview: false)] {
+            let incoming = theme.chat.message.incoming
+            for surface in incoming.bubble.withWallpaper.fill + incoming.bubble.withoutWallpaper.fill {
+                XCTAssertEqual(surface.cgColor.alpha, 1)
+                for color in [incoming.primaryTextColor, incoming.secondaryTextColor, incoming.linkTextColor, incoming.accentTextColor, incoming.fileTitleColor, incoming.fileDescriptionColor, incoming.fileDurationColor, incoming.pendingActivityColor] {
+                    XCTAssertGreaterThanOrEqual(ratio(color, on: surface), 4.49)
+                }
+                for color in [incoming.accentControlColor, incoming.mediaActiveControlColor, incoming.mediaInactiveControlColor] {
+                    XCTAssertGreaterThanOrEqual(ratio(color, on: surface), 2.99)
+                }
+            }
+        }
+    }
+
     func testLiquidDefaultsKeepTheStockMessageColors() throws {
         for reference: PresentationBuiltinThemeReference in [.dayClassic, .day, .night] {
             let theme = try self.theme(reference)

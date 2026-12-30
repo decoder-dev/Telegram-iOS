@@ -1,0 +1,38 @@
+import UIKit
+import Display
+
+/// Incoming themes share their semantic ink between with/without-wallpaper
+/// variants. For opaque dark fills use the lightest actual stop so both variants
+/// remain legible without replacing accent fills, reaction backgrounds or wallpaper.
+func readableDarkIncomingMessageColors(_ colors: PresentationThemePartedColors) -> PresentationThemePartedColors {
+    let fills = colors.bubble.withWallpaper.fill + colors.bubble.withoutWallpaper.fill
+    func luminance(_ color: UIColor) -> CGFloat? {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard color.getRed(&r, green: &g, blue: &b, alpha: &a), a >= 0.999 else { return nil }
+        func linear(_ value: CGFloat) -> CGFloat {
+            let c = max(0, min(1, value))
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    let surfaces = fills.compactMap { color in luminance(color).map { (color, $0) } }
+    guard surfaces.count == fills.count, let surface = surfaces.max(by: { $0.1 < $1.1 }), surface.1 < 0.179 else { return colors }
+    func text(_ color: UIColor) -> UIColor { color.readableThemeColor(on: surface.0, minimumRatio: 4.5) }
+    func control(_ color: UIColor) -> UIColor { color.readableThemeColor(on: surface.0, minimumRatio: 3.0) }
+
+    return colors.withUpdated(
+        primaryTextColor: text(colors.primaryTextColor),
+        secondaryTextColor: text(colors.secondaryTextColor),
+        linkTextColor: text(colors.linkTextColor),
+        scamColor: text(colors.scamColor),
+        accentTextColor: text(colors.accentTextColor),
+        accentControlColor: control(colors.accentControlColor),
+        mediaActiveControlColor: control(colors.mediaActiveControlColor),
+        mediaInactiveControlColor: control(colors.mediaInactiveControlColor),
+        pendingActivityColor: text(colors.pendingActivityColor),
+        fileTitleColor: text(colors.fileTitleColor),
+        fileDescriptionColor: text(colors.fileDescriptionColor),
+        fileDurationColor: text(colors.fileDurationColor),
+        textSelectionKnobColor: control(colors.textSelectionKnobColor)
+    )
+}

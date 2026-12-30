@@ -42,6 +42,7 @@ private final class PromptInputFieldNode: ASDisplayNode, ASEditableTextNodeDeleg
     var placeholder: String = "" {
         didSet {
             self.placeholderNode.attributedText = NSAttributedString(string: self.placeholder, font: Font.regular(self.fontSize), textColor: self.theme.actionSheet.inputPlaceholderColor)
+            self.textInputNode.textView.accessibilityLabel = self.placeholder.isEmpty ? nil : self.placeholder
         }
     }
     
@@ -87,6 +88,10 @@ private final class PromptInputFieldNode: ASDisplayNode, ASEditableTextNodeDeleg
         super.init()
         
         self.textInputNode.delegate = self
+        self.textInputNode.textView.accessibilityLabel = placeholder.isEmpty ? nil : placeholder
+        self.textInputNode.textView.accessibilityIdentifier = isPassword ? "prompt.password" : "prompt.input"
+        self.placeholderNode.isAccessibilityElement = false
+        self.placeholderNode.accessibilityElementsHidden = true
         
         self.addSubnode(self.backgroundNode)
         self.addSubnode(self.textInputNode)

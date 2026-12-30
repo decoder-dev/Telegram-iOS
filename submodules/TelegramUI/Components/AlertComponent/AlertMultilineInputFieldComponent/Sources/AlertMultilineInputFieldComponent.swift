@@ -351,6 +351,12 @@ public final class AlertMultilineInputFieldComponent: Component {
             
             let textFieldFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - textFieldSize.width) / 2.0), y: topInset + verticalInset), size: textFieldSize)
             if let textFieldView = self.textField.view {
+                if let editable = textFieldView as? TextFieldComponent.View {
+                    // The label belongs to the actual text view, not the visual
+                    // placeholder that disappears as soon as the user types.
+                    editable.inputTextView.accessibilityLabel = component.placeholder.isEmpty ? nil : component.placeholder
+                    editable.inputTextView.accessibilityIdentifier = "prompt.input"
+                }
                 if textFieldView.superview == nil {
                     self.addSubview(textFieldView)
                     self.textField.parentState = state
@@ -374,6 +380,8 @@ public final class AlertMultilineInputFieldComponent: Component {
             if let placeholderView = self.placeholder.view {
                 if placeholderView.superview == nil {
                     placeholderView.isUserInteractionEnabled = false
+                    placeholderView.isAccessibilityElement = false
+                    placeholderView.accessibilityElementsHidden = true
                     self.addSubview(placeholderView)
                 }
                 placeholderView.frame = placeholderFrame
