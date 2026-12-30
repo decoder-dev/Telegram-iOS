@@ -1117,10 +1117,10 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             }
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, text: description, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateAppearance(keyPath, value)
-            }, tag: BananaSettingsItemTag(id: self.stableId))
+            }, tag: BananaSettingsItemTag(id: self.stableId), rowWideToggle: id == 1827)
         case let .simpleMode(enabled):
             let ru = ForkPresentationLanguage.prefersRussianStrings
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ru ? "Простой режим настроек" : "Simple Settings", text: ru ? "Оставляет основные разделы. Все настройки сохраняются; поиск и избранное работают как прежде." : "Shows everyday sections. All preferences are retained; search and favorites still work.", value: enabled, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: arguments.updateSimpleMode)
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ru ? "Простой режим настроек" : "Simple Settings", text: ru ? "Оставляет основные разделы. Все настройки сохраняются; поиск и избранное работают как прежде." : "Shows everyday sections. All preferences are retained; search and favorites still work.", value: enabled, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: arguments.updateSimpleMode, rowWideToggle: true)
         case .hubAppearance:
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.appearance, title: ForkPresentationLanguage.prefersRussianStrings ? "Оформление" : "Appearance", label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.appearance)

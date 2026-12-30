@@ -41,6 +41,7 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
     let value: Bool
     let type: ItemListSwitchItemNodeType
     let enableInteractiveChanges: Bool
+    let rowWideToggle: Bool
     let enabled: Bool
     let displayLocked: Bool
     let disableLeadingInset: Bool
@@ -53,7 +54,7 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
     let action: (() -> Void)?
     public let tag: ItemListItemTag?
     
-    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, text: String? = nil, textColor: TextColor = .primary, titleBadgeComponent: AnyComponent<Empty>? = nil, value: Bool, type: ItemListSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, action: (() -> Void)? = nil, tag: ItemListItemTag? = nil) {
+    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, text: String? = nil, textColor: TextColor = .primary, titleBadgeComponent: AnyComponent<Empty>? = nil, value: Bool, type: ItemListSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, action: (() -> Void)? = nil, tag: ItemListItemTag? = nil, rowWideToggle: Bool = false) {
         self.presentationData = presentationData
         self.systemStyle = systemStyle
         self.icon = icon
@@ -64,6 +65,7 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
         self.value = value
         self.type = type
         self.enableInteractiveChanges = enableInteractiveChanges
+        self.rowWideToggle = rowWideToggle
         self.enabled = enabled
         self.displayLocked = displayLocked
         self.disableLeadingInset = disableLeadingInset
@@ -157,7 +159,7 @@ extension SwitchNode: ItemListSwitchNodeImpl {
 extension IconSwitchNode: ItemListSwitchNodeImpl {
 }
 
-public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
+public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode, UIGestureRecognizerDelegate {
     private let backgroundNode: ASDisplayNode
     private let highlightNode: ASDisplayNode
     private let topStripeNode: ASDisplayNode
@@ -170,6 +172,8 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
     private var textNode: TextNode?
     private var switchNode: ASDisplayNode & ItemListSwitchNodeImpl
     private let switchGestureNode: ASDisplayNode
+    private var switchTapRecognizer: UITapGestureRecognizer?
+    private var rowWidePanRecognizer: UIPanGestureRecognizer?
     private var disabledOverlayNode: ASDisplayNode?
     
     private var titleBadgeComponentView: ComponentView<Empty>?
@@ -246,7 +250,9 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
         // The row's element (`activateArea`) carries the title, the on/off value and the toggle; the switch itself
         // would be a second, unlabelled element.
         self.switchNode.view.accessibilityElementsHidden = true
-        self.switchGestureNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
+        self.switchTapRecognizer = tap
+        self.switchGestureNode.view.addGestureRecognizer(tap)
     }
     
     public func displayHighlight() {
@@ -573,14 +579,28 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                         let switchSize = switchView.bounds.size
                         
                         transition.updateFrame(node: strongSelf.switchNode, frame: CGRect(origin: CGPoint(x: params.width - params.rightInset - switchSize.width - 15.0, y: floor((contentSize.height - switchSize.height) / 2.0)), size: switchSize))
-                        strongSelf.switchGestureNode.frame = strongSelf.switchNode.frame
+                        let rowWideToggle = item.rowWideToggle && item.action == nil
+                        strongSelf.switchGestureNode.frame = rowWideToggle ? CGRect(origin: CGPoint(x: params.leftInset, y: 0.0), size: CGSize(width: params.width - params.leftInset - params.rightInset, height: contentSize.height)) : strongSelf.switchNode.frame
                         // Update the node as well as UISwitch. The node owns the
                         // thumb colour and the state read by accessibilityActivate.
                         if strongSelf.switchNode.isOn != item.value || switchView.isOn != item.value {
                             strongSelf.switchNode.setOn(item.value, animated: animated)
                         }
                         switchView.isUserInteractionEnabled = item.enableInteractiveChanges && item.enabled && !item.displayLocked
-                        strongSelf.switchGestureNode.isHidden = switchView.isUserInteractionEnabled
+                        if rowWideToggle {
+                            // One tap path for the row and the thumb. The visual
+                            // UISwitch never generates a second valueChanged event.
+                            switchView.isUserInteractionEnabled = false
+                            if strongSelf.rowWidePanRecognizer == nil {
+                                let pan = UIPanGestureRecognizer(target: strongSelf, action: #selector(strongSelf.rowWideSwitchDragged(_:)))
+                                pan.delegate = strongSelf
+                                strongSelf.rowWidePanRecognizer = pan
+                                strongSelf.switchGestureNode.view.addGestureRecognizer(pan)
+                                strongSelf.switchTapRecognizer?.require(toFail: pan)
+                            }
+                        }
+                        strongSelf.rowWidePanRecognizer?.isEnabled = rowWideToggle && item.enableInteractiveChanges && item.enabled && !item.displayLocked
+                        strongSelf.switchGestureNode.isHidden = !rowWideToggle && switchView.isUserInteractionEnabled
                     }
                     
                     if item.displayLocked {
@@ -742,8 +762,37 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
         }
     }
     
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === self.rowWidePanRecognizer, let pan = gestureRecognizer as? UIPanGestureRecognizer,
+              let item = self.item, item.rowWideToggle, item.action == nil,
+              item.enableInteractiveChanges, item.enabled, !item.displayLocked else { return false }
+        let velocity = pan.velocity(in: self.view)
+        let location = pan.location(in: self.view)
+        let translation = pan.translation(in: self.view)
+        let beganAt = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        // Only a horizontal drag that starts on the switch track is a switch
+        // gesture; vertical scrolling and long-press context actions stay native.
+        return abs(velocity.x) > abs(velocity.y) && self.switchNode.frame.insetBy(dx: -8.0, dy: -8.0).contains(beganAt)
+    }
+
+    @objc private func rowWideSwitchDragged(_ recognizer: UIPanGestureRecognizer) {
+        guard recognizer.state == .ended, let item = self.item, item.rowWideToggle, item.action == nil,
+              item.enableInteractiveChanges, item.enabled, !item.displayLocked else { return }
+        let dx = recognizer.translation(in: self.view).x
+        guard abs(dx) >= 8.0 else { return }
+        let desiredValue = self.view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? dx < 0.0 : dx > 0.0
+        if self.switchNode.isOn != desiredValue {
+            let _ = self.accessibilityActivate()
+        }
+    }
+
     @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {
         if let item = self.item, let switchView = self.switchNode.view as? UISwitch, case .ended = recognizer.state {
+            if item.rowWideToggle && item.action == nil {
+                // Physical row and VoiceOver share the same validated toggle.
+                let _ = self.accessibilityActivate()
+                return
+            }
             if item.enabled && !item.displayLocked {
                 let value = switchView.isOn
                 item.updated(!value)
