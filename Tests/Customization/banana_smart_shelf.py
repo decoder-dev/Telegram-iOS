@@ -15,7 +15,7 @@ shelf=(prefs/"BananaSmartShelf.swift").read_text()
 raw=(prefs/"ForkLocalChatData.swift").read_text()
 bookmarks=raw[raw.index("public struct ForkMessageBookmark:"):raw.index("/// Preferred slot after Gallery")]
 peer_policy=(prefs/"BananaFocusPeerPolicy.swift").read_text()
-extension=peer_policy[peer_policy.index("public extension ForkMessageBookmarks"):]
+extension=peer_policy[peer_policy.index("public extension ForkMessageBookmarks"):peer_policy.index("/// Actual Telegram cached-user policy")]
 store=(ROOT/"submodules/TelegramCore/Sources/Arena/BananaAccountListStore.swift").read_text().replace("import Postbox","").replace("UserDefaults.standard","isolated")
 harness=r"""
 import Foundation
@@ -57,6 +57,26 @@ precondition(!BananaSmartShelfLayout.fitsInline(width:280,titleWidths:[90,50,60]
 precondition(!BananaSmartShelfLayout.fitsInline(width:370,titleWidths:[220,160,160]),"XL must reflow without shrinking text")
 precondition(!BananaSmartShelfLayout.fitsInline(width:120,titleWidths:[1,1,1]))
 precondition(!BananaSmartShelfLayout.fitsInline(width:.nan,titleWidths:[80]))
+precondition(BananaSmartShelfLayout.fontPointSize(appResolvedSize:17,preferredSubheadlineSize:15)==15)
+precondition(BananaSmartShelfLayout.fontPointSize(appResolvedSize:53,preferredSubheadlineSize:47)==51, "Largest app-resolved text must not be scaled twice")
+precondition(BananaSmartShelfLayout.fontPointSize(appResolvedSize:17,preferredSubheadlineSize:47)==47, "System accessibility remains available with fixed app font")
+for known in [false,true] {
+    for copy in [false,true] {
+        for own in [false,true] {
+            precondition(BananaSmartShelfPrivacy.privateUserIsRestricted(isKnown:known,copyProtected:copy,ownCopyProtected:own) == (!known || copy || own))
+        }
+    }
+}
+let singlePrivate=BananaSmartShelfInput(accountId:1,chats:[chat(11,draft:true)],laterPeerIds:[11])
+func currentAvailability(_ known:Bool,_ copy:Bool,_ own:Bool)->[BananaSmartShelfDestination] {
+    let restricted=BananaSmartShelfPrivacy.privateUserIsRestricted(isKnown:known,copyProtected:copy,ownCopyProtected:own)
+    return singlePrivate.destinations(accountId:1,protectedPeerIds:restricted ? [11] : [],eligibleLaterPeerIds:restricted ? [] : [11])
+}
+precondition(currentAvailability(false,false,false).isEmpty)
+precondition(currentAvailability(true,false,false)==[.replyLater,.drafts,.important])
+precondition(currentAvailability(true,true,false).isEmpty)
+precondition(currentAvailability(true,false,true).isEmpty)
+precondition(currentAvailability(true,false,false)==[.replyLater,.drafts,.important])
 
 final class Events: @unchecked Sendable {
     private let lock=NSLock()
@@ -109,7 +129,12 @@ assert "source.items.prefix(BananaFocusFilter.maxSourceChats)" in source
 assert "applicationIsActive" in source and "appLockContext.isPasscodeLocked" in source
 assert "self.protectionDisposable.set(nil)" in source and "self.bookmarksSettingDisposable.set(nil)" in source
 assert "account.int64Value == self.context.account.peerId.toInt64()" in source
-assert "self.generation == generation" in source and "protectedChatPeerIds(engine:" in source
+assert "self.generation == generation" in source and "bananaFocusRestrictedPeerIds(engine:" in source
+assert "protectedChatPeerIds(engine:" in peer_policy and "Peer.CachedData.init" in peer_policy
+assert "user?.flags.contains(.copyProtectionEnabled)" in peer_policy and "user?.flags.contains(.myCopyProtectionEnabled)" in peer_policy
+assert "isKnown: user != nil" in peer_policy and "engine.account.peerId" in peer_policy
+assert "engine.data.subscribe" in peer_policy and "engine.data.get(" not in peer_policy
+assert "fontPointSize" in source and "UIFontMetrics(" not in source
 assert "UIButton(type: .system)" in source and "max(44.0," in source
 assert 'button.accessibilityIdentifier = "banana.shelf." + destination.rawValue' in source
 assert "BananaSmartShelfLayout.fitsInline" in source
@@ -120,8 +145,16 @@ screen=(base/"ChatListV2Screen.swift").read_text()
 for guard in ("self.shared.selectedFolder == .all","!self.isSearchActive","!self.isUnreadOnly","!self.isSideList","!self.isReorderingFolders","currentState.editing"):
     assert guard in screen
 routes=(ROOT/"submodules/TelegramUI/Sources/SharedAccountContext.swift").read_text()
-for actual in ("forkMessageBookmarksController(context: context, initialReading: .later)",
+for actual in ("forkMessageBookmarksController(context: context, initialReading: .later, recentOnly: true)",
                "bananaFocusQueueController(context: context, initialFilter: .drafts)",
                "bananaFocusQueueController(context: context, initialFilter: .important)"):
     assert actual in routes
 print("Actual source integration uses loaded root data, visible account-scoped protection, real native destinations; iOS runtime requires Simulator QA.")
+
+focus_ui=(ROOT/"submodules/SettingsUI/Sources/BananaFocusQueueController.swift").read_text()
+bookmarks_ui=(ROOT/"submodules/SettingsUI/Sources/ForkMessageBookmarksController.swift").read_text()
+assert "bananaFocusRestrictedPeerIds(engine:" in focus_ui and "recentOnly: true" in focus_ui
+assert "Array(all.prefix(BananaFocusFilter.maxSourceChats))" in bookmarks_ui
+assert "recentOnly ? bananaFocusRestrictedPeerIds(engine:" in bookmarks_ui
+assert "checkedIdentities.contains(bookmark.identity)" in bookmarks_ui
+print("Shared local cached restriction flags (known/unknown/both), simulated transition of actual production projection, canonical Dynamic Type font and bounded native destination routes passed. Native Postbox updates are not executed by this host test.")

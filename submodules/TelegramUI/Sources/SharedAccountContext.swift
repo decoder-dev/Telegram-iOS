@@ -3237,7 +3237,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             return ChatListV2Screen(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions, isSideList: isSideList, makeSmartShelfDestination: { destination in
                 switch destination {
                 case .replyLater:
-                    return forkMessageBookmarksController(context: context, initialReading: .later)
+                    return forkMessageBookmarksController(context: context, initialReading: .later, recentOnly: true)
                 case .drafts:
                     return bananaFocusQueueController(context: context, initialFilter: .drafts)
                 case .important:

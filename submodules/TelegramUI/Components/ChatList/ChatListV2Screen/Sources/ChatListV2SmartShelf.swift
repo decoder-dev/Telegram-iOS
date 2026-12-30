@@ -183,29 +183,11 @@ final class ChatListV2SmartShelfState {
             self.protectionDisposable.set(nil)
             return
         }
-        let eligibleBookmarks: Signal<Set<EnginePeer.Id>, NoError>
-        if later.isEmpty {
-            eligibleBookmarks = .single([])
-        } else {
-            // Only the already saved Later peer IDs, never a history scan.
-            // Local engine data also detects deleted/reprotected bookmarked peers.
-            eligibleBookmarks = self.context.engine.data.subscribe(EngineDataMap(later.map(TelegramEngine.EngineData.Item.Peer.Peer.init)))
-            |> map { peers -> Set<EnginePeer.Id> in
-                return Set(peers.compactMap { id, peer in
-                    guard let peer, bananaFocusPeerIsEligible(peer) else { return nil }
-                    return id
-                })
-            }
-            |> distinctUntilChanged
-        }
-        self.protectionDisposable.set((combineLatest(
-            protectedChatPeerIds(engine: self.context.engine, candidates: ids),
-            eligibleBookmarks
-        )
-        |> deliverOnMainQueue).startStrict(next: { [weak self] protected, eligible in
+        self.protectionDisposable.set((bananaFocusRestrictedPeerIds(engine: self.context.engine, candidates: ids, verifyPeerIds: later)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] restricted in
             guard let self, self.active, self.generation == generation else { return }
-            self.checkedProtection = Set(protected.map { $0.toInt64() })
-            self.checkedLaterIds = Set(eligible.map { $0.toInt64() })
+            self.checkedProtection = Set(restricted.map { $0.toInt64() })
+            self.checkedLaterIds = Set(later.subtracting(restricted).map { $0.toInt64() })
             self.updateDestinations()
         }))
     }
@@ -279,10 +261,10 @@ final class ChatListV2SmartShelfComponent: Component {
         func update(component: ChatListV2SmartShelfComponent, availableSize: CGSize, state: EmptyComponentState, transition: ComponentTransition) -> CGSize {
             self.component = component
             self.state = state
-            let background = component.theme.chatList.backgroundColor
+            let background = component.theme.chatList.backgroundColor.withAlphaComponent(1.0)
             self.backgroundColor = background
             let foreground = component.theme.list.itemAccentColor.readableThemeColor(on: background, minimumRatio: 4.5)
-            let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: UIFont.systemFont(ofSize: max(15.0, component.baseFontSize - 2.0), weight: .semibold))
+            let font = UIFont.systemFont(ofSize: CGFloat(BananaSmartShelfLayout.fontPointSize(appResolvedSize: Double(component.baseFontSize), preferredSubheadlineSize: Double(UIFont.preferredFont(forTextStyle: .subheadline).pointSize))), weight: .semibold)
             let width = availableSize.width
             let count = component.destinations.count
             guard count > 0 else { return CGSize(width: width, height: 0.0) }

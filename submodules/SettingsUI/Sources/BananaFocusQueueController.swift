@@ -135,7 +135,7 @@ public func bananaFocusQueueController(context: AccountContext, initialFilter: B
         ])])
         presentImpl?(sheet)
     }, openLater: {
-        navigation?()?.pushViewController(forkMessageBookmarksController(context: context, initialReading: .later))
+        navigation?()?.pushViewController(forkMessageBookmarksController(context: context, initialReading: .later, recentOnly: true))
     }, openFolders: {
         navigation?()?.pushViewController(chatListFilterPresetListController(context: context, mode: .default))
     }, dismissTip: {
@@ -159,7 +159,7 @@ public func bananaFocusQueueController(context: AccountContext, initialFilter: B
         |> mapToSignal { list -> Signal<([EngineChatList.Item], Set<EnginePeer.Id>, Bool, Int), NoError> in
             let items = Array(list.items.prefix(BananaFocusFilter.maxSourceChats))
             let candidates = Set(items.map { $0.renderedPeer.peerId })
-            return protectedChatPeerIds(engine: context.engine, candidates: candidates)
+            return bananaFocusRestrictedPeerIds(engine: context.engine, candidates: candidates, verifyPeerIds: candidates)
             |> map { (items, $0, false, generation) }
         }
         // A new explicit refresh cancels the previous bounded metadata subscription.

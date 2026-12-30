@@ -50,7 +50,19 @@ public struct BananaSmartShelfInput: Equatable {
 /// Native layout uses actual scaled text measurements, not guessed character
 /// widths. A shelf that does not fit reflows vertically rather than shrinking
 /// its type or requiring a horizontal gesture.
+public enum BananaSmartShelfPrivacy {
+    /// Missing private-user cache is not an affirmative permission to surface a chat.
+    public static func privateUserIsRestricted(isKnown: Bool, copyProtected: Bool, ownCopyProtected: Bool) -> Bool {
+        return !isKnown || copyProtected || ownCopyProtected
+    }
+}
+
 public enum BananaSmartShelfLayout {
+    /// The presentation font may already follow Dynamic Type. Never scale it twice.
+    public static func fontPointSize(appResolvedSize: Double, preferredSubheadlineSize: Double) -> Double {
+        return max(15.0, max(appResolvedSize - 2.0, preferredSubheadlineSize))
+    }
+
     public static func fitsInline(width: Double, titleWidths: [Double]) -> Bool {
         guard width.isFinite, !titleWidths.isEmpty, titleWidths.count <= BananaSmartShelfDestination.allCases.count else { return false }
         let cellWidth = width / Double(titleWidths.count)

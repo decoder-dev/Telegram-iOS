@@ -45,11 +45,13 @@ private enum ForkMessageBookmarksEntry: ItemListNodeEntry {
     case reading(String, String)
     case empty(String)
     case bookmark(Int, ForkMessageBookmark)
+    case recentScope(String)
 
     var section: ItemListSectionId {
         switch self {
         case .search, .tag, .reading: return 0
         case .empty, .bookmark: return 1
+        case .recentScope: return 2
         }
     }
 
@@ -59,6 +61,7 @@ private enum ForkMessageBookmarksEntry: ItemListNodeEntry {
         case .tag: return "tag"
         case .reading: return "reading"
         case .empty: return "empty"
+        case .recentScope: return "recentScope"
         case let .bookmark(_, bookmark): return "bookmark." + bookmark.identity
         }
     }
@@ -70,6 +73,7 @@ private enum ForkMessageBookmarksEntry: ItemListNodeEntry {
         case .reading: return -2
         case .empty: return -1
         case let .bookmark(index, _): return index
+        case .recentScope: return Int.max
         }
     }
 
@@ -86,7 +90,7 @@ private enum ForkMessageBookmarksEntry: ItemListNodeEntry {
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: arguments.chooseTag)
         case let .reading(title, label):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: arguments.chooseReading)
-        case let .empty(text):
+        case let .empty(text), let .recentScope(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .bookmark(_, bookmark):
             let tags = ([bookmark.readingState?.label].compactMap { $0 } + bookmark.tags.map { "#\($0)" }).joined(separator: " ")
@@ -107,7 +111,7 @@ private func bookmarkNavigateLocation(peer: EnginePeer, threadId: Int64?) -> Nav
 }
 
 /// Account-specific bookmarks, with independent tag/status facets and local text search.
-public func forkMessageBookmarksController(context: AccountContext, initialReading: ForkMessageBookmark.ReadingState? = nil) -> ViewController {
+public func forkMessageBookmarksController(context: AccountContext, initialReading: ForkMessageBookmark.ReadingState? = nil, recentOnly: Bool = false) -> ViewController {
     let russian = ForkPresentationLanguage.prefersRussianStrings
     let accountPeerId = context.account.peerId
     let initialFilter = BookmarkFilter(tag: nil, reading: initialReading)
@@ -132,6 +136,9 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
     // The protection result belongs to this exact snapshot. Do not reread newer bookmarks
     // for a search keystroke while their peer IDs still have no protection decision.
     var checkedBookmarks: [ForkMessageBookmark] = []
+    var checkedIdentities = Set<String>()
+    var activeBookmarkSheet: (identity: String, peerId: EnginePeer.Id, dismiss: () -> Void)?
+    var dismissTagSheet: (() -> Void)?
     func visibleBookmarks() -> [ForkMessageBookmark] {
         return checkedBookmarks.filter { !protectedIds.contains(EnginePeer.Id($0.peerId)) }
     }
@@ -146,6 +153,7 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
                 }
             }
             let sheet = ActionSheetController(presentationData: presentationData)
+            if recentOnly { dismissTagSheet = { [weak sheet] in sheet?.dismissAnimated() } }
             var items: [ActionSheetItem] = []
             items.append(ActionSheetButtonItem(title: russian ? "Все" : "All", color: .accent, action: { [weak sheet] in
                 sheet?.dismissAnimated()
@@ -185,11 +193,15 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
             presentImpl?(sheet)
         },
         openBookmark: { bookmark in
-            guard !protectedIds.contains(EnginePeer.Id(bookmark.peerId)) else { return }
+            guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(EnginePeer.Id(bookmark.peerId)) else { return }
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             let sheet = ActionSheetController(presentationData: presentationData)
+            if recentOnly {
+                activeBookmarkSheet = (bookmark.identity, EnginePeer.Id(bookmark.peerId), { [weak sheet] in sheet?.dismissAnimated() })
+            }
             func changeState(_ state: ForkMessageBookmark.ReadingState?) {
-                guard !protectedIds.contains(EnginePeer.Id(bookmark.peerId)) else { return }
+                guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(EnginePeer.Id(bookmark.peerId)) else { return }
+                activeBookmarkSheet = nil
                 ForkMessageBookmarks.setReadingState(accountPeerId: accountPeerId, identity: bookmark.identity, state: state)
                 refresh.set(refreshCounter.modify { $0 + 1 })
             }
@@ -198,10 +210,14 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
                 ActionSheetTextItem(title: bookmark.snippet, parseMarkdown: false),
                 ActionSheetButtonItem(title: russian ? "Перейти к сообщению" : "Go to message", color: .accent, action: { [weak sheet] in
                     sheet?.dismissAnimated()
+                    activeBookmarkSheet = nil
                     let peerId = EnginePeer.Id(bookmark.peerId)
                     let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
                     |> deliverOnMainQueue).startStandalone(next: { peer in
-                        guard !protectedIds.contains(peerId), let peer, let navigationController = navigationControllerImpl?() else {
+                        guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(peerId),
+                              !ArchiveLockSession.shared.isLockedArchivedPeer(peerId), let peer,
+                              !recentOnly || bananaFocusPeerIsEligible(peer),
+                              let navigationController = navigationControllerImpl?() else {
                             return
                         }
                         let messageId = EngineMessage.Id(peerId: peerId, namespace: bookmark.messageNamespace, id: bookmark.messageId)
@@ -236,6 +252,10 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
                 actions.append(ActionSheetButtonItem(title: scheduled ? (russian ? "Изменить напоминание" : "Change Reminder") : (russian ? "Напомнить" : "Remind Me"), color: .accent, action: { [weak sheet] in
                     sheet?.dismissAnimated()
                     let choices = ActionSheetController(presentationData: presentationData)
+                    guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(EnginePeer.Id(bookmark.peerId)) else { return }
+                    if recentOnly {
+                        activeBookmarkSheet = (bookmark.identity, EnginePeer.Id(bookmark.peerId), { [weak choices] in choices?.dismissAnimated() })
+                    }
                     let durations: [(String, TimeInterval)] = [
                         (russian ? "Через 1 час" : "In 1 Hour", 3600),
                         (russian ? "Через 3 часа" : "In 3 Hours", 10800),
@@ -247,7 +267,7 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
                             choices?.dismissAnimated()
                             let peerId = EnginePeer.Id(bookmark.peerId)
                             BananaBookmarkReminders.schedule(accountId: reminderAccountId, accountPeerId: reminderPeerId, identity: bookmark.identity, delay: delay, russian: russian, stillEligible: {
-                                guard !protectedIds.contains(peerId), !ArchiveLockSession.shared.isLockedArchivedPeer(peerId),
+                                guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(peerId), !ArchiveLockSession.shared.isLockedArchivedPeer(peerId),
                                       let current = ForkMessageBookmarks.find(accountPeerId: accountPeerId, peerId: bookmark.peerId, messageNamespace: bookmark.messageNamespace, messageId: bookmark.messageId) else { return false }
                                 return current.readingState == .later
                             }, completion: { ok in
@@ -277,6 +297,8 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
             }
             actions.append(ActionSheetButtonItem(title: russian ? "Удалить закладку" : "Remove bookmark", color: .destructive, action: { [weak sheet] in
                     sheet?.dismissAnimated()
+                    guard !recentOnly || checkedIdentities.contains(bookmark.identity), !protectedIds.contains(EnginePeer.Id(bookmark.peerId)) else { return }
+                    activeBookmarkSheet = nil
                     ForkMessageBookmarks.remove(accountPeerId: accountPeerId, identity: bookmark.identity)
                     let next = refreshCounter.modify { $0 + 1 }
                     refresh.set(next)
@@ -296,16 +318,36 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
         searchQuery.get(),
         refresh.get()
         |> mapToSignal { _ -> Signal<([ForkMessageBookmark], Set<EnginePeer.Id>), NoError> in
-            let snapshot = ForkMessageBookmarks.all(accountPeerId: accountPeerId)
+            let all = ForkMessageBookmarks.all(accountPeerId: accountPeerId)
+            let snapshot = recentOnly ? Array(all.prefix(BananaFocusFilter.maxSourceChats)) : all
             let candidates = Set(snapshot.map { EnginePeer.Id($0.peerId) })
-            return protectedChatPeerIds(engine: context.engine, candidates: candidates)
-            |> map { (snapshot, $0) }
+            let restrictions = recentOnly ? bananaFocusRestrictedPeerIds(engine: context.engine, candidates: candidates, verifyPeerIds: candidates) : protectedChatPeerIds(engine: context.engine, candidates: candidates)
+            let checked = restrictions |> map { (snapshot, $0) }
+            // An explicit refresh must not keep the previous checked preview while
+            // new peer protection is unknown. Full library retains existing behavior.
+            if recentOnly {
+                return Signal<([ForkMessageBookmark], Set<EnginePeer.Id>), NoError>.single(([], []))
+                |> then(checked)
+            }
+            return checked
         }
     )
     |> deliverOnMainQueue
     |> map { presentationData, filter, query, checked -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let nextIdentities = recentOnly ? Set(checked.0.map { $0.identity }) : Set<String>()
+        if recentOnly {
+            if let active = activeBookmarkSheet, !nextIdentities.contains(active.identity) || checked.1.contains(active.peerId) {
+                active.dismiss()
+                activeBookmarkSheet = nil
+            }
+            if protectedIds != checked.1 || checkedIdentities != nextIdentities {
+                dismissTagSheet?()
+                dismissTagSheet = nil
+            }
+        }
         checkedBookmarks = checked.0
         protectedIds = checked.1
+        checkedIdentities = nextIdentities
         let bookmarks = visibleBookmarks().filter { $0.matches(query: query, tag: filter.tag, readingState: filter.reading) }
         let all = russian ? "Все" : "All"
         var entries: [ForkMessageBookmarksEntry] = [
@@ -321,6 +363,9 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
             for (index, bookmark) in bookmarks.enumerated() {
                 entries.append(.bookmark(index, bookmark))
             }
+        }
+        if recentOnly {
+            entries.append(.recentScope(russian ? "До 100 недавних закладок. Полная библиотека доступна в Дополнениях → Закладки." : "Up to 100 recent bookmarks. The full library is in Extras → Bookmarks."))
         }
         let controllerState = ItemListControllerState(
             presentationData: ItemListPresentationData(presentationData),
