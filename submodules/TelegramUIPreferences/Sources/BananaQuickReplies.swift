@@ -55,12 +55,12 @@ public enum BananaQuickReplyStore {
     /// Bounded visual row with a stable ordinal and tail context; full contents
     /// are always available to VoiceOver and in the confirmation sheet.
     public static func requiresPreview(_ text: String) -> Bool {
-        return text.count > 80
+        return text.count > 80 || text.rangeOfCharacter(from: .newlines) != nil || text.contains("\t")
     }
 
     public static func previewTitle(text: String, index: Int) -> String {
-        let singleLine = text.replacingOccurrences(of: "\n", with: " ")
-        let body = requiresPreview(text) ? String(singleLine.prefix(55)) + "…" + String(singleLine.suffix(20)) : singleLine
+        let singleLine = text.components(separatedBy: .newlines).joined(separator: " ↵ ").replacingOccurrences(of: "\t", with: " ⇥ ")
+        let body = singleLine.count > 80 ? String(singleLine.prefix(55)) + "…" + String(singleLine.suffix(20)) : singleLine
         return "\(index + 1). " + body
     }
 

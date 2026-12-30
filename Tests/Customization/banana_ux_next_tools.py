@@ -40,6 +40,12 @@ precondition(BananaQuickReplyStore.previewTitle(text: longB, index: 1).contains(
 precondition(BananaQuickReplyStore.fullAccessibilityTitle(text: longA, index: 0) == "1. " + longA)
 precondition(BananaQuickReplyStore.requiresPreview(longA))
 precondition(!BananaQuickReplyStore.requiresPreview("short"))
+for multiline in ["A\nB", "A\rB", "A\u{2028}B", "A\u{2029}B", "A\tB"] {
+    precondition(BananaQuickReplyStore.requiresPreview(multiline))
+    precondition(BananaQuickReplyStore.previewTitle(text: multiline, index: 0) != BananaQuickReplyStore.previewTitle(text: "A B", index: 0))
+    precondition(BananaQuickReplyStore.fullAccessibilityTitle(text: multiline, index: 0) == "1. " + multiline)
+}
+
 precondition(BananaQuickReplyStore.add(text: "   ", accountId: 1, defaults: defaults) == nil)
 let first = BananaQuickReplyStore.add(text: " Hello ", accountId: 1, defaults: defaults)!
 precondition(first.text == "Hello")
