@@ -17,6 +17,16 @@ def block(path, marker):
 folders_source = "submodules/TelegramUI/Components/ChatList/ChatListV2Model/Sources/ChatListV2Folders.swift"
 folder_model = (ROOT / folders_source).read_text().split("/// The pages that exist:")[0].replace("import CoreGraphics", "")
 dedup = block("submodules/TelegramCore/Sources/TelegramEngine/Peers/RecentPeers.swift", "private func uniqueRankedRecentBots")
+folder_storage = block("submodules/TelegramUIPreferences/Sources/ForkExtrasSettings.swift", "public enum ForkLastChatListFilter")
+storage_stubs = """
+public enum EnginePeer {
+    public struct Id {
+        let value: Int64
+        func toInt64() -> Int64 { value }
+    }
+}
+"""
+
 base = "submodules/TelegramUI/Components/PeerInfo/"
 members = block(base + "PeerInfoPanes/Sources/Panes/PeerInfoMembersPane.swift", "public func updateIslandMaskColor")
 groups = block(base + "PeerInfoPanes/Sources/Panes/PeerInfoGroupsInCommonPaneNode.swift", "public func updateIslandMaskColor")
@@ -51,6 +61,24 @@ class MediaPane {
     var followsLayoutPresentationData = true
     MEDIA
 }
+
+let suite = "BananaGram-folder-test-" + UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
+let accountA = EnginePeer.Id(value: 1001)
+let accountB = EnginePeer.Id(value: 1002)
+precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: accountA, defaults: defaults) == nil)
+ForkLastChatListFilter.setStoredId(0, accountPeerId: accountA, defaults: defaults)
+precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: accountA, defaults: defaults) == 0)
+precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: accountB, defaults: defaults) == nil)
+ForkLastChatListFilter.setStoredId(12, accountPeerId: accountB, defaults: defaults)
+precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: accountB, defaults: defaults) == 12)
+precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: accountA, defaults: defaults) == 0)
+defaults.set(0, forKey: "ForkExtras.lastChatListFilterId")
+let accountC = EnginePeer.Id(value: 1003)
+precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: accountC, defaults: defaults) == 0)
+precondition(defaults.object(forKey: "ForkExtras.lastChatListFilterId") == nil)
+precondition(ForkLastChatListFilter.storedIdIfPresent(accountPeerId: EnginePeer.Id(value: 1004), defaults: defaults) == nil)
+defaults.removePersistentDomain(forName: suite)
 
 let raw: [ChatListV2FolderId] = [.filter(9), .all, .filter(12)]
 let free = chatListV2FolderOrder(items: raw, isPremium: false)
@@ -87,7 +115,7 @@ print("Folder default/restore and bot dedup passed; pane mask updates passed geo
 fixture = fixture.replace("MEMBERS", members).replace("GROUPS", groups).replace("MEDIA", media)
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "main.swift"
-    path.write_text(folder_model + "\n" + dedup + "\n" + fixture)
+    path.write_text(folder_model + "\n" + dedup + "\n" + storage_stubs + "\n" + folder_storage + "\n" + fixture)
     binary = Path(tmp) / "check"
     subprocess.run(["swiftc", str(path), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

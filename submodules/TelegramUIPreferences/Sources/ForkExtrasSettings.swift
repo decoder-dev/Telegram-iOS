@@ -1432,29 +1432,33 @@ public enum ForkLastChatListFilter {
         return "ForkExtras.lastChatListFilterId.\(accountPeerId.toInt64())"
     }
     
-    /// `0` = All Chats, otherwise the folder id.
-    public static func storedId(accountPeerId: EnginePeer.Id) -> Int32 {
+    /// nil = no explicit choice yet; zero = an explicitly saved All Chats selection.
+    public static func storedIdIfPresent(accountPeerId: EnginePeer.Id, defaults: UserDefaults = .standard) -> Int32? {
         let accountKey = key(accountPeerId: accountPeerId)
-        if UserDefaults.standard.object(forKey: accountKey) != nil {
-            return Int32(clamping: UserDefaults.standard.integer(forKey: accountKey))
+        if defaults.object(forKey: accountKey) != nil {
+            return Int32(clamping: defaults.integer(forKey: accountKey))
         }
-        // One-shot migrate the pre-account-scoped value so a single-account install keeps its folder.
-        if UserDefaults.standard.object(forKey: legacyKey) != nil {
-            let migrated = Int32(clamping: UserDefaults.standard.integer(forKey: legacyKey))
-            UserDefaults.standard.set(Int(migrated), forKey: accountKey)
-            UserDefaults.standard.removeObject(forKey: legacyKey)
+        // One-shot migrate the pre-account-scoped value, including an explicit zero.
+        if defaults.object(forKey: legacyKey) != nil {
+            let migrated = Int32(clamping: defaults.integer(forKey: legacyKey))
+            defaults.set(Int(migrated), forKey: accountKey)
+            defaults.removeObject(forKey: legacyKey)
             return migrated
         }
-        return 0
+        return nil
     }
-    
-    public static func setStoredId(_ id: Int32, accountPeerId: EnginePeer.Id) {
+
+    /// Legacy callers that treat a missing value as All Chats keep the old contract.
+    public static func storedId(accountPeerId: EnginePeer.Id) -> Int32 {
+        return storedIdIfPresent(accountPeerId: accountPeerId) ?? 0
+    }
+
+    public static func setStoredId(_ id: Int32, accountPeerId: EnginePeer.Id, defaults: UserDefaults = .standard) {
         let accountKey = key(accountPeerId: accountPeerId)
-        let current = storedId(accountPeerId: accountPeerId)
-        guard current != id else {
+        guard storedIdIfPresent(accountPeerId: accountPeerId, defaults: defaults) != id else {
             return
         }
-        UserDefaults.standard.set(Int(id), forKey: accountKey)
+        defaults.set(Int(id), forKey: accountKey)
     }
 }
 

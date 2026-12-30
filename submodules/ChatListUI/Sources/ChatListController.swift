@@ -4166,9 +4166,17 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             let firstItemEntryId = resolvedItems.first?.id ?? .all
             
             var rememberedEntryId: ChatListFilterTabEntryId?
-            if ForkExtrasHotFlags.rememberLastFolder {
-                let storedId = ForkLastChatListFilter.storedId(accountPeerId: strongSelf.context.account.peerId)
-                rememberedEntryId = storedId == 0 ? .all : .filter(storedId)
+            if ForkExtrasHotFlags.rememberLastFolder, !strongSelf.initializedFilters,
+               let storedId = ForkLastChatListFilter.storedIdIfPresent(accountPeerId: strongSelf.context.account.peerId) {
+                let candidate: ChatListFilterTabEntryId = storedId == 0 ? .all : .filter(storedId)
+                let folderTabs = resolvedItems.filter { entry in
+                    if case .filter = entry.id { return true }
+                    return false
+                }
+                let eligible = candidate == .all || isPremium == true || (folderTabs.firstIndex(where: { $0.id == candidate }).map { $0 < Int(limits.maxFoldersCount) } ?? false)
+                if eligible && resolvedItems.contains(where: { $0.id == candidate }) {
+                    rememberedEntryId = candidate
+                }
             }
             var selectedEntryId = !strongSelf.initializedFilters ? (rememberedEntryId ?? firstItemEntryId) : strongSelf.chatListDisplayNode.mainContainerNode.currentItemFilter
             var resetCurrentEntry = false

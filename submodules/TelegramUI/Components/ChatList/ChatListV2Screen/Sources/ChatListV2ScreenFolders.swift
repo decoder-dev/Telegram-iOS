@@ -79,8 +79,8 @@ extension ChatListV2Screen {
             let folders = ChatListV2FolderState(order: order, filters: filters, tabEntries: tabEntries, limit: filtersLimit)
             var remembered: ChatListV2FolderId?
             var canOpenRemembered = false
-            if !wasInitialized, ForkExtrasHotFlags.rememberLastFolder, case .chatList(groupId: .root) = self.location {
-                let storedId = ForkLastChatListFilter.storedId(accountPeerId: accountPeerId)
+            if !wasInitialized, ForkExtrasHotFlags.rememberLastFolder, case .chatList(groupId: .root) = self.location,
+               let storedId = ForkLastChatListFilter.storedIdIfPresent(accountPeerId: accountPeerId) {
                 let id: ChatListV2FolderId = storedId == 0 ? .all : .filter(storedId)
                 remembered = id
                 // A saved Premium-only folder does not bypass the real free-account limit.
