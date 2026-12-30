@@ -1437,6 +1437,70 @@ def ux_next_menu_action(sim, title):
                       "--end-x",str(round(x+w/2)),"--end-y",str(round(end_y)),"--duration","0.4")
 
 
+def ux_next_reminder_roundtrip(sim, row):
+    """Schedule/cancel a 1h OS notification only within the workflow-created disposable fixture."""
+    if os.environ.get("BANANA_QA_CREATED_UDID") != sim.udid:
+        raise AssertionError("Reminder scenario requires explicit workflow-created disposable simulator")
+    remind=has_label("Remind Me")
+    change=has_label("Change Reminder")
+    cancel=has_label("Cancel Reminder")
+    scheduled=has_text("Reminder Scheduled.")
+    failed=has_text("Could not schedule reminder")
+    allow=has_label("Allow")
+    def select_row():
+        sim.tap("open exact Reply Later bookmark for reminder",row)
+        return sim.wait("reminder state on that bookmark",lambda n: remind(n) or change(n))
+    try:
+        if change(select_row()):
+            # An infrastructure retry can leave a prior synthetic reminder.
+            # Cancel only the fixture's explicitly selected bookmark.
+            sim.tap("cancel interrupted fixture reminder",cancel)
+            sim.wait("fixture bookmark restored",row)
+            if not remind(select_row()):
+                raise AssertionError("Interrupted fixture reminder was not canceled")
+        sim.tap("explicitly choose Remind Me",remind)
+        sim.tap("choose 1 hour without waiting or firing",has_label("In 1 Hour"))
+        item=sim.wait("OS authorization or schedule result",lambda n: scheduled(n) or failed(n) or allow(n),timeout=60)
+        if allow(item):
+            nodes=list(descendants(sim.screen()))
+            if not any(has_text("Notifications")(n) for n in nodes):
+                raise AssertionError("Refusing to allow an unrelated permission")
+            sim.tap("allow notifications on this disposable simulator only",allow)
+            item=sim.wait("actual OS add completion",lambda n: scheduled(n) or failed(n),timeout=60)
+        if not scheduled(item):
+            raise AssertionError("OS did not accept the explicit fixture reminder")
+        sim.snapshot(f"{sim.appearance}-reply-later-reminder-scheduled")
+        sim.tap("acknowledge OS result",has_label("OK"))
+        sim.wait("bookmark after scheduling",row)
+        if not change(select_row()):
+            raise AssertionError("Accepted reminder not shown as active")
+        sim.wait("active reminder can be cancelled",cancel)
+        sim.tap("cancel exact fixture reminder",cancel)
+        sim.wait("bookmark after cancel",row)
+        if not remind(select_row()):
+            raise AssertionError("Canceled reminder still active")
+        sim.wait("no stale Cancel Reminder action",cancel,absent=True,required=remind)
+        sim.snapshot(f"{sim.appearance}-reply-later-reminder-canceled")
+        # Keep the exact bookmark action sheet open for the subsequent
+        # original-message jump and Done assertions.
+    except Exception:
+        # Best-effort local cleanup, never mask the original assertion/OS error.
+        # If simulator is shut down the workflow still destroys the disposable device.
+        try:
+            sim.launch_screen("bookmarks",sim.appearance)
+            sim.tap("cleanup Later filter",has_label("Status"))
+            sim.tap("cleanup filter Later",has_label("Later"))
+            sim.wait("cleanup synthetic bookmark",row)
+            state=select_row()
+            if change(state):
+                sim.tap("cleanup exact fixture pending reminder",cancel)
+            else:
+                sim.tap("dismiss cleanup reminder menu",has_label("Cancel"))
+        except (AssertionError,RuntimeError,subprocess.TimeoutExpired) as cleanup:
+            print(f"Fixture reminder cleanup interrupted: {cleanup}",flush=True)
+        raise
+
+
 def reply_later_preserves_draft(sim):
     sim.launch_screen("extras:messagesMore", sim.appearance)
     before = ux_next_toggle(sim,"Message Bookmarks with Tags",True)
@@ -1471,7 +1535,7 @@ def reply_later_preserves_draft(sim):
     row = lambda n: has_label("Мария Козлова",prefix=True)(n) and has_text(snippet)(n)
     sim.wait("exact marked bookmark in Later",row)
     sim.snapshot(f"{sim.appearance}-reply-later-bookmark")
-    sim.tap("open saved Reply Later message",row)
+    ux_next_reminder_roundtrip(sim,row)
     sim.tap("go to original",has_label("Go to message"))
     sim.wait("correct destination",lambda n: TITLE(n) and has_text("Мария Козлова")(n))
     ux_next_require_exact_draft(sim,draft)

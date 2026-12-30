@@ -101,7 +101,7 @@ def check(read, expected_commit, suite):
                 shot("interactions/"+appearance+"-"+name+".png")
     if suite == "ux-next":
         for appearance in ("light", "dark"):
-            for name in ("simple-settings-hub", "simple-settings-restored", "reply-later-bookmark", "reply-later-done",
+            for name in ("simple-settings-hub", "simple-settings-restored", "reply-later-bookmark", "reply-later-done", "reply-later-reminder-scheduled", "reply-later-reminder-canceled",
                          "banana-search-literal", "banana-search-filtered", "quick-reply-draft", "quick-reply-removed",
                          "focus-unread", "focus-drafts"):
                 shot("interactions/"+appearance+"-"+name+".png")
