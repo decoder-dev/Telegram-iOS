@@ -28,13 +28,13 @@ workflows:
       - artifacts/*.sha256
       - release-build.log
 
-  bananagram-sim-qa:
+  bananagram-sim-qa: &sim_qa
     name: BananaGram Simulator QA
     instance_type: mac_mini_m4
     # Codemagic caps max_build_duration at 120 for this plan.
     max_build_duration: 120
     # Shrink the clone: recent tip builds hit GitHub early-EOF / 443 flakes on depth 50.
-    environment:
+    environment: &sim_qa_environment
       xcode: "26.6"
       vars:
         CM_CLONE_DEPTH: "1"
@@ -70,3 +70,38 @@ workflows:
       - qa-artifacts/interactions/*-forward-to-user.mp4
       - qa-artifacts/interactions/*-attachment-picker.mp4
       - qa-artifacts/interactions/*-customization.mp4
+      - qa-artifacts/status.txt
+      - qa-artifacts/commit.txt
+      - qa-artifacts/phase.txt
+      - qa-artifacts/shard-provenance.json
+      - qa-artifacts/preflight.log
+      - qa-artifacts/interactions.log
+
+  # Separate native builds of the same immutable commit. No artifact URL,
+  # secrets or API environment override needed. The full workflow above remains.
+  bananagram-sim-qa-static:
+    <<: *sim_qa
+    name: BananaGram Simulator QA Static and Device Layouts
+    environment:
+      <<: *sim_qa_environment
+      vars:
+        CM_CLONE_DEPTH: "1"
+        BANANA_QA_PHASE: static
+
+  bananagram-sim-qa-light:
+    <<: *sim_qa
+    name: BananaGram Simulator QA Light Interactions
+    environment:
+      <<: *sim_qa_environment
+      vars:
+        CM_CLONE_DEPTH: "1"
+        BANANA_QA_PHASE: light
+
+  bananagram-sim-qa-dark:
+    <<: *sim_qa
+    name: BananaGram Simulator QA Dark Interactions
+    environment:
+      <<: *sim_qa_environment
+      vars:
+        CM_CLONE_DEPTH: "1"
+        BANANA_QA_PHASE: dark

@@ -12,6 +12,20 @@ export BAZEL_DISK_CACHE_MAX_SIZE="${BAZEL_DISK_CACHE_MAX_SIZE:-1800M}"
 export BAZEL_REPO_CACHE_MAX_SIZE="${BAZEL_REPO_CACHE_MAX_SIZE:-700M}"
 export SIM_CONFIGURATION=debug_sim_arm64
 QA_OUT="${QA_OUT:-qa-artifacts}"
+QA_PHASE="${BANANA_QA_PHASE:-full}"
+case "$QA_PHASE" in full|static|light|dark) ;; *) echo "Invalid QA phase" >&2; exit 2 ;; esac
+# Each bounded shard must fail rather than claim success when time runs out.
+# Leave ~20 minutes of script-time headroom for final ZIP/upload; the scheduler's
+# independent 120-minute limit can still interrupt an exceptionally slow build.
+if [ "$QA_PHASE" != full ]; then
+  export BANANA_QA_DEADLINE_EPOCH="$(( $(date +%s) + 6000 ))"
+fi
+check_qa_budget() {
+  if [ -n "${BANANA_QA_DEADLINE_EPOCH:-}" ] && [ "$(date +%s)" -ge "$BANANA_QA_DEADLINE_EPOCH" ]; then
+    echo "QA shard soft deadline exceeded; preserve partial evidence, do not pass." >&2
+    return 1
+  fi
+}
 mkdir -p "$BAZEL_CACHE_DIR" "$BAZEL_REPO_CACHE" "$LIBXRAY_CACHE" "$QA_OUT/screens" "$QA_OUT/navigation" artifacts
 python3 build-system/prune_bazel_caches.py "$BAZEL_CACHE_DIR" "$BAZEL_DISK_CACHE_MAX_SIZE"
 python3 build-system/prune_bazel_caches.py "$BAZEL_REPO_CACHE" "$BAZEL_REPO_CACHE_MAX_SIZE"
@@ -19,6 +33,14 @@ python3 build-system/prune_bazel_caches.py "$BAZEL_REPO_CACHE" "$BAZEL_REPO_CACH
 APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')"
 BUILD_NUMBER="${PROJECT_BUILD_NUMBER:-${BUILD_NUMBER:-0}}"
 git rev-parse HEAD > "$QA_OUT/commit.txt"
+printf '%s\n' "$QA_PHASE" > "$QA_OUT/phase.txt"
+actual_commit="$(cat "$QA_OUT/commit.txt")"
+if [ -n "${CM_COMMIT:-}" ] && [ "$actual_commit" != "$CM_COMMIT" ]; then
+  echo "Checked-out commit does not match Codemagic CM_COMMIT" >&2; exit 1
+fi
+if [ -n "${BANANA_QA_EXPECTED_COMMIT:-}" ] && [ "$actual_commit" != "$BANANA_QA_EXPECTED_COMMIT" ]; then
+  echo "Checked-out commit does not match requested QA candidate" >&2; exit 1
+fi
 # Preserve partial evidence on early build or capture errors, too. Keep the failing exit code.
 qa_stage=setup
 active_recorder=""
@@ -54,7 +76,11 @@ finish_qa() {
   printf 'stage=%s\nstatus=%s\n' "$qa_stage" "$status" > "$QA_OUT/status.txt"
   python3 build-system/prune_bazel_caches.py "$BAZEL_CACHE_DIR" "$BAZEL_DISK_CACHE_MAX_SIZE" || true
   python3 build-system/prune_bazel_caches.py "$BAZEL_REPO_CACHE" "$BAZEL_REPO_CACHE_MAX_SIZE" || true
-  ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-sim-qa.zip"
+  if [ "$QA_PHASE" = full ]; then
+    ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-sim-qa.zip"
+  else
+    ZIP_NAME="BananaGram-$APP_VERSION-$BUILD_NUMBER-$QA_PHASE-sim-qa.zip"
+  fi
   (
     cd "$QA_OUT"
     zip -q -r -n .mp4:.png "../artifacts/$ZIP_NAME" .
@@ -87,6 +113,19 @@ python3 -u build-system/Make/Make.py \
   --configuration="$SIM_CONFIGURATION" \
   --disableExtensions \
   2>&1 | tee "$QA_OUT/simulator-build.log"
+
+# Bind per-shard evidence to the source, actual freshly built archive and
+# independent native builder. Binary hashes may differ between rebuilds.
+if [ "$QA_PHASE" != full ]; then
+  test -n "${CM_BUILD_ID:-}"
+  ipa_sha="$(shasum -a 256 bazel-bin/Telegram/Telegram.ipa | awk '{print $1}')"
+  python3 - "$QA_OUT/shard-provenance.json" "$actual_commit" "$QA_PHASE" "$CM_BUILD_ID" "$ipa_sha" <<'PYPROVENANCE'
+import json,sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(json.dumps(dict(commit=sys.argv[2],phase=sys.argv[3],buildId=sys.argv[4],ipaSha256=sys.argv[5]))+"\n")
+PYPROVENANCE
+fi
+check_qa_budget
 
 # --- Boot a plain numbered iPhone on the newest available iOS runtime ---
 RUNTIMES="$(xcrun simctl list runtimes -j)"
@@ -216,6 +255,31 @@ wait_for_marker ui-test-login.done 180
 sleep 2
 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
 
+# The interaction driver already reseeds each isolated scenario. Give both
+# appearance shards the same fixture and actual gallery image; don't run static
+# palettes first. The default full path below retains its original ordering.
+run_interaction_phase() {
+  local interaction_status=0
+  check_qa_budget || return $?
+  df -h "$QA_OUT" > "$QA_OUT/disk-before.txt" || return $?
+  qa_stage=interactions
+  touch "$QA_OUT/interactions-started" || return $?
+  bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$QA_OUT" || interaction_status=$?
+  df -h "$QA_OUT" > "$QA_OUT/disk-after.txt" || return $?
+  echo "$interaction_status" > "$QA_OUT/interaction-status.txt" || return $?
+  return "$interaction_status"
+}
+if [ "$QA_PHASE" = light ] || [ "$QA_PHASE" = dark ]; then
+  xcrun simctl ui "$UDID" content_size large
+  xcrun simctl ui "$UDID" increase_contrast disabled
+  export BANANA_QA_APPEARANCE="$QA_PHASE"
+  run_interaction_phase
+  if [ "$QA_PHASE" = light ]; then expected=46; else expected=45; fi
+  jq -e --argjson expected "$expected" 'type == "array" and length == $expected and all(.[]; .passed == true and .failure == null)' "$QA_OUT/interactions/results.json" >/dev/null
+  qa_stage=complete
+  exit 0
+fi
+
 # The same route can appear in both the priority and palette passes.
 # Reuse only evidence produced during this run.
 : > "$QA_OUT/captures.txt"
@@ -298,6 +362,7 @@ capture_once() {
 }
 
 capture() {
+  check_qa_budget
   local appearance="$1" theme="$2" target="$3" name status state system
   name="$(echo "$target" | sed -E 's#^url:##; s#^tg://##; s#[^A-Za-z0-9]+#-#g; s#-+$##')"
   if grep -Fxq "$appearance-$name" "$QA_OUT/captures.txt"; then return 0; fi
@@ -350,6 +415,7 @@ capture_device_layouts() {
   devices="$(echo "$RUNTIMES" | jq -e --arg runtime "$RUNTIME" '.runtimes[] | select(.identifier == $runtime) | .supportedDeviceTypes')"
   xcrun simctl shutdown "$UDID"
   for layout in narrow tablet; do
+    check_qa_budget
     qa_stage="boot-$layout"
     if [ "$layout" = narrow ]; then
       model="$(echo "$devices" | jq -er '[.[] | select(.name | test("^iPhone (SE|1[23] mini|1[234]$|16e$|17e$)"))] | sort_by(if .name | contains("SE") then 0 elif .name | contains("mini") then 1 else 2 end) | first | .identifier')"
@@ -483,14 +549,17 @@ verify_screens() {
 }
 verify_screens
 
-# Preserve the full evidence bundle even if a touch test fails.
-df -h "$QA_OUT" > "$QA_OUT/disk-before.txt"
-qa_stage=interactions
-touch "$QA_OUT/interactions-started"
+# Static shard completes all layouts even when an independent UI shard fails.
+if [ "$QA_PHASE" = static ]; then
+  capture_device_layouts
+  verify_screens
+  qa_stage=complete
+  exit 0
+fi
+
+# Preserve the original full workflow, including its failure exit status.
 interaction_status=0
-bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$QA_OUT" || interaction_status=$?
-df -h "$QA_OUT" > "$QA_OUT/disk-after.txt"
-echo "$interaction_status" > "$QA_OUT/interaction-status.txt"
+run_interaction_phase || interaction_status=$?
 if [ "$interaction_status" -eq 0 ]; then
   jq -e 'type == "array" and length > 0 and all(.[]; .passed == true)' "$QA_OUT/interactions/results.json" >/dev/null
   capture_device_layouts

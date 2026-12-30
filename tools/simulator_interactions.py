@@ -2042,6 +2042,9 @@ def simulator_stopped(failure):
 
 
 def run_test(sim, test, appearance, screen=None):
+    deadline=os.environ.get("BANANA_QA_DEADLINE_EPOCH")
+    if deadline and time.time()>=int(deadline):
+        raise RuntimeError("QA shard soft deadline reached; unfinished scenarios are not a pass")
     sim.appearance = appearance
     name = f"{appearance}-{test.__name__.replace('_', '-')}"
     print(f"RUN {name}", flush=True)

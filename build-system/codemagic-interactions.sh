@@ -19,7 +19,9 @@ case "${BANANA_QA_SCOPE:-release}" in
   round-video) scope_args=(--scenarios round_video_playback) ;;
   *) echo "Unknown QA scope" >&2; exit 2 ;;
 esac
+appearance="${BANANA_QA_APPEARANCE:-both}"
+case "$appearance" in both|light|dark) ;; *) echo "Invalid QA appearance" >&2; exit 2 ;; esac
 printf '%s\n' "${scope_args[*]}" > "$QA_OUT/interaction-scope.txt"
 BANANA_QA_CREATED_UDID="$UDID" python3 tools/simulator_interactions.py \
   --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
-  --output "$QA_OUT/interactions" --appearance both "${scope_args[@]}" 2>&1 | tee "$QA_OUT/interactions.log"
+  --output "$QA_OUT/interactions" --appearance "$appearance" "${scope_args[@]}" 2>&1 | tee "$QA_OUT/interactions.log"
