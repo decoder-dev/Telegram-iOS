@@ -615,7 +615,7 @@ public func makeDefaultDarkTintedPresentationTheme(extendingThemeReference: Pres
         inputTextColor: UIColor(rgb: 0xffffff),
         inputPlaceholderTextColor: readableSearchSecondary,
         inputIconColor: readableSearchSecondary,
-        inputClearButtonColor: readableListControl,
+        inputClearButtonColor: readableSearchSecondary,
         separatorColor: additionalBackgroundColor
     )
 

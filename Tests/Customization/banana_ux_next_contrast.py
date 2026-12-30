@@ -19,6 +19,7 @@ for role in ('sectionHeaderTextColor: mainFreeTextColor', 'freeTextColor: mainFr
 assert theme.count('readableThemeColor(on: listSurface, minimumRatio: 4.5)') >= 6
 assert theme.count('readableThemeColor(on: listSurface, minimumRatio: 3.0)') == 2
 assert theme.count('unreadBadgeActiveBackgroundColor: accentColor') == 2
+assert theme.count('inputClearButtonColor: readableSearchSecondary') == 2
 
 def mix(a,b,t):
     return tuple(x*(1-t)+y*t for x,y in zip(a,b))
@@ -62,9 +63,10 @@ for rgb in itertools.product((0,.05,.18,.33,.52,.7,.85,1),repeat=3):
 # high-contrast treatment also covers linear-light blending.
 assert 'expandedTitleScrimNode.isUserInteractionEnabled = false' in profile
 assert 'expandedTitleScrimGradient.colors = [clear, solid, solid, clear]' in profile
-assert 'highContrast ? 0.84 : 0.68' in profile
+assert 'highContrast ? 0.88 : 0.83' in profile
 assert 'textMaxY - textMinY' in profile
 assert profile.count('expandedTitleScrimNode, alpha: 0.0')==2
-assert ratio((1,1,1),(.32,.32,.32))>=4.5
-assert 1.05/(.16+.05)>=4.5
+assert ratio((1,1,1),(.17,.17,.17))>=4.5
+assert 1.05/(.17+.05)>=4.5
+assert 1.05/(.12+.05)>=4.5
 print('Tinted dark semantic roles, 512 RGB accent combinations, composited alpha and profile title scrim contracts passed (UIKit/rendering unverified).')

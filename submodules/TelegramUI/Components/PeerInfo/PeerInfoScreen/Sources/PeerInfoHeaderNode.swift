@@ -2359,7 +2359,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     CATransaction.setDisableActions(true)
                     if self.expandedTitleScrimHighContrast != highContrast {
                         self.expandedTitleScrimHighContrast = highContrast
-                        let opacity: CGFloat = highContrast ? 0.84 : 0.68
+                        let opacity: CGFloat = highContrast ? 0.88 : 0.83
                         let solid = UIColor(white: 0.0, alpha: opacity).cgColor
                         let clear = UIColor(white: 0.0, alpha: 0.0).cgColor
                         self.expandedTitleScrimGradient.colors = [clear, solid, solid, clear]

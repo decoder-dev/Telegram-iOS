@@ -96,6 +96,10 @@ final class LiquidThemeTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(ratio(nav.buttonColor, bar), 4.5)
             XCTAssertGreaterThanOrEqual(ratio(nav.secondaryTextColor, bar), 4.5)
             XCTAssertGreaterThanOrEqual(ratio(theme.rootController.tabBar.selectedTextColor, bar), 4.5)
+            let search = theme.rootController.navigationSearchBar
+            let searchSurface = bar.mixedWith(.white, alpha: 0.1)
+            XCTAssertGreaterThanOrEqual(ratio(search.inputPlaceholderTextColor, searchSurface), 4.5)
+            XCTAssertGreaterThanOrEqual(ratio(search.inputClearButtonColor, searchSurface), 3.0)
             let badge = theme.chatList
             XCTAssertGreaterThanOrEqual(ratio(badge.unreadBadgeActiveTextColor, badge.unreadBadgeActiveBackgroundColor), 4.5)
         }
