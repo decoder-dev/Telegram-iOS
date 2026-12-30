@@ -569,6 +569,7 @@ private enum ForkExtrasLocalizedString {
 }
 
 private enum ForkExtrasDestination: Equatable {
+    case focusQueue
     case tabSearch
     case proxy
     case security
@@ -593,6 +594,7 @@ private enum ForkExtrasDestination: Equatable {
 }
 
 private final class ForkExtrasControllerArguments {
+    let updateSimpleMode: (Bool) -> Void
     let updateGhostModeMaster: (Bool) -> Void
     let updateGhostReadOnInteract: (Bool) -> Void
     let openAccentSaturation: () -> Void
@@ -618,6 +620,7 @@ private final class ForkExtrasControllerArguments {
     let openIntChoice: (Int32) -> Void
 
     init(
+        updateSimpleMode: @escaping (Bool) -> Void,
         updateGhostModeMaster: @escaping (Bool) -> Void,
         updateGhostReadOnInteract: @escaping (Bool) -> Void,
         openAccentSaturation: @escaping () -> Void,
@@ -642,6 +645,7 @@ private final class ForkExtrasControllerArguments {
         openOutgoingPhotoQuality: @escaping () -> Void,
         openIntChoice: @escaping (Int32) -> Void
     ) {
+        self.updateSimpleMode = updateSimpleMode
         self.updateGhostModeMaster = updateGhostModeMaster
         self.updateGhostReadOnInteract = updateGhostReadOnInteract
         self.openAccentSaturation = openAccentSaturation
@@ -829,6 +833,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         return regroupedCategories.first(where: { category in category.groups.contains(where: { $0.contains(id) }) })?.focus
     }
 
+    case simpleMode(Bool)
     case hubAppearance
     case hubNinja
     case hubGhost
@@ -886,6 +891,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             switch destination {
             case .proxy: return ForkExtrasSection.proxy.rawValue
             case .security: return ForkExtrasSection.hub.rawValue
+            case .focusQueue: return ForkExtrasSection.hubCommunication.rawValue
             case .accountOrder: return ForkExtrasSection.hubLook.rawValue
             case .connectionCheck, .barkNotifications: return ForkExtrasSection.proxy.rawValue
             case .callRecordings: return ForkExtrasSection.calls.rawValue
@@ -901,7 +907,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             return ForkExtrasSection.hub.rawValue
         case .hubLookHeader, .hubAppearance, .hubChatList, .hubTabBar, .hubProfile:
             return ForkExtrasSection.hubLook.rawValue
-        case .hubCard:
+        case .hubCard, .simpleMode:
             return ForkExtrasSection.hubCard.rawValue
         case .connectionStatus:
             return ForkExtrasSection.connectionStatus.rawValue
@@ -942,6 +948,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
         case let .settingToggle(id, _, _, _, _): return id
         case let .settingFooter(id, _, _): return id
         case let .intChoice(id, _, _): return id
+        case .simpleMode: return 2701
         case .hubAppearance: return 1540
         case .hubNinja: return 0
         case .hubGhost: return 1
@@ -984,10 +991,11 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
     /// disappear (the regex filter rows) get inserted next to stale copies and are drawn twice.
     private static let positionOverrides: [Int32: Double] = [
         // Only the display order changes. Existing links keep their stable ids.
+        2701: -18.0,
         1996: -17.0,
         1998: -16.0, 1540: -15.0, 3: -14.0, 7: -13.0, 23: -12.0, 2100: -11.0,
         1997: -10.0, 2: -9.0, 1: -8.0, 1995: -7.0,
-        1999: -6.0, 4: -5.0, 0: -4.0, 8: -3.0, 5: -2.0,
+        1999: -6.0, 2702: -5.5, 4: -5.0, 0: -4.0, 8: -3.0, 5: -2.0,
         2109: 137.0,   // The Network page's connection card opens the page.
         2103: 144.3,
         2104: 144.5,
@@ -1056,6 +1064,7 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             // lead on from inside a page (Proxy, Connection check, the Messages and Media sub-pages) have none.
             case .security: icon = renderSettingsSymbolIcon(systemName: "checkmark.shield.fill", color: .systemGreen); detail = nil
             case .accountOrder: icon = renderSettingsSymbolIcon(systemName: "person.2.fill", color: .systemIndigo); detail = nil
+            case .focusQueue: icon = renderSettingsSymbolIcon(systemName: "tray.fill", color: .systemBlue); detail = nil
             case .proxy, .connectionCheck, .barkNotifications, .messageSending, .messageActions, .voiceAndRound, .messagesMore, .profileMore, .tabSearch, .messageMenu: icon = nil; detail = nil
             case .about: icon = renderSettingsSymbolIcon(systemName: "info.circle.fill", color: .systemGray); detail = nil
             case .deletedMessages, .callRecordings: icon = nil; detail = nil
@@ -1109,6 +1118,9 @@ private enum ForkExtrasEntry: ItemListNodeEntry {
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, text: description, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateAppearance(keyPath, value)
             }, tag: BananaSettingsItemTag(id: self.stableId))
+        case let .simpleMode(enabled):
+            let ru = ForkPresentationLanguage.prefersRussianStrings
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: ru ? "Простой режим настроек" : "Simple Settings", text: ru ? "Оставляет основные разделы. Все настройки сохраняются; поиск и избранное работают как прежде." : "Shows everyday sections. All preferences are retained; search and favorites still work.", value: enabled, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: arguments.updateSimpleMode)
         case .hubAppearance:
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.appearance, title: ForkPresentationLanguage.prefersRussianStrings ? "Оформление" : "Appearance", label: "", sectionId: self.section, style: .blocks, action: {
                 arguments.openCategory(.appearance)
@@ -1388,11 +1400,12 @@ private func forkIntChoiceLabel(_ options: [(String, Int32)], _ value: Int32) ->
     return options.first(where: { $0.1 == value })?.0 ?? ""
 }
 
-private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetchPublicMtProxy: Bool, showCallsTab: Bool, mediaInputSettings: MediaInputSettings, focus: ForkExtrasControllerFocus, contentSize: CGFloat = 17.0, accountPeerId: Int64? = nil, accountRecordId: Int64? = nil, connectionSummary: (viaProxy: Bool, detail: String)? = nil) -> [ForkExtrasEntry] {
+private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetchPublicMtProxy: Bool, showCallsTab: Bool, mediaInputSettings: MediaInputSettings, focus: ForkExtrasControllerFocus, contentSize: CGFloat = 17.0, accountPeerId: Int64? = nil, accountRecordId: Int64? = nil, connectionSummary: (viaProxy: Bool, detail: String)? = nil, simpleMode: Bool = false) -> [ForkExtrasEntry] {
     let category = focus.resolvedCategory
     if category == .top {
         // Keep existing item identifiers so search results and shared links still work.
-        return [
+        let hubEntries: [ForkExtrasEntry] = [
+            .simpleMode(simpleMode),
             .hubLookHeader,
             .hubAppearance,
             .hubChatList,
@@ -1404,12 +1417,14 @@ private func forkExtrasControllerEntries(settings: ForkExtrasSettings, autoFetch
             .hubGhost,
             .destination(1995, BananaSecurityStrings.title, .security),
             .hubCommunicationHeader,
+            .destination(2702, ForkPresentationLanguage.prefersRussianStrings ? "Фокус" : "Focus Queue", .focusQueue),
             .hubMessages,
             .hubNinja,
             .hubMedia,
             .hubNetwork,
             .destination(2380, ForkPresentationLanguage.prefersRussianStrings ? "О BananaGram" : "About BananaGram", .about),
         ]
+        return hubEntries.filter { BananaSimpleMode.includesHubItem($0.stableId, enabled: simpleMode) }
     }
 
     let russian = ForkPresentationLanguage.prefersRussianStrings
@@ -1960,7 +1975,12 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
         presentControllerImpl?(actionSheet)
     }
 
+    let simpleMode = ValuePromise<Bool>(BananaSimpleMode.isEnabled(accountId: context.account.id.int64), ignoreRepeated: true)
     let arguments = ForkExtrasControllerArguments(
+        updateSimpleMode: { enabled in
+            BananaSimpleMode.setEnabled(enabled, accountId: context.account.id.int64)
+            simpleMode.set(enabled)
+        },
         updateGhostModeMaster: { value in
             updateDisposable.set(updateForkExtrasSettingsInteractively(accountManager: context.sharedContext.accountManager) { current in
                 var updated = current
@@ -2157,6 +2177,7 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
             case .voiceAndRound: pushControllerImpl?(forkExtrasController(context: context, focus: .voiceAndRound))
             case .messagesMore: pushControllerImpl?(forkExtrasController(context: context, focus: .messagesMore))
             case .profileMore: pushControllerImpl?(forkExtrasController(context: context, focus: .profileMore))
+            case .focusQueue: pushControllerImpl?(bananaFocusQueueController(context: context))
             case .about: pushControllerImpl?(bananaAboutController(context: context))
             case .deletedMessages: pushControllerImpl?(messageSavingDeletedChatsController(context: context))
             case .barkNotifications:
@@ -2361,10 +2382,11 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
         previewSize,
         context.sharedContext.presentationData,
         forkExtrasSettings(accountManager: context.sharedContext.accountManager),
-        context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.proxySettings, ApplicationSpecificSharedDataKeys.callListSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings])
+        context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.proxySettings, ApplicationSpecificSharedDataKeys.callListSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings]),
+        simpleMode.get()
     )
     |> deliverOnMainQueue
-    |> map { contentSize, presentationData, settings, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { contentSize, presentationData, settings, sharedData, simpleMode -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let proxySettings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? .defaultSettings
         // The Network page shows how the app connects: the active proxy's kind and host (no secret, no password).
         let connectionSummary: (viaProxy: Bool, detail: String)
@@ -2384,7 +2406,7 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
         } else {
             connectionSummary = (false, ForkPresentationLanguage.prefersRussianStrings ? "Без прокси" : "No proxy")
         }
-        let entries = forkExtrasControllerEntries(settings: settings, autoFetchPublicMtProxy: proxySettings.autoFetchPublicMtProxy, showCallsTab: (sharedData.entries[ApplicationSpecificSharedDataKeys.callListSettings]?.get(CallListSettings.self) ?? .defaultSettings).showTab, mediaInputSettings: sharedData.entries[ApplicationSpecificSharedDataKeys.mediaInputSettings]?.get(MediaInputSettings.self) ?? .defaultSettings, focus: focus, contentSize: contentSize, accountPeerId: context.account.peerId.toInt64(), accountRecordId: context.account.id.int64, connectionSummary: connectionSummary)
+        let entries = forkExtrasControllerEntries(settings: settings, autoFetchPublicMtProxy: proxySettings.autoFetchPublicMtProxy, showCallsTab: (sharedData.entries[ApplicationSpecificSharedDataKeys.callListSettings]?.get(CallListSettings.self) ?? .defaultSettings).showTab, mediaInputSettings: sharedData.entries[ApplicationSpecificSharedDataKeys.mediaInputSettings]?.get(MediaInputSettings.self) ?? .defaultSettings, focus: focus, contentSize: contentSize, accountPeerId: context.account.peerId.toInt64(), accountRecordId: context.account.id.int64, connectionSummary: connectionSummary, simpleMode: simpleMode)
         let focusedSection: ItemListSectionId?
         switch focus {
         case .messageSaving:

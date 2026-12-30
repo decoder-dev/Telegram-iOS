@@ -107,11 +107,12 @@ private func bookmarkNavigateLocation(peer: EnginePeer, threadId: Int64?) -> Nav
 }
 
 /// Account-specific bookmarks, with independent tag/status facets and local text search.
-public func forkMessageBookmarksController(context: AccountContext) -> ViewController {
+public func forkMessageBookmarksController(context: AccountContext, initialReading: ForkMessageBookmark.ReadingState? = nil) -> ViewController {
     let russian = ForkPresentationLanguage.prefersRussianStrings
     let accountPeerId = context.account.peerId
-    let selectedFilter = ValuePromise<BookmarkFilter>(BookmarkFilter(), ignoreRepeated: true)
-    let currentFilter = Atomic<BookmarkFilter>(value: BookmarkFilter())
+    let initialFilter = BookmarkFilter(tag: nil, reading: initialReading)
+    let selectedFilter = ValuePromise<BookmarkFilter>(initialFilter, ignoreRepeated: true)
+    let currentFilter = Atomic<BookmarkFilter>(value: initialFilter)
     let searchQuery = ValuePromise<String>("", ignoreRepeated: true)
 
     func updateFilter(_ update: (inout BookmarkFilter) -> Void) {

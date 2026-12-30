@@ -4444,6 +4444,9 @@ func settingsSearchableItems(
                 present(.push, forkExtrasController(context: context, focus: focus))
             }))
         }
+        allItems.append(SettingsSearchableItem(id: "bananagram/focus", title: russian ? "Фокус" : "Focus Queue", alternate: ["important", "unread", "mentions", "drafts", "reply later", "важное", "непрочитанные", "упоминания", "черновики", "ответить позже"], icon: .appearance, breadcrumbs: [forkExtrasSettingsTitle(strings)], present: { context, _, present in
+            present(.push, bananaFocusQueueController(context: context))
+        }))
         allItems.append(SettingsSearchableItem(id: "bananagram/developer", title: forkDeveloperModeSettingsTitle(strings), alternate: [], icon: .appearance, breadcrumbs: [], present: { context, _, present in
             present(.push, context.sharedContext.makeDebugSettingsController(context: context))
         }))

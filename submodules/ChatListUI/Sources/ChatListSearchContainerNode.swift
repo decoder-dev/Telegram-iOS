@@ -391,6 +391,12 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                 return
             }
             
+            // Only a deliberate tap on the matching proposed category changes scope.
+            // Normal literal typing and the existing peer/date tokens are unaffected.
+            if let (suggestedFilter, residualQuery) = strongSelf.bananaSuggestedSearch(), filter == suggestedFilter {
+                strongSelf.search(filter: suggestedFilter, query: residualQuery)
+                return
+            }
             var key: ChatListSearchPaneKey?
             var date = strongSelf.currentSearchOptions.date
             var peer = strongSelf.currentSearchOptions.peer
@@ -550,6 +556,9 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             }
             var filteredFilters: [ChatListSearchFilter] = []
             if !hasPublicPosts {
+                if let (filter, _) = strongSelf.bananaSuggestedSearch() {
+                    filteredFilters.append(filter)
+                }
                 for filter in filters {
                     if case .date = filter, strongSelf.searchOptionsValue?.date == nil {
                         filteredFilters.append(filter)
@@ -734,6 +743,22 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         }
     }
     
+    private func bananaSuggestedSearch() -> (ChatListSearchFilter, String)? {
+        guard self.displaySearchFilters, case .chatList(groupId: .root) = self.location,
+              !self.peersFilter.contains(.onlyLocationResults),
+              let query = self.searchQueryValue, let result = BananaSearchParser.parse(query) else { return nil }
+        let filter: ChatListSearchFilter
+        switch result.category {
+        case .media: filter = .media
+        case .files: filter = .files
+        case .links: filter = .links
+        case .music: filter = .music
+        case .voice: filter = .voice
+        case .instantVideo: filter = .instantVideo
+        }
+        return (filter, result.query)
+    }
+
     override public func searchTextUpdated(text: String) {
         let searchQuery: String? = !text.isEmpty ? text : nil
 
@@ -741,8 +766,8 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             self.paneContainerNode.requestSelectPane(.chats)
         }
         
-        self.searchQuery.set(.single(searchQuery))
         self.searchQueryValue = searchQuery
+        self.searchQuery.set(.single(searchQuery))
         
         self.suggestedDates.set(.single(suggestDates(for: text, strings: self.presentationData.strings, dateTimeFormat: self.presentationData.dateTimeFormat)))
     }

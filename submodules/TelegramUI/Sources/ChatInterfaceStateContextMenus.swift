@@ -1209,6 +1209,75 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             })))
         }
 
+        // Local quick replies are inserted into the composer, never sent. The list is loaded only
+        // when the user opens it, and a stale menu callback cannot overwrite an edited draft.
+        if !isPinnedMessages, !isReplyThreadHead, data.canReply, canSendMessagesToChat(chatPresentationInterfaceState),
+           !chatPresentationInterfaceState.copyProtectionEnabled, !message.isCopyProtected(), message.id.namespace == Namespaces.Message.Cloud,
+           chatPresentationInterfaceState.interfaceState.editMessage == nil {
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.reply, text: ForkPresentationLanguage.prefersRussianStrings ? "Быстрый ответ" : "Quick Reply", icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reply"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, dismiss in
+                dismiss(.dismissWithoutContent)
+                let accountId = context.account.id.int64
+                let initialDraft = chatPresentationInterfaceState.interfaceState.composeInputState
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                let ru = ForkPresentationLanguage.prefersRussianStrings
+                let originalLocation = chatPresentationInterfaceState.chatLocation.normalized
+                func insert(_ reply: BananaQuickReply) {
+                    guard let activeChat = controllerInteraction.navigationController()?.viewControllers.last as? ChatControllerImpl,
+                          activeChat.context.account.id == context.account.id,
+                          activeChat.chatLocation.normalized == originalLocation,
+                          activeChat.presentationInterfaceState.interfaceState.editMessage == nil else { return }
+                    interfaceInteraction.updateTextInputStateAndMode { current, mode in
+                        guard current.content == initialDraft.content,
+                              let suffix = BananaQuickReplyStore.insertionSuffix(draft: current.inputText.string, template: reply.text) else { return (current, mode) }
+                        let range = NSRange(location: current.inputText.length, length: 0)
+                        return (current.replacingFlatRange(range, with: suffix), mode)
+                    }
+                }
+
+                let sheet = ActionSheetController(presentationData: presentationData)
+                let templates = BananaQuickReplyStore.templates(accountId: accountId)
+                var items: [ActionSheetItem] = [
+                    ActionSheetTextItem(title: ru ? "Вставьте готовый текст в черновик. Ничего не отправится." : "Insert a saved reply into the draft. Nothing is sent.")
+                ]
+                for template in templates {
+                    items.append(ActionSheetButtonItem(title: String(template.text.prefix(80)), action: { [weak sheet] in
+                        sheet?.dismissAnimated()
+                        insert(template)
+                    }))
+                }
+                if templates.count < BananaQuickReplyStore.maxCount {
+                    items.append(ActionSheetButtonItem(title: ru ? "Новый быстрый ответ" : "New Quick Reply", color: .accent, action: { [weak sheet] in
+                        sheet?.dismissAnimated()
+                        let prompt = promptController(context: context, text: ru ? "Сохранить и вставить быстрый ответ" : "Save and Insert Quick Reply", subtitle: ru ? "Текст останется в этом аккаунте; отправки не будет." : "The text is stored in this account. Nothing is sent.", value: nil, placeholder: ru ? "Текст быстрого ответа" : "Quick reply text", characterLimit: BananaQuickReplyStore.maxCharacters, apply: { value in
+                            if let value, let reply = BananaQuickReplyStore.add(text: value, accountId: accountId) {
+                                insert(reply)
+                            }
+                        })
+                        controllerInteraction.presentController(prompt, nil)
+                    }))
+                }
+                if !templates.isEmpty {
+                    items.append(ActionSheetButtonItem(title: ru ? "Управление ответами" : "Manage Replies", color: .accent, action: { [weak sheet] in
+                        sheet?.dismissAnimated()
+                        let manage = ActionSheetController(presentationData: presentationData)
+                        var removeItems: [ActionSheetItem] = [ActionSheetTextItem(title: ru ? "Выберите ответ для удаления." : "Choose a reply to remove.")]
+                        for template in templates {
+                            removeItems.append(ActionSheetButtonItem(title: String(template.text.prefix(80)), color: .destructive, action: { [weak manage] in
+                                BananaQuickReplyStore.remove(id: template.id, accountId: accountId)
+                                manage?.dismissAnimated()
+                            }))
+                        }
+                        manage.setItemGroups([ActionSheetItemGroup(items: removeItems), ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak manage] in manage?.dismissAnimated() })])])
+                        controllerInteraction.presentController(manage, nil)
+                    }))
+                }
+                sheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak sheet] in sheet?.dismissAnimated() })])])
+                controllerInteraction.presentController(sheet, nil)
+            })))
+        }
+
         if messages.count == 1, canStopOwnLiveLocation(message: message, timestamp: Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)) {
             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Map_StopLiveLocation, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/LocationOff"), color: theme.actionSheet.primaryTextColor)

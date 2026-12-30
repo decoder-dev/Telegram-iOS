@@ -105,7 +105,12 @@ for russian in [false,true] {
       precondition(!titled.isEmpty && !titled.contains(""),"No searchable titles: \(category)")
       if category == .tabBar { precondition(titled.contains(ForkPresentationLanguage.prefersRussianStrings ? "Вкладка «Звонки»" : "Calls Tab")) }
      }
-     if category == .top { precondition(ids == [1998,1540,3,7,23,2100,1997,2,1,1995,1999,4,0,8,5,2380]) }
+     if category == .top {
+      // Preserve every existing row; add the presentation-only switch and Focus Queue.
+      precondition(ids == [2701,1998,1540,3,7,23,2100,1997,2,1,1995,1999,2702,4,0,8,5,2380])
+      let simple = forkExtrasControllerEntries(settings: settings,autoFetchPublicMtProxy: false,showCallsTab: true,mediaInputSettings: media,focus: .top,simpleMode: true)
+      precondition(simple.map { $0.stableId } == [2701,1998,1540,3,1997,2,1995,1999,2702,4,8,5,2380])
+     }
      if category == .media {
       var values: [Int32:Bool]=[:]
       for entry in entries { if case let .musicPolicy(id,_,value)=entry { values[id]=value } }
@@ -153,7 +158,7 @@ for (accountId, value, label) in [(Int64(101), Int32(1), "SCAM"), (Int64(202), I
 print("Actual Extras factory: 576 preference/device/language combinations, unique ordered IDs, destinations and persisted audio values passed")
 """
     with tempfile.TemporaryDirectory(prefix='banana-menus-') as temp:
-        path=pathlib.Path(temp)/'main.swift';path.write_text(stubs+prefs+'\n'+media+'\n'+defs+'\n'+tests,encoding='utf-8')
+        path=pathlib.Path(temp)/'main.swift';path.write_text(stubs+prefs+'\n'+media+'\n'+read('submodules/TelegramUIPreferences/Sources/BananaSimpleMode.swift')+'\n'+defs+'\n'+tests,encoding='utf-8')
         subprocess.run(['swift','-swift-version','5',str(path)],check=True,timeout=120)
         for name in [EXTRAS,'submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift','submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift','submodules/SettingsUI/Sources/Data and Storage/DataAndStorageSettingsController.swift','submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift']:
             subprocess.run(['swiftc','-frontend','-parse',str(ROOT/name)],check=True,timeout=120)
