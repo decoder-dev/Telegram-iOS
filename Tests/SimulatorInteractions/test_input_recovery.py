@@ -12,7 +12,39 @@ class SimulatorInputTests(unittest.TestCase):
         top={"frame": {"x":16,"y":138,"width":370,"height":102}}
         low={"frame": {"x":16,"y":817,"width":370,"height":52}}
         self.assertEqual(switch_control_point(top,402,874),(339.5,189))
+        self.assertEqual(switch_control_point(top,402,874,hit="body"),(201,189))
         self.assertIsNone(switch_control_point(low,402,874))
+        self.assertIsNone(switch_control_point(low,402,874,hit="body"))
+
+    def test_qa98_switch_body_and_control_each_use_one_physical_touch_and_stable_state(self):
+        from tools import simulator_interactions as qa
+        def node(value):
+            return {"type":"Button","AXLabel":"Simple Settings","AXValue":value,"frame":{"x":16,"y":138,"width":370,"height":102}}
+        for hit,before,after,point in (("body","Off","On",(201,189)),("control","On","Off",(339.5,189))):
+            with self.subTest(hit=hit):
+                sim=Mock()
+                sim.screen.side_effect=[[node(before)],[node(after)]]
+                sim.wait.return_value=node(after)
+                with patch.object(qa,"ux_next_viewport",return_value=(0,0,402,874)),patch("time.sleep"):
+                    self.assertEqual(qa.ux_next_toggle(sim,"Simple Settings",after=="On",hit=hit),before=="On")
+                sim.tap_at.assert_called_once_with(*point)
+                self.assertEqual(sim.screen.call_count,2)
+
+    def test_qa98_switch_does_not_retry_missing_or_reverted_semantic_state(self):
+        from tools import simulator_interactions as qa
+        node={"type":"Button","AXLabel":"Simple Settings","AXValue":"Off","frame":{"x":16,"y":138,"width":370,"height":102}}
+        for timeout in (True,False):
+            with self.subTest(timeout=timeout):
+                sim=Mock()
+                sim.screen.side_effect=[[node],[node]]
+                if timeout:
+                    sim.wait.side_effect=AssertionError("confirmation timed out")
+                else:
+                    sim.wait.return_value=dict(node,AXValue="On")
+                with patch.object(qa,"ux_next_viewport",return_value=(0,0,402,874)),patch("time.sleep"):
+                    with self.assertRaises(AssertionError):
+                        qa.ux_next_toggle(sim,"Simple Settings",True,hit="body")
+                sim.tap_at.assert_called_once_with(201,189)
 
     def test_qa96_folder_menu_rejects_clipped_action_and_accepts_safe_44pt_rows(self):
         from tools.simulator_interactions import folder_menu_target

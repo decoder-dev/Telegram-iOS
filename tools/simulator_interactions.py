@@ -1422,16 +1422,21 @@ def ux_next_visible(sim, predicate):
     return lambda n: predicate(n) and 0 < frame(n)[0] + frame(n)[2] / 2 < width and 0 < frame(n)[1] + frame(n)[3] / 2 < height
 
 
-def switch_control_point(node,width,height):
+def switch_control_point(node,width,height,*,hit="control"):
     # ItemListSwitchItem's AX element is the whole row; actual UISwitch is
     # right inset 15pt, width ~63pt on the recorded iOS 26 glass layout.
     x,y,w,h=frame(node)
     if w<100 or h<44 or x<0 or x+w>width or y<100 or y+h>height-44:
         return None
+    if hit=="body":
+        # Row body is distinct from the switch track and actual 44pt+ target.
+        return (x+w/2,y+h/2)
+    if hit!="control":
+        raise ValueError("unknown physical switch hit target")
     return (x+w-46.5,y+h/2)
 
 
-def ux_next_toggle(sim, title, desired=None):
+def ux_next_toggle(sim, title, desired=None, *, hit="body"):
     """State must be exposed as a semantic AXValue, never inferred from a screenshot."""
     selector = has_label(title, prefix=True)
     def state(node):
@@ -1443,7 +1448,7 @@ def ux_next_toggle(sim, title, desired=None):
         _, _, width, height = ux_next_viewport(sim)
         nodes=list(descendants(sim.screen()))
         current=next((n for n in nodes if selector(n) and frame(n)[2]>0 and frame(n)[3]>0),None)
-        point=switch_control_point(current,width,height) if current is not None else None
+        point=switch_control_point(current,width,height,hit=hit) if current is not None else None
         if point is not None:
             break
         if i==5:
@@ -1457,8 +1462,14 @@ def ux_next_toggle(sim, title, desired=None):
         time.sleep(0.45)
     before = state(current)
     if desired is not None and before != desired:
+        # Exactly one physical touch. Do not replay a toggle that may already
+        # have been delivered, and do not proceed until the AX state is correct.
         sim.tap_at(*point)
-        sim.wait("confirmed switch " + title,lambda n: selector(n) and state(n)==desired)
+        sim.wait("confirmed switch " + title + " via " + hit,lambda n: selector(n) and state(n)==desired)
+        time.sleep(0.35)
+        settled=[n for n in descendants(sim.screen()) if selector(n) and frame(n)[2]>0 and frame(n)[3]>0]
+        if len(settled)!=1 or state(settled[0])!=desired:
+            raise AssertionError("Switch state was not stable after one physical "+hit+" tap: "+title)
     return before
 
 
@@ -1468,7 +1479,7 @@ def simple_settings_roundtrip(sim):
     sim.launch_screen("extras", sim.appearance)
     ux_next_toggle(sim, "Simple Settings", False)
     sim.wait("normal advanced Tab Bar destination", has_label("Tab Bar", prefix=True))
-    ux_next_toggle(sim, "Simple Settings", True)
+    ux_next_toggle(sim, "Simple Settings", True, hit="body")
     core = has_label("Appearance", prefix=True)
     sim.wait("appearance remains reachable", core)
     sim.wait("chat list and folders remain reachable", has_label("Chat List and Folders", prefix=True))
@@ -1480,8 +1491,9 @@ def simple_settings_roundtrip(sim):
     sim.launch_screen("extras", sim.appearance)
     if not ux_next_toggle(sim, "Simple Settings"):
         raise AssertionError("Simple Settings did not survive cold launch")
-    ux_next_toggle(sim, "Simple Settings", False)
+    ux_next_toggle(sim, "Simple Settings", False, hit="control")
     sim.wait("advanced Tab Bar restored", has_label("Tab Bar", prefix=True))
+    sim.snapshot(f"{sim.appearance}-simple-settings-switch-off")
     sim.launch_screen("extras:tabBar", sim.appearance)
     if ux_next_toggle(sim, "Calls Tab") != before:
         raise AssertionError("Turning Simple Settings off lost an unrelated preference")
@@ -1595,7 +1607,14 @@ def ux_next_reminder_roundtrip(sim, row):
 def reply_later_preserves_draft(sim):
     # Registry owns this first, pre-mutation launch so an independent recording
     # and screenshot failure can be classified as a simulator interruption.
-    before = ux_next_toggle(sim,"Message Bookmarks with Tags",True)
+    before = ux_next_toggle(sim,"Message Bookmarks with Tags")
+    sim.snapshot(f"{sim.appearance}-reply-later-setting-before")
+    if before:
+        # A reseeded disposable fixture may have retained this preference.
+        # Exercise both real transitions, without losing its original value.
+        ux_next_toggle(sim,"Message Bookmarks with Tags",False,hit="control")
+    ux_next_toggle(sim,"Message Bookmarks with Tags",True,hit="body")
+    sim.snapshot(f"{sim.appearance}-reply-later-setting-enabled")
     sim.launch_screen("chats", sim.appearance)
     open_chat(sim)
     draft = "reply later independent draft"
@@ -1640,7 +1659,8 @@ def reply_later_preserves_draft(sim):
     sim.wait("Done bookmark not in Later",row,absent=True,required=status)
     sim.snapshot(f"{sim.appearance}-reply-later-done")
     sim.launch_screen("extras:messagesMore",sim.appearance)
-    ux_next_toggle(sim,"Message Bookmarks with Tags",before)
+    ux_next_toggle(sim,"Message Bookmarks with Tags",before,hit="control")
+    sim.snapshot(f"{sim.appearance}-reply-later-setting-restored")
 
 
 def quick_reply_draft_only(sim):

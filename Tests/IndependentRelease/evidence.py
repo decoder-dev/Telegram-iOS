@@ -110,15 +110,15 @@ def check(read, expected_commit, suite):
         shot(stem+".png")
         tree=report(stem+".json")
         traits=report(stem+"-traits.json")
+        def nodes(value):
+            if isinstance(value,list):
+                for child in value: yield from nodes(child)
+            elif isinstance(value,dict) and value.get("hidden") is not True:
+                yield value
+                yield from nodes(value.get("children",[]))
         if not isinstance(tree,(dict,list)) or not tree:
             issues.append("missing expanded XL profile AX evidence: "+stem)
         else:
-            def nodes(value):
-                if isinstance(value,list):
-                    for child in value: yield from nodes(child)
-                elif isinstance(value,dict) and value.get("hidden") is not True:
-                    yield value
-                    yield from nodes(value.get("children",[]))
             found=[n for n in nodes(tree) if "PeerInfo.ProfileMusic.Expanded" in (n.get("AXUniqueId"),n.get("AXIdentifier"))
                    and n.get("AXLabel")=="Simulator Profile Track QA Artist"]
             if not any(all(type(n.get("frame",{}).get(k)) in (int,float) and n["frame"][k]>=44 for k in ("width","height")) for n in found):
@@ -127,6 +127,32 @@ def check(read, expected_commit, suite):
                 or traits.get("screen")!="chat:user:1001:profile"):
             issues.append("expanded XL profile rendered without verified required traits")
         for appearance in ("light", "dark"):
+            def switch_value(name,title):
+                stem="interactions/"+appearance+"-"+name
+                shot(stem+".png")
+                tree=report(stem+".json")
+                matches=[n for n in nodes(tree) if (n.get("AXLabel") or "").startswith(title)] if isinstance(tree,(dict,list)) else []
+                if len(matches)!=1:
+                    issues.append("missing/ambiguous actual switch AX evidence: "+stem)
+                    return None
+                n=matches[0]
+                f=n.get("frame",{})
+                if not all(type(f.get(k)) in (int,float) and f[k]>=44 for k in ("width","height")):
+                    issues.append("switch AX target below 44pt: "+stem)
+                value=str(n.get("AXValue")).lower()
+                if value in ("on","1","true"): return True
+                if value in ("off","0","false"): return False
+                issues.append("missing semantic switch state: "+stem)
+                return None
+            if switch_value("simple-settings-hub","Simple Settings") is not True:
+                issues.append("Simple Settings ON evidence was not confirmed: "+appearance)
+            if switch_value("simple-settings-switch-off","Simple Settings") is not False:
+                issues.append("Simple Settings OFF evidence was not confirmed: "+appearance)
+            before=switch_value("reply-later-setting-before","Message Bookmarks with Tags")
+            enabled=switch_value("reply-later-setting-enabled","Message Bookmarks with Tags")
+            restored=switch_value("reply-later-setting-restored","Message Bookmarks with Tags")
+            if before is None or enabled is not True or restored is None or before!=restored:
+                issues.append("Bookmark toggle enable/restore evidence mismatch: "+appearance)
             for name in ("simple-settings-hub", "simple-settings-restored", "reply-later-bookmark", "reply-later-done", "reply-later-reminder-scheduled", "reply-later-reminder-date", "reply-later-reminder-canceled",
                          "banana-search-literal", "banana-search-filtered", "quick-reply-draft", "quick-reply-distinct", "quick-reply-full-preview", "quick-reply-delete-preview", "quick-reply-removed",
                          "focus-tip", "focus-tip-dismissed", "focus-unread", "focus-refreshed", "focus-drafts"):

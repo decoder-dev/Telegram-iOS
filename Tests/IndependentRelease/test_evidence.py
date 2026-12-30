@@ -41,6 +41,15 @@ def example(suite):
         files[stem+".json"]=json.dumps({"type":"Application","children":[{"type":"Button","AXUniqueId":"PeerInfo.ProfileMusic.Expanded","AXLabel":"Simulator Profile Track QA Artist","frame":{"width":100,"height":44}}]}).encode()
         files[stem+"-traits.json"]=json.dumps({"screen":"chat:user:1001:profile","largestText":True,"highContrast":True}).encode()
         for a in ("light","dark"):
+            for name,title,value in (
+                ("simple-settings-hub","Simple Settings","On"),
+                ("simple-settings-switch-off","Simple Settings","Off"),
+                ("reply-later-setting-before","Message Bookmarks with Tags","Off"),
+                ("reply-later-setting-enabled","Message Bookmarks with Tags","On"),
+                ("reply-later-setting-restored","Message Bookmarks with Tags","Off")):
+                stem="interactions/"+a+"-"+name
+                files[stem+".png"]=PNG
+                files[stem+".json"]=json.dumps({"type":"Application","children":[{"type":"Button","AXLabel":title,"AXValue":value,"frame":{"width":370,"height":52}}]}).encode()
             for name in ("simple-settings-hub","simple-settings-restored","reply-later-bookmark","reply-later-done","reply-later-reminder-scheduled","reply-later-reminder-date","reply-later-reminder-canceled",
                          "banana-search-literal","banana-search-filtered","quick-reply-draft","quick-reply-distinct","quick-reply-full-preview","quick-reply-delete-preview","quick-reply-removed",
                          "focus-tip","focus-tip-dismissed","focus-unread","focus-refreshed","focus-drafts"):
@@ -58,6 +67,16 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(len(names_for(scope)),n)
                 self.assertEqual(self.inspect(example(scope),scope),[])
         self.assertTrue(names_for("round").isdisjoint(names_for("release")))
+
+    def test_qa98_switch_evidence_rejects_wrong_state_or_missing_geometry(self):
+        name="interactions/light-simple-settings-switch-off.json"
+        for value,height in (("On",52),("Off",20)):
+            files=example("ux-next")
+            files[name]=json.dumps({"type":"Application","children":[{"AXLabel":"Simple Settings","AXValue":value,"frame":{"width":370,"height":height}}]}).encode()
+            self.assertTrue(self.inspect(files,"ux-next"))
+        files=example("ux-next")
+        del files["interactions/dark-reply-later-setting-restored.json"]
+        self.assertTrue(self.inspect(files,"ux-next"))
 
     def test_expanded_xl_profile_requires_actual_traits_and_ax_hit_target(self):
         stem="interactions/dark-profile-music-expanded-xl-contrast"
