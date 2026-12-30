@@ -32,7 +32,7 @@ python3 -m unittest discover -s Tests/IndependentRelease
 python3 -m unittest discover -s Tests/IndependentRelease/UXNext
 # New deterministic feature, cancellation and bounded-work tests execute on the Mac,
 # in addition to the independent real interaction matrix. No iOS results inferred from these.
-for test in Tests/Customization/banana_ux_next_*.py Tests/Customization/banana_voice_shortcuts.py Tests/Customization/banana_reminder_ledger.py Tests/IndependentRelease/UXNext/*_regression.py; do
+for test in Tests/Customization/banana_ux_next_*.py Tests/Customization/banana_voice_shortcuts.py Tests/Customization/banana_reminder_ledger.py Tests/Customization/dark_incoming_prompt_accessibility.py Tests/IndependentRelease/UXNext/*_regression.py; do
   echo "Running $test"
   python3 "$test"
 done
