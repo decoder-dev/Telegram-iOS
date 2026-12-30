@@ -1038,6 +1038,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
         // A morphing menu takes the source's place: it shares the source's top edge (bottom
         // edge when growing upward) and the side edge nearest the screen edge.
         var morphMenuAnchor: (sourceFrame: CGRect, growsUpward: Bool, alignsRight: Bool, centered: Bool)?
+        var safeBelowReferenceFrame: CGRect?
         
         switch self.source {
         case let .location(location):
@@ -1094,6 +1095,9 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                         alignsRight = true
                     }
                     morphMenuAnchor = (referenceRect, transitionInfo.actionsPosition == .top, alignsRight, transitionInfo.centersMorphedActions)
+                }
+                if transitionInfo.prefersSafeBelowAnchor {
+                    safeBelowReferenceFrame = referenceRect
                 }
                 contentRect = referenceRect.insetBy(dx: -2.0, dy: 0.0)
                 contentRect.size.width += 5.0
@@ -1223,9 +1227,14 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             }
             let pointMenuMaxY = layout.size.height - bottomInset - layout.intrinsicInsets.bottom
             
+            let safeBelowReferenceTop = safeBelowReferenceFrame.map {
+                contextMenuSafeBelowReferenceTop(sourceFrame: $0, spacing: contentActionsSpacing, minY: contentTopInset, maxY: layout.size.height - bottomInset - layout.intrinsicInsets.bottom)
+            }
             let actionsConstrainedHeight: CGFloat
             if let actionsPositionLock = self.actionsStackNode.topPositionLock {
                 actionsConstrainedHeight = layout.size.height - bottomInset - layout.intrinsicInsets.bottom - actionsPositionLock
+            } else if let safeBelowReferenceTop {
+                actionsConstrainedHeight = max(0.0, layout.size.height - bottomInset - layout.intrinsicInsets.bottom - safeBelowReferenceTop)
             } else if let morphMenuAnchor {
                 if morphMenuAnchor.growsUpward {
                     actionsConstrainedHeight = morphMenuAnchor.sourceFrame.maxY - contentTopInset
@@ -1530,6 +1539,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 actionsFrame = actionsFrame.offsetBy(dx: customPosition.x, dy: customPosition.y)
             }
             
+            if let safeBelowReferenceTop, self.actionsStackNode.topPositionLock == nil {
+                actionsFrame.origin.y = safeBelowReferenceTop
+            }
+
             // A menu that opens above its reference (a tab bar item, say) and is taller than the space above it would
             // start above the screen, where the scroller cannot reach: its content only extends downward. Lay the menu
             // out from the top inset instead and make the content taller by the overflow, so it opens scrolled to where
@@ -1705,7 +1718,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             if defaultScrollY < 0.0 {
                 defaultScrollY = 0.0
             }
-            if let morphMenuAnchor, !morphMenuAnchor.growsUpward {
+            if safeBelowReferenceTop != nil || (morphMenuAnchor.map { !$0.growsUpward } ?? false) {
                 // A downward header menu starts at its first action; scrolling
                 // reaches the remaining actions instead of clipping the first rows.
                 defaultScrollY = 0.0

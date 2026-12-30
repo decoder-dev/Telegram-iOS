@@ -584,7 +584,8 @@ final class ChatListV2HeaderBarContextReferenceContentSource: ContextReferenceCo
         return ContextControllerReferenceViewInfo(
             referenceView: self.sourceView.contentView,
             contentAreaInScreenSpace: mainWindowScreenBounds,
-            actionsPosition: .bottom
+            actionsPosition: .bottom,
+            prefersSafeBelowAnchor: true
         )
     }
 }

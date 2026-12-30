@@ -30,6 +30,9 @@ precondition(both.balancePillFrame!.midY == both.musicIslandFrame!.midY)
 precondition(contextMenuDownwardReferenceTop(sourceFrame: CGRect(x: 166, y: -38, width: 220, height: 44), spacing: 8, minY: 70) == 70)
 precondition(contextMenuDownwardReferenceTop(sourceFrame: CGRect(x: 166, y: 50, width: 220, height: 44), spacing: 8, minY: 70) == 102)
 precondition(contextMenuDownwardReferenceTop(sourceFrame: CGRect(x: 166, y: 100, width: 220, height: 44), spacing: 8, minY: 70) == 100)
+precondition(contextMenuSafeBelowReferenceTop(sourceFrame: CGRect(x: 200, y: 172, width: 180, height: 36), spacing: 8, minY: 64, maxY: 840) == 216)
+precondition(contextMenuSafeBelowReferenceTop(sourceFrame: CGRect(x: 200, y: -38, width: 180, height: 44), spacing: 8, minY: 64, maxY: 840) == 64)
+precondition(contextMenuSafeBelowReferenceTop(sourceFrame: CGRect(x: 200, y: 800, width: 180, height: 36), spacing: 8, minY: 64, maxY: 840) == 64)
 print("Production profile music target and downward menu safe geometry passed.")
 """)
     binary = path / "run"
@@ -43,7 +46,15 @@ assert "PeerInfo.ProfileMusic.Expanded" in page
 assert "backing = color.mixedWith(.black, alpha: 0.75)" in page
 menu = (ROOT / "submodules/TelegramUI/Components/ContextControllerImpl/Sources/ContextControllerExtractedPresentationNode.swift").read_text()
 assert menu.count("contextMenuDownwardReferenceTop(") == 2
-assert "if let morphMenuAnchor, !morphMenuAnchor.growsUpward" in menu and "defaultScrollY = 0.0" in menu
+assert "safeBelowReferenceTop != nil || (morphMenuAnchor.map { !$0.growsUpward } ?? false)" in menu and "defaultScrollY = 0.0" in menu
+assert "actionsFrame.origin.y = safeBelowReferenceTop" in menu
+legacy = (ROOT / "submodules/ChatListUI/Sources/ChatListController.swift").read_text()
+folder = legacy.split("private final class ChatListHeaderBarContextReferenceContentSource", 1)[1].split("private final class ChatListHeaderBarContextExtractedContentSource", 1)[0]
+assert "actionsPosition: .bottom" in folder and "prefersSafeBelowAnchor: true" in folder
+footer = legacy.split("private final class ChatListTabBarContextReferenceContentSource", 1)[1].split("private final class ChatListHeaderBarContextReferenceContentSource", 1)[0]
+assert "actionsPosition: .top" in footer and "prefersSafeBelowAnchor" not in footer
+v2 = (ROOT / "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenFolderMenus.swift").read_text()
+assert "actionsPosition: .bottom,\n            prefersSafeBelowAnchor: true" in v2
 print("Actual profile visual/AX and downward menu scroll wiring passed.")
 
 layout = (ROOT / "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Layout.swift").read_text()

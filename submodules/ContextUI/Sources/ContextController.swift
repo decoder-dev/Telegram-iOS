@@ -329,6 +329,9 @@ public final class ContextControllerReferenceViewInfo {
     public let customPosition: CGPoint?
     public let actionsPosition: ActionsPosition
     public let centersMorphedActions: Bool
+    /// Header-folder menus must start below their source inside the safe area,
+    /// rather than scroll to a position where the first actions are clipped.
+    public let prefersSafeBelowAnchor: Bool
     /// Which of the source's side edges a morphing menu keeps. `.automatic` takes the one nearer the screen edge.
     public let morphedActionsAlignment: MorphedActionsAlignment
     
@@ -338,10 +341,11 @@ public final class ContextControllerReferenceViewInfo {
         case trailing
     }
     
-    public init(referenceView: UIView, contentAreaInScreenSpace: CGRect, insets: UIEdgeInsets = UIEdgeInsets(), customPosition: CGPoint? = nil, actionsPosition: ActionsPosition = .bottom, sourcePath: UIBezierPath? = nil, centersMorphedActions: Bool = false, morphedActionsAlignment: MorphedActionsAlignment = .automatic) {
+    public init(referenceView: UIView, contentAreaInScreenSpace: CGRect, insets: UIEdgeInsets = UIEdgeInsets(), customPosition: CGPoint? = nil, actionsPosition: ActionsPosition = .bottom, sourcePath: UIBezierPath? = nil, centersMorphedActions: Bool = false, morphedActionsAlignment: MorphedActionsAlignment = .automatic, prefersSafeBelowAnchor: Bool = false) {
         self.sourcePath = sourcePath
         self.centersMorphedActions = centersMorphedActions
         self.morphedActionsAlignment = morphedActionsAlignment
+        self.prefersSafeBelowAnchor = prefersSafeBelowAnchor
         self.referenceView = referenceView
         self.contentAreaInScreenSpace = contentAreaInScreenSpace
         self.insets = insets

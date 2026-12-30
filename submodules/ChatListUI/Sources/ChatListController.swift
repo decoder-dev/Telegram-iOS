@@ -7063,7 +7063,8 @@ private final class ChatListHeaderBarContextReferenceContentSource: ContextRefer
         return ContextControllerReferenceViewInfo(
             referenceView: self.sourceView.contentView,
             contentAreaInScreenSpace: mainWindowScreenBounds,
-            actionsPosition: true ? .top : .bottom
+            actionsPosition: .bottom,
+            prefersSafeBelowAnchor: true
         )
     }
 }

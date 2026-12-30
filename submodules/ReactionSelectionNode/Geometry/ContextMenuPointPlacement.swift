@@ -48,3 +48,11 @@ public func contextMenuStackItemVisibleHeight(contentHeight: CGFloat, maxHeight:
 public func contextMenuDownwardReferenceTop(sourceFrame: CGRect, spacing: CGFloat, minY: CGFloat) -> CGFloat {
     return sourceFrame.minY < minY ? max(minY, sourceFrame.maxY + spacing) : sourceFrame.minY
 }
+
+/// Header references deliberately place their first action below the tab.
+/// If the anchor leaves less than one 44pt action in the safe area, restart
+/// at the safe top; the remaining actions are reached by scrolling.
+public func contextMenuSafeBelowReferenceTop(sourceFrame: CGRect, spacing: CGFloat, minY: CGFloat, maxY: CGFloat) -> CGFloat {
+    let proposed = max(minY, sourceFrame.maxY + spacing)
+    return proposed + 44.0 <= maxY ? proposed : minY
+}
