@@ -101,7 +101,7 @@ private enum ForkMessageBookmarksEntry: ItemListNodeEntry {
 /// not the saved message's topic.
 private func bookmarkNavigateLocation(peer: EnginePeer, threadId: Int64?) -> NavigateToChatControllerParams.Location {
     if case let .channel(channel) = peer, channel.isForumOrMonoForum, let threadId {
-        return .replyThread(ChatReplyThreadMessage(peerId: peer.id, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false))
+        return .replyThread(ChatReplyThreadMessage(peerId: peer.id, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: channel.isMonoForum, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false))
     }
     return .peer(peer)
 }
