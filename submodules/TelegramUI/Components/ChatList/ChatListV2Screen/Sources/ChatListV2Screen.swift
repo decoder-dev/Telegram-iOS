@@ -542,9 +542,11 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     }
 
     /// The shelf is an All Chats convenience, never a new folder or a search result.
+    /// The current search controller is authoritative: the legacy isSearchActive
+    /// flag changes after the closing header layout, so it would defer restoration.
     var canShowSmartShelf: Bool {
         guard case .chatList(.root) = self.location, self.shared.selectedFolder == .all,
-              !self.previewing, !self.isSideList, !self.isSearchActive, !self.isActivatingSearch,
+              !self.previewing, !self.isSideList, self.v2SearchDisplayController == nil, !self.isActivatingSearch,
               !self.isUnreadOnly, !self.isReorderingFolders, self.inlineData == nil, self.pendingInlineData == nil,
               !self.shared.currentPageData.interactionHost.currentState.editing,
               self.makeSmartShelfDestination != nil else { return false }

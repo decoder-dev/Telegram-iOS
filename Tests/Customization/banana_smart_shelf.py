@@ -142,7 +142,7 @@ assert "Timer(" not in source and "asyncAfter" not in source
 page=(base/"ChatListV2PageData.swift").read_text()
 assert "smartShelfSource = update.list" in page and "!update.list.hasLater" in page and "!request.unreadOnly" in page
 screen=(base/"ChatListV2Screen.swift").read_text()
-for guard in ("self.shared.selectedFolder == .all","!self.isSearchActive","!self.isUnreadOnly","!self.isSideList","!self.isReorderingFolders","currentState.editing"):
+for guard in ("self.shared.selectedFolder == .all","self.v2SearchDisplayController == nil","!self.isUnreadOnly","!self.isSideList","!self.isReorderingFolders","currentState.editing"):
     assert guard in screen
 routes=(ROOT/"submodules/TelegramUI/Sources/SharedAccountContext.swift").read_text()
 for actual in ("forkMessageBookmarksController(context: context, initialReading: .later, recentOnly: true)",

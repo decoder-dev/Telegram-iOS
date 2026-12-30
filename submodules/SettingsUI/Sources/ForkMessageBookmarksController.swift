@@ -365,7 +365,7 @@ public func forkMessageBookmarksController(context: AccountContext, initialReadi
             }
         }
         if recentOnly {
-            entries.append(.recentScope(russian ? "До 100 недавних закладок. Полная библиотека доступна в Дополнениях → Закладки." : "Up to 100 recent bookmarks. The full library is in Extras → Bookmarks."))
+            entries.append(.recentScope(russian ? "До 100 недавних закладок. Чтобы открыть всю библиотеку, нажмите и удерживайте сообщение, затем выберите «Закладки»." : "Up to 100 recent bookmarks. For the full library, touch and hold a message, then choose Bookmarks."))
         }
         let controllerState = ItemListControllerState(
             presentationData: ItemListPresentationData(presentationData),
