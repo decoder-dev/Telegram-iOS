@@ -26,6 +26,14 @@ public struct PeerId: Hashable {
 public enum EnginePeer { public typealias Id = PeerId }
 let domain = "BananaGram-Independent-ReplyLater-" + UUID().uuidString
 let isolated = UserDefaults(suiteName: domain)!
+/// Test seam for OS bridge. Record production facade cancellation handoff,
+/// without scheduling or touching real UserNotifications on Linux.
+enum BananaBookmarkReminders {
+    static var cancellations: [(Int64,String)] = []
+    static func cancelBookmark(accountPeerId: Int64, identity: String) {
+        cancellations.append((accountPeerId,identity))
+    }
+}
 """
 cases = """
 func exercise() {
@@ -63,7 +71,10 @@ func exercise() {
     ForkMessageBookmarks.setReadingState(accountPeerId: a, identity: old.identity, state: .done)
     ForkMessageBookmarks.upsert(accountPeerId: b, supplied)
     let untouchedB = ForkMessageBookmarks.all(accountPeerId: b)
+    let countBeforeMark = BananaBookmarkReminders.cancellations.count
     ForkMessageBookmarks.markForLater(accountPeerId: a, supplied)
+    precondition(BananaBookmarkReminders.cancellations.count == countBeforeMark,
+                 "Mark Later alone does not cancel or imply a reminder action")
     precondition(ForkMessageBookmarks.all(accountPeerId: a).contains(later))
     precondition(ForkMessageBookmarks.all(accountPeerId: a).contains(other))
     precondition(ForkMessageBookmarks.all(accountPeerId: a).count == 2)
@@ -75,6 +86,9 @@ func exercise() {
     let decodedB = try! JSONDecoder().decode([ForkMessageBookmark].self, from: rawB)
     precondition(decodedA.contains(later) && decodedB == untouchedB)
     ForkMessageBookmarks.remove(accountPeerId: a, identity: old.identity)
+    precondition(BananaBookmarkReminders.cancellations.last?.0 == a.toInt64()
+                 && BananaBookmarkReminders.cancellations.last?.1 == old.identity,
+                 "Deleting bookmark must hand off precise cancellation to the OS bridge")
     precondition(ForkMessageBookmarks.all(accountPeerId: a) == [other])
     precondition(ForkMessageBookmarks.all(accountPeerId: b) == untouchedB)
 }
