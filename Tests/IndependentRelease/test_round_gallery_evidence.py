@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from round_gallery_evidence import FIXTURE, ID, LAYOUTS, SYNTHETIC_PRIVATE_TAGS, verify
+from round_gallery_evidence import APP_BUNDLE, FIXTURE, ID, LAYOUTS, SYNTHETIC_PRIVATE_TAGS, verify
 from shard_evidence import sha256
 from test_evidence import SHA, PNG, MOV
 
@@ -29,7 +29,8 @@ def fake_probe(raw):
 
 def fixture():
     files,static={},{}
-    env=(SHA+"\nXcode 26.6\nBuild version 17F113\niOS 26.5\n").encode()
+    udids={"mobile":"00000000-0000-4000-8000-000000000001","narrow":"00000000-0000-4000-8000-000000000002","tablet":"00000000-0000-4000-8000-000000000003"}
+    env=(SHA+"\nXcode 26.6\nBuild version 17F113\niOS 26.5\n"+"".join("round-gallery "+layout+" synthetic-device "+udid+"\n" for layout,udid in udids.items())).encode()
     p=dict(commit=SHA,phase="round-gallery",buildId="round-build",ipaSha256="a"*64)
     files.update({"commit.txt":SHA.encode(),"phase.txt":b"round-gallery","status.txt":b"stage=complete\nstatus=0\n",
                   "shard-provenance.json":json.dumps(p).encode(),"environment.txt":env,"interaction-status.txt":b"0",
@@ -44,6 +45,7 @@ def fixture():
         prefix=root+"interactions/"
         stem=prefix+theme+"-round-gallery-conversion"
         files[root+"interaction-scope.txt"]=b"--round-gallery"
+        files[prefix+"photo-permission-grant.json"]=json.dumps(dict(udid=udids[layout],bundleId=APP_BUNDLE,service="photos",operation="grant",afterKeychainReset=True,sourceSha256=SOURCE_HASH)).encode()
         cases=[theme+"-round-gallery-conversion"]+([theme+"-round-gallery-menu-cancel"] if layout=="mobile" else [])
         files[prefix+"results.json"]=json.dumps([dict(scenario=case,passed=True,failure=None,seconds=3) for case in cases]).encode()
         player=node(ID+"player","Предпросмотр кружка" if lang=="ru" else "Circular video preview",w=280,h=280)
@@ -90,6 +92,16 @@ class RoundGalleryEvidenceTest(unittest.TestCase):
         self.assertEqual(len(result["conversion_cases"]),3)
         self.assertTrue(result["original_gallery_menu_cancel_verified"])
         self.assertFalse(result["real_network_send_verified"])
+
+    def test_grant_receipt_exact_native_scope(self):
+        files,static=fixture()
+        key="interactions/photo-permission-grant.json"
+        changed=json.loads(files[key]);changed["udid"]="00000000-0000-4000-8000-000000000099"
+        files[key]=json.dumps(changed).encode()
+        with self.assertRaises(ValueError):self.inspect(files,static)
+        files,static=fixture()
+        del files[key]
+        with self.assertRaises((ValueError,KeyError)):self.inspect(files,static)
 
     def test_native_flag_cancel_trim_and_menu_fail_closed(self):
         for name in ("round-gallery-result.json","cancel-observation.json","cream-round-gallery-conversion-export-start.json","cream-round-gallery-menu-cancel-menu.json"):

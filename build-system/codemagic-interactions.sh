@@ -11,8 +11,11 @@ curl -fsSL --retry 4 --retry-all-errors "https://github.com/cameroncooke/AXe/rel
   echo "456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922  $AXE_ARCHIVE" | shasum -a 256 -c
   tar -xzf "$AXE_ARCHIVE"
 )
-xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
-xcrun simctl privacy "$UDID" grant contacts "$BUNDLE_ID"
+# Round QA owns its exact app-only photo grant after its keychain reset.
+if [ "${BANANA_QA_SCOPE:-release}" != round-gallery ]; then
+  xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
+  xcrun simctl privacy "$UDID" grant contacts "$BUNDLE_ID"
+fi
 if [ "${BANANA_QA_SCOPE:-release}" = saved-profile ]; then
   printf '%s\n' '--saved-profile' > "$QA_OUT/interaction-scope.txt"
   BANANA_QA_CREATED_UDID="$UDID" python3 tools/saved_profile_scroll_qa.py \

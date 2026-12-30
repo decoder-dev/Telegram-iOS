@@ -17,6 +17,7 @@ LAYOUTS=(("mobile","cream","en",""),("narrow","graphite","ru","layouts/narrow/")
 FIXTURE={"accountId":777001,"screen":"round-video-gallery","source":"round-gallery-source.mp4","noNetworkEnqueue":True}
 SOURCE_SHA="4ea36ac8b4239b0542453cc23dad422dd0178cfe5c259a1c263b7a17fcfe5399"
 ID="banana.roundVideo."
+APP_BUNDLE=json.loads((Path(__file__).resolve().parents[2]/"build-system/sideload-configuration.json").read_text())["bundle_id"]
 MAX_BYTES=32*1024*1024
 SYNTHETIC_PRIVATE_TAGS={
     "location":"+00.0000+000.0000/",
@@ -143,6 +144,16 @@ def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id
                 raise ValueError("Incorrect native round scope "+layout)
             prefix=root+"interactions/"
             stem=prefix+theme+"-round-gallery-conversion"
+            # Exact native device provenance; the command receipt is not a
+            # substitute for the actual gallery/preview UI and media proofs.
+            udids=[line.split()[-1] for line in env.decode().splitlines()
+                   if line.startswith("round-gallery "+layout+" ")]
+            if len(udids)!=1 or not re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}",udids[0]):
+                raise ValueError("Missing exact disposable round simulator provenance")
+            grant=obj(prefix+"photo-permission-grant.json")
+            if grant!={"udid":udids[0],"bundleId":APP_BUNDLE,"service":"photos",
+                       "operation":"grant","afterKeychainReset":True,"sourceSha256":SOURCE_SHA}:
+                raise ValueError("Missing scoped post-reset synthetic Photo Library permission receipt")
             cases={theme+"-round-gallery-conversion"}
             if layout=="mobile":cases.add(theme+"-round-gallery-menu-cancel")
             rows=obj(prefix+"results.json")
