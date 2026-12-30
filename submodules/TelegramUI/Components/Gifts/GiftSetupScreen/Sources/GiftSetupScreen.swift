@@ -267,6 +267,11 @@ private final class GiftSetupScreenComponent: Component {
             self.backgroundHandleView = UIImageView()
             
             self.navigationBarContainer = SparseContainerView()
+            // The header's scroll coordinates are its top-left, not its
+            // center. Give it real bounds so UIKit exposes the actual title
+            // and controls to accessibility (a zero-sized parent omits them).
+            self.navigationBarContainer.layer.anchorPoint = .zero
+            self.navigationBarContainer.isAccessibilityElement = false
             
             self.scrollView = ScrollView()
             
@@ -1634,6 +1639,11 @@ private final class GiftSetupScreenComponent: Component {
             let secondaryInk = theme.list.itemSecondaryTextColor.readableThemeColor(on: pageColor, minimumRatio: 4.5)
             
             var contentHeight: CGFloat = 64.0
+            transition.setBounds(view: self.navigationBarContainer, bounds: CGRect(x: 0.0, y: 0.0, width: availableSize.width, height: contentHeight))
+            // The sheet may be scaled slightly when it is presented. A
+            // genuine 48 pt control retains a 44 pt touch target then too.
+            let headerButtonSize = CGSize(width: 48.0, height: 48.0)
+            let headerButtonInset: CGFloat = 14.0
    
             if self.backgroundHandleView.image == nil {
                 self.backgroundHandleView.image = generateStretchableFilledCircleImage(diameter: 5.0, color: .white)?.withRenderingMode(.alwaysTemplate)
@@ -1648,10 +1658,11 @@ private final class GiftSetupScreenComponent: Component {
             let closeButtonSize = self.closeButton.update(
                 transition: .immediate,
                 component: AnyComponent(GlassBarButtonComponent(
-                    size: CGSize(width: 44.0, height: 44.0),
+                    size: headerButtonSize,
                     backgroundColor: nil,
                     isDark: environment.theme.overallDarkAppearance,
                     state: .glass,
+                    isEnabled: !self.blocksDismissalForSubmittedPayment,
                     component: AnyComponentWithIdentity(id: "close", component: AnyComponent(
                         BundleIconComponent(
                             name: "Navigation/Close",
@@ -1659,27 +1670,26 @@ private final class GiftSetupScreenComponent: Component {
                         )
                     )),
                     action: { [weak self] _ in
-                        guard let self else {
+                        guard let self, !self.blocksDismissalForSubmittedPayment else {
                             return
                         }
                         self.environment?.controller()?.dismiss()
-                    }
+                    },
+                    accessibility: ComponentAccessibility(label: self.checkoutPolicy.stage == .waitingForResult ? BananaGiftCheckoutCopy.closeAndCheckLater(language) : environment.strings.Common_Close)
                 )),
                 environment: {},
-                containerSize: CGSize(width: 44.0, height: 44.0)
+                containerSize: headerButtonSize
             )
             #if targetEnvironment(macCatalyst)
-            let trailingEdge = availableSize.width - max(rawSideInset, environment.safeInsets.right) - 16.0
-            var closeButtonFrame = CGRect(origin: CGPoint(x: trailingEdge - closeButtonSize.width, y: 16.0), size: closeButtonSize)
+            let trailingEdge = availableSize.width - max(rawSideInset, environment.safeInsets.right) - headerButtonInset
+            var closeButtonFrame = CGRect(origin: CGPoint(x: trailingEdge - closeButtonSize.width, y: headerButtonInset), size: closeButtonSize)
             #else
-            let closeButtonFrame = CGRect(origin: CGPoint(x: rawSideInset + 16.0, y: 16.0), size: closeButtonSize)
+            let closeButtonFrame = CGRect(origin: CGPoint(x: rawSideInset + headerButtonInset, y: headerButtonInset), size: closeButtonSize)
             #endif
             if let view = self.closeButton.view {
                 if view.superview == nil { self.navigationBarContainer.addSubview(view) }
                 view.accessibilityIdentifier = "gift.close"
-                view.accessibilityLabel = self.checkoutPolicy.stage == .waitingForResult ? BananaGiftCheckoutCopy.closeAndCheckLater(language) : environment.strings.Common_Close
                 view.isUserInteractionEnabled = !self.blocksDismissalForSubmittedPayment
-                view.accessibilityTraits = self.blocksDismissalForSubmittedPayment ? [.button, .notEnabled] : [.button]
             }
 
             self.navigationTitle.text = BananaGiftCheckoutCopy.title(language)
@@ -1691,6 +1701,7 @@ private final class GiftSetupScreenComponent: Component {
             self.navigationTitle.minimumScaleFactor = 0.8
             self.navigationTitle.isAccessibilityElement = true
             self.navigationTitle.accessibilityTraits = [.header]
+            self.navigationTitle.accessibilityLabel = self.navigationTitle.text
             self.navigationTitle.accessibilityIdentifier = "gift.title"
             self.navigationTitle.isUserInteractionEnabled = false
             if self.navigationTitle.superview == nil { self.navigationBarContainer.addSubview(self.navigationTitle) }
@@ -1711,7 +1722,7 @@ private final class GiftSetupScreenComponent: Component {
                 let doneButtonSize = doneButton.update(
                     transition: .immediate,
                     component: AnyComponent(GlassBarButtonComponent(
-                        size: CGSize(width: 44.0, height: 44.0),
+                        size: headerButtonSize,
                         backgroundColor: environment.theme.list.itemCheckColors.fillColor,
                         isDark: environment.theme.overallDarkAppearance,
                         state: .tintedGlass,
@@ -1724,15 +1735,16 @@ private final class GiftSetupScreenComponent: Component {
                         action: { [weak self] _ in
                             // Keyboard Done ends editing; only the priced CTA authorizes checkout.
                             self?.deactivateInput()
-                        }
+                        },
+                        accessibility: ComponentAccessibility(label: environment.strings.Common_Done)
                     )),
                     environment: {},
-                    containerSize: CGSize(width: 44.0, height: 44.0)
+                    containerSize: headerButtonSize
                 )
                 // Clear of the side strip's status corner when the sheet spans it (iPhone Duo, folded portrait); on the
                 // unfolded screen in portrait `updateScrolling` moves it clear of the status island while the sheet's
                 // top is beside it.
-                let doneButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - rawSideInset - 16.0 - max(0.0, environment.safeInsets.right - rawSideInset) - doneButtonSize.width, y: 16.0), size: doneButtonSize)
+                let doneButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - rawSideInset - headerButtonInset - max(0.0, environment.safeInsets.right - rawSideInset) - doneButtonSize.width, y: headerButtonInset), size: doneButtonSize)
                 #if targetEnvironment(macCatalyst)
                 closeButtonFrame.origin.x = doneButtonFrame.minX - 12.0 - closeButtonSize.width
                 #endif
@@ -1744,7 +1756,6 @@ private final class GiftSetupScreenComponent: Component {
                 }
                 if let doneButtonView = doneButton.view {
                     doneButtonView.accessibilityIdentifier = "gift.keyboard.done"
-                    doneButtonView.accessibilityLabel = environment.strings.Common_Done
                     if doneButtonView.superview == nil {
                         doneButtonView.layer.rasterizationScale = UIScreenScale
                         self.navigationBarContainer.addSubview(doneButtonView)
@@ -1775,6 +1786,9 @@ private final class GiftSetupScreenComponent: Component {
             if let view = self.closeButton.view {
                 transition.setFrame(view: view, frame: closeButtonFrame)
             }
+            // These are the actual hosted views, not synthetic AX proxies.
+            // Omit a disappearing keyboard Done immediately.
+            self.navigationBarContainer.accessibilityElements = ([self.navigationTitle] as [UIView]) + [self.closeButton.view, self.doneButton?.view].compactMap { $0 }
 
             let containerInset: CGFloat = environment.statusBarHeight + 10.0
             
@@ -2325,6 +2339,7 @@ private final class GiftSetupScreenComponent: Component {
                                         maximumNumberOfLines: 0
                                     ))),
                                 ], alignment: .left, spacing: 2.0)),
+                                contentInsets: UIEdgeInsets(top: 14.0, left: 0.0, bottom: 14.0, right: 0.0),
                                 accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.hideName, isEnabled: !self.checkoutFormLocked, action: { [weak self] _ in
                                     guard let self, !self.checkoutFormLocked else {
                                         return

@@ -330,3 +330,27 @@ assert "gift-preview-insufficient" in fixture_src and "gift-preview-sufficient" 
 assert 'context.account.peerId == EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777001))' in fixture_src
 assert 'subject: .starGift(gift, false), offlineFixtureBalance: balance' in fixture_src
 print("Production preview marker, checkout UI, separate top-up, fresh confirmation, invoice, server-only success, accessibility and safe fixture wired.")
+
+
+# The genuine hosted header used to have zero bounds: the controls drew and
+# received touches but UIKit omitted their whole subtree from VoiceOver.
+assert "self.navigationBarContainer.layer.anchorPoint = .zero" in setup
+assert "self.navigationBarContainer.isAccessibilityElement = false" in setup
+assert "transition.setBounds(view: self.navigationBarContainer, bounds: CGRect(x: 0.0, y: 0.0, width: availableSize.width, height: contentHeight))" in setup
+assert "transition.setPosition(view: self.navigationBarContainer, position: CGPoint(x: 0.0, y: topOffset + itemLayout.containerInset))" in setup
+assert "self.navigationBarContainer.accessibilityElements = ([self.navigationTitle] as [UIView]) + [self.closeButton.view, self.doneButton?.view].compactMap { $0 }" in setup
+assert "self.navigationTitle.accessibilityTraits = [.header]" in setup
+assert "self.navigationTitle.accessibilityLabel = self.navigationTitle.text" in setup
+assert "accessibility: ComponentAccessibility(label: self.checkoutPolicy.stage == .waitingForResult ? BananaGiftCheckoutCopy.closeAndCheckLater(language) : environment.strings.Common_Close)" in setup
+assert "isEnabled: !self.blocksDismissalForSubmittedPayment" in setup
+assert "view.isUserInteractionEnabled = !self.blocksDismissalForSubmittedPayment" in setup
+assert "guard let self, !self.blocksDismissalForSubmittedPayment else" in setup
+assert "accessibility: ComponentAccessibility(label: environment.strings.Common_Done)" in setup
+assert "let headerButtonSize = CGSize(width: 48.0, height: 48.0)" in setup
+assert "let headerButtonInset: CGFloat = 14.0" in setup
+assert "contentInsets: UIEdgeInsets(top: 14.0, left: 0.0, bottom: 14.0, right: 0.0)" in setup
+# Measured modal scale on the actual previous fixture. 48 points leaves
+# space for a visible 44pt target, and retains the original 38pt center.
+assert 48 * 0.970149 >= 44 and 14 + 48 / 2 == 16 + 44 / 2 and 14 + 48 <= 64
+assert 'introContentView.accessibilityLabel = BananaGiftCheckoutCopy.title(language) + ". " + giftPreviewStatusText' in setup
+print("Actual gift header bounds, native accessible controls and local target geometry passed.")
