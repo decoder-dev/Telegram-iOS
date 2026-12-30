@@ -39,6 +39,7 @@ final class ChatGiftPreviewItem: ListViewItem, ItemListItem, ListItemComponentAd
     let bottomInset: CGFloat
     let contentHeight: CGFloat
     let maximumBubbleBottom: CGFloat?
+    let isGiftSetupPreview: Bool
     let action: (() -> Void)?
     let activateInput: (() -> Void)?
     
@@ -63,6 +64,7 @@ final class ChatGiftPreviewItem: ListViewItem, ItemListItem, ListItemComponentAd
         bottomInset: CGFloat = 0.0,
         contentHeight: CGFloat = 370.0,
         maximumBubbleBottom: CGFloat? = nil,
+        isGiftSetupPreview: Bool = false,
         action: (() -> Void)? = nil,
         activateInput: (() -> Void)? = nil
     ) {
@@ -86,6 +88,7 @@ final class ChatGiftPreviewItem: ListViewItem, ItemListItem, ListItemComponentAd
         self.bottomInset = bottomInset
         self.contentHeight = contentHeight
         self.maximumBubbleBottom = maximumBubbleBottom
+        self.isGiftSetupPreview = isGiftSetupPreview
         self.action = action
         self.activateInput = activateInput
     }
@@ -176,7 +179,7 @@ final class ChatGiftPreviewItem: ListViewItem, ItemListItem, ListItemComponentAd
         if lhs.contentHeight != rhs.contentHeight {
             return false
         }
-        if lhs.maximumBubbleBottom != rhs.maximumBubbleBottom {
+        if lhs.maximumBubbleBottom != rhs.maximumBubbleBottom || lhs.isGiftSetupPreview != rhs.isGiftSetupPreview {
             return false
         }
         if (lhs.action == nil) != (rhs.action == nil) {
@@ -312,7 +315,7 @@ final class ChatGiftPreviewItemNode: ListViewItemNode {
                 let message = EngineRawMessage(stableId: 1, stableVersion: 0, id: EngineMessage.Id(peerId: chatPeerId, namespace: 0, id: 1), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 66000, flags: messageFlags, tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: peers[authorPeerId], text: "", attributes: [], media: media, peers: peers, associatedMessages: messages, associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
                 items.append(item.context.sharedContext.makeChatMessagePreviewItem(context: item.context, messages: [EngineMessage(message)], theme: item.componentTheme, strings: item.strings, wallpaper: item.wallpaper, fontSize: item.fontSize, chatBubbleCorners: item.chatBubbleCorners, dateTimeFormat: item.dateTimeFormat, nameOrder: item.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: item.action.map { action in
                     return { _ in action() }
-                }, clickThroughMessage: nil, backgroundNode: currentBackgroundNode, availableReactions: nil, accountPeer: item.action == nil ? nil : peers[authorPeerId].flatMap(EnginePeer.init), isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: item.action != nil, activateGiftMessageInput: item.activateInput))
+                }, clickThroughMessage: nil, backgroundNode: currentBackgroundNode, availableReactions: nil, accountPeer: item.action == nil ? nil : peers[authorPeerId].flatMap(EnginePeer.init), isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: item.action != nil, activateGiftMessageInput: item.activateInput, isGiftSetupPreview: item.isGiftSetupPreview))
             }
             
             var nodes: [ListViewItemNode] = []
@@ -360,7 +363,10 @@ final class ChatGiftPreviewItemNode: ListViewItemNode {
                 nodes = messageNodes
             }
             
-            let baseContentHeight: CGFloat = item.contentHeight
+            // Setup preview can grow with Dynamic Type and the actual gift caption.
+            // Other previews preserve their existing layout contract.
+            let measuredHeight = nodes.reduce(CGFloat(0.0)) { $0 + max($1.frame.height, $1.contentSize.height) }
+            let baseContentHeight: CGFloat = item.isGiftSetupPreview ? max(item.contentHeight, measuredHeight + 24.0) : item.contentHeight
             var contentSize = CGSize(width: params.width, height: 4.0 + 4.0)
             contentSize.height = baseContentHeight + item.bottomInset
             insets = itemListNeighborsGroupedInsets(neighbors, params)
@@ -387,7 +393,9 @@ final class ChatGiftPreviewItemNode: ListViewItemNode {
                     var totalHeight: CGFloat = 0.0
                     for node in nodes {
                         let bubbleHeight: CGFloat
-                        if node.frame.height > 44.0, let initialBubbleHeight = strongSelf.initialBubbleHeight {
+                        if item.isGiftSetupPreview {
+                            bubbleHeight = max(node.frame.height, node.contentSize.height)
+                        } else if node.frame.height > 44.0, let initialBubbleHeight = strongSelf.initialBubbleHeight {
                             bubbleHeight = max(node.frame.height, initialBubbleHeight)
                         } else {
                             bubbleHeight = node.frame.height
@@ -396,6 +404,7 @@ final class ChatGiftPreviewItemNode: ListViewItemNode {
                     }
                     
                     var visualOriginY: CGFloat = floor((baseContentHeight - totalHeight) / 2.0)
+                    if item.isGiftSetupPreview { visualOriginY = max(0.0, visualOriginY) }
                     if let maximumBubbleBottom = item.maximumBubbleBottom {
                         visualOriginY = min(visualOriginY, maximumBubbleBottom - totalHeight)
                     }
@@ -408,9 +417,10 @@ final class ChatGiftPreviewItemNode: ListViewItemNode {
 //                        if node.frame.height > 44.0, let initialBubbleHeight = strongSelf.initialBubbleHeight {
 //                            bubbleHeight = max(node.frame.height, initialBubbleHeight)
 //                        } else {
-                            bubbleHeight = node.frame.height
+                            bubbleHeight = item.isGiftSetupPreview ? max(node.frame.height, node.contentSize.height) : node.frame.height
 //                        }
-                        transition.legacyAnimator.transition.updateFrame(node: node, frame: CGRect(origin: CGPoint(x: 0.0, y: originY), size: node.frame.size))
+                        let frameSize = item.isGiftSetupPreview ? CGSize(width: max(node.frame.width, node.contentSize.width), height: bubbleHeight) : node.frame.size
+                        transition.legacyAnimator.transition.updateFrame(node: node, frame: CGRect(origin: CGPoint(x: 0.0, y: originY), size: frameSize))
                         
                         //node.updateFrame(CGRect(origin: CGPoint(x: 0.0, y: originY), size: node.frame.size), within: layoutSize, transition: transition)
                         originY += bubbleHeight

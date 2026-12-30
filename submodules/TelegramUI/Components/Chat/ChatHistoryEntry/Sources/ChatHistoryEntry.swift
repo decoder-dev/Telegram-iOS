@@ -21,6 +21,7 @@ public struct ChatMessageEntryAttributes: Equatable {
     public var displayContinueThreadFooter: Bool
     public var pinToTop: Bool
     public var isGiftMessageComposerPreview: Bool
+    public var isGiftSetupPreview: Bool = false
     /// Set on a message of an album shown alone, before the rest of the album is loaded: the stable id
     /// of the album entry it becomes. The entry keeps that identity, so the album replaces it in place
     /// rather than as a new row (a row held where it was scrolled to would otherwise be lost).

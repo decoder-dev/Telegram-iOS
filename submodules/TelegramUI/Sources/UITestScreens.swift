@@ -15,6 +15,9 @@ import AsyncDisplayKit
 import AnimatedStickerNode
 import TelegramAnimatedStickerNode
 import AuthorizationUI
+import GiftSetupScreen
+import LocalMediaResources
+import Postbox
 #endif
 
 private var uiTestScreenStarted = false
@@ -180,6 +183,27 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         case "archive":
             rootController.pushViewController(ChatListControllerImpl(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, enableDebugActions: false))
 #if targetEnvironment(simulator)
+        case "gift-preview-insufficient", "gift-preview-sufficient", "gift-preview-unknown":
+            // Actual GiftSetupScreen over the offline synthetic recipient. The balance
+            // is confined to this screen and the fixture guard blocks every payment.
+            guard arguments.contains("--ui-test-fixture"),
+                  context.account.peerId == EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777001)),
+                  let bytes = ["anim_gift", "GiftUpgraded"].compactMap({ AnimatedStickerNodeLocalFileSource(name: $0).path }).compactMap({ try? Data(contentsOf: URL(fileURLWithPath: $0)) }).first else { break }
+            let fileId: Int64 = 777399
+            let resource = LocalFileMediaResource(fileId: fileId)
+            context.engine.resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: bytes, synchronous: true)
+            let file = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: fileId), partialReference: nil,
+                resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil,
+                mimeType: "application/x-tgsticker", size: Int64(bytes.count), attributes: [.Sticker(displayText: "🎁", packReference: nil, maskData: nil), .ImageSize(size: PixelDimensions(width: 512, height: 512))], alternativeRepresentations: [])
+            let gift = StarGift.Gift(id: 777399, title: nil, file: file, price: 50, convertStars: 40, availability: nil, soldOut: nil, flags: [], upgradeStars: nil, releasedBy: nil, perUserLimit: nil, lockedUntilDate: nil, auctionSlug: nil, auctionGiftsPerRound: nil, auctionStartDate: nil, upgradeVariantsCount: nil, background: nil)
+            let balance: BananaGiftCheckoutPolicy.Balance
+            switch screen {
+            case "gift-preview-insufficient": balance = .known(value: 41, nanos: 0)
+            case "gift-preview-sufficient": balance = .known(value: 80, nanos: 0)
+            default: balance = .unknown
+            }
+            let recipient = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(1001))
+            rootController.pushViewController(GiftSetupScreen(context: context, peerId: recipient, subject: .starGift(gift, false), offlineFixtureBalance: balance))
         case "recordings":
             rootController.pushViewController(bananaRecordingsController(context: context))
         case "local-news":

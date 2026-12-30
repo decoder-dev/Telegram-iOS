@@ -49,19 +49,22 @@ private final class GiftSetupScreenComponent: Component {
     let subject: GiftSetupScreen.Subject
     let auctionAcquiredGifts: Signal<[GiftAuctionAcquiredGift], NoError>?
     let completion: (() -> Void)?
+    let fixtureBalance: BananaGiftCheckoutPolicy.Balance?
     
     init(
         context: AccountContext,
         peerId: EnginePeer.Id,
         subject: GiftSetupScreen.Subject,
         auctionAcquiredGifts: Signal<[GiftAuctionAcquiredGift], NoError>?,
-        completion: (() -> Void)? = nil
+        completion: (() -> Void)? = nil,
+        fixtureBalance: BananaGiftCheckoutPolicy.Balance? = nil
     ) {
         self.context = context
         self.peerId = peerId
         self.subject = subject
         self.auctionAcquiredGifts = auctionAcquiredGifts
         self.completion = completion
+        self.fixtureBalance = fixtureBalance
     }
     
     static func ==(lhs: GiftSetupScreenComponent, rhs: GiftSetupScreenComponent) -> Bool {
@@ -120,6 +123,13 @@ private final class GiftSetupScreenComponent: Component {
         private let inputPanelExternalState = MessageInputPanelComponent.ExternalState()
         
         private let actionButton = ComponentView<Empty>()
+        private let checkoutSummary = UILabel()
+        private let navigationTitle = UILabel()
+        private var checkoutPolicy = BananaGiftCheckoutPolicy()
+        private var balanceSnapshot: BananaGiftCheckoutPolicy.Balance = .unknown
+        private var awaitingBalanceRefresh = false
+        private let balanceDisposable = MetaDisposable()
+        private let topUpRequestDisposable = MetaDisposable()
         
         private var ignoreScrolling: Bool = false
         
@@ -242,6 +252,8 @@ private final class GiftSetupScreenComponent: Component {
             self.inputMediaNodeDataDisposable?.dispose()
             self.updateDisposable?.dispose()
             self.optionsDisposable?.dispose()
+            self.balanceDisposable.dispose()
+            self.topUpRequestDisposable.dispose()
             self.giftAuctionDisposable?.dispose()
             self.giftAuctionTimer?.invalidate()
         }
@@ -340,47 +352,180 @@ private final class GiftSetupScreenComponent: Component {
             self.bottomEdgeEffectView.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
         }
         
-        @objc private func proceed() {
-            guard !self.inProgress, let component = self.component, let environment = self.environment else {
+        private static func balance(from state: StarsContext.State?) -> BananaGiftCheckoutPolicy.Balance {
+            guard let state else { return .unknown }
+            if state.isLoading || state.flags.contains(.isPendingBalance) { return .pending }
+            return .known(value: state.balance.value, nanos: state.balance.nanos)
+        }
+
+        private func requiredStars() -> Int64? {
+            guard let component = self.component else { return nil }
+            switch component.subject {
+            case let .premium(product):
+                return self.payWithStars ? product.starsGiftOption?.amount : nil
+            case let .starGift(gift, _):
+                if gift.flags.contains(.isAuction) { return nil }
+                let (price, overflow) = gift.price.addingReportingOverflow(self.includeUpgrade ? (gift.upgradeStars ?? 0) : 0)
+                return overflow || price < 0 ? nil : price
+            }
+        }
+
+        private func isStarsCheckout() -> Bool {
+            guard let component = self.component else { return false }
+            switch component.subject {
+            case .premium: return self.payWithStars
+            case let .starGift(gift, _): return !gift.flags.contains(.isAuction)
+            }
+        }
+
+        private func giftIsAvailable() -> Bool {
+            guard let component = self.component else { return false }
+            if case let .starGift(gift, _) = component.subject, let availability = gift.availability, availability.remains == 0 { return false }
+            return true
+        }
+
+        private func checkoutAction(useLiveBalance: Bool = false) -> BananaGiftCheckoutPolicy.Action {
+            guard let component = self.component else { return .unavailable }
+            let balance: BananaGiftCheckoutPolicy.Balance
+            if self.awaitingBalanceRefresh {
+                balance = .pending
+            } else if let fixture = component.fixtureBalance {
+                balance = fixture
+            } else if useLiveBalance {
+                balance = Self.balance(from: component.context.starsContext?.currentState)
+            } else {
+                balance = self.balanceSnapshot
+            }
+            return BananaGiftCheckoutPolicy.action(price: self.requiredStars(), balance: balance, available: self.giftIsAvailable())
+        }
+
+        private func requestBalanceRefresh() {
+            guard !self.awaitingBalanceRefresh, let component = self.component, component.fixtureBalance == nil, let starsContext = component.context.starsContext else { return }
+            self.awaitingBalanceRefresh = true
+            self.state?.updated()
+            starsContext.load(force: true)
+        }
+
+        func didReturnToGiftSetup() {
+            if self.checkoutPolicy.stage == .topUp {
+                self.checkoutPolicy.returnFromTopUp()
+                self.topUpRequestDisposable.set(nil)
+                self.requestBalanceRefresh()
+                self.state?.updated()
+            }
+        }
+
+        func cancelPreparatoryCheckout() {
+            self.checkoutPolicy.returnFromTopUp()
+            self.checkoutPolicy.cancelConfirmation()
+            self.topUpRequestDisposable.set(nil)
+        }
+
+        private func openTopUp(price: Int64, action: BananaGiftCheckoutPolicy.Action) {
+            guard let component = self.component, let environment = self.environment, let controller = environment.controller(),
+                  self.checkoutPolicy.beginTopUp(action: action) else { return }
+            if component.fixtureBalance != nil {
+                self.checkoutPolicy.returnFromTopUp()
+                let alert = textAlertController(context: component.context, title: BananaGiftCheckoutCopy.topUp(environment.strings.baseLanguageCode), text: BananaGiftCheckoutCopy.notSent(environment.strings.baseLanguageCode), actions: [TextAlertAction(type: .defaultAction, title: environment.strings.Common_OK, action: {})])
+                controller.present(alert, in: .window(.root))
                 return
             }
-            
+            guard let starsContext = component.context.starsContext else {
+                self.checkoutPolicy.returnFromTopUp()
+                return
+            }
+            self.state?.updated()
+            self.topUpRequestDisposable.set((self.optionsPromise.get()
+            |> filter { $0 != nil }
+            |> take(1)
+            |> deliverOnMainQueue).start(next: { [weak self, weak controller] options in
+                guard let self, let controller, self.checkoutPolicy.stage == .topUp else { return }
+                guard self.requiredStars() == price, case .topUp = self.checkoutAction(useLiveBalance: true) else {
+                    self.checkoutPolicy.returnFromTopUp()
+                    self.state?.updated()
+                    return
+                }
+                let purchaseController = component.context.sharedContext.makeStarsPurchaseScreen(
+                    context: component.context,
+                    starsContext: starsContext,
+                    options: options ?? [],
+                    purpose: .starGift(peerId: component.peerId, requiredStars: price),
+                    targetPeerId: nil,
+                    customTheme: nil,
+                    completion: { [weak self, weak starsContext] stars in
+                        // Top-up buys Stars only. No form, captured draft or automatic gift payment.
+                        starsContext?.add(balance: StarsAmount(value: stars, nanos: 0))
+                        self?.requestBalanceRefresh()
+                    }
+                )
+                controller.push(purchaseController)
+            }))
+        }
+
+        @objc private func proceed() {
+            guard !self.inProgress, self.checkoutPolicy.stage == .idle, let component = self.component, let environment = self.environment else { return }
             if let inputPanelView = self.inputPanel.view as? MessageInputPanelComponent.View, !inputPanelView.canDeactivateInput() {
                 inputPanelView.animateError()
                 return
             }
-                        
-            switch component.subject {
-            case let .premium(product):
-                if self.payWithStars, let starsPrice = product.starsPrice, let peer = self.peerMap[component.peerId] {
-                    if let balance = component.context.starsContext?.currentState?.balance, balance.value < starsPrice {
-                        self.proceedWithStarGift()
-                    } else {
-                        let controller = textAlertController(
-                            context: component.context,
-                            title: environment.strings.Gift_Send_Premium_Confirmation_Title,
-                            text: environment.strings.Gift_Send_Premium_Confirmation_Text(
-                                peer.compactDisplayTitle,
-                                environment.strings.Gift_Send_Premium_Confirmation_Text_Stars(Int32(clamping: starsPrice))
-                            ).string,
-                            actions: [
-                                TextAlertAction(type: .genericAction, title: environment.strings.Common_Cancel, action: {}),
-                                TextAlertAction(type: .defaultAction, title: environment.strings.Gift_Send_Premium_Confirmation_Confirm, action: { [weak self] in
-                                    if let self {
-                                        self.proceedWithStarGift()
-                                    }
-                                })
-                            ],
-                            parseMarkdown: true
-                        )
-                        environment.controller()?.present(controller, in: .window(.root))
-                    }
-                } else {
-                    self.proceedWithPremiumGift()
-                }
-            case .starGift:
+            if case let .starGift(gift, _) = component.subject, gift.flags.contains(.isAuction) {
                 self.proceedWithStarGift()
+                return
             }
+            if !self.isStarsCheckout() {
+                self.proceedWithPremiumGift()
+                return
+            }
+            let action = self.checkoutAction(useLiveBalance: true)
+            switch action {
+            case .unavailable: return
+            case .checkBalance: self.requestBalanceRefresh(); return
+            case .topUp:
+                if let price = self.requiredStars() { self.openTopUp(price: price, action: action) }
+                return
+            case .send: break
+            }
+            guard let price = self.requiredStars(), let controller = environment.controller(),
+                  self.checkoutPolicy.beginConfirmation(action: action) else { return }
+            let language = environment.strings.baseLanguageCode
+            let priceString = presentationStringsFormattedNumber(price, environment.dateTimeFormat.groupingSeparator)
+            let confirmationText: String
+            if case .premium = component.subject, let peer = self.peerMap[component.peerId] {
+                confirmationText = environment.strings.Gift_Send_Premium_Confirmation_Text(peer.compactDisplayTitle, environment.strings.Gift_Send_Premium_Confirmation_Text_Stars(Int32(clamping: price))).string
+            } else {
+                confirmationText = BananaGiftCheckoutCopy.confirmation(language, price: priceString, isSelf: component.peerId == component.context.account.peerId)
+            }
+            let confirmation = textAlertController(
+                context: component.context,
+                title: environment.strings.Gift_Send_Premium_Confirmation_Title,
+                text: confirmationText,
+                actions: [
+                    TextAlertAction(type: .genericAction, title: environment.strings.Common_Cancel, action: { [weak self] in
+                        self?.checkoutPolicy.cancelConfirmation()
+                        self?.state?.updated()
+                    }),
+                    TextAlertAction(type: .defaultAction, title: environment.strings.Gift_Send_Premium_Confirmation_Confirm, action: { [weak self] in
+                        guard let self else { return }
+                        let latestAction = self.checkoutAction(useLiveBalance: true)
+                        guard self.requiredStars() == price, self.checkoutPolicy.confirm(action: latestAction) else {
+                            self.checkoutPolicy.cancelConfirmation()
+                            self.state?.updated()
+                            return
+                        }
+                        if component.fixtureBalance != nil {
+                            // Simulator fixture never sends or simulates payment success in the UI.
+                            self.checkoutPolicy.finish(.failed)
+                            self.state?.updated()
+                            return
+                        }
+                        self.proceedWithStarGift()
+                    })
+                ],
+                parseMarkdown: true,
+                dismissOnOutsideTap: false
+            )
+            self.state?.updated()
+            controller.present(confirmation, in: .window(.root))
         }
         
         private func proceedWithPremiumGift() {
@@ -490,7 +635,10 @@ private final class GiftSetupScreenComponent: Component {
         }
         
         private func proceedWithStarGift() {
-            guard !self.inProgress, let component = self.component, let environment = self.environment, let starsContext = component.context.starsContext, let starsState = starsContext.currentState else {
+            guard !self.inProgress, let component = self.component, let environment = self.environment, component.fixtureBalance == nil else { return }
+            guard let starsContext = component.context.starsContext else {
+                self.checkoutPolicy.finish(.failed)
+                self.state?.updated()
                 return
             }
             
@@ -518,6 +666,11 @@ private final class GiftSetupScreenComponent: Component {
                 return
             }
 
+            guard self.checkoutPolicy.stage == .paying, self.checkoutAction(useLiveBalance: true) == .send else {
+                self.checkoutPolicy.finish(.failed)
+                self.state?.updated()
+                return
+            }
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
                     
             var finalPrice: Int64
@@ -530,22 +683,24 @@ private final class GiftSetupScreenComponent: Component {
                     finalPrice = option.amount
                     source = .premiumGift(peerId: peerId, option: option, text: textInputText.string, entities: entities)
                 } else {
-                    fatalError()
+                    self.checkoutPolicy.finish(.failed)
+                    self.state?.updated()
+                    return
                 }
             case let .starGift(starGift, _):
-                finalPrice = starGift.price
-                if self.includeUpgrade, let upgradeStars = starGift.upgradeStars  {
-                    finalPrice += upgradeStars
+                guard let requiredPrice = self.requiredStars() else {
+                    self.checkoutPolicy.finish(.failed)
+                    self.state?.updated()
+                    return
                 }
+                finalPrice = requiredPrice
                 perUserLimit = starGift.perUserLimit?.total
                 giftFile = starGift.file
                 source = .starGift(hideName: self.hideName, includeUpgrade: self.includeUpgrade, peerId: peerId, giftId: starGift.id, text: textInputText.string, entities: entities)
             }
             
             let proceed = { [weak self] in
-                guard let self else {
-                    return
-                }
+                guard let self, !self.inProgress, self.checkoutPolicy.stage == .paying else { return }
                 
                 self.inProgress = true
                 self.state?.updated()
@@ -564,14 +719,27 @@ private final class GiftSetupScreenComponent: Component {
                     }
                 }
                 |> mapToSignal { inputData -> Signal<SendBotPaymentResult, SendBotPaymentFormError> in
+                    guard BananaGiftCheckoutPolicy.matchesInvoice(currency: inputData.form.invoice.currency, amounts: inputData.form.invoice.prices.map { $0.amount }, confirmedPrice: finalPrice) else {
+                        return .fail(.serverProvided(BananaGiftCheckoutCopy.priceChanged(presentationData.strings.baseLanguageCode)))
+                    }
                     return component.context.engine.payments.sendStarsPaymentForm(formId: inputData.form.id, source: source)
                 }
                 |> deliverOnMainQueue
                                 
                 let _ = signal.start(next: { [weak self] result in
-                    guard let self, let controller = self.environment?.controller(), let navigationController = controller.navigationController as? NavigationController else {
+                    guard let self, self.checkoutPolicy.stage == .paying else { return }
+                    switch result {
+                    case .done:
+                        self.checkoutPolicy.finish(.confirmed)
+                    case .externalVerificationRequired:
+                        self.checkoutPolicy.finish(.verificationRequired)
+                        self.inProgress = false
+                        self.state?.updated()
+                        let language = presentationData.strings.baseLanguageCode
+                        self.environment?.controller()?.present(textAlertController(context: context, title: BananaGiftCheckoutCopy.verificationTitle(language), text: BananaGiftCheckoutCopy.verification(language), actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
                         return
                     }
+                    guard let controller = self.environment?.controller(), let navigationController = controller.navigationController as? NavigationController else { return }
                     
                     let complete: () -> Void = {
                         if let completion {
@@ -599,7 +767,7 @@ private final class GiftSetupScreenComponent: Component {
                                 file: starGift.file,
                                 loop: true,
                                 title: nil,
-                                text: presentationData.strings.Gift_Send_Success(self.peerMap[peerId]?.compactDisplayTitle ?? "", presentationData.strings.Gift_Send_Success_Stars(Int32(clamping: starGift.price))).string,
+                                text: presentationData.strings.Gift_Send_Success(self.peerMap[peerId]?.compactDisplayTitle ?? "", presentationData.strings.Gift_Send_Success_Stars(Int32(clamping: finalPrice))).string,
                                 undoText: nil,
                                 customAction: nil
                             ),
@@ -667,8 +835,10 @@ private final class GiftSetupScreenComponent: Component {
                         return
                     }
                     
+                    self.checkoutPolicy.finish(.failed)
                     self.inProgress = false
                     self.state?.updated()
+                    starsContext.load(force: true)
                     
                     var errorText: String?
                     switch error {
@@ -689,6 +859,8 @@ private final class GiftSetupScreenComponent: Component {
                         errorText = presentationData.strings.Gift_Send_ErrorOutOfStock
                     case .disallowedStarGift:
                         errorText = presentationData.strings.Gift_Send_ErrorDisallowed(self.peerMap[peerId]?.compactDisplayTitle ?? "").string
+                    case let .serverProvided(message) where message == BananaGiftCheckoutCopy.priceChanged(presentationData.strings.baseLanguageCode):
+                        errorText = message
                     default:
                         errorText = presentationData.strings.Gift_Send_ErrorUnknown
                     }
@@ -700,40 +872,13 @@ private final class GiftSetupScreenComponent: Component {
                 })
             }
             
-            if starsState.balance < StarsAmount(value: finalPrice, nanos: 0) {
-                let _ = (self.optionsPromise.get()
-                |> filter { $0 != nil }
-                |> take(1)
-                |> deliverOnMainQueue).startStandalone(next: { [weak self, starsContext] options in
-                    guard let self, let component = self.component, let controller = self.environment?.controller() else {
-                        return
-                    }
-                    let purchaseController = component.context.sharedContext.makeStarsPurchaseScreen(
-                        context: component.context,
-                        starsContext: starsContext,
-                        options: options ?? [],
-                        purpose: .starGift(peerId: component.peerId, requiredStars: finalPrice),
-                        targetPeerId: nil,
-                        customTheme: nil,
-                        completion: { [weak self, weak starsContext] stars in
-                            guard let self, let starsContext else {
-                                return
-                            }
-                            self.inProgress = true
-                            self.state?.updated()
-                            
-                            starsContext.add(balance: StarsAmount(value: stars, nanos: 0))
-                            let _ = (starsContext.onUpdate
-                            |> deliverOnMainQueue).start(next: {
-                                proceed()
-                            })
-                        }
-                    )
-                    controller.push(purchaseController)
-                })
-            } else {
-                proceed()
+            // A top-up never enters this branch. Revalidate directly before payment.
+            guard self.checkoutAction(useLiveBalance: true) == .send, self.requiredStars() == finalPrice else {
+                self.checkoutPolicy.finish(.failed)
+                self.state?.updated()
+                return
             }
+            proceed()
         }
         
         @objc private func previewTap() {
@@ -1112,15 +1257,35 @@ private final class GiftSetupScreenComponent: Component {
                     }
                 )
                 
-                self.optionsDisposable = (component.context.engine.payments.starsTopUpOptions()
-                |> deliverOnMainQueue).start(next: { [weak self] options in
-                    guard let self else {
-                        return
+                if let fixtureBalance = component.fixtureBalance {
+                    self.balanceSnapshot = fixtureBalance
+                } else {
+                    if let starsContext = component.context.starsContext {
+                        self.balanceSnapshot = Self.balance(from: starsContext.currentState)
+                        self.balanceDisposable.set((starsContext.state
+                        |> deliverOnMainQueue).start(next: { [weak self] value in
+                            guard let self else { return }
+                            let balance = Self.balance(from: value)
+                            let refreshCompleted: Bool
+                            if case .known = balance {
+                                refreshCompleted = self.awaitingBalanceRefresh
+                                self.awaitingBalanceRefresh = false
+                            } else {
+                                refreshCompleted = false
+                            }
+                            if self.balanceSnapshot != balance || refreshCompleted {
+                                self.balanceSnapshot = balance
+                                if !self.isUpdating { self.state?.updated() }
+                            }
+                        }))
                     }
-                    self.options = options
-                })
+                    self.optionsDisposable = (component.context.engine.payments.starsTopUpOptions()
+                    |> deliverOnMainQueue).start(next: { [weak self] options in
+                        self?.options = options
+                    })
+                }
                 
-                if case let .starGift(gift, _) = component.subject {
+                if component.fixtureBalance == nil, case let .starGift(gift, _) = component.subject {
                     if let _ = gift.upgradeStars {
                         self.previewPromise.set(
                             component.context.engine.payments.starGiftUpgradePreview(giftId: gift.id)
@@ -1144,9 +1309,13 @@ private final class GiftSetupScreenComponent: Component {
                         
             transition.setFrame(view: self.dimView, frame: CGRect(origin: CGPoint(), size: availableSize))
             
-            let sectionSpacing: CGFloat = 24.0
+            let sectionSpacing: CGFloat = 18.0
+            let language = environment.strings.baseLanguageCode
+            let pageColor = theme.list.blocksBackgroundColor.withAlphaComponent(1.0)
+            let pageInk = theme.list.itemPrimaryTextColor.readableThemeColor(on: pageColor, minimumRatio: 4.5)
+            let secondaryInk = theme.list.itemSecondaryTextColor.readableThemeColor(on: pageColor, minimumRatio: 4.5)
             
-            var contentHeight: CGFloat = 0.0
+            var contentHeight: CGFloat = 64.0
    
             if self.backgroundHandleView.image == nil {
                 self.backgroundHandleView.image = generateStretchableFilledCircleImage(diameter: 5.0, color: .white)?.withRenderingMode(.alwaysTemplate)
@@ -1187,9 +1356,26 @@ private final class GiftSetupScreenComponent: Component {
             #else
             let closeButtonFrame = CGRect(origin: CGPoint(x: rawSideInset + 16.0, y: 16.0), size: closeButtonSize)
             #endif
-            if let view = self.closeButton.view, view.superview == nil {
-                self.navigationBarContainer.addSubview(view)
+            if let view = self.closeButton.view {
+                if view.superview == nil { self.navigationBarContainer.addSubview(view) }
+                view.accessibilityIdentifier = "gift.close"
+                view.accessibilityLabel = environment.strings.Common_Close
             }
+
+            self.navigationTitle.text = BananaGiftCheckoutCopy.title(language)
+            self.navigationTitle.font = Font.semibold(min(20.0, max(16.0, presentationData.listsFontSize.baseDisplaySize)))
+            self.navigationTitle.textColor = pageInk
+            self.navigationTitle.textAlignment = .center
+            self.navigationTitle.numberOfLines = 2
+            self.navigationTitle.adjustsFontSizeToFitWidth = true
+            self.navigationTitle.minimumScaleFactor = 0.8
+            self.navigationTitle.isAccessibilityElement = true
+            self.navigationTitle.accessibilityTraits = [.header]
+            self.navigationTitle.accessibilityIdentifier = "gift.title"
+            self.navigationTitle.isUserInteractionEnabled = false
+            if self.navigationTitle.superview == nil { self.navigationBarContainer.addSubview(self.navigationTitle) }
+            let titleInset = max(rawSideInset, max(environment.safeInsets.left, environment.safeInsets.right)) + 68.0
+            transition.setFrame(view: self.navigationTitle, frame: CGRect(x: titleInset, y: 14.0, width: max(0.0, availableSize.width - titleInset * 2.0), height: 48.0))
             
             if environment.inputHeight > 0.0  {
                 var doneButtonTransition = transition
@@ -1216,7 +1402,8 @@ private final class GiftSetupScreenComponent: Component {
                             )
                         )),
                         action: { [weak self] _ in
-                            self?.proceed()
+                            // Keyboard Done ends editing; only the priced CTA authorizes checkout.
+                            self?.deactivateInput()
                         }
                     )),
                     environment: {},
@@ -1236,6 +1423,8 @@ private final class GiftSetupScreenComponent: Component {
                     self.doneButtonIslandLayout = nil
                 }
                 if let doneButtonView = doneButton.view {
+                    doneButtonView.accessibilityIdentifier = "gift.keyboard.done"
+                    doneButtonView.accessibilityLabel = environment.strings.Common_Done
                     if doneButtonView.superview == nil {
                         doneButtonView.layer.rasterizationScale = UIScreenScale
                         self.navigationBarContainer.addSubview(doneButtonView)
@@ -1306,6 +1495,7 @@ private final class GiftSetupScreenComponent: Component {
                          
             let listItemParams = ListViewItemLayoutParams(width: fillingSize, leftInset: 0.0, rightInset: 0.0, availableHeight: 10000.0, isStandalone: true)
             var introContentSize = CGSize()
+            var giftMessageEditorHeight: CGFloat = 0.0
             if let accountPeer = self.peerMap[component.context.account.peerId] {
                 var inputPanelSize = CGSize()
                 let inputPanelInset: CGFloat = 16.0
@@ -1444,10 +1634,9 @@ private final class GiftSetupScreenComponent: Component {
                 if let inputPanelView = self.inputPanel.view as? MessageInputPanelComponent.View, case let .text(text) = inputPanelView.getSendMessageInput(applyAutocorrection: false) {
                     textInputText = text
                 }
-                var inputBottomInset: CGFloat = inputPanelSize.height - 26.0
-                if component.peerId == component.context.account.peerId {
-                    inputBottomInset += 8.0
-                }
+                // The message editor is a separate form control below the preview, not an
+                // overlapping glass surface obscuring the card or status.
+                giftMessageEditorHeight = inputPanelSize.height > 0.0 ? inputPanelSize.height + 16.0 : 0.0
                 introContentSize = self.introContent.update(
                     transition: transition,
                     component: AnyComponent(
@@ -1460,7 +1649,7 @@ private final class GiftSetupScreenComponent: Component {
                                 sectionId: 0,
                                 fontSize: presentationData.chatFontSize,
                                 chatBubbleCorners: presentationData.chatBubbleCorners,
-                                wallpaper: presentationData.chatWallpaper,
+                                wallpaper: .color(theme.list.blocksBackgroundColor.rgb),
                                 dateTimeFormat: environment.dateTimeFormat,
                                 nameDisplayOrder: presentationData.nameDisplayOrder,
                                 peers: peers,
@@ -1470,7 +1659,8 @@ private final class GiftSetupScreenComponent: Component {
                                 entities: generateChatInputTextEntities(textInputText),
                                 upgradeStars: self.includeUpgrade ? upgradeStars : nil,
                                 chargeStars: nil,
-                                bottomInset: max(0.0, inputBottomInset)
+                                contentHeight: 280.0,
+                                isGiftSetupPreview: true
                             ),
                             params: listItemParams
                         )
@@ -1481,16 +1671,19 @@ private final class GiftSetupScreenComponent: Component {
                 if let introContentView = self.introContent.view {
                     if introContentView.superview == nil {
                         introContentView.clipsToBounds = true
-                        introContentView.layer.cornerRadius = 38.0
-                        introContentView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+                        introContentView.layer.cornerRadius = 0.0
                         
                         self.scrollContentView.addSubview(introContentView)
                         introContentView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.previewTap)))
                     }
-                    transition.setFrame(view: introContentView, frame: CGRect(origin: CGPoint(x: rawSideInset, y: 0.0), size: introContentSize))
+                    introContentView.isAccessibilityElement = true
+                    introContentView.accessibilityIdentifier = "gift.preview"
+                    introContentView.accessibilityLabel = BananaGiftCheckoutCopy.title(language) + ". " + BananaGiftCheckoutCopy.notSent(language)
+                    introContentView.accessibilityValue = [self.peerMap[component.peerId]?.compactDisplayTitle, textInputText.string.isEmpty ? nil : textInputText.string].compactMap { $0 }.joined(separator: ", ")
+                    transition.setFrame(view: introContentView, frame: CGRect(origin: CGPoint(x: rawSideInset, y: contentHeight), size: introContentSize))
                 }
                 
-                let glassContainerFrame = CGRect(origin: CGPoint(x: rawSideInset + inputPanelInset, y: contentHeight + introContentSize.height - inputPanelInset - inputPanelSize.height + 6.0 - 20.0), size: CGSize(width: inputPanelSize.width, height: inputPanelSize.height + 40.0))
+                let glassContainerFrame = CGRect(origin: CGPoint(x: rawSideInset + inputPanelInset, y: contentHeight + introContentSize.height + 8.0 - 20.0), size: CGSize(width: inputPanelSize.width, height: inputPanelSize.height + 40.0))
                 self.glassContainerView.update(size: glassContainerFrame.size, isDark: theme.overallDarkAppearance, transition: transition)
                 
                 let inputPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: 20.0), size: inputPanelSize)
@@ -1503,7 +1696,7 @@ private final class GiftSetupScreenComponent: Component {
                     transition.setFrame(view: inputPanelView, frame: inputPanelFrame)
                 }
             }
-            contentHeight += introContentSize.height
+            contentHeight += introContentSize.height + giftMessageEditorHeight
             contentHeight += sectionSpacing
             
             if case let .starGift(starGift, forceUnique) = component.subject, let availability = starGift.availability, availability.resale > 0 {
@@ -1567,11 +1760,12 @@ private final class GiftSetupScreenComponent: Component {
             
             switch component.subject {
             case let .premium(product):
-                let balance = component.context.starsContext?.currentState?.balance.value ?? 0
+                let balance: Int64?
+                if case let .known(value, _) = self.balanceSnapshot, !self.awaitingBalanceRefresh { balance = value } else { balance = nil }
                 if let starsPrice = product.starsPrice { //}, balance >= starsPrice {
-                    let balanceString = presentationStringsFormattedNumber(Int32(balance), environment.dateTimeFormat.groupingSeparator)
+                    let balanceString = balance.map { presentationStringsFormattedNumber($0, environment.dateTimeFormat.groupingSeparator) } ?? "—"
                     
-                    let starsFooterRawString = environment.strings.Gift_Send_PayWithStars_Info("# \(balanceString)").string
+                    let starsFooterRawString = balance == nil ? BananaGiftCheckoutCopy.unavailableBalance(language) : environment.strings.Gift_Send_PayWithStars_Info("# \(balanceString)").string
                     let starsFooterText = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString(starsFooterRawString, attributes: footerAttributes))
                     
                     if self.cachedChevronImage == nil || self.cachedChevronImage?.1 !== environment.theme {
@@ -1783,20 +1977,20 @@ private final class GiftSetupScreenComponent: Component {
                     transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
-                        style: .glass,
+                        style: .legacy,
                         header: nil,
                         footer: AnyComponent(MultilineTextComponent(
                             text: .plain(NSAttributedString(
                                 string: hideSectionFooterString,
-                                font: Font.regular(13.0),
-                                textColor: theme.list.freeTextColor
+                                font: Font.regular(max(13.0, footerFontSize)),
+                                textColor: secondaryInk
                             )),
                             maximumNumberOfLines: 0
                         )),
                         items: [
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                                 theme: theme,
-                                style: .glass,
+                                style: .legacy,
                                 title: AnyComponent(VStack([
                                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
                                         text: .plain(NSAttributedString(
@@ -1804,7 +1998,7 @@ private final class GiftSetupScreenComponent: Component {
                                             font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
                                             textColor: theme.list.itemPrimaryTextColor
                                         )),
-                                        maximumNumberOfLines: 1
+                                        maximumNumberOfLines: 0
                                     ))),
                                 ], alignment: .left, spacing: 2.0)),
                                 accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.hideName, action: { [weak self] _ in
@@ -1930,32 +2124,67 @@ private final class GiftSetupScreenComponent: Component {
             
             initialContentHeight = contentHeight
             
+            let buttonFill = theme.list.itemCheckColors.fillColor.withAlphaComponent(1.0)
+            let buttonInk = theme.list.itemCheckColors.foregroundColor.readableThemeColor(on: buttonFill, minimumRatio: 4.5)
             if self.cachedStarImage == nil || self.cachedStarImage?.1 !== environment.theme {
-                self.cachedStarImage = (generateTintedImage(image: UIImage(bundleImageName: "Item List/PremiumIcon"), color: .white)!, environment.theme)
+                if let image = generateTintedImage(image: UIImage(bundleImageName: "Item List/PremiumIcon"), color: buttonInk) {
+                    self.cachedStarImage = (image, environment.theme)
+                }
             }
-            
-            var buttonIsEnabled = true
-            let buttonString: String
+
+            var buttonIsEnabled = self.checkoutPolicy.stage == .idle && !self.inProgress
+            var buttonString: String
+            var summaryText: String?
             switch component.subject {
             case let .premium(product):
                 if self.payWithStars, let starsPrice = product.starsPrice {
-                    let amountString = presentationStringsFormattedNumber(Int32(starsPrice), presentationData.dateTimeFormat.groupingSeparator)
+                    let amountString = presentationStringsFormattedNumber(starsPrice, presentationData.dateTimeFormat.groupingSeparator)
                     buttonString = "\(environment.strings.Gift_Send_Send)  # \(amountString)"
                 } else {
-                    let amountString = product.price
-                    buttonString = "\(environment.strings.Gift_Send_Send) \(amountString)"
+                    buttonString = "\(environment.strings.Gift_Send_Send) \(product.price)"
                 }
             case let .starGift(starGift, _):
-                var finalPrice: Int64 = starGift.price
-                if self.includeUpgrade, let upgradePrice = starGift.upgradeStars {
-                    finalPrice += upgradePrice
-                }
-                let amountString = presentationStringsFormattedNumber(Int32(finalPrice), presentationData.dateTimeFormat.groupingSeparator)
+                let finalPrice = self.requiredStars() ?? starGift.price
+                let amountString = presentationStringsFormattedNumber(finalPrice, presentationData.dateTimeFormat.groupingSeparator)
                 let buttonTitle = isSelfGift ? environment.strings.Gift_Send_Buy : environment.strings.Gift_Send_Send
                 buttonString = "\(buttonTitle)  # \(amountString)"
                 if let availability = starGift.availability, availability.remains == 0 {
                     buttonIsEnabled = false
                 }
+            }
+            if self.isStarsCheckout(), let price = self.requiredStars() {
+                let grouping = presentationData.dateTimeFormat.groupingSeparator
+                let priceString = presentationStringsFormattedNumber(price, grouping)
+                let displayBalance: BananaGiftCheckoutPolicy.Balance = self.awaitingBalanceRefresh ? .pending : self.balanceSnapshot
+                if case let .known(value, nanos) = displayBalance {
+                    summaryText = BananaGiftCheckoutCopy.balance(language, balance: presentationStringsFormattedNumber(StarsAmount(value: value, nanos: nanos), grouping), price: priceString)
+                } else {
+                    summaryText = BananaGiftCheckoutCopy.price(language, price: priceString)
+                }
+                switch self.checkoutAction() {
+                case .unavailable:
+                    buttonIsEnabled = false
+                case .checkBalance:
+                    buttonString = BananaGiftCheckoutCopy.checkBalance(language)
+                    if case .pending = displayBalance {
+                        summaryText = (summaryText ?? "") + "\n" + BananaGiftCheckoutCopy.pending(language)
+                    } else {
+                        summaryText = (summaryText ?? "") + "\n" + BananaGiftCheckoutCopy.unavailableBalance(language)
+                    }
+                    buttonIsEnabled = buttonIsEnabled && !self.awaitingBalanceRefresh && (component.context.starsContext != nil || component.fixtureBalance != nil)
+                case let .topUp(missing):
+                    buttonString = BananaGiftCheckoutCopy.topUp(language)
+                    summaryText = (summaryText ?? "") + "\n" + BananaGiftCheckoutCopy.insufficient(language, missing: presentationStringsFormattedNumber(missing, grouping))
+                case .send:
+                    break
+                }
+                if self.checkoutPolicy.stage == .verificationRequired {
+                    buttonString = BananaGiftCheckoutCopy.verificationTitle(language)
+                    summaryText = BananaGiftCheckoutCopy.verification(language)
+                    buttonIsEnabled = false
+                }
+            } else if self.isStarsCheckout() {
+                buttonIsEnabled = false
             }
             
             var buttonTitleItems: [AnyComponentWithIdentity<Empty>] = []
@@ -2023,15 +2252,15 @@ private final class GiftSetupScreenComponent: Component {
                         buttonIsEnabled = false
                     }
                 }
-                let buttonAttributedString = NSMutableAttributedString(string: isUpcoming ? environment.strings.Gift_Auction_EarlyBid : environment.strings.Gift_Setup_PlaceBid, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+                let buttonAttributedString = NSMutableAttributedString(string: isUpcoming ? environment.strings.Gift_Auction_EarlyBid : environment.strings.Gift_Setup_PlaceBid, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: buttonInk, paragraphAlignment: .center)
                 buttonTitleItems.insert(AnyComponentWithIdentity(id: "bid", component: AnyComponent(
                     MultilineTextComponent(text: .plain(buttonAttributedString))
                 )), at: 0)
             } else {
-                let buttonAttributedString = NSMutableAttributedString(string: buttonString, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+                let buttonAttributedString = NSMutableAttributedString(string: buttonString, font: Font.semibold(component.context.sharedContext.currentPresentationData.with { $0 }.listsFontSize.baseDisplaySize), textColor: buttonInk, paragraphAlignment: .center)
                 if let range = buttonAttributedString.string.range(of: "#"), let starImage = self.cachedStarImage?.0 {
                     buttonAttributedString.addAttribute(.attachment, value: starImage, range: NSRange(range, in: buttonAttributedString.string))
-                    buttonAttributedString.addAttribute(.foregroundColor, value: theme.list.itemCheckColors.foregroundColor, range: NSRange(range, in: buttonAttributedString.string))
+                    buttonAttributedString.addAttribute(.foregroundColor, value: buttonInk, range: NSRange(range, in: buttonAttributedString.string))
                     buttonAttributedString.addAttribute(.baselineOffset, value: 1.5, range: NSRange(range, in: buttonAttributedString.string))
                     buttonAttributedString.addAttribute(.kern, value: 2.0, range: NSRange(range, in: buttonAttributedString.string))
                 }
@@ -2042,23 +2271,29 @@ private final class GiftSetupScreenComponent: Component {
             }
             
             let buttonInsets = ContainerViewLayout.concentricInsets(bottomInset: environment.safeInsets.bottom, innerDiameter: 52.0, sideInset: 32.0)
-            let buttonHeight: CGFloat = 52.0
+            let buttonWidth = fillingSize - buttonInsets.left - buttonInsets.right
+            let buttonSizingText = buttonString.replacingOccurrences(of: "#", with: "★")
+            let buttonSizingFont = Font.semibold(presentationData.listsFontSize.baseDisplaySize)
+            let buttonMeasuredHeight = (buttonSizingText as NSString).boundingRect(with: CGSize(width: max(0.0, buttonWidth - 32.0), height: CGFloat.greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: buttonSizingFont], context: nil).height
+            let buttonHeight: CGFloat = self.giftAuction != nil ? 52.0 : max(52.0, ceil(buttonMeasuredHeight) + 22.0)
             let actionButtonSize = self.actionButton.update(
                 transition: .spring(duration: 0.2),
                 component: AnyComponent(ButtonComponent(
                     background: ButtonComponent.Background(
-                        style: .glass,
-                        color: theme.list.itemCheckColors.fillColor,
-                        foreground: theme.list.itemCheckColors.foregroundColor,
-                        pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9),
-                        isShimmering: true
+                        style: .legacy,
+                        color: buttonFill,
+                        foreground: buttonInk,
+                        pressedColor: buttonFill.withMultipliedAlpha(0.9),
+                        cornerRadius: buttonHeight * 0.5,
+                        isShimmering: false
                     ),
                     content: AnyComponentWithIdentity(
                         id: AnyHashable("title"),
                         component: AnyComponent(VStack(buttonTitleItems, spacing: 1.0))
                     ),
+                    accessibilityLabel: self.giftAuction == nil ? buttonSizingText : nil,
                     isEnabled: buttonIsEnabled,
-                    displaysProgress: self.inProgress,
+                    displaysProgress: self.inProgress || self.checkoutPolicy.stage == .topUp,
                     action: { [weak self] in
                         self?.proceed()
                     }
@@ -2066,18 +2301,30 @@ private final class GiftSetupScreenComponent: Component {
                 environment: {},
                 containerSize: CGSize(width: fillingSize - buttonInsets.left - buttonInsets.right, height: buttonHeight)
             )
-            var bottomPanelHeight = 13.0 + buttonInsets.bottom + actionButtonSize.height
+            self.checkoutSummary.text = summaryText
+            self.checkoutSummary.font = Font.regular(max(13.0, footerFontSize))
+            self.checkoutSummary.textColor = secondaryInk
+            self.checkoutSummary.textAlignment = .center
+            self.checkoutSummary.numberOfLines = 0
+            self.checkoutSummary.isAccessibilityElement = summaryText != nil
+            self.checkoutSummary.accessibilityIdentifier = "gift.checkout.summary"
+            self.checkoutSummary.isHidden = summaryText == nil
+            let summaryHeight: CGFloat = summaryText == nil ? 0.0 : ceil(self.checkoutSummary.sizeThatFits(CGSize(width: max(0.0, fillingSize - 40.0), height: CGFloat.greatestFiniteMagnitude)).height) + 8.0
+            var bottomPanelHeight = 13.0 + buttonInsets.bottom + actionButtonSize.height + summaryHeight
             
             let bottomEdgeEffectHeight: CGFloat = bottomPanelHeight
             let bottomEdgeEffectFrame = CGRect(origin: CGPoint(x: rawSideInset, y: availableSize.height - bottomEdgeEffectHeight), size: CGSize(width: fillingSize, height: bottomEdgeEffectHeight))
             transition.setFrame(view: self.bottomEdgeEffectView, frame: bottomEdgeEffectFrame)
-            self.bottomEdgeEffectView.update(content: theme.list.blocksBackgroundColor, blur: true, alpha: 1.0, rect: bottomEdgeEffectFrame, edge: .bottom, edgeSize: bottomEdgeEffectFrame.height, transition: transition)
+            self.bottomEdgeEffectView.update(content: pageColor, blur: false, alpha: 1.0, rect: bottomEdgeEffectFrame, edge: .bottom, edgeSize: bottomEdgeEffectFrame.height, transition: transition)
             if self.bottomEdgeEffectView.superview == nil {
                 self.containerView.addSubview(self.bottomEdgeEffectView)
             }
             
             let actionButtonFrame = CGRect(origin: CGPoint(x: rawSideInset + buttonInsets.left, y: availableSize.height - buttonInsets.bottom - actionButtonSize.height), size: actionButtonSize)
+            if self.checkoutSummary.superview == nil { self.containerView.addSubview(self.checkoutSummary) }
+            transition.setFrame(view: self.checkoutSummary, frame: CGRect(x: rawSideInset + 20.0, y: actionButtonFrame.minY - summaryHeight, width: max(0.0, fillingSize - 40.0), height: max(0.0, summaryHeight - 8.0)))
             if let buttonView = self.actionButton.view {
+                buttonView.accessibilityIdentifier = "gift.checkout.action"
                 if buttonView.superview == nil {
                     self.containerView.addSubview(buttonView)
                 }
@@ -2181,16 +2428,29 @@ public class GiftSetupScreen: ViewControllerComponentContainer, GiftSetupScreenP
         peerId: EnginePeer.Id,
         subject: Subject,
         auctionAcquiredGifts: Signal<[GiftAuctionAcquiredGift], NoError>? = nil,
-        completion: (() -> Void)? = nil
+        completion: (() -> Void)? = nil,
+        offlineFixtureBalance: BananaGiftCheckoutPolicy.Balance? = nil
     ) {
         self.context = context
+        let fixtureBalance: BananaGiftCheckoutPolicy.Balance?
+        #if targetEnvironment(simulator)
+        if CommandLine.arguments.contains("--ui-test"), CommandLine.arguments.contains("--ui-test-fixture"),
+            context.account.peerId == EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777001)) {
+            fixtureBalance = offlineFixtureBalance
+        } else {
+            fixtureBalance = nil
+        }
+        #else
+        fixtureBalance = nil
+        #endif
         
         super.init(context: context, component: GiftSetupScreenComponent(
             context: context,
             peerId: peerId,
             subject: subject,
             auctionAcquiredGifts: auctionAcquiredGifts,
-            completion: completion
+            completion: completion,
+            fixtureBalance: fixtureBalance
         ), navigationBarAppearance: .none, theme: .default)
         
         self.statusBar.statusBarStyle = .Ignore
@@ -2210,6 +2470,9 @@ public class GiftSetupScreen: ViewControllerComponentContainer, GiftSetupScreenP
         super.viewDidAppear(animated)
         
         self.view.disablesInteractiveModalDismiss = true
+        if self.didPlayAppearAnimation, let componentView = self.node.hostView.componentView as? GiftSetupScreenComponent.View {
+            componentView.didReturnToGiftSetup()
+        }
         
         if !self.didPlayAppearAnimation {
             self.didPlayAppearAnimation = true
@@ -2229,6 +2492,7 @@ public class GiftSetupScreen: ViewControllerComponentContainer, GiftSetupScreenP
             self.isDismissed = true
             
             if let componentView = self.node.hostView.componentView as? GiftSetupScreenComponent.View {
+                componentView.cancelPreparatoryCheckout()
                 componentView.animateOut(completion: { [weak self] in
                     completion?()
                     self?.dismiss(animated: false)

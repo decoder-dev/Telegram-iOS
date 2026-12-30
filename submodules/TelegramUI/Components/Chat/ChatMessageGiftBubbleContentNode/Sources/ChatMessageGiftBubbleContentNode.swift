@@ -51,6 +51,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
     private let patternView = ComponentView<Empty>()
     private let mediaBackgroundMaskNode: ASImageNode
     private var mediaBackgroundContent: WallpaperBubbleBackgroundNode?
+    private var giftSetupCardBackground: ASDisplayNode?
     private let titleNode: TextNode
     private let subtitleNode: TextNodeWithEntities
     private var spoilerSubtitleNode: TextNodeWithEntities?
@@ -564,7 +565,13 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
             let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 0.0, hidesBackground: .always, forceFullCorners: false, forceAlignment: .center)
                         
             return (contentProperties, nil, CGFloat.greatestFiniteMagnitude, { [weak self] constrainedSize, position in
+                let isGiftSetupPreview = item.presentationData.isPreview && item.attributes.isGiftSetupPreview
+                let previewTheme = item.presentationData.theme.theme
+                let previewSurface = previewTheme.list.itemBlocksBackgroundColor.withAlphaComponent(1.0)
                 var giftSize = CGSize(width: 220.0, height: 240.0)
+                if isGiftSetupPreview {
+                    giftSize.width = min(280.0, max(200.0, constrainedSize.width - 56.0))
+                }
                 
                 let incoming: Bool
                 if item.message.id.peerId == item.context.account.peerId && item.message.forwardInfo == nil {
@@ -586,8 +593,11 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                 var subtitleColor = primaryTextColor
                 // Without bubbles the gift sits on the plain page: its title takes the text colour and the rest the
                 // secondary one, as a message's do, instead of white on a tinted plate.
-                let isBubbleless = item.bubbleStyle == .bubblelessService
-                if isBubbleless {
+                let isBubbleless = item.bubbleStyle == .bubblelessService && !isGiftSetupPreview
+                if isGiftSetupPreview {
+                    primaryTextColor = previewTheme.list.itemPrimaryTextColor.readableThemeColor(on: previewSurface, minimumRatio: 4.5)
+                    subtitleColor = primaryTextColor
+                } else if isBubbleless {
                     primaryTextColor = item.presentationData.theme.theme.list.itemPrimaryTextColor
                     subtitleColor = item.presentationData.theme.theme.list.itemSecondaryTextColor
                 }
@@ -1051,7 +1061,21 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                 }
 
                 let isGiftMessageComposerPreview = item.attributes.isGiftMessageComposerPreview
-                if isGiftMessageComposerPreview {
+                if isGiftSetupPreview {
+                    // Never render a fabricated sent/receipt service message in checkout.
+                    hasServiceMessage = true
+                    topAttributedString = nil
+                    attributedString = NSAttributedString(
+                        string: BananaGiftCheckoutCopy.notSent(item.presentationData.strings.baseLanguageCode),
+                        font: Font.semibold(max(13.0, floor(item.presentationData.fontSize.baseDisplaySize * 13.0 / 17.0))),
+                        textColor: previewTheme.list.itemSecondaryTextColor.readableThemeColor(on: previewTheme.list.blocksBackgroundColor, minimumRatio: 4.5),
+                        paragraphAlignment: .center
+                    )
+                    buttonTitle = ""
+                    if item.message.id.peerId == item.context.account.peerId, isStarGift {
+                        title = item.presentationData.strings.Gift_SendSelf_Title
+                    }
+                } else if isGiftMessageComposerPreview {
                     hasServiceMessage = true
                     attributedString = NSAttributedString(
                         string: item.presentationData.strings.Gift_Message_PreviewInChat,
@@ -1131,7 +1155,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                     topBackgroundMaskImage = nil
                 }
                 
-                let titleAttributedString = NSMutableAttributedString(attributedString: NSAttributedString(string: title, font: Font.semibold(15.0), textColor: primaryTextColor, paragraphAlignment: .center))
+                let titleAttributedString = NSMutableAttributedString(attributedString: NSAttributedString(string: title, font: Font.semibold(isGiftSetupPreview ? max(15.0, floor(item.presentationData.fontSize.baseDisplaySize * 15.0 / 17.0)) : 15.0), textColor: primaryTextColor, paragraphAlignment: .center))
                 var updatedCachedTonImage: (UIImage, UIColor)? = cachedTonImage
                 if let range = titleAttributedString.string.range(of: "$") {
                     if updatedCachedTonImage == nil || updatedCachedTonImage?.1 != primaryTextColor {
@@ -1160,14 +1184,15 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                 
                 let (moreLayout, moreApply) = makeMoreTextLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.presentationData.strings.Notification_PremiumGift_More, font: Font.semibold(13.0), textColor: primaryTextColor, paragraphAlignment: .center), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: giftSize.width - 32.0, height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
                 
+                let previewCaptionSize = isGiftSetupPreview ? max(13.0, floor(item.presentationData.fontSize.baseDisplaySize * 13.0 / 17.0)) : 13.0
                 let attributedText: NSAttributedString
                 if !entities.isEmpty {
-                    attributedText = stringWithAppliedEntities(text, entities: entities, baseColor: primaryTextColor, linkColor: primaryTextColor, baseFont: Font.regular(13.0), linkFont: Font.regular(13.0), boldFont: Font.semibold(13.0), italicFont: Font.italic(13.0), boldItalicFont: Font.semiboldItalic(13.0), fixedFont: Font.monospace(13.0), blockQuoteFont: Font.regular(13.0), message: nil)
+                    attributedText = stringWithAppliedEntities(text, entities: entities, baseColor: primaryTextColor, linkColor: primaryTextColor, baseFont: Font.regular(previewCaptionSize), linkFont: Font.regular(previewCaptionSize), boldFont: Font.semibold(previewCaptionSize), italicFont: Font.italic(previewCaptionSize), boldItalicFont: Font.semiboldItalic(previewCaptionSize), fixedFont: Font.monospace(previewCaptionSize), blockQuoteFont: Font.regular(previewCaptionSize), message: nil)
                 } else {
                     attributedText = parseMarkdownIntoAttributedString(text, attributes: MarkdownAttributes(
-                        body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: subtitleColor),
-                        bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: subtitleColor),
-                        link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: subtitleColor),
+                        body: MarkdownAttributeSet(font: Font.regular(previewCaptionSize), textColor: subtitleColor),
+                        bold: MarkdownAttributeSet(font: Font.semibold(previewCaptionSize), textColor: subtitleColor),
+                        link: MarkdownAttributeSet(font: Font.regular(previewCaptionSize), textColor: subtitleColor),
                         linkAttribute: { url in
                             return ("URL", url)
                         }
@@ -1228,7 +1253,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                 
                 var canExpand = false
                 var clippedTextHeight: CGFloat = subtitleLayout.size.height
-                if subtitleLayout.numberOfLines > 4 {
+                if subtitleLayout.numberOfLines > 4 && !isGiftSetupPreview {
                     let (measuredTextLayout, _) = makeMeasureTextLayout(TextNodeLayoutArguments(attributedString: attributedText, backgroundColor: nil, maximumNumberOfLines: 4, truncationType: .end, constrainedSize: textConstrainedSize, alignment: .center, cutout: nil, insets: UIEdgeInsets()))
                     canExpand = true
                     if !currentIsExpanded {
@@ -1441,7 +1466,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                     if isStickerPackAnimation {
                                         strongSelf.animationNode.setup(source: AnimatedStickerResourceSource(account: item.context.account, resource: file.resource, isVideo: file.mimeType == "video/webm"), width: 384, height: 384, playbackMode: .still(.end), mode: .direct(cachePathPrefix: nil))
                                     } else {
-                                        strongSelf.animationNode.setup(source: AnimatedStickerResourceSource(account: item.context.account, resource: file.resource, isVideo: file.mimeType == "video/webm"), width: 384, height: 384, playbackMode: .once, mode: .direct(cachePathPrefix: nil))
+                                        strongSelf.animationNode.setup(source: AnimatedStickerResourceSource(account: item.context.account, resource: file.resource, isVideo: file.mimeType == "video/webm"), width: 384, height: 384, playbackMode: isGiftSetupPreview ? .still(.end) : .once, mode: .direct(cachePathPrefix: nil))
                                     }
                                     
                                     if isStickerPackAnimation, let stickerPackAnimation {
@@ -1452,7 +1477,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                     
                                     if let immediateThumbnailData = file.immediateThumbnailData {
                                         let shimmeringColor = bubbleVariableColor(variableColor: item.presentationData.theme.theme.chat.message.stickerPlaceholderShimmerColor, wallpaper: item.presentationData.theme.wallpaper)
-                                        strongSelf.placeholderNode.update(backgroundColor: nil, foregroundColor: overlayColor, shimmeringColor: shimmeringColor, data: immediateThumbnailData, size: animationFrame.size, enableEffect: item.context.sharedContext.energyUsageSettings.fullTranslucency)
+                                        strongSelf.placeholderNode.update(backgroundColor: nil, foregroundColor: overlayColor, shimmeringColor: shimmeringColor, data: immediateThumbnailData, size: animationFrame.size, enableEffect: !isGiftSetupPreview && item.context.sharedContext.energyUsageSettings.fullTranslucency)
                                     }
                                 }
                             }
@@ -1497,6 +1522,11 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                             
                             let labelFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((boundingWidth - labelLayout.size.width) / 2.0), y: 2.0 + topLabelOffset), size: labelLayout.size)
                             strongSelf.labelNode.frame = labelFrame
+                            if isGiftSetupPreview {
+                                strongSelf.labelNode.isAccessibilityElement = true
+                                strongSelf.labelNode.accessibilityLabel = BananaGiftCheckoutCopy.notSent(item.presentationData.strings.baseLanguageCode)
+                                strongSelf.labelNode.accessibilityIdentifier = "gift.preview.status"
+                            }
                             
                             let _ = topLabelApply()
                             let topLabelFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((boundingWidth - topLabelLayout.size.width) / 2.0), y: 2.0), size: topLabelLayout.size)
@@ -1885,7 +1915,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                 }
                             }
                             
-                            if strongSelf.mediaBackgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
+                            if !isGiftSetupPreview, strongSelf.mediaBackgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
                                 backgroundContent.clipsToBounds = true
                                 backgroundContent.cornerRadius = 24.0
                                 
@@ -1893,6 +1923,28 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                 strongSelf.insertSubnode(backgroundContent, at: 0)
                             }
                             
+                            if isGiftSetupPreview {
+                                let card: ASDisplayNode
+                                if let current = strongSelf.giftSetupCardBackground {
+                                    card = current
+                                } else {
+                                    card = ASDisplayNode()
+                                    card.isLayerBacked = true
+                                    card.cornerRadius = 20.0
+                                    strongSelf.giftSetupCardBackground = card
+                                    strongSelf.insertSubnode(card, at: 0)
+                                }
+                                card.backgroundColor = previewSurface
+                                card.borderWidth = UIScreenPixel
+                                card.borderColor = previewTheme.list.itemBlocksSeparatorColor.cgColor
+                                animation.animator.updateFrame(layer: card.layer, frame: mediaBackgroundFrame, completion: nil)
+                                strongSelf.mediaBackgroundContent?.isHidden = true
+                            } else if let card = strongSelf.giftSetupCardBackground {
+                                card.removeFromSupernode()
+                                strongSelf.giftSetupCardBackground = nil
+                                strongSelf.mediaBackgroundContent?.isHidden = false
+                            }
+
                             if isBubbleless {
                                 strongSelf.hidesPlatesWithoutBubbles = true
                                 strongSelf.mediaBackgroundContent?.isHidden = isBubblelessOutlinedGift
@@ -2007,7 +2059,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                             
                             let baseBackgroundFrame = labelFrame.offsetBy(dx: 0.0, dy: -11.0)
                             if let (offset, image) = backgroundMaskImage {
-                                if strongSelf.backgroundNode == nil {
+                                if !isGiftSetupPreview, strongSelf.backgroundNode == nil {
                                     if let backgroundNode = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
                                         strongSelf.backgroundNode = backgroundNode
                                         strongSelf.insertSubnode(backgroundNode, at: 0)
@@ -2027,10 +2079,9 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                 }
 
                                 if let backgroundNode = strongSelf.backgroundNode {
-                                    if isBubbleless {
-                                        // Without bubbles the line above the gift is gray text on the page, as service
-                                        // messages are, without a plate.
-                                        backgroundNode.isHidden = true
+                                    if isBubbleless || isGiftSetupPreview {
+                                        // The checkout status is plain semantic text, not a service plate.
+                                                backgroundNode.isHidden = true
                                     }
                                     animation.animator.updateFrame(layer: backgroundNode.layer, frame: CGRect(origin: CGPoint(x: baseBackgroundFrame.minX + offset.x, y: baseBackgroundFrame.minY + offset.y), size: image.size), completion: nil)
                                 }
