@@ -421,20 +421,28 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         }
     }
     
+    private func setRateVisibleDuringSwipe(_ visible: Bool) {
+        let alpha: CGFloat = visible ? 1.0 : 0.0
+        let current = self.rateButton.layer.presentation()?.opacity ?? self.rateButton.layer.opacity
+        self.rateButton.layer.removeAnimation(forKey: "opacity")
+        self.rateButton.alpha = alpha
+        if !self.reduceMotion && !UIAccessibility.isReduceMotionEnabled && CGFloat(current) != alpha {
+            self.rateButton.layer.animateAlpha(from: CGFloat(current), to: alpha, duration: 0.15)
+        }
+    }
+
     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         if scrollView.isDecelerating {
             self.changeTrack()
         }
         
-        self.rateButton.alpha = 0.0
-        self.rateButton.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2)
+        self.setRateVisibleDuringSwipe(false)
     }
     
     public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         self.changeTrack()
         
-        self.rateButton.alpha = 1.0
-        self.rateButton.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+        self.setRateVisibleDuringSwipe(true)
     }
     
     public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -443,8 +451,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         }
         self.changeTrack()
         
-        self.rateButton.alpha = 1.0
-        self.rateButton.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+        self.setRateVisibleDuringSwipe(true)
     }
     
     @objc private func previousTrack(_ action: UIAccessibilityCustomAction) -> Bool {
@@ -467,9 +474,10 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         guard let initialContentOffset = self.initialContentOffset, abs(initialContentOffset - self.scrollNode.view.contentOffset.x) > self.scrollNode.view.bounds.width / 2.0 else {
             return
         }
-        if self.scrollNode.view.contentOffset.x < initialContentOffset {
+        // A bounce at the end of a queue must not request a nonexistent track.
+        if self.scrollNode.view.contentOffset.x < initialContentOffset, self.playbackItems?.1 != nil {
             self.playPrevious?()
-        } else if self.scrollNode.view.contentOffset.x > initialContentOffset {
+        } else if self.scrollNode.view.contentOffset.x > initialContentOffset, self.playbackItems?.2 != nil {
             self.playNext?()
         }
     }

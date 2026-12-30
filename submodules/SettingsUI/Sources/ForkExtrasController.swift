@@ -2402,11 +2402,54 @@ public func forkExtrasController(context: AccountContext, focus: ForkExtrasContr
         } else {
             initialScrollToItem = nil
         }
+        let shortcut: ItemListNavigationButton?
+        if focus == .messageSending {
+            let ru = ForkPresentationLanguage.prefersRussianStrings
+            shortcut = ItemListNavigationButton(content: .text(ru ? "Вложения" : "Attachments"), style: .regular, enabled: true, action: {
+                let key = BananaAttachmentPreference.key(accountId: context.account.id.int64)
+                let saved = UserDefaults.standard.string(forKey: key) ?? ""
+                let choices: [(String, String)] = [
+                    ("", ru ? "По умолчанию" : "Default"),
+                    ("file", ru ? "Файл" : "File"),
+                    ("audio", ru ? "Аудио" : "Audio"),
+                    ("location", ru ? "Геопозиция" : "Location"),
+                    ("contact", ru ? "Контакт" : "Contact"),
+                    ("poll", ru ? "Опрос" : "Poll"),
+                    ("todo", ru ? "Список дел" : "Checklist")
+                ]
+                pushControllerImpl?(forkChoiceController(context: context, title: ru ? "После галереи" : "After Gallery", options: choices.map { $0.1 }, selectedIndex: choices.firstIndex(where: { $0.0 == saved }) ?? 0, select: { index in
+                    guard choices.indices.contains(index) else { return }
+                    UserDefaults.standard.set(choices[index].0, forKey: key)
+                }))
+            })
+        } else if focus == .top {
+            shortcut = ItemListNavigationButton(content: .text(ForkPresentationLanguage.prefersRussianStrings ? "Избранное" : "Favorites"), style: .regular, enabled: true, action: {
+                let sheet = ActionSheetController(presentationData: presentationData)
+                let rows = forkExtrasSearchableRows(strings: presentationData.strings)
+                var items: [ActionSheetItem] = []
+                for id in BananaFavoriteSettings.ids(context) {
+                    guard let row = rows.first(where: { $0.id == id }) else { continue }
+                    items.append(ActionSheetButtonItem(title: row.title, action: { [weak sheet] in
+                        sheet?.dismissAnimated()
+                        pushControllerImpl?(forkExtrasController(context: context, focus: row.focus, focusItemId: id))
+                    }))
+                }
+                if items.isEmpty {
+                    items.append(ActionSheetTextItem(title: ForkPresentationLanguage.prefersRussianStrings ? "Удерживайте название настройки BananaGram, чтобы добавить её в избранное." : "Touch and hold a BananaGram setting to add it to Favorites."))
+                }
+                sheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
+                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak sheet] in sheet?.dismissAnimated() })
+                ])])
+                presentControllerImpl?(sheet)
+            })
+        } else {
+            shortcut = nil
+        }
         let controllerState = ItemListControllerState(
             presentationData: ItemListPresentationData(presentationData),
             title: .text(focus.title),
             leftNavigationButton: nil,
-            rightNavigationButton: nil,
+            rightNavigationButton: shortcut,
             backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back)
         )
         let listState = ItemListNodeState(

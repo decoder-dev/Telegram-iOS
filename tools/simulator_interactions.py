@@ -729,6 +729,40 @@ def extras_navigation(sim):
     sim.wait("returned to the extras menu", has_label("Chat List and Folders", prefix=True))
 
 
+def favorite_settings(sim):
+    # Use the label side, never the switch. An interrupted run may have already pinned it.
+    calls = has_label("Calls Tab", prefix=True)
+    def menu():
+        x, y, w, h = frame(sim.wait("Calls Tab row", calls))
+        sim.hold_at(x + w * 0.22, y + h / 2, duration=0.9)
+        return sim.wait("favorite action", lambda n: n.get("AXLabel") in ("Add to Favorites", "Remove from Favorites"))
+
+    sim.tap("Tab Bar preferences", has_label("Tab Bar", prefix=True))
+    before = sim.wait("current Calls Tab switch", calls).get("AXValue")
+    action = menu()
+    if has_label("Remove from Favorites")(action):
+        sim.tap("clear interrupted pin", has_label("Remove from Favorites"))
+        sim.wait("dismissed favorite menu", has_label("Remove from Favorites"), absent=True, required=calls)
+        menu()
+    sim.tap("pin Calls Tab", has_label("Add to Favorites"))
+    sim.wait("closed favorite menu", has_label("Add to Favorites"), absent=True, required=calls)
+    go_back(sim)
+    sim.tap("open favorite settings", has_label("Favorites"))
+    sim.wait("pinned setting", has_label("Calls Tab"))
+    sim.snapshot(f"{sim.appearance}-favorite-settings-menu")
+    sim.tap("jump to pinned setting", has_label("Calls Tab"))
+    sim.wait("tab page opened", has_label("Contacts Tab", prefix=True))
+    if sim.wait("unchanged Calls Tab switch", calls).get("AXValue") != before:
+        raise AssertionError("Pinning changed the Calls Tab preference")
+    menu()
+    sim.tap("unpin Calls Tab", has_label("Remove from Favorites"))
+    sim.wait("dismissed unpin menu", has_label("Remove from Favorites"), absent=True, required=calls)
+    go_back(sim)
+    sim.tap("reopen favorite settings", has_label("Favorites"))
+    sim.wait("empty favorites help", has_label("Touch and hold a BananaGram setting", prefix=True))
+    sim.tap("close favorites", has_label("Cancel"))
+
+
 def settings_and_saved_messages(sim):
     sim.wait("Devices in the Settings group", has_label("Devices"))
     sim.tap("Saved Messages in Settings", has_label("Saved Messages"))
@@ -1314,6 +1348,7 @@ SIGNED_IN_TESTS = (
     (archived_peer_search, "chats"),
     (saved_chats_and_links, "saved-chats"),
     (extras_navigation, "extras"),
+    (favorite_settings, "extras"),
     (settings_and_saved_messages, "settings"),
     (without_vpn_settings, "url:tg://settings/data/proxy"),
     (chat_profile_and_back, "chats"),

@@ -685,6 +685,8 @@ public final class ChatTitleComponent: Component {
         }
         
         func update(component: ChatTitleComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let reduceMotion = UIAccessibility.isReduceMotionEnabled || component.context.sharedContext.currentPresentationData.with { $0 }.reduceMotion
+            let transition: ComponentTransition = reduceMotion ? .immediate : transition
             let statusIconsSpacing: CGFloat = 4.0
             var leftTitleIconSpacing: CGFloat = 3.0
             let rightTitleIconSpacing: CGFloat = 3.0
@@ -1480,9 +1482,9 @@ public final class ChatTitleComponent: Component {
                     color: component.theme.chat.inputPanel.panelControlColor,
                     items: titleSegments,
                     noDelay: false,
-                    animateScale: true,
-                    animateSlide: true,
-                    blur: true,
+                    animateScale: !reduceMotion,
+                    animateSlide: !reduceMotion,
+                    blur: !reduceMotion,
                     splitsEmoji: true
                 )),
                 environment: {},

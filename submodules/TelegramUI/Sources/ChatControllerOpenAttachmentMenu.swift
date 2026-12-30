@@ -330,6 +330,11 @@ extension ChatControllerImpl {
                 break
             }
 
+            if case .default = subject, !isEditingMessage {
+                let key = BananaAttachmentPreference.key(accountId: self.context.account.id.int64)
+                BananaAttachmentPreference.prioritize(&availableButtons, preferred: UserDefaults.standard.string(forKey: key), key: { $0.key })
+            }
+
             var isPaidMessages = false
             if let _ = self.presentationInterfaceState.sendPaidMessageStars {
                 isPaidMessages = true

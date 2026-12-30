@@ -3,7 +3,26 @@ import UIKit
 import Display
 import ItemListUI
 import AccountContext
+import TelegramCore
 import TelegramPresentationData
+import TelegramUIPreferences
+
+// Persist only stable row IDs. Resolve their current screen and localized title on demand.
+enum BananaFavoriteSettings {
+    private static func key(_ context: AccountContext) -> String {
+        return "BananaGram.favoriteSettings.\(context.account.id.int64)"
+    }
+
+    static func ids(_ context: AccountContext) -> [Int32] {
+        return (UserDefaults.standard.array(forKey: key(context)) as? [NSNumber] ?? []).map { $0.int32Value }
+    }
+
+    static func set(_ id: Int32, favorite: Bool, context: AccountContext) {
+        var values = ids(context).filter { $0 != id }
+        if favorite { values.insert(id, at: 0) }
+        UserDefaults.standard.set(values.map { NSNumber(value: $0) }, forKey: key(context))
+    }
+}
 
 struct BananaSettingsItemTag: ItemListItemTag {
     let id: Int32
@@ -123,11 +142,23 @@ final class BananaSettingsLinkGesture: NSObject, UIGestureRecognizerDelegate {
         let data = context.sharedContext.currentPresentationData.with { $0 }
         let url = "tg://settings/bananagram/\(page)/\(target)"
         let sheet = ActionSheetController(presentationData: data)
-        sheet.setItemGroups([
-            ActionSheetItemGroup(items: [ActionSheetTextItem(title: url), ActionSheetButtonItem(title: data.strings.Conversation_LinkDialogCopy, action: { [weak sheet] in
+        var actions: [ActionSheetItem] = [ActionSheetTextItem(title: url)]
+        if forkExtrasSearchableRows(strings: data.strings).contains(where: { $0.id == target && bananaSettingsPage($0.focus) == self.page }) {
+            let favorite = BananaFavoriteSettings.ids(context).contains(target)
+            let russian = ForkPresentationLanguage.prefersRussianStrings
+            let title = favorite ? (russian ? "Убрать из избранного" : "Remove from Favorites") : (russian ? "Добавить в избранное" : "Add to Favorites")
+            actions.append(ActionSheetButtonItem(title: title, action: { [weak sheet, weak self] in
+                sheet?.dismissAnimated()
+                guard let self else { return }
+                BananaFavoriteSettings.set(target, favorite: !favorite, context: self.context)
+            }))
+        }
+        actions.append(ActionSheetButtonItem(title: data.strings.Conversation_LinkDialogCopy, action: { [weak sheet] in
                 UIPasteboard.general.string = url
                 sheet?.dismissAnimated()
-            })]),
+            }))
+        sheet.setItemGroups([
+            ActionSheetItemGroup(items: actions),
             ActionSheetItemGroup(items: [ActionSheetButtonItem(title: data.strings.Common_Cancel, action: { [weak sheet] in sheet?.dismissAnimated() })])
         ])
         controller.present(sheet, in: .window(.root))

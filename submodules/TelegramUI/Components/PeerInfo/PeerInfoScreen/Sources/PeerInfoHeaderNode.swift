@@ -2967,25 +2967,26 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 for subview in musicView.subviews {
                     subview.accessibilityElementsHidden = true
                 }
+                let stripTransition: ContainedViewLayoutTransition = presentationData.reduceMotion || UIAccessibility.isReduceMotionEnabled ? .immediate : transition
                 if musicView.superview == nil {
                     // A newly loaded strip item fades in at its final position.
                     ContainedViewLayoutTransition.immediate.updateFrame(view: musicView, frame: musicFrame)
                     self.regularContentNode.view.addSubview(musicView)
-                    if transition.isAnimated {
+                    if stripTransition.isAnimated {
                         musicView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                     }
                 } else if additive {
-                    transition.updateFrameAdditiveToCenter(view: musicView, frame: musicFrame)
+                    stripTransition.updateFrameAdditiveToCenter(view: musicView, frame: musicFrame)
                 } else {
-                    transition.updateFrame(view: musicView, frame: musicFrame)
+                    stripTransition.updateFrame(view: musicView, frame: musicFrame)
                 }
 
-                ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut).updateAlpha(layer: musicView.layer, alpha: backgroundBannerAlpha)
+                stripTransition.updateAlpha(layer: musicView.layer, alpha: backgroundBannerAlpha)
             }
         } else if let music = self.music {
             self.music = nil
             music.view?.isUserInteractionEnabled = false
-            if transition.isAnimated {
+            if transition.isAnimated && !presentationData.reduceMotion && !UIAccessibility.isReduceMotionEnabled {
                 music.view?.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
                     music.view?.removeFromSuperview()
                 })

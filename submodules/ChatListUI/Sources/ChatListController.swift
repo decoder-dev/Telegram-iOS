@@ -1152,6 +1152,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     })))
                 }
             } else {
+                if !self.chatListDisplayNode.mainContainerNode.isUnreadOnly {
+                    items.append(self.showUnreadContextMenuItem(id: .all))
+                }
                 items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.ChatList_EditFolders, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/EditFolder"), color: theme.contextMenu.primaryColor)
                 }, action: { [weak self] c, f in

@@ -3039,7 +3039,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         self.rightSlowModeInset = rightSlowModeInset
         
-        if buttonTitleUpdated && !transition.isAnimated {
+        if buttonTitleUpdated && !transition.isAnimated && !UIAccessibility.isReduceMotionEnabled {
             transition = .animated(duration: 0.3, curve: .easeInOut)
         }
         

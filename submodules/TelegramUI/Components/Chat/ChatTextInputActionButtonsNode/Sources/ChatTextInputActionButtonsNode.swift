@@ -274,7 +274,13 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         
         self.sendButton.highligthedChanged = { [weak self] highlighted in
             if let strongSelf = self {
-                if !strongSelf.sendButtonLongPressEnabled {
+                if UIAccessibility.isReduceMotionEnabled {
+                    strongSelf.sendContainerNode.layer.removeAnimation(forKey: "transform.scale")
+                    strongSelf.sendContainerNode.layer.removeAnimation(forKey: "opacity")
+                    if highlighted {
+                        strongSelf.sendContainerNode.layer.animateAlpha(from: 0.65, to: 1.0, duration: 0.15)
+                    }
+                } else if !strongSelf.sendButtonLongPressEnabled {
                     if highlighted {
                         strongSelf.sendContainerNode.layer.removeAnimation(forKey: "opacity")
                         strongSelf.sendContainerNode.alpha = 0.4
@@ -307,7 +313,13 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
             guard let self else {
                 return
             }
-            if highlighted {
+            if UIAccessibility.isReduceMotionEnabled {
+                self.expandMediaInputButton.layer.removeAnimation(forKey: "transform.scale")
+                self.expandMediaInputButton.layer.removeAnimation(forKey: "opacity")
+                if highlighted {
+                    self.expandMediaInputButton.layer.animateAlpha(from: 0.65, to: 1.0, duration: 0.15)
+                }
+            } else if highlighted {
                 self.expandMediaInputButton.layer.animateScale(from: 1.0, to: 0.75, duration: 0.4, removeOnCompletion: false)
             } else if let presentationLayer = self.expandMediaInputButton.layer.presentation() {
                 self.expandMediaInputButton.layer.animateScale(from: CGFloat((presentationLayer.value(forKeyPath: "transform.scale.y") as? NSNumber)?.floatValue ?? 1.0), to: 1.0, duration: 0.25, removeOnCompletion: false)
@@ -350,6 +362,10 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
     }
     
     private func animateSendButtonPressOut() {
+        if UIAccessibility.isReduceMotionEnabled {
+            self.sendContainerNode.layer.removeAnimation(forKey: "transform.scale")
+            return
+        }
         guard let presentationLayer = self.sendContainerNode.layer.presentation() else {
             return
         }

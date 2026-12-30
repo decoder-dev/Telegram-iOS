@@ -95,3 +95,21 @@ the preview and selected row must agree once the transition settles. Open a loca
 and a cloud theme separately, including under automatic night mode. Expect one
 selected custom row above Classic. Tapping it opens the theme picker. Return to
 a built-in theme and verify the custom row disappears without a blank cell.
+
+### Favorites, search and playback transitions
+
+In light and dark Extras, hold the Calls Tab label. Expect the link sheet with
+Add to Favorites and Copy. The switch must keep its value. After pinning, open
+Favorites and capture the menu. Tap Calls Tab and check that the list scrolls
+to the setting. Unpin it and verify the empty help text on a fresh account.
+
+In a folder search, combine peer and date filters and switch panes. Expect
+one token per active filter and the same query. Clear one token and verify
+the other remains. In a normal chat, choose Audio after Gallery in Input and
+Sending, then verify the order. Editing an attachment must retain the original
+allowed items. Reset to Default.
+
+Swipe the mini-player back at the first item and forward at the last. Expect
+no track change. Reverse a drag midway and check that the speed button fades
+back without flashing. With Reduce Motion enabled, expect no scaling of the
+send and keyboard expansion buttons and no sliding of the profile music strip.

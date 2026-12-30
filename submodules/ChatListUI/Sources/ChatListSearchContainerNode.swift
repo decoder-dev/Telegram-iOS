@@ -793,19 +793,10 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             key = .chats
         }
         self.paneContainerNode.requestSelectPane(key)
-        self.updateSearchOptions(self.currentSearchOptions)
+        // Build the tokens once from the same options the search engine uses.
+        // A second folder-only update used to hide active peer and date filters.
         self.searchTextUpdated(text: query ?? "")
-        
-        var tokens: [SearchBarToken] = []
-        if let folder = self.folder {
-            tokens.append(SearchBarToken(id: ChatListTokenId.folder.rawValue, icon: nil, iconOffset: 0.0, peer: nil, title: folder.1, permanent: false))
-        }
-        if case .chatList(.archive) = self.location {
-            tokens.append(SearchBarToken(id: ChatListTokenId.archive.rawValue, icon: UIImage(bundleImageName: "Chat List/Search/Archive"), iconOffset: -1.0, title: self.presentationData.strings.ChatList_Archive, permanent: false))
-        } else if case .forum = self.location, let forumPeer = self.forumPeer {
-            tokens.append(SearchBarToken(id: ChatListTokenId.forum.rawValue, icon: nil, iconOffset: -1.0, peer: (forumPeer, self.context, self.presentationData.theme), title: forumPeer.displayTitle(strings: self.presentationData.strings, displayOrder: self.presentationData.nameDisplayOrder), permanent: true))
-        }
-        self.setQuery?(nil, tokens, query ?? "")
+        self.updateSearchOptions(self.currentSearchOptions)
     }
     
     @objc private func dimTapGesture(_ recognizer: UITapGestureRecognizer) {

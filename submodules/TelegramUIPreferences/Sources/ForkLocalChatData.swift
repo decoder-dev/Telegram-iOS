@@ -131,6 +131,12 @@ public enum ForkLocalGroupAlias {
 /// Fork (Regram): a bookmarked message with free-form tags, kept on this device per account. It stores the message
 /// position and a text snippet only; a deleted message is not recoverable from it.
 public struct ForkMessageBookmark: Codable, Equatable {
+    public enum ReadingState: String, Codable {
+        case later
+        case done
+    }
+
+    public var readingState: ReadingState?
     public var peerId: Int64
     public var threadId: Int64?
     public var messageNamespace: Int32
@@ -173,8 +179,18 @@ public enum ForkMessageBookmarks {
     /// Adds, or replaces the tags and snippet of, the bookmark for the same message.
     public static func upsert(accountPeerId: EnginePeer.Id, _ bookmark: ForkMessageBookmark) {
         self.store.update(accountPeerId: accountPeerId) { items in
+            var bookmark = bookmark
+            bookmark.readingState = items.first(where: { $0.identity == bookmark.identity })?.readingState
             items.removeAll(where: { $0.identity == bookmark.identity })
             items.insert(bookmark, at: 0)
+        }
+    }
+
+    // Update in place so a stale menu cannot recreate a deleted bookmark or overwrite edits.
+    public static func setReadingState(accountPeerId: EnginePeer.Id, identity: String, state: ForkMessageBookmark.ReadingState?) {
+        self.store.update(accountPeerId: accountPeerId) { items in
+            guard let index = items.firstIndex(where: { $0.identity == identity }) else { return }
+            items[index].readingState = state
         }
     }
 
@@ -195,5 +211,20 @@ public enum ForkMessageBookmarks {
             }
         }
         return result
+    }
+}
+
+/// Preferred slot after Gallery, scoped to the current account. The caller supplies
+/// only buttons allowed by the conversation's permissions and editing mode.
+public enum BananaAttachmentPreference {
+    public static func key(accountId: Int64) -> String {
+        return "BananaGram.preferredAttachment." + String(accountId)
+    }
+
+    public static func prioritize<T>(_ buttons: inout [T], preferred: String?, key: (T) -> String) {
+        guard let preferred, !preferred.isEmpty, let first = buttons.first, key(first) == "gallery",
+              let index = buttons.firstIndex(where: { key($0) == preferred }), index > 1 else { return }
+        let item = buttons.remove(at: index)
+        buttons.insert(item, at: 1)
     }
 }

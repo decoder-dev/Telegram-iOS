@@ -213,7 +213,8 @@ public func forkMessageMenuController(context: AccountContext) -> ViewController
             guard let index = order.firstIndex(of: item), order.indices.contains(index + offset) else {
                 return
             }
-            order.swapAt(index, index + offset)
+            order.remove(at: index)
+            order.insert(item, at: index + offset)
             // Back at the stock order means nothing to store: the menu then skips the sorting pass.
             settings.messageMenuOrder = order == ForkMessageMenuItem.allCases.filter({ $0.isMovable }) ? [] : order.map { $0.rawValue }
         }
@@ -242,6 +243,12 @@ public func forkMessageMenuController(context: AccountContext) -> ViewController
             let russian = ForkPresentationLanguage.prefersRussianStrings
             let actionSheet = ActionSheetController(presentationData: presentationData)
             var items: [ActionSheetItem] = [ActionSheetTextItem(title: forkMessageMenuItemTitle(item, strings: presentationData.strings, russian: russian))]
+            if index > 1 {
+                items.append(ActionSheetButtonItem(title: russian ? "В начало" : "Move to Top", color: .accent, action: { [weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                    move(item, -index)
+                }))
+            }
             if index > 0 {
                 items.append(ActionSheetButtonItem(title: russian ? "Переместить выше" : "Move Up", color: .accent, action: { [weak actionSheet] in
                     actionSheet?.dismissAnimated()
@@ -252,6 +259,12 @@ public func forkMessageMenuController(context: AccountContext) -> ViewController
                 items.append(ActionSheetButtonItem(title: russian ? "Переместить ниже" : "Move Down", color: .accent, action: { [weak actionSheet] in
                     actionSheet?.dismissAnimated()
                     move(item, 1)
+                }))
+            }
+            if index + 2 < order.count {
+                items.append(ActionSheetButtonItem(title: russian ? "В конец" : "Move to Bottom", color: .accent, action: { [weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                    move(item, order.count - index - 1)
                 }))
             }
             actionSheet.setItemGroups([

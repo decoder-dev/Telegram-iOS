@@ -9,6 +9,22 @@ import ItemListUI
 import PresentationDataUtils
 import AccountContext
 
+private extension ForkMessageBookmark.ReadingState {
+    var label: String {
+        let ru = ForkPresentationLanguage.prefersRussianStrings
+        switch self {
+        case .later: return ru ? "На потом" : "Later"
+        case .done: return ru ? "Готово" : "Done"
+        }
+    }
+}
+
+private enum BookmarkFilter: Equatable {
+    case all
+    case tag(String)
+    case reading(ForkMessageBookmark.ReadingState)
+}
+
 private final class ForkMessageBookmarksArguments {
     let chooseFilter: () -> Void
     let openBookmark: (ForkMessageBookmark) -> Void
@@ -51,7 +67,7 @@ private enum ForkMessageBookmarksEntry: ItemListNodeEntry {
         case let .empty(text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .bookmark(_, bookmark):
-            let tags = bookmark.tags.map { "#\($0)" }.joined(separator: " ")
+            let tags = ([bookmark.readingState?.label].compactMap { $0 } + bookmark.tags.map { "#\($0)" }).joined(separator: " ")
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: bookmark.chatTitle, label: tags, additionalDetailLabel: bookmark.snippet, sectionId: self.section, style: .blocks, action: {
                 arguments.openBookmark(bookmark)
             })
@@ -63,7 +79,7 @@ private enum ForkMessageBookmarksEntry: ItemListNodeEntry {
 public func forkMessageBookmarksController(context: AccountContext) -> ViewController {
     let russian = ForkPresentationLanguage.prefersRussianStrings
     let accountPeerId = context.account.peerId
-    let selectedTag = ValuePromise<String?>(nil, ignoreRepeated: true)
+    let selectedFilter = ValuePromise<BookmarkFilter>(.all, ignoreRepeated: true)
     let refresh = ValuePromise<Int>(0)
     let refreshCounter = Atomic<Int>(value: 0)
 
@@ -87,12 +103,18 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
             var items: [ActionSheetItem] = []
             items.append(ActionSheetButtonItem(title: russian ? "Все" : "All", color: .accent, action: { [weak sheet] in
                 sheet?.dismissAnimated()
-                selectedTag.set(nil)
+                selectedFilter.set(.all)
             }))
+            for state in [ForkMessageBookmark.ReadingState.later, .done] {
+                items.append(ActionSheetButtonItem(title: state.label, color: .accent, action: { [weak sheet] in
+                    sheet?.dismissAnimated()
+                    selectedFilter.set(.reading(state))
+                }))
+            }
             for tag in tags {
                 items.append(ActionSheetButtonItem(title: "#\(tag)", color: .accent, action: { [weak sheet] in
                     sheet?.dismissAnimated()
-                    selectedTag.set(tag)
+                    selectedFilter.set(.tag(tag))
                 }))
             }
             sheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
@@ -106,7 +128,13 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
             guard !protectedIds.contains(EnginePeer.Id(bookmark.peerId)) else { return }
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
             let sheet = ActionSheetController(presentationData: presentationData)
-            sheet.setItemGroups([ActionSheetItemGroup(items: [
+            func changeState(_ state: ForkMessageBookmark.ReadingState?) {
+                guard !protectedIds.contains(EnginePeer.Id(bookmark.peerId)) else { return }
+                ForkMessageBookmarks.setReadingState(accountPeerId: accountPeerId, identity: bookmark.identity, state: state)
+                refresh.set(refreshCounter.modify { $0 + 1 })
+            }
+            let nextState: ForkMessageBookmark.ReadingState = bookmark.readingState == .later ? .done : .later
+            var actions: [ActionSheetItem] = [
                 ActionSheetTextItem(title: bookmark.snippet, parseMarkdown: false),
                 ActionSheetButtonItem(title: russian ? "Перейти к сообщению" : "Go to message", color: .accent, action: { [weak sheet] in
                     sheet?.dismissAnimated()
@@ -120,13 +148,24 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
                         context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), subject: .message(id: .id(messageId), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false), useExisting: true))
                     })
                 }),
-                ActionSheetButtonItem(title: russian ? "Удалить закладку" : "Remove bookmark", color: .destructive, action: { [weak sheet] in
+                ActionSheetButtonItem(title: nextState.label, color: .accent, action: { [weak sheet] in
+                    sheet?.dismissAnimated()
+                    changeState(nextState)
+                })
+            ]
+            if bookmark.readingState != nil {
+                actions.append(ActionSheetButtonItem(title: russian ? "Снять отметку" : "Clear Status", color: .accent, action: { [weak sheet] in
+                    sheet?.dismissAnimated()
+                    changeState(nil)
+                }))
+            }
+            actions.append(ActionSheetButtonItem(title: russian ? "Удалить закладку" : "Remove bookmark", color: .destructive, action: { [weak sheet] in
                     sheet?.dismissAnimated()
                     ForkMessageBookmarks.remove(accountPeerId: accountPeerId, identity: bookmark.identity)
                     let next = refreshCounter.modify { $0 + 1 }
                     refresh.set(next)
-                })
-            ]), ActionSheetItemGroup(items: [
+                }))
+            sheet.setItemGroups([ActionSheetItemGroup(items: actions), ActionSheetItemGroup(items: [
                 ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak sheet] in
                     sheet?.dismissAnimated()
                 })
@@ -137,7 +176,7 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
 
     let signal = combineLatest(
         context.sharedContext.presentationData,
-        selectedTag.get(),
+        selectedFilter.get(),
         refresh.get()
         |> mapToSignal { _ -> Signal<Set<EnginePeer.Id>, NoError> in
             let candidates = Set(ForkMessageBookmarks.all(accountPeerId: accountPeerId).map { EnginePeer.Id($0.peerId) })
@@ -145,16 +184,24 @@ public func forkMessageBookmarksController(context: AccountContext) -> ViewContr
         }
     )
     |> deliverOnMainQueue
-    |> map { presentationData, tag, locked -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, filter, locked -> (ItemListControllerState, (ItemListNodeState, Any)) in
         protectedIds = locked
         var bookmarks = visibleBookmarks()
-        let tag = tag.flatMap { value in bookmarks.contains(where: { $0.tags.contains(value) }) ? value : nil }
-        if let tag {
-            bookmarks = bookmarks.filter { $0.tags.contains(tag) }
+        var label = russian ? "Все" : "All"
+        switch filter {
+        case .all: break
+        case let .tag(tag):
+            label = "#" + tag
+            bookmarks.removeAll { !$0.tags.contains(tag) }
+        case let .reading(state):
+            label = state.label
+            bookmarks.removeAll { $0.readingState != state }
         }
         var entries: [ForkMessageBookmarksEntry] = []
-        entries.append(.filter(russian ? "Тег" : "Tag", tag.flatMap { "#\($0)" } ?? (russian ? "Все" : "All")))
-        if bookmarks.isEmpty {
+        entries.append(.filter(russian ? "Фильтр" : "Filter", label))
+        if bookmarks.isEmpty && filter != .all {
+            entries.append(.empty(russian ? "Нет совпадений. Выберите другой фильтр." : "No matches. Choose another filter."))
+        } else if bookmarks.isEmpty {
             entries.append(.empty(russian ? "Закладок пока нет. Добавьте их из меню сообщения." : "No bookmarks yet. Add them from a message's menu."))
         } else {
             for (index, bookmark) in bookmarks.enumerated() {
