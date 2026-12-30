@@ -87,6 +87,8 @@ public final class ChatMediaGalleryParameters {
     public let dismissAll: () -> Void
     public let isFilePreview: Bool
     public let isCropOnly: Bool
+    /// nil host queries availability; a host opens the explicit video-message preview.
+    public let roundVideoAction: ((String, UIView?) -> Bool)?
 
     public init(
         source: ChatMediaGallerySource,
@@ -118,7 +120,8 @@ public final class ChatMediaGalleryParameters {
         sendSelected: @escaping (_ currentItem: Any, _ silently: Bool, _ scheduleTime: Int32?, _ completion: @escaping () -> Void) -> Bool,
         dismissAll: @escaping () -> Void,
         isFilePreview: Bool = false,
-        isCropOnly: Bool = false
+        isCropOnly: Bool = false,
+        roundVideoAction: ((String, UIView?) -> Bool)? = nil
     ) {
         self.source = source
         self.itemStore = itemStore
@@ -150,6 +153,7 @@ public final class ChatMediaGalleryParameters {
         self.dismissAll = dismissAll
         self.isFilePreview = isFilePreview
         self.isCropOnly = isCropOnly
+        self.roundVideoAction = roundVideoAction
     }
 }
 

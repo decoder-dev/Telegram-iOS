@@ -77,6 +77,7 @@ public struct ChatMediaEditorGalleryConfiguration {
     public var dismissAll: () -> Void
     public var camera: ChatMediaEditorGalleryCamera?
     public var tabPolicy: ChatMediaEditorTabPolicy
+    public var roundVideoAction: ((String, UIView?) -> Bool)?
 
     public init(
         doneButton: TGPhotoEditorDoneButton,
@@ -101,7 +102,8 @@ public struct ChatMediaEditorGalleryConfiguration {
         send: @escaping (_ uniqueId: String, _ silently: Bool, _ scheduleTime: Int32?, _ completion: @escaping () -> Void) -> Bool,
         dismissAll: @escaping () -> Void,
         camera: ChatMediaEditorGalleryCamera? = nil,
-        tabPolicy: ChatMediaEditorTabPolicy = .standard
+        tabPolicy: ChatMediaEditorTabPolicy = .standard,
+        roundVideoAction: ((String, UIView?) -> Bool)? = nil
     ) {
         self.doneButton = doneButton
         self.hasSendMenu = hasSendMenu
@@ -126,6 +128,7 @@ public struct ChatMediaEditorGalleryConfiguration {
         self.dismissAll = dismissAll
         self.camera = camera
         self.tabPolicy = tabPolicy
+        self.roundVideoAction = roundVideoAction
     }
 }
 

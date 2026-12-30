@@ -18,6 +18,8 @@ import AuthorizationUI
 import GiftSetupScreen
 import LocalMediaResources
 import Postbox
+import AVFoundation
+import MediaPickerUI
 #endif
 
 private var uiTestScreenStarted = false
@@ -212,6 +214,43 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                 }
             }
             rootController.pushViewController(GiftSetupScreen(context: context, peerId: recipient, subject: .starGift(gift, false), offlineFixtureBalance: balance))
+        case "round-video-gallery":
+            // Only the offline synthetic account may produce fixture output. This
+            // path calls the production preview/export, but cannot enqueue a message.
+            guard context.account.peerId == EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777001)),
+                  let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { break }
+            let source = documents.appendingPathComponent("round-gallery-source.mp4")
+            guard FileManager.default.fileExists(atPath: source.path) else { break }
+            let fixtureEvidence: [String: Any] = ["accountId": 777001, "screen": "round-video-gallery", "source": "round-gallery-source.mp4", "noNetworkEnqueue": true]
+            if let data = try? JSONSerialization.data(withJSONObject: fixtureEvidence) {
+                try? data.write(to: documents.appendingPathComponent("round-gallery-fixture.json"), options: .atomic)
+            }
+            let marker = documents.appendingPathComponent("round-gallery-result.json")
+            let cancelled = documents.appendingPathComponent("round-gallery-cancelled")
+            let encoded = documents.appendingPathComponent("round-gallery-encoded.mp4")
+            for url in [marker, cancelled, encoded] { try? FileManager.default.removeItem(at: url) }
+            let preview = BananaRoundVideoPreview(presentationData: context.sharedContext.currentPresentationData.with { $0 }, onCancel: {
+                try? Data("cancelled".utf8).write(to: cancelled, options: .atomic)
+            }, commit: { output in
+                let media = output.media(resource: LocalFileMediaResource(fileId: 1, size: output.size), previewRepresentations: [])
+                let asset = AVURLAsset(url: URL(fileURLWithPath: output.path))
+                let evidence: [String: Any] = [
+                    "round": media.isInstantVideo, "duration": output.duration,
+                    "width": output.dimensions.width, "height": output.dimensions.height,
+                    "audio": !asset.tracks(withMediaType: .audio).isEmpty, "size": output.size,
+                    "enqueued": false
+                ]
+                do {
+                    try FileManager.default.moveItem(atPath: output.path, toPath: encoded.path)
+                    try JSONSerialization.data(withJSONObject: evidence).write(to: marker, options: .atomic)
+                    return true
+                } catch {
+                    try? FileManager.default.removeItem(at: encoded)
+                    return false
+                }
+            })
+            preview.attachView(to: rootController.view)
+            preview.open(asset: AVURLAsset(url: source))
         case "recordings":
             rootController.pushViewController(bananaRecordingsController(context: context))
         case "local-news":

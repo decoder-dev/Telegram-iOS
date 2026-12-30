@@ -361,6 +361,32 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
     private let moreButtonNode: MoreButtonNode
     private let selectedButtonNode: SelectedButtonNode
     
+    private var roundVideoCanSend: (() -> Bool)?
+    private var roundVideoCommit: ((BananaRoundVideoOutput, @escaping () -> Void) -> Bool)?
+    private let roundVideoAccountDisposable = MetaDisposable()
+    private var roundVideoAccountIsCurrent = false
+    private weak var roundVideoPreview: BananaRoundVideoPreview?
+
+    private var isRoundVideoCaptionEmpty: Bool {
+        guard let editingState = self.interaction?.editingState else { return false }
+        let legacy = MediaPickerChatMediaSendLegacyContext(selectionContext: self.interaction?.selectionState, editingContext: editingState, isPasteboard: false)
+        return (legacy.forcedCaption?.length ?? 0) == 0
+    }
+
+    public func configureRoundVideo(canSend: @escaping () -> Bool, commit: @escaping (BananaRoundVideoOutput, @escaping () -> Void) -> Bool) {
+        self.roundVideoCanSend = canSend
+        self.roundVideoCommit = commit
+        let accountId = self.context.account.id
+        self.roundVideoAccountDisposable.set((self.context.sharedContext.activeAccountsWithInfo
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] value in
+            guard let self else { return }
+            self.roundVideoAccountIsCurrent = value.primary == accountId
+            if !self.roundVideoAccountIsCurrent {
+                self.roundVideoPreview?.cancelFromGallery()
+            }
+        }))
+    }
+
     public var openCamera: ((Any?) -> Void)?
     public var opensChatCameraWithHolder = false
     public var presentSchedulePicker: (Bool, @escaping (Int32, Bool) -> Void) -> Void = { _, _ in }
@@ -1766,6 +1792,8 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 self?.controller?.dismissAll()
             }, editCover: { [weak self] dimensions, completion in
                 self?.controller?.editCover(dimensions, completion)
+            }, roundVideoAction: { [weak self] id, host in
+                return self?.roundVideoAction(id: id, host: host) ?? false
             })
         }
         
@@ -1812,10 +1840,65 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
             }, dismissAll: { [weak self] in
                 self?.controller?.dismissAll()
             }, editCover: { _, _ in
-                
+            }, roundVideoAction: { [weak self] id, host in
+                return self?.roundVideoAction(id: id, host: host) ?? false
             })
         }
         
+        fileprivate func roundVideoAction(id: String, host: UIView?) -> Bool {
+            guard let controller = self.controller, controller.roundVideoAccountIsCurrent,
+                  !controller.isScheduledMessages, !controller.isActionButtonDone,
+                  !controller.subjectIsFile, !controller.completed, !controller.isDismissing,
+                  case .assets(_, .default) = controller.subject,
+                  controller.roundVideoCanSend?() == true,
+                  controller.roundVideoCommit != nil,
+                  let interaction = controller.interaction,
+                  let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
+                  asset.mediaType == .video,
+                  let item = TGMediaAsset(phAsset: asset) else { return false }
+            let selected = interaction.selectionState?.selectedItems() ?? []
+            guard selected.isEmpty || (selected.count == 1 && (selected.first as? TGMediaSelectableItem)?.uniqueIdentifier == id),
+                  interaction.editingState.timer(for: item) == nil,
+                  interaction.editingState.price(for: item) == nil,
+                  !interaction.editingState.spoiler(for: item),
+                  interaction.editingState.adjustments(for: item) == nil,
+                  interaction.editingState.coverImage(for: item) == nil,
+                  (interaction.editingState.caption(for: item)?.length ?? 0) == 0,
+                  controller.isRoundVideoCaptionEmpty,
+                  controller.chatMediaEditorItemStore?.isEdited(id) != true else { return false }
+            guard let host else { return true }
+            guard host.window != nil, controller.roundVideoPreview == nil else { return false }
+            let wasGallery = self.hasGallery
+            self.hasGallery = true
+            self.updateIsCameraActive()
+            let preview = BananaRoundVideoPreview(presentationData: self.presentationData, onCancel: { [weak self, weak host] in
+                guard let self else { return }
+                self.hasGallery = wasGallery
+                if host?.window != nil, self.controller?.roundVideoAccountIsCurrent == true { self.updateIsCameraActive() }
+            }, validate: { [weak self, weak host] in
+                guard let self, let host, host.window != nil else { return false }
+                return self.roundVideoAction(id: id, host: nil)
+            }, commit: { [weak self, weak host] output in
+                guard let self, let controller = self.controller, let host, host.window != nil,
+                      self.roundVideoAction(id: id, host: nil), let commit = controller.roundVideoCommit else { return false }
+                controller.completed = true
+                controller.isDismissing = true
+                let accepted = commit(output, { [weak self, weak controller] in
+                    self?.closeGalleryController()
+                    controller?.dismissAll()
+                    controller?.dismiss(animated: true)
+                })
+                if !accepted {
+                    controller.completed = false
+                    controller.isDismissing = false
+                }
+                return accepted
+            })
+            controller.roundVideoPreview = preview
+            preview.attach(to: host, asset: asset)
+            return true
+        }
+
         private func openChatMediaGallery(source: ChatMediaGallerySource, immediateThumbnail: UIImage?, transitionHostView: @escaping () -> UIView?) -> Bool {
             guard let controller = self.controller, let interaction = controller.interaction, let store = controller.chatMediaEditorItemStore else {
                 return false
@@ -1938,7 +2021,10 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                     self?.controller?.dismissAll()
                 },
                 isFilePreview: isFilePreview,
-                isCropOnly: isPassport
+                isCropOnly: isPassport,
+                roundVideoAction: { [weak self] id, host in
+                    return self?.roundVideoAction(id: id, host: host) ?? false
+                }
             )
             guard let galleryController = context.sharedContext.makeChatMediaGalleryController(context: context, parameters: parameters) else {
                 return false
@@ -3098,6 +3184,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                         if case .glass = style {
                         } else {
                             self.navigationItem.rightBarButtonItem = UIBarButtonItem(customDisplayNode: self.moreButtonNode)
+                            self.navigationItem.rightBarButtonItem?.accessibilityLabel = self.presentationData.strings.Common_More
                             self.navigationItem.rightBarButtonItem?.action = #selector(self.rightButtonPressed)
                             self.navigationItem.rightBarButtonItem?.target = self
                         }
@@ -3126,6 +3213,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                     self.navigationItem.rightBarButtonItem = UIBarButtonItem(customView: UIView())
                 } else {
                     self.navigationItem.rightBarButtonItem = UIBarButtonItem(customDisplayNode: self.moreButtonNode)
+                    self.navigationItem.rightBarButtonItem?.accessibilityLabel = self.presentationData.strings.Common_More
                     self.navigationItem.rightBarButtonItem?.action = #selector(self.rightButtonPressed)
                     self.navigationItem.rightBarButtonItem?.target = self
                 }
@@ -3138,6 +3226,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
     }
     
     deinit {
+        self.roundVideoAccountDisposable.dispose()
         self.presentationDataDisposable?.dispose()
         self.assetAvailabilityDisposable.dispose()
         self.batchDownloadDisposable.dispose()
@@ -3526,7 +3615,8 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                         if let controlsView = self.buttons?.view as? GlassControlPanelComponent.View, let rightItemView = controlsView.rightItemView, rightItemView.itemView(id: AnyHashable("more")) != nil {
                             self.searchOrMorePressed(view: rightItemView.menuSourceView, gesture: nil)
                         }
-                    }
+                    },
+                    accessibilityLabel: self.presentationData.strings.Common_More
                 ))
             }
             
@@ -3654,6 +3744,9 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
         self.titleView.theme = self.presentationData.theme
         self.cancelButtonNode.theme = self.presentationData.theme
         self.moreButtonNode.theme = self.presentationData.theme
+        if let item = self.navigationItem.rightBarButtonItem, item.customDisplayNode === self.moreButtonNode {
+            item.accessibilityLabel = self.presentationData.strings.Common_More
+        }
         self.selectedButtonNode.theme = self.presentationData.theme
         self.controllerNode.updatePresentationData(self.presentationData)
     }
@@ -3724,6 +3817,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
     }
         
     public override func dismiss(completion: (() -> Void)? = nil) {
+        self.roundVideoPreview?.cancelFromGallery()
         self.controllerNode.cancelAssetDownloads()
         
         if case .assets(_, .story) = self.subject {
@@ -3750,6 +3844,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
     }
     
     public func resetForReuse() {
+        self.roundVideoPreview?.cancelFromGallery()
         self.scrollToTop?()
         
         self.controllerNode.isSuspended = true
@@ -3785,6 +3880,9 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 mediaPicker.getCaptionPanelView = strongSelf.getCaptionPanelView
                 mediaPicker.legacyCompletion = strongSelf.legacyCompletion
                 mediaPicker.preparedCompletion = strongSelf.preparedCompletion
+                if let canSend = strongSelf.roundVideoCanSend, let commit = strongSelf.roundVideoCommit {
+                    mediaPicker.configureRoundVideo(canSend: canSend, commit: commit)
+                }
                 mediaPicker.customSelection = strongSelf.customSelection
                 mediaPicker.dismissAll = { [weak self] in
                     self?.dismiss(animated: true, completion: nil)
@@ -3942,6 +4040,23 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                         return ContextController.Items(content: .list([]))
                     }
                     var items: [ContextMenuItem] = []
+                    // A selected local video exposes the same explicit preview in the
+                    // ordinary gallery's More menu, without requiring a long press.
+                    if selectionCount == 1, let selected = (self.interaction?.selectionState?.selectedItems() ?? []).first as? TGMediaSelectableItem,
+                       let id = selected.uniqueIdentifier, self.controllerNode.roundVideoAction(id: id, host: nil),
+                       self.parentController() != nil {
+                        let title = String(strings.primaryComponent.languageCode.prefix(2)).lowercased() == "ru" ? "Отправить как кружок" : "Send as Video Message"
+                        items.append(.action(ContextMenuActionItem(text: title, icon: { theme in
+                            return generateTintedImage(image: UIImage(systemName: "video.circle"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] _, f in
+                            f(.default)
+                            guard let self, let host = self.parentController()?.view,
+                                  let selectedItems = self.interaction?.selectionState?.selectedItems(),
+                                  selectedItems.count == 1,
+                                  (selectedItems.first as? TGMediaSelectableItem)?.uniqueIdentifier == id else { return }
+                            _ = self.controllerNode.roundVideoAction(id: id, host: host)
+                        })))
+                    }
                     if !hasSpoilers && price == nil {
                         items.append(.action(ContextMenuActionItem(text: selectionCount > 1 ? strings.Attachment_SendAsFiles : strings.Attachment_SendAsFile, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/File"), color: theme.contextMenu.primaryColor)

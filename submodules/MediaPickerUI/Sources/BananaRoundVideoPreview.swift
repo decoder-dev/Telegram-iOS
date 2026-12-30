@@ -1,0 +1,458 @@
+import Foundation
+import UIKit
+import AVFoundation
+import CoreMedia
+import Photos
+import TelegramCore
+import TelegramPresentationData
+import MediaEditor
+
+/// An already encoded local MP4. The consumer takes ownership of its path only when it
+/// returns true. The preview deletes it on every other terminal path.
+public struct BananaRoundVideoOutput {
+    public let path: String
+    public let duration: Double
+    public let dimensions: PixelDimensions
+    public let size: Int64
+    public let thumbnail: Data?
+
+    public func media(resource: LocalFileMediaResource, previewRepresentations: [TelegramMediaImageRepresentation]) -> TelegramMediaFile {
+        return TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: Int64.min ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: previewRepresentations, videoThumbnails: [], immediateThumbnailData: nil, mimeType: "video/mp4", size: size, attributes: [.FileName(fileName: "video.mp4"), .Video(duration: duration, size: dimensions, flags: [.instantRoundVideo], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: [])
+    }
+}
+
+private final class BananaRoundPlayerView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { self.layer as! AVPlayerLayer }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        self.layer.cornerRadius = min(self.bounds.width, self.bounds.height) * 0.5
+    }
+}
+
+/// A real circle preview over the gallery's own view, not another window underneath its
+/// context menu. The view never sends; it produces an encoded file for the guarded caller.
+public final class BananaRoundVideoPreview: UIView {
+    private let russian: Bool
+    private let commit: (BananaRoundVideoOutput) -> Bool
+    private let onCancel: (() -> Void)?
+    private let validate: () -> Bool
+    private var playRequest = 0
+    private var committed = false
+    private var inactiveObserver: NSObjectProtocol?
+    private static let maximumTrim = 59.95 // Leave one frame for encoder/timebase rounding.
+    private static let maximumBytes: Int64 = 32 * 1024 * 1024
+    private let playerView = BananaRoundPlayerView()
+    private let startSlider = UISlider()
+    private let endSlider = UISlider()
+    private let startLabel = UILabel()
+    private let endLabel = UILabel()
+    private let statusLabel = UILabel()
+    private let playButton = UIButton(type: .system)
+    private let sendButton = UIButton(type: .system)
+    private let cancelButton = UIButton(type: .system)
+    private var requestId: PHImageRequestID?
+    private var player: AVPlayer?
+    private var playbackObserver: NSObjectProtocol?
+    private var asset: AVAsset?
+    private var audioMix: AVAudioMix?
+    private var duration = 0.0
+    private var start = 0.0
+    private var end = 0.0
+    private var export: AVAssetExportSession?
+    private var outputURL: URL?
+    private var cancelled = false
+    private var didAttach = false
+
+    private func tr(_ en: String, _ ru: String) -> String { self.russian ? ru : en }
+
+    public init(presentationData: PresentationData, onCancel: (() -> Void)? = nil, validate: @escaping () -> Bool = { true }, commit: @escaping (BananaRoundVideoOutput) -> Bool) {
+        self.russian = String(presentationData.strings.primaryComponent.languageCode.prefix(2)).lowercased() == "ru"
+        self.commit = commit
+        self.onCancel = onCancel
+        self.validate = validate
+        super.init(frame: .zero)
+        self.backgroundColor = presentationData.theme.list.plainBackgroundColor
+        self.tintColor = presentationData.theme.list.itemAccentColor
+        self.accessibilityViewIsModal = true
+        self.accessibilityIdentifier = "banana.roundVideo.preview"
+
+        let scroll = UIScrollView()
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.alignment = .fill
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        self.addSubview(scroll)
+        scroll.addSubview(stack)
+        self.cancelButton.translatesAutoresizingMaskIntoConstraints = false
+        self.cancelButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        self.sendButton.translatesAutoresizingMaskIntoConstraints = false
+        self.addSubview(self.cancelButton)
+        self.addSubview(self.sendButton)
+        NSLayoutConstraint.activate([
+            self.cancelButton.topAnchor.constraint(equalTo: self.safeAreaLayoutGuide.topAnchor, constant: 4),
+            self.cancelButton.leadingAnchor.constraint(equalTo: self.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+            self.cancelButton.trailingAnchor.constraint(lessThanOrEqualTo: self.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+            self.sendButton.leadingAnchor.constraint(equalTo: self.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+            self.sendButton.trailingAnchor.constraint(equalTo: self.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+            self.sendButton.bottomAnchor.constraint(equalTo: self.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+            scroll.leadingAnchor.constraint(equalTo: self.safeAreaLayoutGuide.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: self.safeAreaLayoutGuide.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: self.cancelButton.bottomAnchor, constant: 2),
+            scroll.bottomAnchor.constraint(equalTo: self.sendButton.topAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
+        ])
+
+        let header = UILabel()
+        header.text = self.tr("Video message", "Видеосообщение")
+        header.font = .preferredFont(forTextStyle: .title2)
+        header.adjustsFontForContentSizeCategory = true
+        header.numberOfLines = 0
+        header.textAlignment = .center
+        header.accessibilityTraits = .header
+        header.textColor = presentationData.theme.list.itemPrimaryTextColor
+        stack.addArrangedSubview(header)
+        let container = UIView()
+        self.playerView.backgroundColor = .black
+        self.playerView.clipsToBounds = true
+        self.playerView.playerLayer.videoGravity = .resizeAspectFill
+        self.playerView.translatesAutoresizingMaskIntoConstraints = false
+        self.playerView.isAccessibilityElement = true
+        self.playerView.accessibilityIdentifier = "banana.roundVideo.player"
+        self.playerView.accessibilityLabel = self.tr("Circular video preview", "Предпросмотр кружка")
+        container.addSubview(self.playerView)
+        let preferredWidth = self.playerView.widthAnchor.constraint(equalTo: container.widthAnchor)
+        preferredWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            self.playerView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            self.playerView.topAnchor.constraint(equalTo: container.topAnchor),
+            self.playerView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            self.playerView.widthAnchor.constraint(lessThanOrEqualToConstant: 280),
+            self.playerView.heightAnchor.constraint(equalTo: self.playerView.widthAnchor),
+            preferredWidth
+        ])
+        stack.addArrangedSubview(container)
+
+        for label in [self.startLabel, self.endLabel, self.statusLabel] {
+            label.font = .preferredFont(forTextStyle: .body)
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 0
+            label.textColor = presentationData.theme.list.itemPrimaryTextColor
+        }
+        for (label, slider, title, id) in [(self.startLabel, self.startSlider, self.tr("Start", "Начало"), "start"), (self.endLabel, self.endSlider, self.tr("End", "Конец"), "end")] {
+            label.text = title
+            stack.addArrangedSubview(label)
+            slider.accessibilityLabel = title
+            slider.accessibilityIdentifier = "banana.roundVideo." + id
+            slider.isEnabled = false
+            slider.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            slider.addTarget(self, action: #selector(self.trimChanged(_:)), for: .valueChanged)
+            stack.addArrangedSubview(slider)
+        }
+        self.statusLabel.text = self.tr("Opening local video…", "Открываем видео…")
+        stack.addArrangedSubview(self.statusLabel)
+        for (button, title, action, identifier) in [
+            (self.playButton, self.tr("Play selected part", "Воспроизвести фрагмент"), #selector(self.playPressed), "play"),
+            (self.sendButton, self.tr("Send as Video Message", "Отправить как кружок"), #selector(self.sendPressed), "send"),
+            (self.cancelButton, self.tr("Cancel", "Отмена"), #selector(self.cancelPressed), "cancel")
+        ] {
+            button.setTitle(title, for: .normal)
+            button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
+            button.titleLabel?.numberOfLines = 0
+            button.titleLabel?.textAlignment = .center
+            button.accessibilityIdentifier = "banana.roundVideo." + identifier
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.addTarget(self, action: action, for: .touchUpInside)
+            if button === self.playButton {
+                stack.addArrangedSubview(button)
+            }
+        }
+        self.playButton.isEnabled = false
+        self.sendButton.isEnabled = false
+        self.sendButton.backgroundColor = presentationData.theme.list.itemAccentColor
+        self.sendButton.setTitleColor(presentationData.theme.list.itemCheckColors.foregroundColor, for: .normal)
+        self.sendButton.layer.cornerRadius = 14
+        self.sendButton.alpha = 0.5
+        self.inactiveObserver = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.cancelFromGallery()
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    public func attach(to host: UIView, asset: PHAsset) {
+        guard host.window != nil, asset.mediaType == .video else { return }
+        self.attachView(to: host)
+        let options = PHVideoRequestOptions()
+        options.isNetworkAccessAllowed = false
+        options.version = .current
+        options.deliveryMode = .highQualityFormat
+        self.requestId = PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { [weak self] avAsset, mix, _ in
+            DispatchQueue.main.async {
+                guard let self, !self.cancelled, self.window != nil else { return }
+                self.requestId = nil
+                guard let avAsset else {
+                    self.fail(self.tr("This video must be available on your device.", "Это видео должно быть загружено на устройство."))
+                    return
+                }
+                self.open(asset: avAsset, audioMix: mix)
+            }
+        }
+    }
+
+    public func attachView(to host: UIView) {
+        self.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(self)
+        NSLayoutConstraint.activate([self.leadingAnchor.constraint(equalTo: host.leadingAnchor), self.trailingAnchor.constraint(equalTo: host.trailingAnchor), self.topAnchor.constraint(equalTo: host.topAnchor), self.bottomAnchor.constraint(equalTo: host.bottomAnchor)])
+        UIAccessibility.post(notification: .screenChanged, argument: self)
+    }
+
+    /// Also used by the offline fixture: no photo library or actual chat dependency.
+    public func open(asset: AVAsset, audioMix: AVAudioMix? = nil) {
+        asset.loadValuesAsynchronously(forKeys: ["duration", "tracks", "exportable", "hasProtectedContent"]) { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, !self.cancelled, self.window != nil else { return }
+                guard asset.statusOfValue(forKey: "tracks", error: nil) == .loaded,
+                      asset.statusOfValue(forKey: "duration", error: nil) == .loaded,
+                      asset.statusOfValue(forKey: "exportable", error: nil) == .loaded,
+                      asset.statusOfValue(forKey: "hasProtectedContent", error: nil) == .loaded,
+                      !asset.hasProtectedContent, asset.isExportable,
+                      asset.tracks(withMediaType: .video).count == 1,
+                      asset.duration.seconds.isFinite, asset.duration.seconds > 0, asset.duration.seconds <= 24 * 60 * 60 else {
+                    self.fail(self.tr("This video cannot be converted.", "Не удалось открыть видео."))
+                    return
+                }
+                self.asset = asset
+                self.audioMix = audioMix
+                self.duration = asset.duration.seconds
+                self.start = 0
+                self.end = min(self.duration, Self.maximumTrim)
+                self.startSlider.maximumValue = Float(max(0, self.duration - min(0.25, self.duration)))
+                self.endSlider.maximumValue = Float(self.duration)
+                self.startSlider.isEnabled = self.duration > 0.25
+                self.endSlider.isEnabled = self.duration > 0.25
+                let item = AVPlayerItem(asset: asset)
+                item.audioMix = audioMix
+                let player = AVPlayer(playerItem: item)
+                self.player = player
+                self.playerView.playerLayer.player = player
+                self.playbackObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+                    self?.pausePreview()
+                }
+                self.playButton.isEnabled = true
+                self.sendButton.isEnabled = true
+                self.sendButton.alpha = 1
+                self.updateTrim(seek: true)
+            }
+        }
+    }
+
+    private func format(_ seconds: Double) -> String {
+        let value = Int(seconds.rounded(.down))
+        return String(format: "%d:%02d", value / 60, value % 60)
+    }
+
+    private func updateTrim(seek: Bool) {
+        self.startSlider.value = Float(self.start)
+        self.endSlider.value = Float(self.end)
+        self.startLabel.text = self.tr("Start", "Начало") + "  " + self.format(self.start)
+        self.endLabel.text = self.tr("End", "Конец") + "  " + self.format(self.end)
+        self.startSlider.accessibilityValue = self.format(self.start)
+        self.endSlider.accessibilityValue = self.format(self.end)
+        self.statusLabel.text = self.tr("Center crop · up to 1 minute", "Кадр по центру · до 1 минуты") + "  " + self.format(self.end - self.start)
+        self.player?.currentItem?.forwardPlaybackEndTime = CMTime(seconds: self.end, preferredTimescale: 600)
+        if seek {
+            self.pausePreview()
+            self.player?.seek(to: CMTime(seconds: self.start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+
+    @objc private func trimChanged(_ sender: UISlider) {
+        let minimum = min(0.25, self.duration)
+        if sender === self.startSlider {
+            self.start = min(max(0, Double(sender.value)), max(0, self.duration - minimum))
+            self.end = min(self.duration, max(self.start + minimum, min(self.end, self.start + Self.maximumTrim)))
+        } else {
+            self.end = min(self.duration, max(minimum, Double(sender.value)))
+            self.start = max(0, min(self.end - minimum, max(self.start, self.end - Self.maximumTrim)))
+        }
+        self.updateTrim(seek: true)
+        if sender === self.endSlider {
+            self.player?.seek(to: CMTime(seconds: max(self.start, self.end - 0.05), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+
+    private func pausePreview() {
+        self.playRequest += 1
+        self.player?.pause()
+        self.playButton.setTitle(self.tr("Play selected part", "Воспроизвести фрагмент"), for: .normal)
+    }
+
+    @objc private func playPressed() {
+        if self.player?.timeControlStatus != .paused {
+            self.pausePreview()
+            return
+        }
+        self.playRequest += 1
+        let request = self.playRequest
+        self.player?.seek(to: CMTime(seconds: self.start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] complete in
+            DispatchQueue.main.async {
+                if complete, let self, !self.cancelled, self.export == nil, self.playRequest == request {
+                    self.player?.play()
+                    self.playButton.setTitle(self.tr("Pause", "Пауза"), for: .normal)
+                }
+            }
+        }
+    }
+
+    @objc private func sendPressed() {
+        guard !self.cancelled, self.export == nil, let asset, let track = asset.tracks(withMediaType: .video).first,
+              self.end > self.start, self.end - self.start <= 60.000001,
+              let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else { return }
+        guard self.validate() else {
+            self.fail(self.tr("Video messages are not available in this chat now.", "Сейчас кружки недоступны в этом чате."))
+            return
+        }
+        self.pausePreview()
+        let original = CGRect(origin: .zero, size: track.naturalSize)
+        let oriented = original.applying(track.preferredTransform).standardized
+        guard let (crop, trimStart, trimEnd) = bananaRoundVideoGeometry(size: oriented.size, crop: nil, duration: asset.duration.seconds, trimStart: self.start, trimEnd: self.end) else {
+            self.fail(self.tr("This video cannot be converted.", "Не удалось преобразовать видео."))
+            return
+        }
+        let side = crop.width
+        let dimensions = videoMessageDimensions(for: crop.size)
+        guard dimensions.width == dimensions.height, dimensions.width >= 16, dimensions.width <= 480 else {
+            self.fail(self.tr("This video cannot be converted.", "Не удалось преобразовать видео."))
+            return
+        }
+        let transform = track.preferredTransform
+            .concatenating(CGAffineTransform(translationX: -oriented.minX - crop.minX, y: -oriented.minY - crop.minY))
+            .concatenating(CGAffineTransform(scaleX: dimensions.width / side, y: dimensions.height / side))
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        layer.setTransform(transform, at: .zero)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: asset.duration)
+        instruction.layerInstructions = [layer]
+        let composition = AVMutableVideoComposition()
+        composition.renderSize = dimensions
+        composition.frameDuration = CMTime(value: 1, timescale: 30)
+        composition.instructions = [instruction]
+        session.videoComposition = composition
+        session.audioMix = self.audioMix
+        session.timeRange = CMTimeRange(start: CMTime(seconds: trimStart, preferredTimescale: 600), end: CMTime(seconds: trimEnd, preferredTimescale: 600))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("banana-round-" + UUID().uuidString + ".mp4")
+        session.outputURL = url
+        session.outputFileType = .mp4
+        session.shouldOptimizeForNetworkUse = true
+        session.fileLengthLimit = Self.maximumBytes
+        self.export = session
+        self.outputURL = url
+        self.startSlider.isEnabled = false
+        self.endSlider.isEnabled = false
+        self.playButton.isEnabled = false
+        self.sendButton.isEnabled = false
+        self.sendButton.alpha = 0.5
+        self.statusLabel.text = self.tr("Preparing video message…", "Подготовка кружка…")
+        let requiresAudio = !asset.tracks(withMediaType: .audio).isEmpty
+        session.exportAsynchronously { [weak self] in
+            var result: BananaRoundVideoOutput?
+            if session.status == .completed {
+                let output = AVURLAsset(url: url)
+                if let video = output.tracks(withMediaType: .video).first {
+                    let size = video.naturalSize.applying(video.preferredTransform)
+                    let width = abs(size.width).rounded()
+                    let height = abs(size.height).rounded()
+                    let duration = output.duration.seconds
+                    let codec = (video.formatDescriptions as? [CMFormatDescription])?.first.map { CMFormatDescriptionGetMediaSubType($0) }
+                    if codec == kCMVideoCodecType_H264, width.isFinite, height.isFinite, width == height, width >= 16, width <= 480, duration.isFinite, duration > 0, duration <= 60,
+                       (!requiresAudio || !output.tracks(withMediaType: .audio).isEmpty),
+                       let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                       let fileSize = attributes[.size] as? NSNumber, fileSize.int64Value > 0, fileSize.int64Value <= Self.maximumBytes {
+                        let generator = AVAssetImageGenerator(asset: output)
+                        generator.appliesPreferredTrackTransform = true
+                        generator.maximumSize = CGSize(width: 240, height: 240)
+                        let thumbnail = (try? generator.copyCGImage(at: .zero, actualTime: nil)).flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.7) }
+                        result = BananaRoundVideoOutput(path: url.path, duration: duration, dimensions: PixelDimensions(width: Int32(width), height: Int32(height)), size: fileSize.int64Value, thumbnail: thumbnail)
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self, !self.cancelled, self.window != nil else {
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
+                self.export = nil
+                self.outputURL = nil
+                if let result, self.commit(result) {
+                    self.committed = true
+                    self.cancel()
+                    self.removeFromSuperview()
+                } else {
+                    try? FileManager.default.removeItem(at: url)
+                    self.fail(self.tr("Video message was not sent. Return to the gallery and try again.", "Кружок не отправлен. Вернитесь в галерею и попробуйте снова."))
+                }
+            }
+        }
+    }
+
+    private func fail(_ reason: String) {
+        self.statusLabel.text = reason
+        self.sendButton.isEnabled = false
+        self.sendButton.alpha = 0.5
+        UIAccessibility.post(notification: .announcement, argument: reason)
+    }
+
+    public func cancelFromGallery() {
+        self.cancel()
+        self.removeFromSuperview()
+    }
+
+    @objc private func cancelPressed() {
+        self.cancel()
+        self.removeFromSuperview()
+        UIAccessibility.post(notification: .screenChanged, argument: nil)
+    }
+
+    private func cancel() {
+        guard !self.cancelled else { return }
+        self.cancelled = true
+        if let requestId = self.requestId {
+            PHImageManager.default().cancelImageRequest(requestId)
+        }
+        self.requestId = nil
+        self.player?.pause()
+        self.playerView.playerLayer.player = nil
+        self.player = nil
+        if let observer = self.playbackObserver { NotificationCenter.default.removeObserver(observer) }
+        self.playbackObserver = nil
+        if let observer = self.inactiveObserver { NotificationCenter.default.removeObserver(observer) }
+        self.inactiveObserver = nil
+        if !self.committed { self.onCancel?() }
+        // The export callback owns removal after cancellation (avoid racing an active writer).
+        self.export?.cancelExport()
+        if self.export == nil, let outputURL = self.outputURL { try? FileManager.default.removeItem(at: outputURL) }
+        self.export = nil
+        self.outputURL = nil
+    }
+
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if self.window != nil {
+            self.didAttach = true
+        } else if self.didAttach {
+            self.cancel()
+        }
+    }
+
+    deinit {
+        self.cancel()
+    }
+}

@@ -1787,6 +1787,57 @@ extension ChatControllerImpl {
             mainButtonHidesOnSelection: mainButton != nil,
             mainButtonAction: mainButton?.action
         )
+        // The round-video preview is an ordinary gallery-only action. Paid, secret,
+        // scheduled, protected and edited sends remain in their existing native flows.
+        if !isEditingMessage, !isScheduledMessages, bannedSendVideos == nil, preparedCompletion != nil {
+            let destination = self.chatLocation
+            let accountId = self.context.account.id
+            let reply = self.presentationInterfaceState.interfaceState.replyMessageSubject
+            let sendAs = self.presentationInterfaceState.currentSendAsPeerId
+            let canSend: () -> Bool = { [weak self] in
+                guard let self, self.context.account.id == accountId, self.chatLocation == destination,
+                      self.isNodeLoaded, self.view.window != nil else { return false }
+                let state = self.presentationInterfaceState
+                guard state.subject == nil, !state.isNotAccessible, !state.peerIsBlocked,
+                      state.voiceMessagesAvailable, !state.isPremiumRequiredForMessaging,
+                      state.sendPaidMessageStars == nil, state.slowmodeState == nil,
+                      !state.copyProtectionEnabled, !state.myCopyProtectionEnabled,
+                      state.autoremoveTimeout == nil, state.isGeneralThreadClosed != true,
+                      state.threadData?.isClosed != true, state.forumTopicData?.isClosed != true,
+                      state.interfaceState.editMessage == nil, state.interfaceState.forwardMessageIds == nil,
+                      state.interfaceState.replyMessageSubject == reply, state.currentSendAsPeerId == sendAs,
+                      let peer = state.renderedPeer?.peer,
+                      peer.id.namespace != Namespaces.Peer.SecretChat,
+                      canSendMessagesToPeer(EnginePeer(peer)) else { return false }
+                if let channel = peer as? TelegramChannel {
+                    return channel.hasBannedPermission(.banSendInstantVideos) == nil && channel.hasBannedPermission(.banSendVideos) == nil
+                } else if let group = peer as? TelegramGroup {
+                    return !group.hasBannedPermission(.banSendInstantVideos) && !group.hasBannedPermission(.banSendVideos)
+                }
+                return peer is TelegramUser
+            }
+            controller.configureRoundVideo(canSend: canSend, commit: { [weak self] output, completion in
+                guard let self, canSend(), output.duration > 0, output.duration <= 60,
+                      output.dimensions.width == output.dimensions.height, output.size > 0 else { return false }
+                let resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max), size: output.size)
+                var previews: [TelegramMediaImageRepresentation] = []
+                if let thumbnail = output.thumbnail {
+                    let thumbnailResource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max))
+                    self.context.engine.resources.storeResourceData(id: EngineMediaResource.Id(thumbnailResource.id), data: thumbnail)
+                    let side = min(Int32(240), output.dimensions.width)
+                    previews.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: side, height: side), resource: thumbnailResource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
+                }
+                // Native media-box ownership transfer: the preview does not delete
+                // an accepted path. This is a finished MP4, not an ordinary video
+                // sent first or a second conversion deferred until upload.
+                self.context.engine.resources.moveResourceData(id: EngineMediaResource.Id(resource.id), fromTempPath: output.path)
+                let media = output.media(resource: resource, previewRepresentations: previews)
+                let message = EnqueueMessage.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: media), threadId: self.chatLocation.threadId, replyToMessageId: reply?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+                let prepared = LegacyAssetPickerEnqueueMessage(message: message, uniqueId: nil, isFile: false)
+                self.enqueuePreparedMediaMessages(.single([prepared]), count: 1, silentPosting: false, scheduleTime: nil, replyToSubject: reply, parameters: nil, fromGallery: true, completion: completion)
+                return true
+            })
+        }
         controller.openBoost = { [weak self, weak controller] in
             if let self {
                 controller?.dismiss()

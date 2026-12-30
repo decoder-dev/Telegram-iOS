@@ -524,7 +524,8 @@ public func makeChatMediaEditorGalleryController(context: AccountContext, parame
             return sendSelected(item, silently, scheduleTime, completion)
         },
         dismissAll: parameters.dismissAll,
-        tabPolicy: parameters.isFilePreview ? .filePreview : (parameters.isCropOnly ? .cropOnly : .standard)
+        tabPolicy: parameters.isFilePreview ? .filePreview : (parameters.isCropOnly ? .cropOnly : .standard),
+        roundVideoAction: parameters.roundVideoAction
     )
 
     let getCaptionPanelView = parameters.getCaptionPanelView

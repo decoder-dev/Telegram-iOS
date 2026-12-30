@@ -82,14 +82,21 @@ class WiringTests(unittest.TestCase):
 
     def test_round_permission_and_single_selection(self):
         source = read("submodules/MediaPickerUI/Sources/LegacyMediaPickerGallery.swift")
-        self.assertIn("canSendRoundVideo, voiceMessagesAvailable", source)
+        picker = read("submodules/MediaPickerUI/Sources/MediaPickerScreen.swift")
+        chat = read("submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift")
         self.assertIn("CachedUserData)?.voiceMessagesAvailable", source)
-        self.assertIn("onlyCurrentItemSelected", source)
-        self.assertIn(".banSendInstantVideos", source)
-        self.assertIn("editingContext.price(for: item.asset) == nil", source)
-        # The menu entry is the confirmation: a second action sheet opened behind the gallery and froze the screen.
+        self.assertIn("voiceMessagesAvailable, let roundVideoAction", source)
+        self.assertIn("selected.count == 1", picker)
+        self.assertIn(".banSendInstantVideos", chat)
+        self.assertIn("interaction.editingState.price(for: item) == nil", picker)
+        self.assertIn("state.voiceMessagesAvailable", chat)
+        # The old direct send is replaced by an in-gallery explicit preview, not
+        # another action sheet behind the legacy gallery window.
         self.assertNotIn("ActionSheetController(presentationData", source)
-        self.assertIn("editingContext.setAdjustments(adjustments, for: item.asset)", source)
+        action = source.split("sendAsRoundVideo = {", 1)[1].split("if let sourceView", 1)[0]
+        self.assertIn("roundVideoAction(id, legacyController.view)", action)
+        self.assertNotIn("send()", action)
+        self.assertNotIn("setAdjustments", action)
 
     def test_round_metadata_matches_conversion(self):
         source = read("submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift")

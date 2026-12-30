@@ -29,21 +29,6 @@ func bananaRoundVideoGeometry(size: CGSize, crop: CGRect?, duration: Double, tri
     return (rect, start, end)
 }
 
-private func roundVideoAdjustments(for item: TGMediaEditableItem, editingContext: TGMediaEditingContext) -> TGVideoEditAdjustments? {
-    guard item.isVideo, let originalSize = item.originalSize, let duration = item.originalDuration else { return nil }
-    let current = editingContext.adjustments(for: item) as? TGVideoEditAdjustments
-    guard let (cropRect, trimStart, trimEnd) = bananaRoundVideoGeometry(size: originalSize, crop: current?.cropRect, duration: duration, trimStart: current?.trimStartValue ?? 0, trimEnd: current?.trimEndValue ?? 0) else { return nil }
-    var values = current?.dictionary() ?? [:]
-    values["originalSize"] = NSValue(cgSize: originalSize)
-    values["cropRect"] = NSValue(cgRect: cropRect)
-    values["trimStart"] = trimStart
-    values["trimEnd"] = trimEnd
-    values["sendAsGif"] = false
-    values["bounce"] = false
-    values["preset"] = NSNumber(value: TGMediaVideoConversionPresetVideoMessage.rawValue)
-    return TGVideoEditAdjustments(dictionary: values)
-}
-
 private func galleryFetchResultItems(
     fetchResult: PHFetchResult<PHAsset>,
     index: Int,
@@ -170,7 +155,8 @@ func presentLegacyMediaPickerGallery(
     finishedTransitionIn: @escaping () -> Void,
     willTransitionOut: @escaping () -> Void,
     dismissAll: @escaping () -> Void,
-    editCover: @escaping (CGSize, @escaping (UIImage) -> Void) -> Void = { _, _ in }
+    editCover: @escaping (CGSize, @escaping (UIImage) -> Void) -> Void = { _, _ in },
+    roundVideoAction: ((String, UIView?) -> Bool)? = nil
 ) -> TGModernGalleryController {
     let reminder = peer?.id == context.account.peerId
     let hasSilentPosting = hasSilentPosting && peer?.id != context.account.peerId
@@ -344,7 +330,7 @@ func presentLegacyMediaPickerGallery(
         }
     }
     if !isScheduledMessages && peer != nil {
-        model.interfaceView.doneLongPressed = { [weak selectionContext, weak editingContext, weak legacyController, weak model, weak paintStickersContext] item, sourceView in
+        model.interfaceView.doneLongPressed = { [weak selectionContext, weak editingContext, weak legacyController, weak model, weak paintStickersContext, weak controller] item, sourceView in
             if let legacyController = legacyController, let item = item as? TGMediaPickerGalleryItem, let model = model, let selectionContext = selectionContext {
                 var effectiveHasSchedule = hasSchedule
                 
@@ -434,25 +420,14 @@ func presentLegacyMediaPickerGallery(
                     }
 
                     var sendAsRoundVideo: (() -> Void)?
-                    let selectedItems = selectionContext.selectedItems() ?? []
-                    let onlyCurrentItemSelected = selectedItems.isEmpty || (selectedItems.count == 1 && (selectedItems.first as? TGMediaSelectableItem)?.uniqueIdentifier == item.asset.uniqueIdentifier)
-                    var canSendRoundVideo = true
-                    if case let .channel(channel) = peer {
-                        canSendRoundVideo = channel.hasBannedPermission(.banSendInstantVideos) == nil
-                    } else if case let .legacyGroup(group) = peer {
-                        canSendRoundVideo = !group.hasBannedPermission(.banSendInstantVideos)
-                    }
-                    if !asFile, onlyCurrentItemSelected, canSendRoundVideo, voiceMessagesAvailable, let editingContext,
-                       editingContext.price(for: item.asset) == nil,
-                       let adjustments = roundVideoAdjustments(for: item.asset, editingContext: editingContext) {
-                        // The menu entry itself is the confirmation. A second action sheet presented right after the
-                        // context menu closed ended up behind the gallery window, leaving the screen unresponsive.
-                        sendAsRoundVideo = {
-                            Logger.shared.log("RoundVideo", "gallery: send as video message, crop=\(adjustments.cropRect) trim=\(adjustments.trimStartValue)..\(adjustments.trimEndValue)")
-                            editingContext.setAdjustments(adjustments, for: item.asset)
-                            Logger.shared.log("RoundVideo", "gallery: adjustments applied, sending")
-                            send()
-                            Logger.shared.log("RoundVideo", "gallery: send returned")
+                    if !asFile, voiceMessagesAvailable, let roundVideoAction,
+                       let id = item.asset.uniqueIdentifier, roundVideoAction(id, nil) {
+                        sendAsRoundVideo = { [weak legacyController, weak controller] in
+                            guard let legacyController, roundVideoAction(id, nil) else { return }
+                            if let views = controller?.visibleItemViews() {
+                                for case let videoView as TGMediaPickerGalleryVideoItemView in views { videoView.stop() }
+                            }
+                            _ = roundVideoAction(id, legacyController.view)
                         }
                     }
 

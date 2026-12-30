@@ -935,6 +935,23 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
                 controller?.presentInGlobalOverlay(menuController)
             })
             let options = chatMediaEditorSendMenuOptions(hasSchedule: controller.hasSchedule, sendWhenOnlineAvailable: canSendWhenOnline, hasTimer: self.sendMenuHasTimer, hasAnyTimer: self.currentItemHasAnyTimer)
+            var roundVideo: (() -> Void)?
+            if let action = controller.gallery?.roundVideoAction {
+                let id = self.pageModel.currentItem.uniqueId
+                // Query without saving/rendering additional thumbnails in the ordinary send menu.
+                if action(id, nil),
+                   !chatMediaEditorValuesAreEdited(self.mediaEditor.values, baselineQualityPreset: self.pageModel.store.qualityPresetBaseline(for: id)),
+                   !self.entitiesView.entities.contains(where: { !($0 is DrawingMediaEntity) }) {
+                    roundVideo = { [weak self, weak controller] in
+                        guard let self, let controller, !controller.isDismissing, !self.isSending,
+                              self.pageModel.currentItem.uniqueId == id, action(id, nil),
+                              !chatMediaEditorValuesAreEdited(self.mediaEditor.values, baselineQualityPreset: self.pageModel.store.qualityPresetBaseline(for: id)),
+                              !self.entitiesView.entities.contains(where: { !($0 is DrawingMediaEntity) }) else { return }
+                        self.mediaEditor.stop()
+                        _ = action(id, controller.view)
+                    }
+                }
+            }
             let _ = presenter(
                 sourceView,
                 controller.hasSilentPosting,
@@ -956,7 +973,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
                 { [weak self] in
                     self?.sendWithTimer()
                 },
-                nil
+                roundVideo
             )
         }
 
