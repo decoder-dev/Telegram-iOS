@@ -7060,11 +7060,19 @@ private final class ChatListHeaderBarContextReferenceContentSource: ContextRefer
     }
     
     func transitionInfo() -> ContextControllerReferenceViewInfo? {
+        let anchor = self.sourceView.contentView
+        // Folders can be placed in the header or in the bottom tab bar.
+        // Open toward the larger usable region of the presenting window.
+        var opensAbove = false
+        if let window = anchor.window {
+            let usableBounds = window.bounds.inset(by: window.safeAreaInsets)
+            opensAbove = anchor.convert(anchor.bounds, to: window).midY > usableBounds.midY
+        }
         return ContextControllerReferenceViewInfo(
-            referenceView: self.sourceView.contentView,
+            referenceView: anchor,
             contentAreaInScreenSpace: mainWindowScreenBounds,
-            actionsPosition: .bottom,
-            prefersSafeBelowAnchor: true
+            actionsPosition: opensAbove ? .top : .bottom,
+            prefersSafeBelowAnchor: !opensAbove
         )
     }
 }

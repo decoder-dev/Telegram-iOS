@@ -1460,11 +1460,22 @@ def ux_next_toggle(sim, title, desired=None, *, hit="body"):
         sim.input("swipe","--start-x",str(round(width*.45)),"--start-y",str(round(start_y)),
                   "--end-x",str(round(width*.45)),"--end-y",str(round(end_y)),"--duration","0.45")
         time.sleep(0.45)
-    before = state(current)
+    # AX may already report the final frame during a push or inertial scroll.
+    # Wait for the physical switch to settle before sending exactly one tap.
+    for _ in range(6):
+        time.sleep(0.8)
+        settled = sim.wait("settled switch " + title, selector)
+        settled_point = switch_control_point(settled, width, height, hit=hit)
+        if settled_point is not None and settled_point == point and state(settled) == state(current):
+            break
+        current, point = settled, settled_point
+    else:
+        raise AssertionError("Switch did not settle in the usable viewport: " + title)
+    before = state(settled)
     if desired is not None and before != desired:
         # Exactly one physical touch. Do not replay a toggle that may already
         # have been delivered, and do not proceed until the AX state is correct.
-        sim.tap_at(*point)
+        sim.tap_at(*settled_point)
         sim.wait("confirmed switch " + title + " via " + hit,lambda n: selector(n) and state(n)==desired)
         time.sleep(0.35)
         settled=[n for n in descendants(sim.screen()) if selector(n) and frame(n)[2]>0 and frame(n)[3]>0]

@@ -113,3 +113,12 @@ Swipe the mini-player back at the first item and forward at the last. Expect
 no track change. Reverse a drag midway and check that the speed button fades
 back without flashing. With Reduce Motion enabled, expect no scaling of the
 send and keyboard expansion buttons and no sliding of the profile music strip.
+
+### QA 98 folder menu and switches
+
+Hold the upper Contacts folder. All actions, including Show Unread, should
+open below the tab and settle clear of the status bar. Bottom folders open
+upward. No action may cross the safe bounds. During the Simple Settings push
+and the scroll to Message Bookmarks with Tags, wait for the row to stop moving.
+One tap should change the thumb and the accessible value once. Confirm that
+the mode survives reopening and that the existing draft survives Reply Later.

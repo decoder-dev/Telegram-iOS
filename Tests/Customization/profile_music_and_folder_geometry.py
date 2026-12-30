@@ -50,7 +50,8 @@ assert "safeBelowReferenceTop != nil || (morphMenuAnchor.map { !$0.growsUpward }
 assert "actionsFrame.origin.y = safeBelowReferenceTop" in menu
 legacy = (ROOT / "submodules/ChatListUI/Sources/ChatListController.swift").read_text()
 folder = legacy.split("private final class ChatListHeaderBarContextReferenceContentSource", 1)[1].split("private final class ChatListHeaderBarContextExtractedContentSource", 1)[0]
-assert "actionsPosition: .bottom" in folder and "prefersSafeBelowAnchor: true" in folder
+assert "actionsPosition: opensAbove ? .top : .bottom" in folder and "prefersSafeBelowAnchor: !opensAbove" in folder
+assert "anchor.convert(anchor.bounds, to: window).midY > usableBounds.midY" in folder
 footer = legacy.split("private final class ChatListTabBarContextReferenceContentSource", 1)[1].split("private final class ChatListHeaderBarContextReferenceContentSource", 1)[0]
 assert "actionsPosition: .top" in footer and "prefersSafeBelowAnchor" not in footer
 v2 = (ROOT / "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenFolderMenus.swift").read_text()
