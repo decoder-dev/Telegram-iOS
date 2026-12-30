@@ -126,22 +126,19 @@ public final class MediaManagerImpl: NSObject, MediaManager {
             }
         }
     }
-    private func persistVoicePauseIfNeeded(account: Account, item: SharedMediaPlayerItemPlaybackState) {
-        guard let messageItem = item.item as? MessageMediaPlaylistItem,
-              messageItem.message.id.namespace == Namespaces.Message.Cloud,
+    private func canPersistVoiceCheckpoint(_ messageItem: MessageMediaPlaylistItem) -> Bool {
+        guard messageItem.message.id.namespace == Namespaces.Message.Cloud,
               messageItem.message.id.peerId.namespace != Namespaces.Peer.SecretChat,
-              !messageItem.message.isCopyProtected(), messageItem.message.minAutoremoveOrClearTimeout == nil else {
-            self.lastVoicePlayback = nil
-            return
+              !messageItem.message.isCopyProtected(), messageItem.message.minAutoremoveOrClearTimeout == nil,
+              let type = messageItem.playbackData?.type else { return false }
+        switch type {
+        case .voice, .instantVideo: return true
+        default: return false
         }
-        if let type = messageItem.playbackData?.type {
-            switch type {
-            case .voice, .instantVideo: break
-            default:
-                self.lastVoicePlayback = nil
-                return
-            }
-        } else {
+    }
+
+    private func persistVoicePauseIfNeeded(account: Account, item: SharedMediaPlayerItemPlaybackState) {
+        guard let messageItem = item.item as? MessageMediaPlaylistItem, self.canPersistVoiceCheckpoint(messageItem) else {
             self.lastVoicePlayback = nil
             return
         }
@@ -154,7 +151,7 @@ public final class MediaManagerImpl: NSObject, MediaManager {
             self.lastVoicePlayback = (id, false)
             // A transition to pause only, not every paused status update or drag.
             guard wasPlaying else { return }
-            self.persistResumeCheckpoint(account: account, item: item, messageId: id, minimumDuration: BananaVoiceResumePolicy.pausedVoiceMinimumDuration)
+            self.persistResumeCheckpoint(account: account, item: item, messageId: id, playerType: .voice, minimumDuration: BananaVoiceResumePolicy.pausedVoiceMinimumDuration)
         case .buffering:
             // Do not mistake buffering for user pause; keep the playing transition
             // state only for the same item.
@@ -162,13 +159,16 @@ public final class MediaManagerImpl: NSObject, MediaManager {
         }
     }
 
-    private func persistResumeCheckpoint(account: Account, item: SharedMediaPlayerItemPlaybackState, messageId: EngineMessage.Id, minimumDuration: Double) {
+    private func persistResumeCheckpoint(account: Account, item: SharedMediaPlayerItemPlaybackState, messageId: EngineMessage.Id, playerType: MediaManagerPlayerType, minimumDuration: Double) {
+        if case .voice = playerType {
+            guard let messageItem = item.item as? MessageMediaPlaylistItem, self.canPersistVoiceCheckpoint(messageItem) else { return }
+        }
         let storedState: MediaPlaybackStoredState?
         switch BananaVoiceResumePolicy.decision(duration: item.status.duration, timestamp: item.status.timestamp, rate: item.status.baseRate, minimumDuration: minimumDuration) {
         case .ignore: return
         case .clear: storedState = nil
         case let .checkpoint(timestamp, rate):
-            storedState = MediaPlaybackStoredState(timestamp: timestamp, playbackRate: AudioPlaybackRate(rate))
+            storedState = MediaPlaybackStoredState(timestamp: timestamp, playbackRate: AudioPlaybackRate(rawValue: Int32((rate * 1000).rounded())))
         }
         let _ = updateMediaPlaybackStoredStateInteractively(engine: TelegramEngine(account: account), messageId: messageId, state: storedState).startStandalone()
     }
@@ -528,7 +528,7 @@ public final class MediaManagerImpl: NSObject, MediaManager {
             
                 if let minimumStoreDuration = minimumStoreDuration, case let .state(state) = stateOrLoading, state.status.duration >= minimumStoreDuration, case .playing = state.status.status {
                     if let item = state.item as? MessageMediaPlaylistItem {
-                        self?.persistResumeCheckpoint(account: account, item: state, messageId: item.message.id, minimumDuration: minimumStoreDuration)
+                        self?.persistResumeCheckpoint(account: account, item: state, messageId: item.message.id, playerType: type, minimumDuration: minimumStoreDuration)
                     }
                 }
             }
@@ -653,7 +653,12 @@ public final class MediaManagerImpl: NSObject, MediaManager {
                                     controlPlaybackWithProximity = playlist.context.sharedContext.currentMediaInputSettings.with({ $0.enableRaiseToSpeak })
                                 }
                                 
-                                let voiceMediaPlayer = SharedMediaPlayer(context: context, mediaManager: strongSelf, inForeground: strongSelf.inForeground, engine: context.engine, audioSession: strongSelf.audioSession, overlayMediaManager: strongSelf.overlayMediaManager, playlist: playlist, initialOrder: .reversed, initialLooping: .none, initialPlaybackRate: settings.voicePlaybackRate, playerIndex: nextPlayerIndex, controlPlaybackWithProximity: controlPlaybackWithProximity, type: type, continueInstantVideoLoopAfterFinish: continueInstantVideoLoopAfterFinish)
+                                let explicitSeek: Bool
+                                if case .seek = control { explicitSeek = true } else { explicitSeek = false }
+                                let resumeRate = BananaVoiceResumePolicy.resumeRate(savedTimestamp: storedState?.timestamp, savedRate: storedState?.playbackRate.doubleValue, explicitSeek: explicitSeek)
+                                let initialVoiceRate = resumeRate != nil ? (storedState?.playbackRate ?? settings.voicePlaybackRate) : settings.voicePlaybackRate
+
+                                let voiceMediaPlayer = SharedMediaPlayer(context: context, mediaManager: strongSelf, inForeground: strongSelf.inForeground, engine: context.engine, audioSession: strongSelf.audioSession, overlayMediaManager: strongSelf.overlayMediaManager, playlist: playlist, initialOrder: .reversed, initialLooping: .none, initialPlaybackRate: initialVoiceRate, playerIndex: nextPlayerIndex, controlPlaybackWithProximity: controlPlaybackWithProximity, type: type, continueInstantVideoLoopAfterFinish: continueInstantVideoLoopAfterFinish)
                                 strongSelf.voiceMediaPlayer = voiceMediaPlayer
                                 voiceMediaPlayer.playedToEnd = { [weak voiceMediaPlayer] in
                                     if let strongSelf = self, let voiceMediaPlayer = voiceMediaPlayer, voiceMediaPlayer === strongSelf.voiceMediaPlayer {
@@ -670,7 +675,7 @@ public final class MediaManagerImpl: NSObject, MediaManager {
                                 
                                 var control = control
                                 if case .seek = control {
-                                } else if let timestamp = storedState?.timestamp {
+                                } else if let timestamp = storedState?.timestamp, timestamp.isFinite, timestamp > 5 {
                                     control = .seek(timestamp)
                                 }
                                 voiceMediaPlayer.control(control)

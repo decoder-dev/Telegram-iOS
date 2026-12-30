@@ -3477,14 +3477,27 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             |> take(1)
             |> mapToSignal { authorized, _ -> Signal<AuthorizedApplicationContext?, NoError> in
                 guard let authorized else { return .single(nil) }
-                return combineLatest(authorized.isReady.get(), lock.isCurrentlyLocked)
-                |> filter { $0 && !$1 }
+                return combineLatest(authorized.isReady.get(), lock.isCurrentlyLocked, self.isActivePromise.get(), self.context.get())
+                |> deliverOnMainQueue
+                |> filter { ready, locked, active, current in
+                    // Account changes cancel a pending shortcut rather than passing
+                    // it to another account after unlock. Cold launches wait until active.
+                    return current !== authorized || (ready && !locked && active)
+                }
                 |> take(1)
-                |> map { _ -> AuthorizedApplicationContext? in authorized }
+                |> mapToSignal { _, _, _, current -> Signal<AuthorizedApplicationContext?, NoError> in
+                    guard current === authorized else { return .single(nil) }
+                    // Re-read the existing lock gate immediately before routing.
+                    // The final navigation callback is delivered on this same main queue.
+                    return lock.isCurrentlyLocked
+                    |> take(1)
+                    |> deliverOnMainQueue
+                    |> map { locked -> AuthorizedApplicationContext? in locked ? nil : authorized }
+                }
             }
         }
         |> deliverOnMainQueue).start(next: { [weak self] authorized in
-            guard let self, let authorized, self.contextValue === authorized,
+            guard let self, let authorized, self.contextValue === authorized, self.isActiveValue,
                   UIApplication.shared.applicationState == .active else { return }
             switch destination {
             case .bookmarks:

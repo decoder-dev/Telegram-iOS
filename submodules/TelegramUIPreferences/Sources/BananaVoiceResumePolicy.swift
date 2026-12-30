@@ -11,6 +11,14 @@ public enum BananaVoiceResumeDecision: Equatable {
 public enum BananaVoiceResumePolicy {
     public static let pausedVoiceMinimumDuration: Double = 90
 
+    /// Restore the exact stored speed only when the same message is being
+    /// resumed; an explicit seek or an invalid checkpoint keeps the current preference.
+    public static func resumeRate(savedTimestamp: Double?, savedRate: Double?, explicitSeek: Bool) -> Double? {
+        guard !explicitSeek, let timestamp = savedTimestamp, timestamp.isFinite, timestamp > 5,
+              let rate = savedRate, rate.isFinite, rate >= 0.5, rate <= 16.0 else { return nil }
+        return rate
+    }
+
     public static func decision(duration: Double, timestamp: Double, rate: Double, minimumDuration: Double) -> BananaVoiceResumeDecision {
         guard duration.isFinite, timestamp.isFinite, rate.isFinite, minimumDuration.isFinite,
               minimumDuration > 0, duration >= minimumDuration, timestamp >= 0,

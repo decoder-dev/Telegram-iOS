@@ -25,6 +25,11 @@ precondition(d(90, 45, 0.0) == .ignore)
 precondition(d(90, 45, 16.5) == .ignore)
 precondition(d(299, 45, 1.5, 300) == .ignore)
 precondition(d(300, 45, 0.5, 300) == .checkpoint(timestamp: 45, rate: 0.5))
+precondition(BananaVoiceResumePolicy.resumeRate(savedTimestamp: 30, savedRate: 1.75, explicitSeek: false) == 1.75)
+precondition(BananaVoiceResumePolicy.resumeRate(savedTimestamp: 30, savedRate: 1.75, explicitSeek: true) == nil)
+precondition(BananaVoiceResumePolicy.resumeRate(savedTimestamp: .nan, savedRate: 1.75, explicitSeek: false) == nil)
+precondition(BananaVoiceResumePolicy.resumeRate(savedTimestamp: 30, savedRate: 0, explicitSeek: false) == nil)
+precondition(BananaVoiceResumePolicy.resumeRate(savedTimestamp: nil, savedRate: 1.75, explicitSeek: false) == nil)
 print("Production bounded voice resume and exact playback rate policy passed.")
 """
 with tempfile.TemporaryDirectory() as tmp:
@@ -44,7 +49,18 @@ assert '@Parameter' not in intents and 'sendMessage(' not in intents
 routes = (ROOT / "submodules/TelegramUI/Sources/AppDelegate.swift").read_text().split('func enqueueBananaAppShortcut(', 1)[1].split('func handleShortcutItem', 1)[0]
 assert 'lock.isCurrentlyLocked' in routes and 'authorized.isReady.get()' in routes
 assert 'self.contextValue === authorized' in routes
+assert 'self.isActivePromise.get()' in routes and 'ready && !locked && active' in routes
+assert 'current !== authorized' in routes and 'guard current === authorized else' in routes
+assert routes.count('lock.isCurrentlyLocked') >= 2 and 'locked ? nil : authorized' in routes
 assert 'UIApplication.shared.applicationState == .active' in routes
 assert 'forkMessageBookmarksController(context: authorized.context)' in routes
 assert 'authorized.openRootCompose()' in routes and 'sendMessage(' not in routes
 print("Native App Intents metadata, device auth, generic foreground app-lock routing source contract passed (Apple runtime unverified).")
+
+media = (ROOT / "submodules/TelegramUI/Sources/MediaManager.swift").read_text()
+assert 'initialPlaybackRate: initialVoiceRate' in media
+assert 'BananaVoiceResumePolicy.resumeRate(savedTimestamp: storedState?.timestamp' in media
+assert 'playerType: type, minimumDuration: minimumStoreDuration' in media
+common = media.split('private func persistResumeCheckpoint(', 1)[1].split('private let voiceMediaPlayerStateValue', 1)[0]
+assert 'if case .voice = playerType' in common and 'self.canPersistVoiceCheckpoint(messageItem)' in common
+print("Resume rate restored on the production construction path, voice checkpoint privacy gate shared by periodic and pause routes.")
