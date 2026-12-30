@@ -155,3 +155,13 @@ workflows:
       vars:
         CM_CLONE_DEPTH: "1"
         BANANA_PERF_CLASS: large
+
+  # Guarded offline GiftSetupScreen checkout. Separate from 101+177 Signature.
+  bananagram-sim-qa-gift:
+    <<: *sim_qa
+    name: BananaGram Simulator QA Gift Preview and Checkout
+    environment:
+      <<: *sim_qa_environment
+      vars:
+        CM_CLONE_DEPTH: "1"
+        BANANA_QA_PHASE: gift

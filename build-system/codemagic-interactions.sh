@@ -16,6 +16,7 @@ xcrun simctl privacy "$UDID" grant contacts "$BUNDLE_ID"
 xcrun simctl addmedia "$UDID" "$QA_OUT/welcome-light.png"
 case "${BANANA_QA_SCOPE:-release}" in
   release) scope_args=(--skip-round-video) ;;
+  gift) scope_args=(--gift) ;;
   signature) scope_args=(--signature) ;;
   signature-layout) scope_args=(--signature-layout) ;;
   round-video) scope_args=(--scenarios round_video_playback) ;;

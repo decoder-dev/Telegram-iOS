@@ -2398,6 +2398,209 @@ def signature_layout(sim):
         try:sim.simctl("ui","content_size","large")
         finally:sim.simctl("ui","increase_contrast","disabled")
 
+# Dedicated real gift fixture cases. Never run these on an attached/user device.
+GIFT_ROUTE_PREFIX="gift-preview-"
+GIFT_TEXT={
+    "en": {"title":"Gift preview","unsent":"Not sent yet","insuff":"Get more Stars",
+           "unknown":"Check Stars balance","confirm":"Confirm sending?","recipient":"Recipient:","gift":"Star gift","cancel":("Cancel",),
+           "approve":("Confirm send",),"ok":("OK",),"balance":"Balance","price":"Price","unavailable":"Balance unavailable","editor":"Enter Message (Optional)"},
+    "ru": {"title":"Предпросмотр подарка","unsent":"Ещё не отправлен","insuff":"Пополнить баланс звёзд",
+           "unknown":"Проверить баланс","confirm":"Подтвердить отправку?","recipient":"Получатель:","gift":"Подарок за звёзды","cancel":("Отмена","Cancel"),
+           "approve":("Подтвердить отправку",),"ok":("OK","ОК","Хорошо"),
+           "balance":"Баланс","price":"Стоимость","unavailable":"Баланс неизвестен","editor":"Введите сообщение"},
+}
+
+
+def gift_context(sim,state):
+    if os.environ.get("BANANA_QA_CREATED_UDID")!=sim.udid:
+        raise AssertionError("Gift checkout QA is allowed only on a newly created disposable simulator")
+    layout=os.environ.get("BANANA_QA_GIFT_LAYOUT")
+    language=os.environ.get("BANANA_QA_GIFT_LANGUAGE")
+    if (layout,language,sim.appearance) not in (("mobile","en","light"),("narrow","ru","dark"),("tablet","en","light")):
+        raise AssertionError("Unexpected actual gift QA layout/language/appearance")
+    sim.simctl("ui","content_size","large" if layout=="mobile" else "accessibility-extra-extra-extra-large")
+    sim.simctl("ui","increase_contrast","disabled" if layout=="mobile" else "enabled")
+    route=GIFT_ROUTE_PREFIX+state
+    marker=sim.marker("ui-test-screen.started")
+    trait_marker=sim.marker("ui-test-traits.json")
+    fixture_marker=sim.marker("gift-fixture.json")
+    sim.launch("--ui-test-gift-fixture","--ui-test-keep-data","--ui-test-theme","night" if sim.appearance=="dark" else "day",
+               "--ui-test-language",language,"--ui-test-screen",route)
+    sim.wait_for_marker(marker,route,70)
+    traits=json.loads(trait_marker.read_text(encoding="utf-8"))
+    if traits.get("screen")!=route or (traits.get("tablet") is True)!=(layout=="tablet") or (layout=="narrow" and not 0<traits.get("width",0)<=390) or (layout=="mobile" and traits.get("width",0)<=390):
+        raise AssertionError("Actual requested gift device not confirmed")
+    if (traits.get("largestText") is True)!=(layout!="mobile") or (traits.get("highContrast") is True)!=(layout!="mobile"):
+        raise AssertionError("Actual gift Dynamic Type/high contrast traits not confirmed")
+    stem=f"{sim.appearance}-gift-{state}"
+    (sim.output/(stem+"-traits.json")).write_text(json.dumps(traits),encoding="utf-8")
+    # Markers are reset before launch and written by the actual guarded app route.
+    if not fixture_marker.is_file():
+        raise AssertionError("Missing guarded offline gift identity/safety marker")
+    proof=json.loads(fixture_marker.read_text(encoding="utf-8"))
+    if not isinstance(proof,dict) or any(proof.get(k)!=v for k,v in dict(peerId=777001,recipient=1001,price=50,balance={"insufficient":41,"sufficient":80,"unknown":None}[state],noNetworkCheckout=True,route=route).items()) or "balance" not in proof or proof.get("noNetworkCheckout") is not True:
+        raise AssertionError("Unexpected gift fixture identity, quote or network safety guard")
+    (sim.output/(stem+"-fixture.json")).write_text(json.dumps(proof),encoding="utf-8")
+    # Fixture is enforced by actual app route/guard. No network or StoreKit action
+    # is authorized. The fixture confirmation branch explicitly finishes failed.
+    return stem,GIFT_TEXT[language]
+
+
+def gift_numbers(node):
+    return {int(n) for n in re.findall(r"(?<![0-9])[0-9]+(?![0-9])",str(node.get("AXLabel") or node.get("AXValue") or ""))}
+
+
+def gift_visible_node(sim,identifier,minimum=0):
+    n=sim.wait(identifier,has_id(identifier))
+    _,_,sw,sh=ux_next_viewport(sim)
+    x,y,w,h=frame(n)
+    if min(w,h)<minimum or not (0<=x<x+w<=sw+1 and 0<=y<y+h<=sh+1):
+        raise AssertionError(f"Gift element {identifier} outside real viewport or too small: {frame(n)}")
+    return n
+
+
+def gift_state(sim,copy,state):
+    title=gift_visible_node(sim,"gift.title")
+    close=gift_visible_node(sim,"gift.close",44)
+    summary=gift_visible_node(sim,"gift.checkout.summary")
+    action=gift_visible_node(sim,"gift.checkout.action",44)
+    if not has_text(copy["title"])(title):
+        raise AssertionError("Gift preview title is not localized")
+    if not has_text(copy["price"])(summary) or 50 not in gift_numbers(summary):
+        raise AssertionError("Missing exact displayed gift price")
+    sy,sh=frame(summary)[1],frame(summary)[3]
+    ay=frame(action)[1]
+    if sy+sh>ay+1:
+        raise AssertionError("Gift summary is covered by checkout action")
+    if state=="insufficient":
+        if not has_text(copy["balance"])(summary) or gift_numbers(summary)!={41,50,9} or not has_text(copy["insuff"])(action):
+            raise AssertionError("Expected balance 41, price 50, missing 9, and top-up only")
+    elif state=="sufficient":
+        if not has_text(copy["balance"])(summary) or gift_numbers(summary)!={80,50} or 50 not in gift_numbers(action):
+            raise AssertionError("Expected exact balance 80, price 50 and price-labelled send")
+    else:
+        if gift_numbers(summary)!={50} or not has_text(copy["unavailable"])(summary) or not has_text(copy["unknown"])(action):
+            raise AssertionError("Unknown balance must remain unknown with check action only")
+    return title,summary,action
+
+
+def gift_full_preview(sim,copy,state):
+    # The preview must be physically visible above the sticky checkout region,
+    # not merely published to AX outside the clipped scroll area.
+    for attempt in range(8):
+        title,summary,_=gift_state(sim,copy,state)
+        preview=sim.wait("actual unsent gift preview",has_id("gift.preview"))
+        x,y,w,h=frame(preview)
+        _,_,sw,sh=ux_next_viewport(sim)
+        tx,ty,tw,th=frame(title)
+        bottom=frame(summary)[1]
+        if all(has_text(v)(preview) for v in (copy["unsent"],copy["gift"],"Мария")) and 0<=x<x+w<=sw+1 and y>=ty+th-1 and y+h<=bottom+1 and h>0:
+            return preview
+        # Scroll only within the real content region, never start on checkout.
+        top=ty+th+12
+        end=bottom-10
+        if end-top<60:
+            raise AssertionError("No unobscured scrollable gift preview area")
+        if y<top:
+            signature_swipe(sim,sw*.5,top+8,end-8)
+        else:
+            signature_swipe(sim,sw*.5,end-8,top+8)
+        time.sleep(.45)
+    raise AssertionError("Actual gift preview not fully visible between title and checkout; check narrow/XL clipping")
+
+
+def gift_option(copy,key):
+    return lambda n: any(has_label(label)(n) for label in copy[key])
+
+
+def gift_close(sim,stem):
+    sim.tap("close unsent gift setup",has_id("gift.close"))
+    sim.wait("gift sheet dismissed without checkout",has_id("gift.title"),absent=True)
+    sim.snapshot(stem+"-closed")
+
+
+def gift_insufficient(sim):
+    stem,copy=gift_context(sim,"insufficient")
+    gift_full_preview(sim,copy,"insufficient")
+    sim.snapshot(stem+"-review")
+    sim.tap("fixture top-up only",has_id("gift.checkout.action"))
+    sim.wait("safe fixture top-up alert",gift_option(copy,"ok"))
+    sim.wait("top-up does not send gift",has_text(copy["unsent"]))
+    sim.snapshot(stem+"-topup")
+    sim.tap("dismiss fixture top-up alert",gift_option(copy,"ok"))
+    sim.wait("fixture alert dismissed",gift_option(copy,"ok"),absent=True,required=has_id("gift.checkout.action"))
+    gift_full_preview(sim,copy,"insufficient")
+    sim.snapshot(stem+"-returned")
+    gift_close(sim,stem)
+
+
+def gift_sufficient(sim):
+    stem,copy=gift_context(sim,"sufficient")
+    gift_full_preview(sim,copy,"sufficient")
+    sim.snapshot(stem+"-review")
+    # Actual UITextView identifier, never a guessed coordinate or preview.
+    # The visible Done action is the real edit dismissal.
+    editable=has_id("gift.message")
+    _,_,sw,sh=ux_next_viewport(sim)
+    for attempt in range(8):
+        title,summary,_=gift_state(sim,copy,"sufficient")
+        lo=frame(title)[1]+frame(title)[3]+10
+        hi=frame(summary)[1]-10
+        fields=[n for n in descendants(sim.screen()) if editable(n) and min(frame(n)[2:])>0 and lo<=frame(n)[1]+frame(n)[3]/2<=hi]
+        if fields:
+            x,y,w,h=frame(fields[0])
+            sim.tap_at(x+w/2,y+h/2)
+            break
+        if hi-lo<60:
+            raise AssertionError("No room to reach actual message editor")
+        signature_swipe(sim,sw*.5,hi-5,lo+5)
+    else:
+        raise AssertionError("Gift's actual message editor did not become visible")
+    done=gift_visible_node(sim,"gift.keyboard.done",44)
+    def actual_key(n):
+        return (n.get("AXLabel") or "").lower() in ("q","й") and 0<frame(n)[1]<frame(n)[1]+frame(n)[3]<=sh
+    sim.wait("actual software keyboard present",actual_key)
+    draft="QA unsent gift"
+    sim.input("type",draft)
+    sim.wait("actual gift draft typed",lambda n: editable(n) and has_text(draft)(n))
+    sim.wait("actual software keyboard after typing",actual_key)
+    sim.snapshot(stem+"-keyboard")
+    sim.tap("Done dismisses gift input only",has_id("gift.keyboard.done"))
+    sim.wait("keyboard Done disappears",has_id("gift.keyboard.done"),absent=True,required=has_id("gift.title"))
+    sim.wait("actual software keyboard dismissed",actual_key,absent=True,required=has_id("gift.title"))
+    preview=gift_full_preview(sim,copy,"sufficient")
+    if not has_text(draft)(preview):
+        raise AssertionError("Done discarded gift draft or left actual preview")
+    sim.snapshot(stem+"-done")
+    # Two independent consent attempts: cancel then safely confirm on the
+    # guarded offline fixture. Neither path can invoke real payment.
+    for phase,choice in (("cancel","cancel"),("fixture-confirm","approve")):
+        gift_full_preview(sim,copy,"sufficient")
+        sim.tap("review exact gift price",has_id("gift.checkout.action"))
+        sim.wait("explicit separate price confirmation",lambda n: all(has_text(v)(n) for v in (copy["confirm"],copy["recipient"],copy["price"],copy["gift"],"Мария","50")))
+        sim.wait("confirmation action",gift_option(copy,"approve"))
+        sim.wait("cancel action",gift_option(copy,"cancel"))
+        sim.snapshot(stem+"-"+phase+"-alert")
+        sim.tap("cancel checkout" if choice=="cancel" else "confirm only on guarded fixture",gift_option(copy,choice))
+        sim.wait("confirmation dismissed",gift_option(copy,"approve"),absent=True,required=has_id("gift.checkout.action"))
+        gift_full_preview(sim,copy,"sufficient")
+        sim.snapshot(stem+"-"+phase+"-returned")
+    gift_close(sim,stem)
+
+
+def gift_unknown(sim):
+    stem,copy=gift_context(sim,"unknown")
+    gift_full_preview(sim,copy,"unknown")
+    sim.snapshot(stem+"-review")
+    sim.tap("check unavailable balance on guarded fixture",has_id("gift.checkout.action"))
+    gift_full_preview(sim,copy,"unknown")
+    sim.snapshot(stem+"-retry")
+    gift_close(sim,stem)
+
+
+GIFT_TESTS=((gift_insufficient,None),(gift_sufficient,None),(gift_unknown,None))
+
+
 SIGNATURE_TESTS=(
     (signature_adaptive_navigation,None),
     (signature_profile_transitions,None),
@@ -2590,6 +2793,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--appearance", choices=("both", "light", "dark", "brand"), default="both")
     parser.add_argument("--scenarios", default="", help="Comma-separated scenario names for a focused rerun")
+    parser.add_argument("--gift", action="store_true", help="Run only the guarded offline gift checkout QA matrix")
     parser.add_argument("--signature-layout", action="store_true", help="Run localized Studio actual-device layout check")
     parser.add_argument("--signature", action="store_true", help="Run only the separate Signature release matrix")
     parser.add_argument("--skip-round-video", action="store_true", help="Run release QA without the separate round playback diagnostic")
@@ -2599,11 +2803,13 @@ def main():
         "brand": ("cream", "graphite", "halloween"),
     }.get(args.appearance, (args.appearance,))
     disposable = os.environ.get("GITHUB_ACTIONS") == "true" or os.environ.get("BANANA_QA_CREATED_UDID") == args.udid
-    signed_in_tests = ((signature_layout,None),) if args.signature_layout else SIGNATURE_TESTS if args.signature else SIGNED_IN_TESTS
+    if args.gift and (os.environ.get("BANANA_QA_CREATED_UDID") != args.udid or args.signature or args.signature_layout):
+        parser.error("Gift checkout QA needs its own freshly created disposable simulator scope")
+    signed_in_tests = GIFT_TESTS if args.gift else ((signature_layout,None),) if args.signature_layout else SIGNATURE_TESTS if args.signature else SIGNED_IN_TESTS
     if args.skip_round_video:
         print("Round video playback excluded from release QA. Run --scenarios round_video_playback separately.", flush=True)
         signed_in_tests = tuple(case for case in signed_in_tests if case[0] is not round_video_playback)
-    run_phone_entry = not (args.signature or args.signature_layout) and "light" in appearances
+    run_phone_entry = not (args.signature or args.signature_layout or args.gift) and "light" in appearances
     if args.scenarios:
         valid_names = {test.__name__ for test, _ in signed_in_tests}
         if run_phone_entry:
