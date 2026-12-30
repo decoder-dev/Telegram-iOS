@@ -1284,6 +1284,47 @@ def unread_folder_search_navigation(sim):
     sim.wait("normal read history restored", victor)
 
 
+def bookmark_facets_and_jump(sim):
+    """Search actual bookmark UI; every facet excludes a different fixture row."""
+    sim.launch_screen("bookmarks", sim.appearance, "--ui-test-bookmark-facets")
+    first = has_text("Сегодня созвон в 11:00.")
+    wrong_state = has_text("Новый набор экранов готов.")
+    wrong_tag = has_text("Посмотрите список чатов и настройки.")
+    wrong_query = has_text("Жду фотографий с поездки")
+    search_box = has_label("Search Bookmarks")
+    status = has_label("Status")
+    tags = has_label("Tags")
+
+    def choose(row, option):
+        sim.tap("open independent bookmark facet", row)
+        sim.tap("choose " + option, has_label(option))
+        sim.wait("sheet option removed", has_label(option), absent=True, required=row)
+
+    for row in (first, wrong_state, wrong_tag, wrong_query):
+        sim.wait("initial seeded bookmark", row)
+    choose(status, "Later")
+    sim.wait("done bookmark filtered", wrong_state, absent=True, required=first)
+    sim.wait("unrelated-tag later bookmark still shown", wrong_tag)
+    choose(tags, "#qa-call")
+    sim.wait("wrong tag filtered", wrong_tag, absent=True, required=first)
+    sim.wait("wrong query still present before typing", wrong_query)
+    sim.tap("bookmark query field", search_box)
+    sim.type_append(search_box, "BananaGram qa-work")
+    sim.wait("multiword AND match", first)
+    for row in (wrong_state, wrong_tag, wrong_query):
+        sim.wait("nonmatching bookmark excluded", row, absent=True, required=first)
+    sim.snapshot(f"{sim.appearance}-bookmark-facets-intersection")
+    sim.tap("open only matching bookmark", first)
+    sim.tap("go to exact seeded message", has_label("Go to message"))
+    sim.wait("actual destination channel", lambda n: TITLE(n) and has_text("Команда BananaGram")(n))
+    view_height = max((frame(n)[3] for n in descendants(sim.screen()) if n.get("type") == "Application"), default=0)
+    if view_height <= 0:
+        raise AssertionError("Missing app viewport for bookmark jump")
+    sim.wait("actual destination message visible", lambda n: str(n.get("AXIdentifier") or n.get("AXUniqueId") or "").startswith("message.") and first(n)
+             and 0 <= frame(n)[1] + frame(n)[3] / 2 <= view_height)
+    sim.snapshot(f"{sim.appearance}-bookmark-jump-target")
+
+
 def grant_photo_access(sim):
     # iOS presents this prompt in SpringBoard, outside Telegram's own window.
     x, y, width, height = frame(sim.wait("system photo access prompt", ALLOW_PHOTOS))
@@ -1444,6 +1485,7 @@ SIGNED_IN_TESTS = (
     (customization, "customization"),
     (chat_folders, "chats-folders"),
     (unread_folder_search_navigation, "chats-folders"),
+    (bookmark_facets_and_jump, None),
     (mini_app_navigation, "chat:user:1001:mini-app"),
     (local_channel_news, "local-news"),
     (news_feed, "chats"),
@@ -1658,7 +1700,7 @@ def main():
                         if disposable:
                             sim.reset_test_keychain(appearance)
                         sim.seed()
-                    elif test in (composer, automatic_ai_composer, composer_paste, cold_peer_drafts, unread_folder_search_navigation):
+                    elif test in (composer, automatic_ai_composer, composer_paste, cold_peer_drafts, unread_folder_search_navigation, bookmark_facets_and_jump):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
                     record_result(run_signed_in(sim, test, appearance, screen, disposable, args.output))

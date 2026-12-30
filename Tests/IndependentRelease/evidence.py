@@ -28,7 +28,7 @@ SCREENS = ("chats", "settings", "extras:appearance", "extras:chatList",
 def names_for(suite):
     if suite == "round":
         return {"light-round-video-playback", "dark-round-video-playback"}
-    cases = BASE + (["cold_peer_drafts", "unread_folder_search_navigation"] if suite == "release" else [])
+    cases = BASE + (["cold_peer_drafts", "unread_folder_search_navigation", "bookmark_facets_and_jump"] if suite == "release" else [])
     return {a+"-"+n.replace("_", "-") for a in ("light", "dark") for n in cases} | {"light-phone-entry"}
 
 
@@ -94,7 +94,7 @@ def check(read, expected_commit, suite):
         if len(theme_indices) != 1: issues.append("inconsistent rendered theme across screens: "+palette)
     if suite == "release":
         for appearance in ("light", "dark"):
-            for name in ("cold-draft-1001", "cold-draft-1002", "individual-chat-cold-lock", "unread-contacts"):
+            for name in ("cold-draft-1001", "cold-draft-1002", "individual-chat-cold-lock", "unread-contacts", "bookmark-facets-intersection", "bookmark-jump-target"):
                 shot("interactions/"+appearance+"-"+name+".png")
     return issues
 

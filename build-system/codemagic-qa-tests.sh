@@ -5,6 +5,10 @@ for test in \
   Tests/Camera/live_photo_upload.py \
   Tests/Camera/round_video_upload.py \
   Tests/Customization/relay_and_media.py \
+  Tests/Customization/profile_preferences_layout.py \
+  Tests/Customization/bookmark_facets.py \
+  Tests/Customization/disclosure_stacked_layout.py \
+  Tests/IndependentRelease/bookmark_route_regression.py \
   Tests/Upstream13/siri_objc_names.py \
   Tests/Upstream13/passcode.py \
   Tests/ClientAdditions/quality.py \
@@ -20,4 +24,5 @@ do
 done
 python3 -m unittest Tests.Upstream13.donut_oct13 Tests.Upstream13.donut_oct18
 python3 -m unittest discover -s Tests/SimulatorInteractions
+python3 -m unittest discover -s Tests/IndependentRelease
 echo "QA preflight passed"

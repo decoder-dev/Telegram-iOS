@@ -185,6 +185,25 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
         case "local-news":
             rootController.pushViewController(bananaChannelNewsController(context: context))
         case "bookmarks":
+            // Synthetic rows only for the disposable offline fixture, never for a
+            // signed-in real account or a device build. Each target exists in TestOfflineFixture.
+            if arguments.contains("--ui-test-bookmark-facets"),
+               context.account.peerId == EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777001)) {
+                let channel = EnginePeer.Id(namespace: Namespaces.Peer.CloudChannel, id: EnginePeer.Id.Id._internalFromInt64Value(2001))
+                let maria = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(1001))
+                let now = Int32(Date().timeIntervalSince1970)
+                let sample: [(EnginePeer.Id, Int32, String, String, [String], ForkMessageBookmark.ReadingState)] = [
+                    (channel, 1, "Команда BananaGram", "Сегодня созвон в 11:00.", ["qa-call", "qa-work"], .later),
+                    (channel, 2, "Команда BananaGram", "Новый набор экранов готов.", ["qa-call", "qa-work"], .done),
+                    (channel, 3, "Команда BananaGram", "Посмотрите список чатов и настройки.", ["qa-work"], .later),
+                    (maria, 3, "Мария Козлова", "Жду фотографий с поездки 🙂", ["qa-call", "qa-work"], .later)
+                ]
+                for (peerId, id, title, snippet, tags, status) in sample {
+                    let bookmark = ForkMessageBookmark(peerId: peerId.toInt64(), threadId: nil, messageNamespace: Namespaces.Message.Cloud, messageId: id, chatTitle: title, snippet: snippet, tags: tags, messageDate: now, createdAt: now)
+                    ForkMessageBookmarks.upsert(accountPeerId: context.account.peerId, bookmark)
+                    ForkMessageBookmarks.setReadingState(accountPeerId: context.account.peerId, identity: bookmark.identity, state: status)
+                }
+            }
             rootController.pushViewController(forkMessageBookmarksController(context: context))
         case "direct-sticker-playback":
             rootController.pushViewController(UITestDirectStickerController(context: context))
