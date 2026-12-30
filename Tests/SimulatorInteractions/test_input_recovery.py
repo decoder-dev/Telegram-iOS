@@ -7,6 +7,37 @@ from tools.simulator_interactions import Simulator, gallery_photo, select_galler
 
 
 class SimulatorInputTests(unittest.TestCase):
+    def test_switch_waits_for_scroll_and_checks_the_result_of_one_tap(self):
+        from tools import simulator_interactions as qa
+        def row(y, value="Off"):
+            return {"AXLabel": "Message Bookmarks with Tags", "AXValue": value,
+                    "frame": {"x": 16, "y": y, "width": 370, "height": 52}}
+        sim = Mock()
+        sim.screen.return_value = [row(756)]
+        samples = iter([row(620), row(501), row(501), row(501, "On")])
+        def wait(description, predicate):
+            sample = next(samples)
+            self.assertTrue(predicate(sample), description)
+            return sample
+        sim.wait.side_effect = wait
+        with patch.object(qa, "ux_next_viewport", return_value=(0, 0, 402, 874)), patch.object(qa.time, "sleep"):
+            self.assertFalse(qa.ux_next_toggle(sim, "Message Bookmarks with Tags", True))
+        sim.tap_at.assert_called_once_with(339.5, 527)
+        self.assertEqual(sim.wait.call_count, 4)
+
+    def test_switch_never_taps_a_moving_target(self):
+        from tools import simulator_interactions as qa
+        sim = Mock()
+        def row(y):
+            return {"AXLabel": "Simple Settings", "AXValue": "Off",
+                    "frame": {"x": 16, "y": y, "width": 370, "height": 102}}
+        sim.screen.return_value = [row(138)]
+        sim.wait.side_effect = [row(y) for y in range(139, 145)]
+        with patch.object(qa, "ux_next_viewport", return_value=(0, 0, 402, 874)), patch.object(qa.time, "sleep"):
+            with self.assertRaisesRegex(AssertionError, "did not settle"):
+                qa.ux_next_toggle(sim, "Simple Settings", True)
+        sim.tap_at.assert_not_called()
+
     def test_qa96_switch_uses_actual_control_and_scrolls_past_home_indicator(self):
         from tools.simulator_interactions import switch_control_point
         top={"frame": {"x":16,"y":138,"width":370,"height":102}}
