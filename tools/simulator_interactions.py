@@ -573,6 +573,19 @@ def chat_profile_and_back(sim):
     sim.wait("chat title after swipe back", TITLE, absent=True)
 
 
+def preserve_actual_profile_route(sim,marker,stem,expanded):
+    deadline=time.monotonic()+16
+    while not marker.is_file():
+        if time.monotonic()>=deadline:
+            raise AssertionError("Actual visible V2 profile route marker absent")
+        time.sleep(.25)
+    proof=json.loads(marker.read_text(encoding="utf-8"))
+    expected={"screen":"chat:user:1001:profile","requested":"v2","controller":"ProfileScreen","viewAttached":True,"expandedRequested":expanded}
+    if proof!=expected or proof.get("viewAttached") is not True or proof.get("expandedRequested") is not expanded:
+        raise AssertionError("Wrong actual visible V2 profile route provenance")
+    (sim.output/f"{stem}-route.json").write_text(json.dumps(proof),encoding="utf-8")
+
+
 def profile_music_and_avatar(sim):
     appearance = sim.appearance
     music = has_label("Simulator Profile Track QA Artist")
@@ -582,6 +595,7 @@ def profile_music_and_avatar(sim):
     # parameter for the expanded variant. Legacy GhostProfileCover is not read by V2.
     for expanded in (False, True):
         extra=("--ui-test-profile-v2","--ui-test-profile-expanded") if expanded else ("--ui-test-profile-v2",)
+        route_marker=sim.marker("ui-test-profile-route.json")
         sim.launch_screen("chat:user:1001:profile",appearance,*extra)
         identifier = "PeerInfo.ProfileMusic.Expanded" if expanded else "PeerInfo.ProfileMusic"
         variant = has_id(identifier)
@@ -590,7 +604,9 @@ def profile_music_and_avatar(sim):
             raise AssertionError(f"Music control is smaller than 44pt in {identifier}: {music_frame}")
         call_frame = frame(sim.wait("profile call button", call))
         check_profile_targets(sim.screen(), call_frame, music_frame)
-        sim.snapshot(f"{appearance}-profile-music-{'expanded' if expanded else 'compact'}-target")
+        stem=f"{appearance}-profile-music-{'expanded' if expanded else 'compact'}-target"
+        preserve_actual_profile_route(sim,route_marker,stem,expanded)
+        sim.snapshot(stem)
 
     # Both actual expanded appearances must keep readable nav controls at the
     # largest accessibility text size + Increase Contrast. Disposable only.
@@ -607,6 +623,7 @@ def capture_expanded_profile_xl_contrast(sim):
         sim.simctl("ui","content_size","accessibility-extra-extra-extra-large")
         sim.simctl("ui","increase_contrast","enabled")
         marker=sim.marker("ui-test-traits.json")
+        route_marker=sim.marker("ui-test-profile-route.json")
         sim.launch_screen("chat:user:1001:profile",appearance,"--ui-test-profile-v2","--ui-test-profile-expanded")
         traits=json.loads(marker.read_text(encoding="utf-8"))
         if (traits.get("screen")!="chat:user:1001:profile"
@@ -619,6 +636,7 @@ def capture_expanded_profile_xl_contrast(sim):
         if min(music_frame[2:])<44:
             raise AssertionError(f"Expanded XL profile music target below 44pt: {music_frame}")
         check_profile_targets(sim.screen(),frame(sim.wait("XL profile call action",has_label("Call"))),music_frame)
+        preserve_actual_profile_route(sim,route_marker,name,True)
         sim.snapshot(name)
     finally:
         try:

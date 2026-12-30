@@ -66,7 +66,9 @@ class PhotoContrastTests(unittest.TestCase):
     def test_six_exact_paths_required_and_actual_pixel_failure_propagates(self):
         with tempfile.TemporaryDirectory() as td:
             paths={k:Path(td)/(k+".zip") for k in ("static","light","dark")}
-            def build(bad=False,missing=False):
+            def route(requested,controller,expanded):
+                return json.dumps(dict(screen="chat:user:1001:profile",requested=requested,controller=controller,viewAttached=True,expandedRequested=expanded))
+            def build(bad=False,missing=False,wrong_route=False):
                 for key,path in paths.items():
                     with zipfile.ZipFile(path,"w") as z:
                         z.writestr("commit.txt","synthetic")
@@ -75,12 +77,15 @@ class PhotoContrastTests(unittest.TestCase):
                                 stem=appearance+"-chat-user-1001-profile"
                                 z.writestr("screens/"+stem+".png",screenshot(bg=(130,130,130)) if bad and appearance=="light" else screenshot())
                                 z.writestr("traits/"+stem+".json",json.dumps(dict(width=VIEW[0],height=VIEW[1],screen="chat:user:1001:profile")))
+                                z.writestr("traits/"+stem+"-route.json",route("legacy","ProfileScreen" if wrong_route and appearance=="light" else "PeerInfoScreenImpl",False))
                         else:
                             stem="interactions/"+key+"-profile-music-expanded-target"
                             z.writestr(stem+".png",screenshot());z.writestr(stem+".json",ax())
+                            z.writestr(stem+"-route.json",route("v2","ProfileScreen",True))
                             if not (missing and key=="light"):
                                 stem="interactions/"+key+"-profile-music-expanded-xl-contrast"
                                 z.writestr(stem+".png",screenshot());z.writestr(stem+".json",ax())
+                                z.writestr(stem+"-route.json",route("v2","ProfileScreen",True))
                                 z.writestr(stem+"-traits.json",json.dumps(dict(width=VIEW[0],height=VIEW[1],screen="chat:user:1001:profile",largestText=True,highContrast=True)))
             build()
             issues,results=inspect_profile_contrast(paths)
@@ -91,3 +96,6 @@ class PhotoContrastTests(unittest.TestCase):
             build(missing=True)
             issues,_=inspect_profile_contrast(paths)
             self.assertTrue(issues)
+            build(wrong_route=True)
+            issues,_=inspect_profile_contrast(paths)
+            self.assertTrue(any("route provenance mismatch" in issue for issue in issues))

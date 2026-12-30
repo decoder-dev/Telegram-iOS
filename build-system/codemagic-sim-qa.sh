@@ -414,6 +414,46 @@ fi
 # Reuse only evidence produced during this run.
 : > "$QA_OUT/captures.txt"
 mkdir -p "$QA_OUT/traits"
+# Only the first narrow Chats still can be obscured by the transient OS
+# Apple Intelligence banner. Never change simulator notification/preferences.
+guard_narrow_chats_capture() {
+  local image="$1" proof="$QA_OUT/traits/narrow-chats-capture-guard.json" attempt=1 rc=0
+  local ocr="$QA_OUT/traits/narrow-chats-ocr.json"
+  mkdir -p "$QA_OUT/diagnostics"
+  while [ "$attempt" -le 3 ]; do
+    check_qa_budget || return $?
+    if xcrun swift build-system/recognize-top-screenshot.swift "$image" > "$ocr" 2> "$QA_OUT/diagnostics/narrow-chats-ocr-$attempt.log"; then
+      rc=0
+      python3 Tests/IndependentRelease/static_capture_guard.py "$image" --attempt "$attempt" --ocr "$ocr" > "$proof" || rc=$?
+      if [ "$rc" -eq 1 ]; then return "$rc"; fi
+      if jq -e '.status == "verified_clean"' "$proof" >/dev/null; then return 0; fi
+      if [ "$attempt" -eq 3 ]; then
+        # A positively detected banner cannot pass. An inconclusive OCR has
+        # an explicit marker and remains subject to independent visual review.
+        [ "$rc" -ne 2 ] || return 1
+        return 0
+      fi
+      cp "$image" "$QA_OUT/diagnostics/narrow-chats-attempt-$attempt.png" || return $?
+      cp "$proof" "$QA_OUT/diagnostics/narrow-chats-attempt-$attempt.json" || return $?
+      sleep 4
+    else
+      # Native Vision availability is not guaranteed. One bounded wait,
+      # preserve the initial image, and mark the final screenshot unverified
+      # by OCR rather than failing unrelated native captures.
+      cp "$image" "$QA_OUT/diagnostics/narrow-chats-ocr-unavailable-$attempt.png" || return $?
+      if [ "$attempt" -lt 3 ]; then
+        attempt=$((attempt+1))
+        sleep 8
+        xcrun simctl io "$UDID" screenshot "$image" || return $?
+      fi
+      python3 Tests/IndependentRelease/static_capture_guard.py "$image" --attempt "$attempt" > "$proof" || return $?
+      return 0
+    fi
+    attempt=$((attempt+1))
+    xcrun simctl io "$UDID" screenshot "$image" || return $?
+  done
+  return 1
+}
 capture_once() {
   local name="$1"
   shift
@@ -446,13 +486,17 @@ capture_once() {
     grep -q 'Recording started' "$recording_path.log" || return $?
   fi
   local args=(--ui-test --ui-test-keep-data --ui-test-theme "$theme" --ui-test-screen "$target")
+  local requested_profile="" profile_marker="$capture_documents/ui-test-profile-route.json"
   if [ -n "$language" ]; then args+=(--ui-test-language "$language"); fi
   # Exercise both layouts even though a clean install now defaults to v2.
   if [[ "$appearance" == saved-profile-* ]]; then
     args+=(--ui-test-profile-v2)
+    requested_profile=v2
   elif [[ "$target" == chat:user:1001:profile && ( "$appearance" == light || "$appearance" == dark ) ]]; then
     args+=(--ui-test-profile-legacy)
+    requested_profile=legacy
   fi
+  if [ -n "$requested_profile" ]; then rm -f "$profile_marker" || return $?; fi
   if [ "$appearance" = landscape ]; then args+=(--ui-test-landscape); fi
   xcrun simctl launch "$UDID" "$BUNDLE_ID" "${args[@]}" >/dev/null || return $?
   for _ in $(seq 1 250); do
@@ -478,7 +522,24 @@ capture_once() {
          elif $appearance == "tablet" then .tablet else true end)
   ' "$traits" >/dev/null || { echo "Unexpected simulator traits for $appearance-$name" >&2; return 1; }
   sleep "$settle"
-  xcrun simctl io "$UDID" screenshot "$QA_OUT/screens/$appearance-$name.png" || return $?
+  if [ -n "$requested_profile" ]; then
+    for _ in $(seq 1 60); do
+      [ -f "$profile_marker" ] && break
+      sleep .25
+    done
+    local controller=ProfileScreen
+    if [ "$requested_profile" = legacy ]; then controller=PeerInfoScreenImpl; fi
+    jq -e --arg requested "$requested_profile" --arg controller "$controller" --arg target "$target" '
+      .requested == $requested and .controller == $controller and .screen == $target
+      and .viewAttached == true and .expandedRequested == false
+    ' "$profile_marker" >/dev/null || { echo "Wrong actual visible profile controller for $appearance-$name" >&2; return 1; }
+    cp "$profile_marker" "$QA_OUT/traits/$appearance-$name-route.json" || return $?
+  fi
+  local capture_path="$QA_OUT/screens/$appearance-$name.png"
+  xcrun simctl io "$UDID" screenshot "$capture_path" || return $?
+  if [ "$appearance" = narrow ] && [ "$target" = chats ]; then
+    guard_narrow_chats_capture "$capture_path" || return $?
+  fi
   if [ -n "$video" ]; then
     kill -INT "$recording" || return $?
     wait "$recording" || true

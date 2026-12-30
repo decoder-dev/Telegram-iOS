@@ -87,4 +87,23 @@ if not re.search(r"Test Case ['\"].*NavigationBarComponentViewTests[ .]test_phot
 if not re.search(r"Executed 1 test[s]?, with 0 failures",log):
     raise SystemExit("Missing exact one-test, zero-failure photo tint XCTest summary")
 PYCONTRAST
+stage=legacy-photo-contrast-test
+python3 -u build-system/Make/Make.py --overrideXcodeVersion \
+    --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
+    --cacheDir="$cache" --bazelArguments="--test_output=all" \
+    test --configurationPath=build-system/sideload-configuration.json \
+    --disableProvisioningProfiles \
+    --target=//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests \
+    --testFilter=PeerInfoNavigationThemeTests/test_legacyExpandedPhotoUsesRealBackingAndKeepsWhiteKeys 2>&1 | tee "$out/legacy-photo-unit.log"
+legacy_dir=bazel-testlogs/submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode/PeerInfoPaneNodeTests
+cp -R "$legacy_dir" "$out/legacy-photo-bazel-testlogs"
+python3 - "$out/legacy-photo-bazel-testlogs/test.log" <<'PYLEGACY'
+from pathlib import Path
+import re,sys
+log=Path(sys.argv[1]).read_text(errors="replace")
+if not re.search(r"Test Case ['\"].*PeerInfoNavigationThemeTests[ .]test_legacyExpandedPhotoUsesRealBackingAndKeepsWhiteKeys\]?[\"'] passed",log):
+    raise SystemExit("Actual legacy photo navigation theme XCTest method pass absent")
+if not re.search(r"Executed 1 test[s]?, with 0 failures",log):
+    raise SystemExit("Missing exact one-test, zero-failure legacy photo theme XCTest summary")
+PYLEGACY
 stage=complete

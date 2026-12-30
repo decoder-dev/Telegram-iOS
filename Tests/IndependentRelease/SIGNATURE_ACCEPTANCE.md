@@ -106,3 +106,23 @@ The separate actual native unit lane retains both prior methods and additionally
 requires `NavigationBarComponentViewTests/test_photoContrastBackingOnlyGenericControls`
 in its existing native runner, with exact actual method pass and one-test
 zero-failure summary.
+
+The expanded-photo contrast guard binds static legacy and V2 screenshots to a
+separate simulator-only route marker written only after the concrete
+`PeerInfoScreenImpl` or `ProfileScreen` is actually on the attached navigation
+stack. Requested route flags alone are not provenance. V2 expanded shots still
+require the actual expanded AX witness; legacy and V2 screenshots cannot
+substitute for each other. The native unit lane now also includes the fourth
+exact method `PeerInfoNavigationThemeTests/test_legacyExpandedPhotoUsesRealBackingAndKeepsWhiteKeys`
+on the actual PeerInfoPaneNodeTests target, retaining the prior three.
+
+Only the first narrow Chats still has a targeted transient OS-banner guard.
+Read-only native Mac Vision OCR inspects its top 22%, recognizes the exact Apple
+Intelligence banner and ordinary localized Edit/Chats/Connecting/Updating
+navigation cues. Up to three screenshots, with bounded 4-second waits; retain
+contaminated attempts and OCR JSON. Never change device settings or dismiss
+notifications. The final guard JSON is SHA-bound to the actual PNG. A positively
+detected remaining banner fails; `needs_visual_review` or `ocr_unavailable`
+explicitly do **not** establish clean pixels and require ordinary visual review
+rather than introducing a brittle unrelated native failure. The latter uses
+one bounded additional wait. No other captures are delayed.

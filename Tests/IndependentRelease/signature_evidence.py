@@ -8,6 +8,7 @@ import zipfile
 from shard_evidence import inspect_shards, PHASES, EvidenceArchive, sha256, HEX64
 from evidence import png
 from profile_photo_contrast import inspect_profile_contrast
+from static_capture_guard import inspect_static_guard
 
 CASES = ("signature-adaptive-navigation", "signature-profile-transitions",
          "signature-studio-roundtrip", "signature-shelf-routes")
@@ -196,6 +197,10 @@ def inspect_signature(paths, commit, sums, ids):
     contrast_issues,contrast_results=inspect_profile_contrast(paths)
     issues.extend(contrast_issues)
     summary["profilePhotoContrast"]=contrast_results
+    guard_issues,guard_proof=inspect_static_guard(paths["static"])
+    issues.extend(guard_issues)
+    # An inconclusive OCR does not become evidence of a clean screenshot.
+    summary["narrowChatsCaptureGuard"]=guard_proof
     return issues,summary
 
 

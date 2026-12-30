@@ -34,6 +34,43 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
     let screen = arguments[index + 1]
     let context = applicationContext.context
     let rootController = applicationContext.rootController
+#if targetEnvironment(simulator)
+    // QA-only provenance from the concrete visible controller, not from the
+    // requested flag or the earlier asynchronous screen marker.
+    func recordVisibleProfileRoute(_ attemptsLeft: Int = 60) {
+        let requested: String
+        if arguments.contains("--ui-test-profile-legacy") {
+            requested = "legacy"
+        } else if arguments.contains("--ui-test-profile-v2") {
+            requested = "v2"
+        } else {
+            return
+        }
+        if let controller = rootController.viewControllers.last, controller.isViewLoaded, controller.view.window != nil {
+            let actual = String(describing: type(of: controller))
+            if actual == "PeerInfoScreenImpl" || actual == "ProfileScreen" {
+                if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                    let evidence: [String: Any] = [
+                        "screen": screen,
+                        "requested": requested,
+                        "controller": actual,
+                        "viewAttached": true,
+                        "expandedRequested": arguments.contains("--ui-test-profile-expanded")
+                    ]
+                    if let data = try? JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys]) {
+                        try? data.write(to: documents.appendingPathComponent("ui-test-profile-route.json"), options: .atomic)
+                    }
+                }
+                return
+            }
+        }
+        if attemptsLeft > 0 {
+            Queue.mainQueue().after(0.25) {
+                recordVisibleProfileRoute(attemptsLeft - 1)
+            }
+        }
+    }
+#endif
     #if targetEnvironment(simulator)
     if arguments.contains("--ui-test-playback"), let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
         let isMusic = screen == "chat:user:1001:profile"
@@ -378,12 +415,16 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                                         Task { @MainActor in
                                             context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: expanded, fromChat: true, source: chat) { controller in
                                                 rootController.pushViewController(controller)
+                                                recordVisibleProfileRoute()
                                             }
                                         }
                                         return
                                     }
 #endif
                                     chat.openPeer(peer: peer, navigation: .info(nil), fromMessage: nil)
+#if targetEnvironment(simulator)
+                                    recordVisibleProfileRoute()
+#endif
                                     return
                                 }
                                 let colors = BotAppSettings(placeholderData: nil, backgroundColor: 0xf0f0f3, backgroundDarkColor: 0x242426, headerColor: 0xeff4fa, headerDarkColor: 0x242426)

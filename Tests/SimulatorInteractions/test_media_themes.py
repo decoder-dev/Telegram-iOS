@@ -94,8 +94,20 @@ class MediaAndThemes(unittest.TestCase):
         from unittest.mock import Mock, call, patch
         sim=Mock(appearance="light")
         sim.wait.return_value={"frame":{"x":80,"y":250,"width":242,"height":44}}
-        with patch.object(qa,"check_profile_targets"):
-            qa.profile_music_and_avatar(sim)
+        import tempfile,json
+        with tempfile.TemporaryDirectory() as td:
+            sim.output=Path(td)
+            marker=sim.output/"ui-test-profile-route.json"
+            sim.marker.return_value=marker
+            def launch(screen,appearance,*args):
+                marker.write_text(json.dumps(dict(screen=screen,requested="v2",controller="ProfileScreen",viewAttached=True,expandedRequested="--ui-test-profile-expanded" in args)))
+            sim.launch_screen.side_effect=launch
+            with patch.object(qa,"check_profile_targets"):
+                qa.profile_music_and_avatar(sim)
+            self.assertTrue((sim.output/"light-profile-music-expanded-target-route.json").is_file())
+            wrong=json.loads(marker.read_text());wrong["controller"]="PeerInfoScreenImpl";marker.write_text(json.dumps(wrong))
+            with self.assertRaises(AssertionError):
+                qa.preserve_actual_profile_route(sim,marker,"wrong",True)
         self.assertEqual(sim.launch_screen.call_args_list,[
             call("chat:user:1001:profile","light","--ui-test-profile-v2"),
             call("chat:user:1001:profile","light","--ui-test-profile-v2","--ui-test-profile-expanded")])

@@ -165,6 +165,13 @@ def geometry(raw):
     return (w,h),frame_tuple(back[0].get("frame")),frame_tuple(edit[0].get("frame"))
 
 
+def require_route(raw,requested,controller,expanded):
+    proof=json.loads(raw)
+    expected={"screen":"chat:user:1001:profile","requested":requested,"controller":controller,"viewAttached":True,"expandedRequested":expanded}
+    if proof!=expected or proof.get("viewAttached") is not True or proof.get("expandedRequested") is not expanded:
+        raise ValueError("Actual attached profile controller route provenance mismatch")
+
+
 def inspect_profile_contrast(paths):
     """Actual static legacy light/dark and V2 light/dark default/XL captures."""
     results={};issues=[]
@@ -175,6 +182,8 @@ def inspect_profile_contrast(paths):
                 archive=EvidenceArchive(z)
                 stem="interactions/"+appearance+"-profile-music-expanded-target"
                 viewport,back,edit=geometry(archive.read(stem+".json",2**20))
+                require_route(archive.read(stem+"-route.json",2**20),"v2","ProfileScreen",True)
+                require_route(static.read("traits/"+appearance+"-chat-user-1001-profile-route.json",2**20),"legacy","PeerInfoScreenImpl",False)
                 for label,data,v,b,e in (
                     (appearance+"-legacy-expanded",static.read("screens/"+appearance+"-chat-user-1001-profile.png",MAX_PNG+1),viewport,back,edit),
                     (appearance+"-v2-expanded",archive.read(stem+".png",MAX_PNG+1),viewport,back,edit)):
@@ -185,6 +194,7 @@ def inspect_profile_contrast(paths):
                     results[label]=measure(data,v,b,e)
                 xl="interactions/"+appearance+"-profile-music-expanded-xl-contrast"
                 xv,xb,xe=geometry(archive.read(xl+".json",2**20))
+                require_route(archive.read(xl+"-route.json",2**20),"v2","ProfileScreen",True)
                 traits=json.loads(archive.read(xl+"-traits.json",2**20))
                 if traits.get("screen")!="chat:user:1001:profile" or traits.get("largestText") is not True or traits.get("highContrast") is not True or (traits.get("width"),traits.get("height"))!=xv:
                     raise ValueError("Actual expanded XL/contrast traits missing")

@@ -62,7 +62,7 @@ class SignatureEvidence(unittest.TestCase):
                     for name,data in members.items():z.writestr(name,data)
             # Synthetic legacy archive fixtures contain only minimal PNG
             # headers; the actual pixel policy has its own full RGB tests.
-            with patch("signature_evidence.inspect_profile_contrast",return_value=([],{"synthetic_policy_only":True})):
+            with patch("signature_evidence.inspect_profile_contrast",return_value=([],{"synthetic_policy_only":True})), patch("signature_evidence.inspect_static_guard",return_value=([],{"synthetic_policy_only":True})):
                 return inspect_signature(paths,SHA,sums or {p:sha256(f) for p,f in paths.items()},ids or {p:"build-"+p for p in paths})
 
     def test_full_101_plus_177(self):
