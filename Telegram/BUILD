@@ -1089,6 +1089,7 @@ framework_exported_symbols(
     clients = [
         ":Main",
         ":Lib",
+        ":BananaAppIntents",
         ":ShareExtensionLib",
         ":NotificationContentExtensionLib",
         ":BroadcastUploadExtensionLib",

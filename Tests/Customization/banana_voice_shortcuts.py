@@ -46,6 +46,15 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([str(executable)], check=True)
 build = (ROOT / "Telegram/BUILD").read_text()
 assert 'app_intents = [":BananaAppIntents"]' in build
+# Release framework exports are generated from the undefined symbols in every
+# client archive. Debug/simulator keeps all symbols and cannot detect an omitted client.
+release_exports = build.split('name = "TelegramUIFrameworkExportedSymbols",', 1)[1].split('\n\nios_framework(', 1)[0]
+release_clients = release_exports.split("clients = [", 1)[1].split("]", 1)[0]
+assert '":BananaAppIntents"' in release_clients, "AppIntents static library must be scanned for required TelegramUIFramework bridge exports"
+ui_framework = build.split('name = "TelegramUIFramework",', 1)[1].split("\n)", 1)[0]
+assert 'exported_symbols_lists = select({\n        ":debug": [],\n        "//conditions:default": [":TelegramUIFrameworkExportedSymbols"],\n    })' in ui_framework
+
+
 assert '"-Wl,-weak_framework,AppIntents"' in build
 intents = (ROOT / "Telegram/Telegram-iOS/BananaAppShortcuts.swift").read_text()
 assert intents.count('.requiresLocalDeviceAuthentication') == 2
