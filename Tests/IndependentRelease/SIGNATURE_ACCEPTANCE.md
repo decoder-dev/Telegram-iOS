@@ -15,3 +15,32 @@ Run static, light, dark and the **separate Signature** workflow all on the immut
 ## Performance A/B (measurement, not estimates)
 
 Baseline 4851 exact SHA vs final candidate, same host/device/runtime/build optimization, fixture/tool source SHA, locale/appearance, network, thermal and idle conditions. Freeze the workload before running either build. Repeat cold launch, chat list & history browse + stop, typing/search and open/close profile at least 5x each. Compare identical interactions; additionally check the new Studio and shelf while open and after close for bounded allocations and no ongoing work. Use XCTest metrics or Instruments recording, same profiling overhead, save native raw .xcresult/traces. Capture process CPU, peak resident memory, wall time, hitches, idle/background CPU 60s. Real interactive latency and no unexpected idle/background activity are required. Run `UXNext/performance_gate.py baseline.json candidate.json --commit <full candidate SHA> --baseline-commit a36002eea45e7cd40bf597867d6403a83da244a0`. Missing or non-comparable samples remain NOT_VERIFIED; >10% median change or nonzero after zero flags investigation. Supplement with paired visual review; simulator cannot measure physical battery, heat, haptics, authenticated network or camera/mic. No performance numbers inferred from host tests.
+
+### Run-ready matched XCTest capture (dedicated Mac; no CI quota assumptions)
+
+`build-system/signature-perf-ab.sh` runs separate prepared exact 4851 and candidate
+checkouts with identical existing `BananaGramUXPerformanceUITests.swift` bytes.
+Use a dedicated disposable Mac (this deliberately invokes the repository's real
+project generator, which closes Xcode; do not run on a person's active Mac).
+Supply a real installed runtime and two supported exact device-type identifiers
+from `xcrun simctl list runtimes/devicetypes -j`:
+```sh
+bash build-system/signature-perf-ab.sh /mac/4851 /mac/candidate FULL_CANDIDATE_SHA \
+  com.apple.CoreSimulator.SimRuntime.iOS-26-5 NARROW_TYPE_ID LARGE_TYPE_ID /mac/new-evidence
+```
+Must allow two builds plus four five-test suites and 20 minutes of fixed cooldowns,
+so this is **not** part of the 120-minute Codemagic screenshot or native-unit lanes.
+Build both first, then test-without-building sequentially, using the same UDID per
+matched device class with an actual clean simulator reset; reverse A/B order on
+narrow. The script fails if the exact source, scheme, native method passes or raw
+result bundle is missing. It retains native .xcresult, test/summary JSON and test
+logs with actual measured sample values, device/host context and both fixture
+sources. Copy those raw bundles to durable artifacts before deleting derived data.
+Do not infer memory peaks from XCTest memory deltas or battery drain from simulator
+CPU. The script collects common existing workloads (not Signature opt-in history);
+compare the fixture default semantics, inspect the raw values and add actual
+Instruments peak memory, scroll hitches, foreground and background idle traces,
+thermal context, and the extra Signature-only workloads before invoking the
+full normalization gate above. Missing native runtime/scheme/tests, unreviewed
+context, or absent measurements must remain NOT VERIFIED. Never treat the
+runner's completion note as a performance verdict.
