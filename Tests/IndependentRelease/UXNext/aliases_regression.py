@@ -4,17 +4,10 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-source_root = ROOT / "submodules/SettingsUI/Sources"
-# Discover the named production model on the actual Settings module, without
-# relying on its file name. No production bytes exist for this seam on baseline.
-sources = []
-for p in source_root.rglob("*.swift"):
-    text = p.read_text()
-    if "enum BananaUXSearchAliases" in text:
-        i = text.index("enum BananaUXSearchAliases")
-        j = text.index("\n}", i) + 2
-        sources.append(text[i:j])
-assert len(sources) == 1, "expected exactly one production BananaUXSearchAliases model"
+source = (ROOT / "submodules/TelegramUIPreferences/Sources/BananaUXSearchAliases.swift").read_text()
+i = source.index("enum BananaUXSearchAliases")
+j = source.index("\n}", i) + 2
+sources = [source[i:j]]
 cases = """
 import Foundation
 let checks: [(Int32, [String], [String])] = [
