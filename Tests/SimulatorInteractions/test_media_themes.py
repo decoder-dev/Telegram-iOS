@@ -89,6 +89,14 @@ class MediaAndThemes(unittest.TestCase):
             else:
                 check()
 
+    def test_profile_v2_music_can_be_above_action_row_but_never_overlap(self):
+        from tools.simulator_interactions import check_profile_targets
+        call={"AXLabel":"Call","frame":{"x":14,"y":318,"width":74,"height":73}}
+        more={"AXLabel":"More","frame":{"x":314,"y":318,"width":74,"height":73}}
+        check_profile_targets([call,more],(14,318,74,73),(80,268,242,44))
+        with self.assertRaises(AssertionError):
+            check_profile_targets([call,more],(14,318,74,73),(65,300,250,44))
+
     def test_connection_title_clears_both_button_groups(self):
         from tools.simulator_interactions import check_connection_title
 

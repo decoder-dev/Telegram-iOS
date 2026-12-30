@@ -106,6 +106,26 @@ def check(read, expected_commit, suite):
             for name in ("cold-draft-1001", "cold-draft-1002", "individual-chat-cold-lock", "unread-contacts", "bookmark-facets-intersection", "bookmark-jump-target"):
                 shot("interactions/"+appearance+"-"+name+".png")
     if suite == "ux-next":
+        stem="interactions/dark-profile-music-expanded-xl-contrast"
+        shot(stem+".png")
+        tree=report(stem+".json")
+        traits=report(stem+"-traits.json")
+        if not isinstance(tree,(dict,list)) or not tree:
+            issues.append("missing expanded XL profile AX evidence: "+stem)
+        else:
+            def nodes(value):
+                if isinstance(value,list):
+                    for child in value: yield from nodes(child)
+                elif isinstance(value,dict) and value.get("hidden") is not True:
+                    yield value
+                    yield from nodes(value.get("children",[]))
+            found=[n for n in nodes(tree) if "PeerInfo.ProfileMusic.Expanded" in (n.get("AXUniqueId"),n.get("AXIdentifier"))
+                   and n.get("AXLabel")=="Simulator Profile Track QA Artist"]
+            if not any(all(type(n.get("frame",{}).get(k)) in (int,float) and n["frame"][k]>=44 for k in ("width","height")) for n in found):
+                issues.append("expanded XL profile lacks 44pt actual music AX target")
+        if (not isinstance(traits,dict) or traits.get("largestText") is not True or traits.get("highContrast") is not True
+                or traits.get("screen")!="chat:user:1001:profile"):
+            issues.append("expanded XL profile rendered without verified required traits")
         for appearance in ("light", "dark"):
             for name in ("simple-settings-hub", "simple-settings-restored", "reply-later-bookmark", "reply-later-done", "reply-later-reminder-scheduled", "reply-later-reminder-date", "reply-later-reminder-canceled",
                          "banana-search-literal", "banana-search-filtered", "quick-reply-draft", "quick-reply-distinct", "quick-reply-full-preview", "quick-reply-delete-preview", "quick-reply-removed",

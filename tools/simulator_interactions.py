@@ -65,7 +65,9 @@ def check_profile_targets(tree, call_frame, music_frame):
         raise AssertionError("Call disappeared from the profile action row")
     right = 0
     for x, y, width, height in buttons:
-        if min(width, height) < 44 or x < right - 0.5 or y + height > music_frame[1] + 0.5:
+        mx,my,mw,mh=music_frame
+        overlap = min(x+width,mx+mw)>max(x,mx)+0.5 and min(y+height,my+mh)>max(y,my)+0.5
+        if min(width, height) < 44 or x < right - 0.5 or overlap:
             raise AssertionError(f"Profile action too small or overlapping: {buttons}, music {music_frame}")
         right = x + width
 
@@ -587,6 +589,39 @@ def profile_music_and_avatar(sim):
         call_frame = frame(sim.wait("profile call button", call))
         check_profile_targets(sim.screen(), call_frame, music_frame)
         sim.snapshot(f"{appearance}-profile-music-{'expanded' if expanded else 'compact'}-target")
+
+    # Add just one real expanded profile under the largest accessibility text
+    # size and Increase Contrast. Do not change a person's own simulator.
+    if appearance=="dark" and os.environ.get("BANANA_QA_CREATED_UDID")==sim.udid:
+        capture_expanded_profile_xl_contrast(sim)
+
+
+def capture_expanded_profile_xl_contrast(sim):
+    name="dark-profile-music-expanded-xl-contrast"
+    # The workflow explicitly sets large/disabled before the interaction suite.
+    # Restore both even if launch, geometry, trait or screenshot asserts fail.
+    try:
+        sim.simctl("ui","content_size","accessibility-extra-extra-extra-large")
+        sim.simctl("ui","increase_contrast","enabled")
+        marker=sim.marker("ui-test-traits.json")
+        sim.launch_screen("chat:user:1001:profile","dark","-GhostProfileV2","YES","-GhostProfileCover","YES")
+        traits=json.loads(marker.read_text(encoding="utf-8"))
+        if (traits.get("screen")!="chat:user:1001:profile"
+                or traits.get("largestText") is not True or traits.get("highContrast") is not True):
+            raise AssertionError("Expanded profile did not render with actual largest text + contrast traits")
+        (sim.output/f"{name}-traits.json").write_text(json.dumps(traits),encoding="utf-8")
+        music=sim.wait("actual expanded profile music under XL + contrast",
+                       lambda n: has_id("PeerInfo.ProfileMusic.Expanded")(n) and has_label("Simulator Profile Track QA Artist")(n),timeout=45)
+        music_frame=frame(music)
+        if min(music_frame[2:])<44:
+            raise AssertionError(f"Expanded XL profile music target below 44pt: {music_frame}")
+        check_profile_targets(sim.screen(),frame(sim.wait("XL profile call action",has_label("Call"))),music_frame)
+        sim.snapshot(name)
+    finally:
+        try:
+            sim.simctl("ui","content_size","large")
+        finally:
+            sim.simctl("ui","increase_contrast","disabled")
 
 
 def check_playback(sim, marker, screen, name):
@@ -1644,7 +1679,7 @@ def quick_reply_draft_only(sim):
         open_templates()
         sim.tap("create local template",new_template)
         sim.wait("real native save-and-insert prompt",has_text("Save and Insert Template"))
-        field = lambda n: n.get("type")=="TextArea" and has_label("Template text")(n)
+        field = lambda n: n.get("type")=="TextArea" and has_id("prompt.input")(n) and has_label("Template text")(n)
         subprocess.run(["xcrun","simctl","pbcopy",sim.udid],input=template,text=True,check=True,timeout=15)
         sim.tap("focus template field",field)
         x,y,w,h=frame(sim.wait("actual focused template field",field))

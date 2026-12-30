@@ -36,6 +36,10 @@ def example(suite):
             for name in ("cold-draft-1001","cold-draft-1002","individual-chat-cold-lock","unread-contacts","bookmark-facets-intersection","bookmark-jump-target"):
                 files["interactions/"+a+"-"+name+".png"] = PNG
     if suite == "ux-next":
+        stem="interactions/dark-profile-music-expanded-xl-contrast"
+        files[stem+".png"]=PNG
+        files[stem+".json"]=json.dumps({"type":"Application","children":[{"type":"Button","AXUniqueId":"PeerInfo.ProfileMusic.Expanded","AXLabel":"Simulator Profile Track QA Artist","frame":{"width":100,"height":44}}]}).encode()
+        files[stem+"-traits.json"]=json.dumps({"screen":"chat:user:1001:profile","largestText":True,"highContrast":True}).encode()
         for a in ("light","dark"):
             for name in ("simple-settings-hub","simple-settings-restored","reply-later-bookmark","reply-later-done","reply-later-reminder-scheduled","reply-later-reminder-date","reply-later-reminder-canceled",
                          "banana-search-literal","banana-search-filtered","quick-reply-draft","quick-reply-distinct","quick-reply-full-preview","quick-reply-delete-preview","quick-reply-removed",
@@ -54,6 +58,14 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(len(names_for(scope)),n)
                 self.assertEqual(self.inspect(example(scope),scope),[])
         self.assertTrue(names_for("round").isdisjoint(names_for("release")))
+
+    def test_expanded_xl_profile_requires_actual_traits_and_ax_hit_target(self):
+        stem="interactions/dark-profile-music-expanded-xl-contrast"
+        for key, value in ((".json",b'{"type":"Application","children":[{"type":"Button","AXUniqueId":"PeerInfo.ProfileMusic","frame":{"width":100,"height":44}}]}'),
+                           ("-traits.json",b'{"screen":"chat:user:1001:profile","largestText":true,"highContrast":false}')):
+            files=example("ux-next")
+            files[stem+key]=value
+            self.assertTrue(self.inspect(files,"ux-next"))
 
     def test_ux_next_requires_new_cases_without_changing_prior_81_scope(self):
         self.assertLess(names_for("release"), names_for("ux-next"))
