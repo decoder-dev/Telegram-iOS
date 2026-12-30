@@ -25,9 +25,43 @@ import WallpaperGridScreen
 import PeerNameColorItem
 import DeviceModel
 
-// Representative default wallpaper and bubble colors, independent of the active theme.
-// Draw each swatch once at display scale, without constructing ten presentation themes.
-private let themeSwatches: [PresentationBuiltinThemeReference: UIImage] = {
+// Keep the palette value in the entry so edits to an inactive theme invalidate its row.
+private struct ThemeSwatch: Equatable {
+    let background: UInt32
+    let incoming: UInt32
+    let outgoing: [UInt32]
+
+    func image() -> UIImage? {
+        return generateImage(CGSize(width: 32, height: 32), rotatedContext: { [self] size, context in
+            context.clear(CGRect(origin: .zero, size: size))
+            func shape(_ rect: CGRect, _ radius: CGFloat, _ colors: [UInt32]) {
+                guard let first = colors.first else { return }
+                let path = UIBezierPath(roundedRect: rect, cornerRadius: radius).cgPath
+                context.saveGState()
+                context.addPath(path)
+                context.clip()
+                if colors.count > 1, let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors.map { UIColor(rgb: $0).cgColor } as CFArray, locations: nil) {
+                    context.drawLinearGradient(gradient, start: CGPoint(x: rect.minX, y: rect.midY), end: CGPoint(x: rect.maxX, y: rect.midY), options: [])
+                } else {
+                    context.setFillColor(UIColor(rgb: first).cgColor)
+                    context.fill(rect)
+                }
+                context.restoreGState()
+                let brightness = 299 * Int((first >> 16) & 255) + 587 * Int((first >> 8) & 255) + 114 * Int(first & 255)
+                let edge: UIColor = brightness > 150000 ? .black : .white
+                context.setStrokeColor(edge.withAlphaComponent(0.20).cgColor)
+                context.setLineWidth(0.5)
+                context.addPath(path)
+                context.strokePath()
+            }
+            shape(CGRect(x: 0.5, y: 0.5, width: 31, height: 31), 9, [self.background])
+            shape(CGRect(x: 4, y: 7, width: 17, height: 8), 4, [self.incoming])
+            shape(CGRect(x: 12, y: 17, width: 16, height: 8), 4, self.outgoing)
+        })
+    }
+}
+
+private let themeSwatches: [PresentationBuiltinThemeReference: ThemeSwatch] = {
     let colors: [(PresentationBuiltinThemeReference, UInt32, UInt32, UInt32)] = [
         (.dayClassic, 0x9aca92, 0xffffff, 0x00836a),
         (.day, 0xeff3fa, 0xffffff, 0x007aff),
@@ -40,26 +74,12 @@ private let themeSwatches: [PresentationBuiltinThemeReference: UIImage] = {
         (.bananaGramSnow, 0xd7eff4, 0xffffff, 0xa7e8d6),
         (.bananaGramHalloween, 0x050b0c, 0x1b292b, 0x0d433f)
     ]
-    var images: [PresentationBuiltinThemeReference: UIImage] = [:]
-    for (reference, background, incoming, outgoing) in colors {
-        images[reference] = generateImage(CGSize(width: 32, height: 32), rotatedContext: { size, context in
-            context.clear(CGRect(origin: .zero, size: size))
-            func shape(_ rect: CGRect, _ radius: CGFloat, _ color: UInt32) {
-                let fill = UIColor(rgb: color)
-                let edge: UIColor = ((color >> 8) & 0xff) > 150 ? .black : .white
-                context.setFillColor(fill.cgColor)
-                context.setStrokeColor(edge.withAlphaComponent(0.20).cgColor)
-                context.setLineWidth(0.5)
-                context.addPath(UIBezierPath(roundedRect: rect, cornerRadius: radius).cgPath)
-                context.drawPath(using: .fillStroke)
-            }
-            shape(CGRect(x: 0.5, y: 0.5, width: 31, height: 31), 9, background)
-            shape(CGRect(x: 4, y: 7, width: 17, height: 8), 4, incoming)
-            shape(CGRect(x: 12, y: 17, width: 16, height: 8), 4, outgoing)
-        })
-    }
-    return images
+    return Dictionary(uniqueKeysWithValues: colors.map {
+        ($0.0, ThemeSwatch(background: $0.1, incoming: $0.2, outgoing: [$0.3]))
+    })
 }()
+
+private let defaultSwatchImages = themeSwatches.compactMapValues { $0.image() }
 
 private final class ThemeSettingsControllerArguments {
     let context: AccountContext
@@ -159,7 +179,7 @@ public enum ThemeSettingsEntryTag: ItemListItemTag {
 }
 
 private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
-    case themeButton(PresentationTheme, PresentationThemeReference, String, Bool)
+    case themeButton(PresentationTheme, PresentationThemeReference, String, Bool, ThemeSwatch?)
     case themeListHeader(PresentationTheme, String)
     case chatPreview(PresentationTheme, TelegramWallpaper, PresentationFontSize, PresentationChatBubbleCorners, PresentationStrings, PresentationDateTimeFormat, PresentationPersonNameOrder, [ChatPreviewMessageItem])
     case chatTheme(PresentationTheme, String)
@@ -180,10 +200,10 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     
     var section: ItemListSectionId {
         switch self {
-            case .themeButton(_, .builtin(.bananaGramCream), _, _),
-                 .themeButton(_, .builtin(.bananaGramGraphite), _, _),
-                 .themeButton(_, .builtin(.bananaGramSnow), _, _),
-                 .themeButton(_, .builtin(.bananaGramHalloween), _, _),
+            case .themeButton(_, .builtin(.bananaGramCream), _, _, _),
+                 .themeButton(_, .builtin(.bananaGramGraphite), _, _, _),
+                 .themeButton(_, .builtin(.bananaGramSnow), _, _, _),
+                 .themeButton(_, .builtin(.bananaGramHalloween), _, _, _),
                  .themeListHeader:
                 return ThemeSettingsControllerSection.brandPalettes.rawValue
             case .themeButton:
@@ -205,7 +225,7 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     
     var stableId: Int32 {
         switch self {
-        case let .themeButton(_, reference, _, _):
+        case let .themeButton(_, reference, _, _, _):
             switch reference {
             case .builtin(.dayClassic): return -11
             case .builtin(.day): return -10
@@ -217,12 +237,12 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
             case .builtin(.bananaGramGraphite): return -3
             case .builtin(.bananaGramSnow): return -2
             case .builtin(.bananaGramHalloween): return -1
-            default: return 0
+            case .local, .cloud: return -12
             }
         case .themeListHeader:
             return -5
         case .chatPreview:
-            return -12
+            return -13
         case .chatTheme:
             return 3
         case .wallpaper:
@@ -258,8 +278,8 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     
     static func ==(lhs: ThemeSettingsControllerEntry, rhs: ThemeSettingsControllerEntry) -> Bool {
         switch lhs {
-            case let .themeButton(theme, reference, text, selected):
-                if case let .themeButton(otherTheme, otherReference, otherText, otherSelected) = rhs { return theme === otherTheme && reference == otherReference && text == otherText && selected == otherSelected }
+            case let .themeButton(theme, reference, text, selected, swatch):
+                if case let .themeButton(otherTheme, otherReference, otherText, otherSelected, otherSwatch) = rhs { return theme === otherTheme && reference == otherReference && text == otherText && selected == otherSelected && swatch == otherSwatch }
                 return false
             case let .chatPreview(lhsTheme, lhsWallpaper, lhsFontSize, lhsChatBubbleCorners, lhsStrings, lhsTimeFormat, lhsNameOrder, lhsItems):
                 if case let .chatPreview(rhsTheme, rhsWallpaper, rhsFontSize, rhsChatBubbleCorners, rhsStrings, rhsTimeFormat, rhsNameOrder, rhsItems) = rhs, lhsTheme === rhsTheme, lhsWallpaper == rhsWallpaper, lhsFontSize == rhsFontSize, lhsChatBubbleCorners == rhsChatBubbleCorners, lhsStrings === rhsStrings, lhsTimeFormat == rhsTimeFormat, lhsNameOrder == rhsNameOrder, lhsItems == rhsItems {
@@ -373,14 +393,20 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! ThemeSettingsControllerArguments
         switch self {
-            case let .themeButton(_, reference, text, selected):
+            case let .themeButton(_, reference, text, selected, swatch):
                 let icon: UIImage?
-                if case let .builtin(builtin) = reference {
-                    icon = themeSwatches[builtin]
+                if case let .builtin(builtin) = reference, swatch == themeSwatches[builtin] {
+                    icon = defaultSwatchImages[builtin]
                 } else {
-                    icon = nil
+                    icon = swatch?.image()
                 }
-                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: text, style: .right, checked: selected, accessibilityIdentifier: selected ? "theme.selected" : "theme.option", zeroSeparatorInsets: false, sectionId: self.section, action: { arguments.selectTheme(reference) })
+                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: text, style: .right, checked: selected, accessibilityIdentifier: selected ? "theme.selected" : "theme.option", zeroSeparatorInsets: false, sectionId: self.section, action: {
+                    if case .builtin = reference {
+                        arguments.selectTheme(reference)
+                    } else {
+                        arguments.openThemeSettings()
+                    }
+                })
             case let .chatPreview(theme, wallpaper, fontSize, chatBubbleCorners, strings, dateTimeFormat, nameDisplayOrder, items):
                 return ThemeSettingsChatPreviewItem(context: arguments.context, systemStyle: .glass, theme: theme, componentTheme: theme, strings: strings, sectionId: self.section, fontSize: fontSize, chatBubbleCorners: chatBubbleCorners, wallpaper: wallpaper, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, messageItems: items)
             case let .chatTheme(_, text):
@@ -494,6 +520,32 @@ private func themeSettingsControllerEntries(
         (.bananaGramSnow, russianThemeNames ? "Новый год · Светлая" : "New Year Light"),
         (.bananaGramHalloween, russianThemeNames ? "Новый год · Тёмная" : "New Year Dark")
     ]
+    let rendered = presentationData.theme
+    let wallpaper = presentationData.chatWallpaper
+    let message = rendered.chat.message
+    let incoming = wallpaper.hasWallpaper ? message.incoming.bubble.withWallpaper.fill : message.incoming.bubble.withoutWallpaper.fill
+    let outgoing = wallpaper.hasWallpaper ? message.outgoing.bubble.withWallpaper.fill : message.outgoing.bubble.withoutWallpaper.fill
+    func activeSwatch(_ fallback: ThemeSwatch?) -> ThemeSwatch {
+        let background: UInt32
+        if case let .color(color) = wallpaper {
+            background = color
+        } else {
+            background = fallback?.background ?? rendered.list.blocksBackgroundColor.rgb
+        }
+        return ThemeSwatch(background: background, incoming: incoming.first?.rgb ?? rendered.list.itemBlocksBackgroundColor.rgb, outgoing: outgoing.isEmpty ? [rendered.list.itemAccentColor.rgb] : outgoing.map { $0.rgb })
+    }
+    let activeReference = presentationData.autoNightModeTriggered ? presentationThemeSettings.currentModeAutomaticThemeSwitchSetting.theme : presentationThemeSettings.currentModeTheme
+    if activeReference.index == rendered.index {
+        let title: String?
+        switch activeReference {
+        case .builtin: title = nil
+        case let .cloud(cloud): title = cloud.theme.title
+        case let .local(local): title = local.title
+        }
+        if let title {
+            entries.append(.themeButton(rendered, activeReference, title, true, activeSwatch(nil)))
+        }
+    }
     for (builtin, title) in themeButtons {
         if builtin == .bananaGramCream {
             entries.append(.themeListHeader(presentationData.theme, "BananaGram"))
@@ -501,7 +553,13 @@ private func themeSettingsControllerEntries(
         // The settings transaction and presentation updates can arrive in either order.
         // Use the rendered theme for both the checkmark and the sample messages.
         let isSelected = presentationData.theme.index == PresentationThemeReference.builtin(builtin).index
-        entries.append(.themeButton(presentationData.theme, .builtin(builtin), title, isSelected))
+        var swatch = themeSwatches[builtin]
+        if isSelected {
+            swatch = activeSwatch(swatch)
+        } else if let base = swatch, let saved = presentationThemeSettings.themeSpecificAccentColors[PresentationThemeReference.builtin(builtin).index], !saved.customBubbleColors.isEmpty {
+            swatch = ThemeSwatch(background: base.background, incoming: base.incoming, outgoing: saved.customBubbleColors)
+        }
+        entries.append(.themeButton(rendered, .builtin(builtin), title, isSelected, swatch))
     }
     
     entries.append(.chatTheme(presentationData.theme, strings.Themes_Title))

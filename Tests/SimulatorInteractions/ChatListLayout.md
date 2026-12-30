@@ -85,3 +85,13 @@ Compare the indexed opening frames for saved-profile-light and saved-profile-dar
 The profile and its tabs should enter together. Once the forwarded message appears,
 its header and content must stay below the Saved tab without bouncing into the
 contact actions. The original profile captures should retain their previous gap.
+
+### Saved palette previews
+
+Compare customLight and customDark customization captures to their respective reply
+screens. The outgoing sample should show the saved gold or purple gradient and
+the selected row should remain aligned with the other swatches. During a switch,
+the preview and selected row must agree once the transition settles. Open a local
+and a cloud theme separately, including under automatic night mode. Expect one
+selected custom row above Classic. Tapping it opens the theme picker. Return to
+a built-in theme and verify the custom row disappears without a blank cell.

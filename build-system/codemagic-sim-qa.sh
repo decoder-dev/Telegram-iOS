@@ -443,7 +443,12 @@ capture_palette() {
 for pass in default folders; do
   if [ "$pass" = folders ]; then
     for palette in customLight customDark; do
-      capture_palette "$palette" extras:chatList chat:user:1001:profile chat:user:1002:reply
+      capture_palette "$palette" extras:chatList chat:user:1001:profile chat:user:1002:reply customization
+      # The picker must open with the same saved palette as the conversation.
+      jq -e -s '.[0].renderedThemeIndex == .[1].renderedThemeIndex and
+        .[0].outgoingFill == .[1].outgoingFill and (.[0].outgoingFill | length) > 0 and
+        .[0].listAccent == .[1].listAccent' \
+        "$QA_OUT/traits/$palette-customization.json" "$QA_OUT/traits/$palette-chat-user-1002-reply.json" >/dev/null
       base=dayModern
       if [ "$palette" = customDark ]; then base=nightAccent; fi
       jq -e -s '.[0].outgoingFill != .[1].outgoingFill or .[0].listAccent != .[1].listAccent' \
