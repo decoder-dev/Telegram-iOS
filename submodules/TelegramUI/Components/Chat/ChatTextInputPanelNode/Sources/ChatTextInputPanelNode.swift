@@ -294,6 +294,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     // The AI (compose) button now lives inside the attachment button's glass background (top slot of the
     // capsule), not in the text field. See the 3-line capsule geometry in updateLayout.
     private var attachmentAIButton: (button: HighlightTrackingButton, icon: UIImageView)?
+    private var attachmentAIUsesAccessibilityFallback = false
+    /// The existing Send/Edit action menu needs an explicit AI editor entry when
+    /// the direct-conversation composer cannot fit two full vertical targets.
+    public var usesConstrainedAIEditorMenu: Bool {
+        return self.attachmentAIUsesAccessibilityFallback
+    }
     private struct ThreeLineHeightCacheEntry { let width: CGFloat; let baseFontSize: CGFloat; let value: CGFloat }
     private var threeLineHeightCache: ThreeLineHeightCacheEntry?
 
@@ -3279,10 +3285,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         } else {
             attachmentThreeLineHeight = nil
         }
+        let attachmentVerticalInsets = textFieldInsets.top + textFieldInsets.bottom
+        let attachmentMaximumHeight = maxHeight - accessoryOffset
         if interfaceState.usesDirectConversationChrome, attachmentButtonX >= 0.0, !displayBotStartButton {
-            let verticalInsets = textFieldInsets.top + textFieldInsets.bottom
-            let showsAI = attachmentThreeLineHeight.map { panelHeight - verticalInsets >= $0 - 0.5 } ?? false
-            panelHeight = CGFloat(BananaConversationComposerGeometry.panelHeight(current: Double(panelHeight), verticalInsets: Double(verticalInsets), maximum: Double(maxHeight - accessoryOffset), direct: true, showsAI: showsAI))
+            let showsAI = attachmentThreeLineHeight.map { panelHeight - attachmentVerticalInsets >= $0 - 0.5 } ?? false
+            panelHeight = CGFloat(BananaConversationComposerGeometry.panelHeight(current: Double(panelHeight), verticalInsets: Double(attachmentVerticalInsets), maximum: Double(attachmentMaximumHeight), direct: true, showsAI: showsAI))
         }
         if displayBotStartButton {
             panelHeight += 27.0
@@ -4458,7 +4465,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         // AI-button visibility + capsule height (3-line rule). When shown, the attachment glass background
         // grows UPWARD into a pill (bottom edge stays at textInputFrame.maxY): + at the bottom slot, AI at the top.
         let attachmentTargetSize = self.attachmentTargetSize
-        let isAIButtonVisible = attachmentThreeLineHeight.map { textInputHeight >= $0 - 0.5 } ?? false
+        let wantsVerticalAI = attachmentThreeLineHeight.map { textInputHeight >= $0 - 0.5 } ?? false
+        let hasRoomForVerticalAI = BananaConversationComposerGeometry.hasRoomForVerticalAI(availableHeight: Double(min(textInputHeight, attachmentMaximumHeight - attachmentVerticalInsets)), direct: interfaceState.usesDirectConversationChrome)
+        let isAIButtonVisible = wantsVerticalAI && hasRoomForVerticalAI
+        // Long-press Send already offers the same AI editor. VoiceOver also exposes
+        // that action when the second vertical control cannot fit at full size.
+        let usesAIAccessibilityFallback = interfaceState.usesDirectConversationChrome && attachmentButtonX >= 0.0 && wantsVerticalAI && !hasRoomForVerticalAI
+        if self.attachmentAIUsesAccessibilityFallback != usesAIAccessibilityFallback {
+            self.attachmentAIUsesAccessibilityFallback = usesAIAccessibilityFallback
+            self.updateDictationAccessibilityAction()
+        }
         var attachmentPillHeight = attachmentTargetSize
         if isAIButtonVisible, let threeLineHeight = attachmentThreeLineHeight {
             if interfaceState.usesDirectConversationChrome {
@@ -4930,13 +4946,29 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     private func updateDictationAccessibilityAction() {
-        if let strings = self.strings, self.interfaceInteraction?.openOfflineDictation != nil {
-            self.attachmentButton.accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: strings.OfflineDictation_Title, target: self, selector: #selector(self.accessibilityOpenOfflineDictation))
-            ]
-        } else {
+        guard let strings = self.strings else {
             self.attachmentButton.accessibilityCustomActions = nil
+            return
         }
+        var actions: [UIAccessibilityCustomAction] = []
+        if self.interfaceInteraction?.openOfflineDictation != nil {
+            actions.append(UIAccessibilityCustomAction(name: strings.OfflineDictation_Title, target: self, selector: #selector(self.accessibilityOpenOfflineDictation)))
+        }
+        if self.attachmentAIUsesAccessibilityFallback, self.interfaceInteraction != nil {
+            actions.append(UIAccessibilityCustomAction(name: strings.TextProcessing_TitleEdit, target: self, selector: #selector(self.accessibilityOpenAICompose)))
+        }
+        self.attachmentButton.accessibilityCustomActions = actions.isEmpty ? nil : actions
+    }
+
+    @objc private func accessibilityOpenAICompose() -> Bool {
+        guard self.attachmentAIUsesAccessibilityFallback, self.presentationInterfaceState?.usesDirectConversationChrome == true,
+              self.isAIEnabled, !ForkExtrasHotFlags.current.hideAIButton,
+              self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed == false,
+              let interfaceInteraction = self.interfaceInteraction else {
+            return false
+        }
+        interfaceInteraction.openAICompose()
+        return true
     }
 
     @objc private func accessibilityOpenOfflineDictation() -> Bool {

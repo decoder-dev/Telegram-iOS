@@ -33,11 +33,13 @@ public enum SendMessageActionSheetControllerParams {
             public let isOn: Bool
             public let open: () -> Void
             public let turnOff: () -> Void
+            public let opensEditorWhenOn: Bool
 
-            public init(isOn: Bool, open: @escaping () -> Void, turnOff: @escaping () -> Void) {
+            public init(isOn: Bool, open: @escaping () -> Void, turnOff: @escaping () -> Void, opensEditorWhenOn: Bool = false) {
                 self.isOn = isOn
                 self.open = open
                 self.turnOff = turnOff
+                self.opensEditorWhenOn = opensEditorWhenOn
             }
         }
 
@@ -93,11 +95,13 @@ public enum SendMessageActionSheetControllerParams {
         public let messages: [EngineMessage]
         public let mediaPreview: ChatSendMessageContextScreenMediaPreview?
         public let mediaCaptionIsAbove: (Bool, (Bool) -> Void)?
+        public let openAIEditor: (() -> Void)?
         
-        public init(messages: [EngineMessage], mediaPreview: ChatSendMessageContextScreenMediaPreview?, mediaCaptionIsAbove: (Bool, (Bool) -> Void)?) {
+        public init(messages: [EngineMessage], mediaPreview: ChatSendMessageContextScreenMediaPreview?, mediaCaptionIsAbove: (Bool, (Bool) -> Void)?, openAIEditor: (() -> Void)? = nil) {
             self.messages = messages
             self.mediaPreview = mediaPreview
             self.mediaCaptionIsAbove = mediaCaptionIsAbove
+            self.openAIEditor = openAIEditor
         }
     }
     

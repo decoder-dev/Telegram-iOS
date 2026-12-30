@@ -143,6 +143,22 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
                 })
             }
             
+            let openAIEditor: (() -> Void)?
+            if selfController.chatDisplayNode.textInputPanelNode?.usesConstrainedAIEditorMenu == true {
+                let messageId = editMessage.messageId
+                openAIEditor = { [weak selfController] in
+                    // The existing menu restores the editor as it dismisses. Never
+                    // apply this action to a different edit if the state changed.
+                    Queue.mainQueue().after(0.4) { [weak selfController] in
+                        guard let selfController, selfController.presentationInterfaceState.interfaceState.editMessage?.messageId == messageId else {
+                            return
+                        }
+                        selfController.chatDisplayNode.openAICompose()
+                    }
+                }
+            } else {
+                openAIEditor = nil
+            }
             let controller = makeChatSendMessageActionSheetController(
                 initialData: initialData,
                 context: selfController.context,
@@ -164,7 +180,8 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
                                 return interfaceState.withUpdatedEditMessage(editMessage)
                             }
                         })
-                    })
+                    }),
+                    openAIEditor: openAIEditor
                 )),
                 hasEntityKeyboard: hasEntityKeyboard,
                 gesture: gesture,
@@ -252,7 +269,8 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
                         turnOff: { [weak selfController] in
                             // The note says what changed once the menu is gone.
                             selfController?.chatDisplayNode.textInputPanelNode?.turnOffAlwaysAI(noticeDelay: 0.4)
-                        }
+                        },
+                        opensEditorWhenOn: selfController.chatDisplayNode.textInputPanelNode?.usesConstrainedAIEditorMenu == true
                     )
                 }
             }

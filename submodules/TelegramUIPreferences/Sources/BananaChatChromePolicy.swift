@@ -44,11 +44,17 @@ public enum BananaConversationComposerGeometry {
         return direct ? 48.0 : 46.0
     }
 
+    public static func hasRoomForVerticalAI(availableHeight: Double, direct: Bool) -> Bool {
+        return !direct || availableHeight >= target(direct: true) * 2
+    }
+
     public static func panelHeight(current: Double, verticalInsets: Double, maximum: Double, direct: Bool, showsAI: Bool) -> Double {
         guard direct else { return current }
         let single = max(current, target(direct: true) + verticalInsets)
-        if showsAI {
-            return max(single, min(maximum, target(direct: true) * 2 + verticalInsets))
+        // Only expand for two complete targets. When the keyboard/layout cannot fit both,
+        // leave the attachment at its normal size and use the existing AI menu action.
+        if showsAI && hasRoomForVerticalAI(availableHeight: maximum - verticalInsets, direct: true) {
+            return max(single, target(direct: true) * 2 + verticalInsets)
         }
         return single
     }

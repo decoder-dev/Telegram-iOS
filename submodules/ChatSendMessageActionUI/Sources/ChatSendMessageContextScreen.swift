@@ -578,6 +578,32 @@ final class ChatSendMessageContextScreenComponent: Component {
                         self.environment?.controller()?.dismiss()
                     }
                 )))
+                if aiRewrite.isOn && aiRewrite.opensEditorWhenOn {
+                    items.append(.action(ContextMenuActionItem(
+                        id: AnyHashable("aiEditor"),
+                        text: environment.strings.Chat_SendMessageMenu_RewriteWithAI,
+                        icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Text/InputAIIcon"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] _, _ in
+                            guard let self else { return }
+                            aiRewrite.open()
+                            self.environment?.controller()?.dismiss()
+                        }
+                    )))
+                }
+                items.append(.separator)
+            } else if case let .editMessage(editMessage) = component.params, let openAIEditor = editMessage.openAIEditor {
+                items.append(.action(ContextMenuActionItem(
+                    id: AnyHashable("aiEditor"),
+                    text: environment.strings.Chat_SendMessageMenu_RewriteWithAI,
+                    icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Text/InputAIIcon"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak self] _, _ in
+                        guard let self else { return }
+                        openAIEditor()
+                        self.environment?.controller()?.dismiss()
+                    }
+                )))
                 items.append(.separator)
             }
             

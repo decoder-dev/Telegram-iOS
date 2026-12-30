@@ -13,16 +13,25 @@ precondition(G.target(direct: false) == 40 && G.lane(direct: false) == 46)
 precondition(G.panelHeight(current: 40, verticalInsets: 0, maximum: 100, direct: true, showsAI: false) == 44)
 precondition(G.panelHeight(current: 80, verticalInsets: 0, maximum: 100, direct: true, showsAI: true) == 88)
 precondition(G.panelHeight(current: 80, verticalInsets: 4, maximum: 100, direct: true, showsAI: true) == 92)
-precondition(G.panelHeight(current: 80, verticalInsets: 0, maximum: 83, direct: true, showsAI: true) == 83)
+precondition(G.panelHeight(current: 80, verticalInsets: 0, maximum: 83, direct: true, showsAI: true) == 80)
 precondition(G.panelHeight(current: 110, verticalInsets: 0, maximum: 100, direct: true, showsAI: true) == 110)
 precondition(G.panelHeight(current: 80, verticalInsets: 0, maximum: 100, direct: false, showsAI: true) == 80)
 precondition(G.slotHeight(pillHeight: 44, target: 44, showsAI: false) == 44)
 precondition(G.slotHeight(pillHeight: 88, target: 44, showsAI: true) == 44)
 for height in 60...160 {
-    let slot = G.slotHeight(pillHeight: Double(height), target: 44, showsAI: true)
-    precondition(slot * 2 <= Double(height))
-    precondition(slot <= 44)
+    let showAI = G.hasRoomForVerticalAI(availableHeight: Double(height), direct: true)
+    precondition(showAI == (height >= 88))
+    let pillHeight = showAI ? Double(height) : 44.0
+    let slot = G.slotHeight(pillHeight: pillHeight, target: 44, showsAI: showAI)
+    precondition(slot == 44, "No undersized direct-conversation target")
+    precondition(slot * (showAI ? 2 : 1) <= pillHeight)
 }
+precondition(G.hasRoomForVerticalAI(availableHeight: 83, direct: false))
+precondition(!G.hasRoomForVerticalAI(availableHeight: 83, direct: true))
+precondition(!G.hasRoomForVerticalAI(availableHeight: 87.9, direct: true))
+precondition(G.hasRoomForVerticalAI(availableHeight: 88, direct: true))
+precondition(G.panelHeight(current: 80, verticalInsets: 4, maximum: 91, direct: true, showsAI: true) == 80)
+precondition(G.panelHeight(current: 80, verticalInsets: 4, maximum: 92, direct: true, showsAI: true) == 92)
 print("Direct composer target 44, lane, bounded expanded height and disjoint physical slots passed.")
 """
 with tempfile.TemporaryDirectory() as tmp:
@@ -46,6 +55,23 @@ assert "BananaConversationComposerGeometry.slotHeight(pillHeight:" in composer
 assert "y: attachmentButtonFrame.height - attachmentSlotHeight), size: attachmentSlotSize" in composer
 assert "let aiSlot = CGRect(origin: CGPoint(), size: attachmentSlotSize)" in composer
 assert "aiButton.button.isUserInteractionEnabled = isAIButtonVisible" in composer
+assert "let isAIButtonVisible = wantsVerticalAI && hasRoomForVerticalAI" in composer
+assert "self.attachmentAIUsesAccessibilityFallback != usesAIAccessibilityFallback" in composer
+assert "selector: #selector(self.accessibilityOpenOfflineDictation)" in composer
+assert "selector: #selector(self.accessibilityOpenAICompose)" in composer
+assert "self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed == false" in composer
+assert "interfaceInteraction.openAICompose()" in composer
+send_menu = read("submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift")
+assert "selfController?.chatDisplayNode.openAICompose()" in send_menu
+assert "usesConstrainedAIEditorMenu == true" in send_menu
+assert "openAIEditor: openAIEditor" in send_menu
+assert "editMessage?.messageId == messageId" in send_menu
+assert "opensEditorWhenOn: " in send_menu
+send_sheet = read("submodules/ChatSendMessageActionUI/Sources/ChatSendMessageContextScreen.swift")
+assert "aiRewrite.isOn && aiRewrite.opensEditorWhenOn" in send_sheet
+assert "let openAIEditor = editMessage.openAIEditor" in send_sheet
+assert 'id: AnyHashable("aiEditor")' in send_sheet
+assert "Chat_SendMessageMenu_RewriteWithAI" in send_sheet
 assert "conversation: interfaceState.usesDirectConversationChrome" in composer
 assert "centeringInset" in composer
 pin = read("submodules/TelegramUI/Sources/ChatPinnedMessageTitlePanelNode.swift")
