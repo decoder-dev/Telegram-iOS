@@ -814,6 +814,29 @@ def composer(sim):
     sim.wait("draft restored on reopening the chat", draft)
 
 
+def cold_peer_drafts(sim):
+    """Real UI writes, two independent peers, no sends, process restart, no reseeding."""
+    peers = (("Мария Козлова", 1001, "qa draft for maria"), ("Виктор Кравцов", 1002, "qa draft for victor"))
+    for peer, _, draft in peers:
+        sim.tap("open " + peer, has_label(peer, prefix=True))
+        sim.wait("verified draft destination", lambda n: TITLE(n) and has_text(peer)(n))
+        x, y, width, height = frame(sim.wait("attachment control", ATTACHMENT))
+        sim.tap_at(x + width + 30, y + height / 2)
+        sim.type_append(INPUT, draft)
+        sim.wait("only this peer's draft", lambda n: INPUT(n) and n.get("AXValue") == draft)
+        go_back(sim)
+        sim.wait("returned to chats", SEARCH_OPEN)
+    for peer, peer_id, draft in peers:
+        sim.launch_screen(f"chat:user:{peer_id}", sim.appearance)
+        sim.wait("correct peer after restart", lambda n: TITLE(n) and has_text(peer)(n))
+        exact = lambda n: INPUT(n) and n.get("AXValue") == draft
+        sim.wait("exact persisted draft", exact)
+        sent = lambda n: str(n.get("AXUniqueId") or n.get("AXIdentifier") or "").startswith("message.") and any(
+            has_text(text)(n) for _, _, text in peers)
+        sim.wait("draft not committed to history", sent, absent=True, required=exact)
+        sim.snapshot(f"{sim.appearance}-cold-draft-{peer_id}")
+
+
 def automatic_ai_composer(sim):
     editor = has_id("chat.ai-editor")
     fix = has_label("Fix")
@@ -1336,6 +1359,15 @@ def individual_chat_lock(sim):
     sim.wait("password screen returns", locked_title)
     sim.wait("message stays private after reopening", preview, absent=True)
     sim.snapshot(f"{sim.appearance}-individual-chat-relocked")
+    # A new process should enforce the stored lock even after one successful unlock.
+    sim.launch_screen("chats", sim.appearance)
+    sim.wait("redacted row in the new process", lambda n: MARIA(n) and not preview(n))
+    sim.tap("reopen persisted locked conversation", MARIA)
+    sim.wait("persisted chat password screen", locked_title)
+    sim.wait("no protected preview or history", lambda n: preview(n) or fixture_message(n),
+             absent=True, required=locked_title)
+    sim.snapshot(f"{sim.appearance}-individual-chat-cold-lock")
+
 
 
 SIGNED_IN_TESTS = (
@@ -1363,6 +1395,7 @@ SIGNED_IN_TESTS = (
     (reply_and_cancel, "chats"),
     (file_sheet, "chat:user:1001:file-actions"),
     (composer, "chats"),
+    (cold_peer_drafts, "chats"),
     (automatic_ai_composer, "chat:user:1001:ai-composer"),
     (direct_sticker_playback, "direct-sticker-playback"),
     (change_phone_payment_required, "change-phone-payment-required"),
@@ -1586,7 +1619,7 @@ def main():
                         if disposable:
                             sim.reset_test_keychain(appearance)
                         sim.seed()
-                    elif test in (composer, automatic_ai_composer, composer_paste):
+                    elif test in (composer, automatic_ai_composer, composer_paste, cold_peer_drafts):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
                     record_result(run_signed_in(sim, test, appearance, screen, disposable, args.output))

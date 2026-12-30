@@ -75,6 +75,30 @@ final class ArchiveSessionTests: XCTestCase {
         XCTAssertFalse(session.isUnlocked(accountPeerId: account), "A rebind forgets the previous account")
     }
 
+    func testAtoBtoADoesNotCarryTheUnlockOfAnIdenticalPeerId() {
+        let session = ArchiveLockSession.shared
+        let peer = EnginePeer.Id(77001)
+        let original = ValuePipe<Set<EnginePeer.Id>>()
+        session.bindPasswordProtection(accountId: 77010, isPasswordConfigured: .single(true))
+        session.bindLockedPeerIds(accountId: 77010, lockedPeerIds: original.signal())
+        original.putNext([peer])
+        XCTAssertTrue(session.isLockedArchivedPeer(peer))
+        session.unlock()
+        XCTAssertFalse(session.isLockedArchivedPeer(peer))
+        session.bindPasswordProtection(accountId: 77020, isPasswordConfigured: .single(true))
+        session.bindLockedPeerIds(accountId: 77020, lockedPeerIds: .single([peer]))
+        XCTAssertTrue(session.isLockedArchivedPeer(peer), "Account B never authorized this chat")
+        session.unlock()
+        session.bindPasswordProtection(accountId: 77010, isPasswordConfigured: .single(true))
+        let restored = ValuePipe<Set<EnginePeer.Id>>()
+        session.bindLockedPeerIds(accountId: 77010, lockedPeerIds: restored.signal())
+        original.putNext([]) // Stale callback from the previous lifetime of A.
+        XCTAssertTrue(session.isLockedArchivedPeer(peer), "Unknown cache must remain closed")
+        restored.putNext([peer])
+        XCTAssertTrue(session.isLockedArchivedPeer(peer), "Neither the old A nor B unlock survives the switch")
+        session.relock()
+    }
+
     func testIndividualChatRelocksWithoutRequiringArchiveProtection() {
         let session = ArchiveLockSession.shared
         let peer = EnginePeer.Id(6001)

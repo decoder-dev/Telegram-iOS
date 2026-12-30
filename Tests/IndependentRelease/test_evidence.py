@@ -1,0 +1,87 @@
+import json
+import struct
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from evidence import check, inspect, names_for, PALETTES, SCREENS
+
+SHA = "1"*40
+PNG = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">II", 900, 1600) + b"\x08\x06"+bytes(7)
+MOV = struct.pack(">I", 20)+b"ftypisom"+bytes(8)
+
+
+def example(suite):
+    matrix = names_for(suite)
+    files = {"commit.txt": SHA.encode(), "status.txt": b"stage=complete\nstatus=0\n"}
+    rows = [dict(scenario=n, passed=True, failure=None, seconds=.5) for n in sorted(matrix)]
+    files["interactions/results.json"] = json.dumps(rows).encode()
+    for n in matrix:
+        files["interactions/"+n+".png"] = PNG
+        files["interactions/"+n+".mp4"] = MOV
+    if suite != "round":
+        for i, p in enumerate(PALETTES+["customLight", "customDark"]):
+            screens = SCREENS if i < 10 else ("extras:chatList","chat:user:1001:profile","chat:user:1002:reply","customization")
+            for screen in screens:
+                stem = p+"-"+screen.replace(":", "-")
+                files["screens/"+stem+".png"] = PNG
+                files["traits/"+stem+".json"] = json.dumps(dict(screen=screen, renderedThemeIndex=i,
+                                                               width=390, height=844)).encode()
+    if suite == "release":
+        for a in ("light", "dark"):
+            for name in ("cold-draft-1001","cold-draft-1002","individual-chat-cold-lock"):
+                files["interactions/"+a+"-"+name+".png"] = PNG
+    return files
+
+
+class EvidenceTests(unittest.TestCase):
+    def inspect(self, files, suite="release"):
+        return check(lambda name,n:files[name][:n],SHA,suite)
+
+    def test_separate_diagnostics_and_release_matrices(self):
+        for scope, n in (("round",2),("baseline",75),("release",77)):
+            with self.subTest(scope=scope):
+                self.assertEqual(len(names_for(scope)),n)
+                self.assertEqual(self.inspect(example(scope),scope),[])
+        self.assertTrue(names_for("round").isdisjoint(names_for("release")))
+
+    def test_rejects_old_sha_and_partial_workflow_despite_green_cases(self):
+        files = example("release"); files.update({"commit.txt":b"0"*40,"status.txt":b"stage=interactions\nstatus=1\n"})
+        out=self.inspect(files)
+        self.assertTrue(any("commit mismatch" in s for s in out))
+        self.assertTrue(any("not complete" in s for s in out))
+
+    def test_rejects_duplicated_case_disguising_missing_case(self):
+        files=example("release")
+        rows=json.loads(files["interactions/results.json"]); rows[0]=rows[1].copy()
+        files["interactions/results.json"]=json.dumps(rows).encode()
+        out=self.inspect(files)
+        self.assertTrue(any("duplicate" in s for s in out))
+        self.assertTrue(any("missing case" in s for s in out))
+
+    def test_missing_or_non_media_evidence_fails(self):
+        files=example("release")
+        del files["interactions/light-cold-draft-1001.png"]
+        files["interactions/dark-search.mp4"]=b"download failed"
+        self.assertTrue(any("dark-search" in s for s in self.inspect(files)))
+        self.assertTrue(any("cold-draft-1001" in s for s in self.inspect(files)))
+
+    def test_wrong_palette_on_just_one_screen_fails(self):
+        files=example("release"); k="traits/snow-chat-user-1001-profile.json"
+        traits=json.loads(files[k]); traits["renderedThemeIndex"]=999
+        files[k]=json.dumps(traits).encode()
+        self.assertIn("inconsistent rendered theme across screens: snow",self.inspect(files))
+
+    def test_zip_inside_directory_without_extracting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"fixture.zip"
+            with zipfile.ZipFile(p, "w") as z:
+                for key,val in example("round").items(): z.writestr("QA/"+key,val)
+            self.assertEqual(inspect(p,SHA,"round"),[])
+            self.assertEqual(list(Path(tmp).iterdir()),[p])
+
+    def test_wrong_status_boolean_not_accepted(self):
+        files=example("round"); rows=json.loads(files["interactions/results.json"])
+        rows[0]["passed"]="true"; rows[1]["seconds"]=-2
+        files["interactions/results.json"]=json.dumps(rows).encode()
+        self.assertEqual(sum("failed/incomplete" in s for s in self.inspect(files,"round")),2)

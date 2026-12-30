@@ -164,6 +164,23 @@ for id in UInt64(300)...320 {
     now += delay
 }
 
+// A successful reconnect for one route must not cancel the other route's backoff.
+// Test the production policy with a deterministic clock, without contacting any remote service.
+var paired = NetworkEndpointHealth()
+let aRoute = "fixture-a.invalid:443"
+let bRoute = "fixture-b.invalid:443"
+paired.failed(endpoint: aRoute, attempt: 8001, now: 500)
+paired.failed(endpoint: bRoute, attempt: 8002, now: 500)
+paired.succeeded(endpoint: aRoute)
+precondition(paired.delay(endpoint: aRoute, attempt: 8003, now: 500.25) == 0)
+precondition(paired.delay(endpoint: bRoute, attempt: 8004, now: 500.25) > 0)
+precondition(paired.delay(endpoint: bRoute, attempt: 8004, now: 501) == 0)
+precondition(paired.delay(endpoint: bRoute, attempt: 8005, now: 501) > 0)
+paired.cancelled(endpoint: aRoute, attempt: 8004)
+precondition(paired.delay(endpoint: bRoute, attempt: 8005, now: 501) > 0)
+paired.succeeded(endpoint: bRoute)
+precondition(paired.delay(endpoint: bRoute, attempt: 8005, now: 501) == 0)
+
 let block: Int64 = 128 * 1024
 let mediaId = MediaResourceId(stringRepresentation: "video")
 let staleReference = Data([1])
