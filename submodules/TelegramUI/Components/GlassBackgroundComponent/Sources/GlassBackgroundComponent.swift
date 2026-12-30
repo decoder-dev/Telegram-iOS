@@ -332,9 +332,12 @@ public class GlassBackgroundView: UIView {
         }
 
         /// Chat controls share one material over wallpaper, including during accessibility changes.
-        public static func chatControl(preferClear: Bool, opaqueColor: UIColor) -> TintColor {
-            if UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled {
+        public static func chatControl(preferClear: Bool, opaqueColor: UIColor, compact: Bool = false) -> TintColor {
+            if UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled {
                 return TintColor(kind: .custom(style: .default, color: opaqueColor.withAlphaComponent(1.0)))
+            }
+            if compact {
+                return TintColor(kind: .custom(style: .default, color: opaqueColor.withAlphaComponent(0.96)))
             }
             return TintColor(kind: preferClear ? .clear : .panel)
         }

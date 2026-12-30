@@ -3,6 +3,7 @@ import UIKit
 import Display
 import ComponentFlow
 import TelegramCore
+import TelegramUIPreferences
 import TelegramPresentationData
 import TelegramStringFormatting
 import AccountContext
@@ -205,6 +206,7 @@ extension ProfilePageCore {
         self.screenCornerRadius = page.deviceMetrics.screenCornerRadius
         self.photoCanExpand = hasPhoto && profilePhotoExpansionFits(containerSize: availableSize, bandWidth: bandWidth)
         self.photoView.accessibilityLabel = strings.Privacy_ProfilePhoto
+        self.photoView.updateGalleryAccessibilityAction(title: ForkPresentationLanguage.prefersRussianStrings ? "Открыть фотографию на весь экран" : "Open Photo Full Screen")
         self.photoView.updateStories(self.photoStoryParams(peer: self.peer))
         let reachesScreenTop = page.reachesScreenTop
         self.photoView.update(context: context, peer: self.peer, width: bandWidth, statusBarHeight: page.statusBarHeight, cutoutBottom: reachesScreenTop ? cutout?.frame.maxY : nil, isExpanded: self.isPhotoExpanded)

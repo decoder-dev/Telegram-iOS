@@ -2169,7 +2169,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let defaultGlassTintColor = GlassBackgroundView.TintColor.chatControl(
             preferClear: interfaceState.preferredGlassType == .clear,
-            opaqueColor: interfaceState.theme.rootController.navigationBar.opaqueBackgroundColor
+            opaqueColor: interfaceState.theme.rootController.navigationBar.opaqueBackgroundColor,
+            compact: interfaceState.preferredGlassType == .compact
         )
         let defaultGlassTintWithInnerColor = GlassBackgroundView.TintColor(kind: defaultGlassTintColor.kind, innerColor: interfaceState.theme.list.itemCheckColors.fillColor)
         

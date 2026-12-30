@@ -501,6 +501,8 @@ public final class ChatPresentationInterfaceState: Equatable {
     public enum GlassType {
         case `default`
         case clear
+        /// Stable history-browsing chrome: regular glass with denser visual backing.
+        case compact
     }
     
     public let interfaceState: ChatInterfaceState

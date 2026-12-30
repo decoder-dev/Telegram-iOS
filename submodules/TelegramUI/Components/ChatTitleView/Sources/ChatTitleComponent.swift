@@ -93,6 +93,7 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
         let context: AccountContext
         let theme: PresentationTheme
         let preferClearGlass: Bool
+        let compactGlass: Bool
         let wallpaper: TelegramWallpaper
         let strings: PresentationStrings
         let dateTimeFormat: PresentationDateTimeFormat
@@ -101,10 +102,11 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
         let labelsWithoutGlass: Bool
         let leadingIcon: ChatTitleLeadingIcon?
         
-        init(context: AccountContext, theme: PresentationTheme, preferClearGlass: Bool, wallpaper: TelegramWallpaper, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, content: ChatTitleContent, labelsWithoutGlass: Bool, leadingIcon: ChatTitleLeadingIcon?) {
+        init(context: AccountContext, theme: PresentationTheme, preferClearGlass: Bool, compactGlass: Bool, wallpaper: TelegramWallpaper, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, content: ChatTitleContent, labelsWithoutGlass: Bool, leadingIcon: ChatTitleLeadingIcon?) {
             self.context = context
             self.theme = theme
             self.preferClearGlass = preferClearGlass
+            self.compactGlass = compactGlass
             self.wallpaper = wallpaper
             self.strings = strings
             self.dateTimeFormat = dateTimeFormat
@@ -121,7 +123,7 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
             if lhs.theme !== rhs.theme {
                 return false
             }
-            if lhs.preferClearGlass != rhs.preferClearGlass {
+            if lhs.preferClearGlass != rhs.preferClearGlass || lhs.compactGlass != rhs.compactGlass {
                 return false
             }
             if lhs.wallpaper != rhs.wallpaper {
@@ -222,6 +224,7 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
         context: AccountContext,
         theme: PresentationTheme,
         preferClearGlass: Bool,
+        compactGlass: Bool = false,
         wallpaper: TelegramWallpaper,
         strings: PresentationStrings,
         dateTimeFormat: PresentationDateTimeFormat,
@@ -237,6 +240,7 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
             context: context,
             theme: theme,
             preferClearGlass: preferClearGlass,
+            compactGlass: compactGlass,
             wallpaper: wallpaper,
             strings: strings,
             dateTimeFormat: dateTimeFormat,
@@ -283,6 +287,7 @@ public final class ChatNavigationBarTitleView: UIView, NavigationBarGlassPillTit
                     context: contentData.context,
                     theme: contentData.theme,
                     preferClearGlass: contentData.preferClearGlass,
+                    compactGlass: contentData.compactGlass,
                     strings: contentData.strings,
                     dateTimeFormat: contentData.dateTimeFormat,
                     nameDisplayOrder: contentData.nameDisplayOrder,
@@ -359,6 +364,7 @@ public final class ChatTitleComponent: Component {
     public let context: AccountContext
     public let theme: PresentationTheme
     public let preferClearGlass: Bool
+    public let compactGlass: Bool
     public let strings: PresentationStrings
     public let dateTimeFormat: PresentationDateTimeFormat
     public let nameDisplayOrder: PresentationPersonNameOrder
@@ -378,6 +384,7 @@ public final class ChatTitleComponent: Component {
         context: AccountContext,
         theme: PresentationTheme,
         preferClearGlass: Bool,
+        compactGlass: Bool = false,
         strings: PresentationStrings,
         dateTimeFormat: PresentationDateTimeFormat,
         nameDisplayOrder: PresentationPersonNameOrder,
@@ -393,6 +400,7 @@ public final class ChatTitleComponent: Component {
         self.context = context
         self.theme = theme
         self.preferClearGlass = preferClearGlass
+        self.compactGlass = compactGlass
         self.strings = strings
         self.dateTimeFormat = dateTimeFormat
         self.nameDisplayOrder = nameDisplayOrder
@@ -413,7 +421,7 @@ public final class ChatTitleComponent: Component {
         if lhs.theme !== rhs.theme {
             return false
         }
-        if lhs.preferClearGlass != rhs.preferClearGlass {
+        if lhs.preferClearGlass != rhs.preferClearGlass || lhs.compactGlass != rhs.compactGlass {
             return false
         }
         if lhs.strings !== rhs.strings {
@@ -690,7 +698,8 @@ public final class ChatTitleComponent: Component {
             let statusIconsSpacing: CGFloat = 4.0
             var leftTitleIconSpacing: CGFloat = 3.0
             let rightTitleIconSpacing: CGFloat = 3.0
-            let containerSideInset: CGFloat = 14.0
+            // Condense only unused horizontal chrome; text, 44pt height and both gestures remain.
+            let containerSideInset: CGFloat = component.compactGlass ? 10.0 : 14.0
             
             let isUpdate = self.component != nil
             self.component = component
@@ -1647,7 +1656,7 @@ public final class ChatTitleComponent: Component {
                     backgroundView.isHidden = self.isGlassPillDetached || self.lentExpansionLabels != nil
                 }
                 transition.setFrame(view: backgroundView, frame: containerFrame)
-                backgroundView.update(size: containerFrame.size, cornerRadius: containerFrame.height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: .chatControl(preferClear: component.preferClearGlass, opaqueColor: component.theme.rootController.navigationBar.opaqueBackgroundColor), isInteractive: isEnabled, isVisible: !hidesGlass, transition: transition)
+                backgroundView.update(size: containerFrame.size, cornerRadius: containerFrame.height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: .chatControl(preferClear: component.preferClearGlass, opaqueColor: component.theme.rootController.navigationBar.opaqueBackgroundColor, compact: component.compactGlass), isInteractive: isEnabled, isVisible: !hidesGlass, transition: transition)
                 // Not while an expansion has it (`lendExpansionLabels`): the expansion places it. Lent to a navigation
                 // transition (`lendGlassPillContent`), whose wrapper the transition places and may resize (the wrapper
                 // keeps it on its centre), it takes the pill's new size about the wrapper's centre: a pill that changes

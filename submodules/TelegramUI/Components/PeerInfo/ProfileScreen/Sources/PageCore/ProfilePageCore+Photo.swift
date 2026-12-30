@@ -7,19 +7,28 @@ import TelegramCore
 import CoreList
 import ProfileModel
 import ProfileMotion
+import TelegramUIPreferences
 
 /// The expanded photo (slice 2b): its open and close on the motion clock, with their haptics.
 extension ProfilePageCore {
     func preparedHaptic(expand: Bool) -> UIImpactFeedbackGenerator {
         if expand {
-            let haptic = self.expandHaptic ?? UIImpactFeedbackGenerator(style: .rigid)
+            let haptic = self.expandHaptic ?? UIImpactFeedbackGenerator(style: .light)
             self.expandHaptic = haptic
             return haptic
         } else {
-            let haptic = self.collapseHaptic ?? UIImpactFeedbackGenerator(style: .soft)
+            let haptic = self.collapseHaptic ?? UIImpactFeedbackGenerator(style: .light)
             self.collapseHaptic = haptic
             return haptic
         }
+    }
+
+    var signaturePhotoMotionAllowed: Bool {
+        return BananaChatChromePolicy.allowsDecorativeMotion(
+            reduceMotion: UIAccessibility.isReduceMotionEnabled || (self.context?.sharedContext.currentPresentationData.with { $0.reduceMotion } ?? false),
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            reduceTransparency: UIAccessibility.isReduceTransparencyEnabled
+        )
     }
 
     /// The peer has a photo to expand into.
@@ -47,18 +56,26 @@ extension ProfilePageCore {
         if self.motion.value(.expand) <= 0.0005 {
             self.photoView.listContainer?.selectFirstItem()
         }
-        self.motion.animate(.expand, to: 1.0, .spring(0.38, bounce: 0.3))
+        let animated = self.signaturePhotoMotionAllowed
+        if animated {
+            self.motion.animate(.expand, to: 1.0, .spring(0.38, bounce: 0.3))
+        } else {
+            self.motion.set(.expand, 1.0)
+        }
         self.pageMotion.photoMotionChanged()
-        self.preparedHaptic(expand: true).impactOccurred(intensity: 0.9)
-        self.preparedHaptic(expand: false).prepare()
+        if HapticFeedback.interactionFeedbackEnabled {
+            self.preparedHaptic(expand: true).impactOccurred(intensity: 0.5)
+            self.preparedHaptic(expand: false).prepare()
+        }
         self.photoView.listContainer?.view.isUserInteractionEnabled = true
-        self.host?.pageCorePhotoNeedsUpdate(animated: true)
+        self.host?.pageCorePhotoNeedsUpdate(animated: animated)
     }
 
     /// The photo closes (F §3.5): `spring(0.42, 0.3)` with a soft tap, or at once where today's closes at once (a tab
     /// change, a pin, a layout it no longer fits, search). `relayout` false from inside the page's own update.
     /// `pass` false from inside the page's layout, which ends with its own pass over the new geometry.
     func collapsePhoto(animated: Bool = true, relayout: Bool = true, pass: Bool = true) {
+        let animated = animated && self.signaturePhotoMotionAllowed
         // At once also finishes an animated collapse still running (search, rotation, a tab change mid-collapse).
         guard self.isPhotoExpanded || (!animated && abs(self.motion.value(.expand)) > 0.0005) else {
             return
@@ -73,7 +90,9 @@ extension ProfilePageCore {
                 self?.photoCollapsed()
             })
             self.pageMotion.photoMotionChanged()
-            self.preparedHaptic(expand: false).impactOccurred(intensity: 0.6)
+            if HapticFeedback.interactionFeedbackEnabled {
+                self.preparedHaptic(expand: false).impactOccurred(intensity: 0.5)
+            }
         } else {
             self.motion.set(.expand, 0.0)
             self.pageMotion.photoMotionChanged()

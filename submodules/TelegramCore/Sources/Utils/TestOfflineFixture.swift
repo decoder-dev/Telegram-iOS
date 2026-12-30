@@ -282,6 +282,27 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
         ])
     ]
     var chats = baseChats
+    // Explicit signature QA only. Keep the default fixture and its message IDs
+    // unchanged. These are real local history records, not a mock view.
+    let signatureMotionPhoto: TelegramMediaImage?
+    #if targetEnvironment(simulator)
+    if CommandLine.arguments.contains("--ui-test-signature-motion") {
+        let older: [FixtureMessage] = (0 ..< 24).map { index in
+            let texts = [
+                "Signature QA: calm conversational rhythm.",
+                "Проверяем читаемость текста и отступов в длинной переписке.",
+                "A longer reply checks natural wrapping without hiding the composer."
+            ]
+            return ((Int32(90 + (24 - index) * 5) * minute), index % 2 == 0, texts[index % texts.count])
+        }
+        chats[0] = (baseChats[0].peer, baseChats[0].archived, baseChats[0].unread, older + [(60 * minute, false, "Signature photo card")] + baseChats[0].messages)
+        signatureMotionPhoto = profilePhoto.isEmpty ? nil : TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.CloudImage, id: 777302), representations: profilePhoto, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+    } else {
+        signatureMotionPhoto = nil
+    }
+    #else
+    signatureMotionPhoto = nil
+    #endif
     chats.append((archivedUser as Peer, true, 0, [(8 * day, false, "Offline search fixture")]))
     for (index, peer) in scrollPeers.enumerated() {
         let ageInDays = Int32(index) + 7
@@ -322,9 +343,18 @@ private func test_seedOfflineFixture(transaction: Transaction, seedConfiguration
                 flags.insert(.Incoming)
             }
             let video = peerId == alexey.id && index == 0 ? roundVideo : nil
-            let tags: MessageTags = video != nil ? .voiceOrInstantVideo : (peerId == victor.id && index == 0 ? .pinned : [])
+            let photo = peerId == maria.id && message.text == "Signature photo card" ? signatureMotionPhoto : nil
+            let tags: MessageTags = photo != nil ? [.photoOrVideo, .photo] : (video != nil ? .voiceOrInstantVideo : (peerId == victor.id && index == 0 ? .pinned : []))
+            let media: [Media]
+            if let photo {
+                media = [photo]
+            } else if let video {
+                media = [video]
+            } else {
+                media = []
+            }
             let attributes: [MessageAttribute] = peerId == maria.id && index == 0 ? [EditedMessageAttribute(date: now - 60, isHidden: false)] : []
-            storeMessages.append(StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: now - message.ago, flags: flags, tags: tags, globalTags: [], localTags: [], forwardInfo: nil, authorId: authorId, text: video == nil ? message.text : "", attributes: attributes, media: video.map { [$0] } ?? []))
+            storeMessages.append(StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: now - message.ago, flags: flags, tags: tags, globalTags: [], localTags: [], forwardInfo: nil, authorId: authorId, text: video == nil ? message.text : "", attributes: attributes, media: media))
             if tags.contains(.pinned) {
                 transaction.updatePeerCachedData(peerIds: [peerId], update: { _, current in
                     return (current as? CachedUserData ?? CachedUserData()).withUpdatedPinnedMessageId(id)

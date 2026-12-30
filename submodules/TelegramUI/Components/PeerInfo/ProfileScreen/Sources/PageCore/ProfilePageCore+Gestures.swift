@@ -101,8 +101,8 @@ extension ProfilePageCore {
             // A drag down from the expanded photo opens the gallery (today's `canOpenAvatarByDragging`): armed only
             // where it began expanded and a gallery can open.
             let opensGallery = self.isPhotoExpanded && self.canOpenGalleryFromPhoto
-            if opensGallery {
-                let haptic = self.galleryHaptic ?? UIImpactFeedbackGenerator(style: .medium)
+            if opensGallery && HapticFeedback.interactionFeedbackEnabled {
+                let haptic = self.galleryHaptic ?? UIImpactFeedbackGenerator(style: .light)
                 self.galleryHaptic = haptic
                 haptic.prepare()
             }
@@ -123,7 +123,7 @@ extension ProfilePageCore {
         self.lastPullRaw = raw
         let step = pull.move(raw: raw, isExpanded: self.isPhotoExpanded)
         self.pull = pull
-        if !self.pullHapticPrepared && step.offset <= 0.5 {
+        if !self.pullHapticPrepared && step.offset <= 0.5 && HapticFeedback.interactionFeedbackEnabled {
             // The impacts land with the toggle, not a beat after it (F §4.4): prepared once the drag reaches the top,
             // where a toggle can come.
             self.pullHapticPrepared = true
@@ -145,10 +145,12 @@ extension ProfilePageCore {
     /// to the top under the gallery (today's pan off and on). Both the next turn: this frame runs inside the engine's
     /// drag, which the drag's release must not re-enter.
     func openGalleryFromPull() {
-        self.galleryHaptic?.impactOccurred()
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.isPhotoExpanded else {
+            guard let self, self.isPhotoExpanded, self.canOpenGalleryFromPhoto else {
                 return
+            }
+            if HapticFeedback.interactionFeedbackEnabled {
+                self.galleryHaptic?.impactOccurred(intensity: 0.5)
             }
             self.openGallery(fromExpandedPhoto: true)
             self.pageScroller.endDrag()

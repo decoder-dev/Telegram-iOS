@@ -3,6 +3,7 @@ import UIKit
 import Display
 import SwiftSignalKit
 import TelegramCore
+import TelegramUIPreferences
 import AccountContext
 import StoryContainerScreen
 import PeerAvatarGalleryUI
@@ -69,9 +70,10 @@ final class ProfileAvatarActions {
                 list?.updateEntryIsHidden(entry: entry)
             }))
         }
-        let arguments = AvatarGalleryControllerPresentationArguments(transitionArguments: { [weak list] entry in
+        let allowsLiveTransition = BananaChatChromePolicy.allowsDecorativeMotion(reduceMotion: UIAccessibility.isReduceMotionEnabled || self.context.sharedContext.currentPresentationData.with { $0.reduceMotion }, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, reduceTransparency: UIAccessibility.isReduceTransparencyEnabled)
+        let arguments = AvatarGalleryControllerPresentationArguments(animated: allowsLiveTransition, transitionArguments: { [weak list] entry in
             // By id: the gallery's own entries carry its index data and peer, so they are never `==` the list's.
-            guard fromExpandedPhoto, isPhotoExpanded(), let list, list.currentEntry?.id == entry.id, let imageNode = list.currentItemNode?.imageNode else {
+            guard allowsLiveTransition, fromExpandedPhoto, isPhotoExpanded(), let list, list.currentEntry?.id == entry.id, let imageNode = list.currentItemNode?.imageNode, imageNode.isNodeLoaded, imageNode.view.window != nil, !imageNode.bounds.isEmpty else {
                 return nil
             }
             return GalleryTransitionArguments(transitionNode: (imageNode, imageNode.bounds, { [weak imageNode] in

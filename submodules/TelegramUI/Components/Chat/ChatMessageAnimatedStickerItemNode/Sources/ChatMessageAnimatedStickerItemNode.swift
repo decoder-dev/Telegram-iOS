@@ -2896,7 +2896,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                     
                     if progress > 1.0 - .ulpOfOne && !self.playedSwipeToReplyHaptic {
                         self.playedSwipeToReplyHaptic = true
-                        self.swipeToReplyFeedback?.impact(.heavy)
+                        self.swipeToReplyFeedback?.impact(.light, intensity: 0.5)
                     }
                 }
             case .cancelled, .ended:

@@ -68,6 +68,16 @@ final class ProfilePhotoView: UIView {
     /// The list became ready or changed its page (slice 2c: the avatar's menu reads its current item).
     var onListChanged: (() -> Void)?
 
+    func updateGalleryAccessibilityAction(title: String) {
+        if self.accessibilityCustomActions?.first?.name != title {
+            self.accessibilityCustomActions = [UIAccessibilityCustomAction(name: title, actionHandler: { [weak self] _ in
+                guard let self, let action = self.onCenterTap else { return false }
+                action()
+                return true
+            })]
+        }
+    }
+
     override func accessibilityActivate() -> Bool {
         guard let onAccessibilityActivate = self.onAccessibilityActivate else {
             return false
@@ -78,6 +88,7 @@ final class ProfilePhotoView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        self.accessibilityIdentifier = "profile.photo.expanded"
         self.isHidden = true
         self.shapeMaskLayer.fillColor = UIColor.black.cgColor
         self.fadeShapeLayer.fillColor = UIColor.black.cgColor

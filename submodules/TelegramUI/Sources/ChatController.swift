@@ -319,6 +319,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     let chatWallpaperPromise = Promise<TelegramWallpaper?>()
     
     var chatTitleView: ChatNavigationBarTitleView?
+    private var signatureChrome = BananaChatChromePolicy()
+    private var signatureChromeUpdatePending = false
     /// Set by a tap on the header's title pill or avatar, just before the `.openChatInfo` it sends, which takes it at once.
     var openChatInfoFromHeader = false
     /// The profile `.openChatInfo` pushed for a header tap: only its push expands (the push waits for the profile to be
@@ -887,13 +889,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
             self.updateStatusBarPresentation(animated: false)
 
-            var preferredGlassType: ChatPresentationInterfaceState.GlassType = self.chatBackgroundNode.contentStats?.isSaturated == true ? .clear : .default
-            if !self.presentationData.theme.overallDarkAppearance {
-                preferredGlassType = .default
-            }
-            if self.context.sharedContext.immediateExperimentalUISettings.forceClearGlass {
-                preferredGlassType = .clear
-            }
+            let preferredGlassType = self.resolvedSignatureGlassType()
             if self.presentationInterfaceState.preferredGlassType != preferredGlassType {
                 self.updateChatPresentationInterfaceState(transition: .immediate, interactive: false, { state in
                     return state.updatedPreferredGlassType(preferredGlassType)
@@ -7711,14 +7707,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     func themeAndStringsUpdated() {
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
         self.updateStatusBarPresentation()
-        self.updateNavigationBarPresentation()
-        var preferredGlassType: ChatPresentationInterfaceState.GlassType = self.chatBackgroundNode.contentStats?.isSaturated == true ? .clear : .default
-        if !self.presentationData.theme.overallDarkAppearance {
-            preferredGlassType = .default
-        }
-        if self.context.sharedContext.immediateExperimentalUISettings.forceClearGlass {
-            preferredGlassType = .clear
-        }
+        let preferredGlassType = self.resolvedSignatureGlassType()
         self.updateChatPresentationInterfaceState(animated: false, interactive: false, { state in
             var state = state
             state = state.updatedPresentationReady(self.didSetPresentationData)
@@ -7731,22 +7720,94 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             return state
         })
         
+        self.updateNavigationBarPresentation()
         self.currentContextController?.updateTheme(presentationData: self.presentationData)
     }
+
+    private func signatureChromeAllowed(_ state: ChatPresentationInterfaceState) -> Bool {
+        guard #available(iOS 26.0, *), case .standard(.default) = state.mode,
+              !state.isNotAccessible, state.search == nil,
+              state.interfaceState.selectionState == nil, state.interfaceState.editMessage == nil,
+              case .none = state.inputMode, (self.validLayout?.inputHeight ?? 0) <= 0,
+              !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isDarkerSystemColorsEnabled else {
+            return false
+        }
+        return BananaChatChromePolicy.allowsDecorativeMotion(reduceMotion: UIAccessibility.isReduceMotionEnabled || self.presentationData.reduceMotion, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, reduceTransparency: UIAccessibility.isReduceTransparencyEnabled)
+    }
+
+    /// Clear material is only eligible over a known solid, empty dark chat
+    /// surface. Saturation alone is not a contrast measurement; a message or
+    /// a photo behind a control can otherwise make its ink unreadable.
+    private func signatureClearSurfaceVerified() -> Bool {
+        guard self.presentationData.theme.overallDarkAppearance,
+              self.isNodeLoaded, self.chatDisplayNode.emptyType != nil,
+              case let .color(rgb) = self.presentationInterfaceState.chatWallpaper else {
+            return false
+        }
+        let theme = self.presentationData.theme
+        let composite = UIColor(rgb: rgb).mixedWith(.black, alpha: 0.28)
+        let bar = theme.rootController.navigationBar
+        let input = theme.chat.inputPanel
+        let texts = [bar.primaryTextColor, bar.secondaryTextColor, input.inputTextColor, input.inputPlaceholderColor]
+        let glyphs = [bar.buttonColor, input.inputControlColor, input.panelControlColor]
+        return texts.allSatisfy { $0.isEqual($0.readableThemeColor(on: composite, minimumRatio: 4.5)) }
+            && glyphs.allSatisfy { $0.isEqual($0.readableThemeColor(on: composite, minimumRatio: 3.0)) }
+    }
+
+    private func resolvedSignatureGlassType() -> ChatPresentationInterfaceState.GlassType {
+        let allowed = self.signatureChromeAllowed(self.presentationInterfaceState)
+        if allowed && self.signatureChrome.isCompact {
+            return .compact
+        }
+        let requested = self.chatBackgroundNode.contentStats?.isSaturated == true || self.context.sharedContext.immediateExperimentalUISettings.forceClearGlass
+        let fallback = UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled || UIAccessibility.isVoiceOverRunning
+        if requested && BananaChatChromePolicy.permitsClear(requested: requested, compact: self.signatureChrome.isCompact, contrastVerified: self.signatureClearSurfaceVerified(), accessibilityFallback: fallback, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) {
+            return .clear
+        }
+        return .default
+    }
+
+    /// Existing history callback supplies the distance, no extra scroll observer.
+    /// Only a hysteresis crossing queues a single visual update after the list's
+    /// current transaction. Composer bounds, input/keyboard and message anchors
+    /// are not modified by this material-only state.
+    func updateSignatureChrome(distanceFromLatest: Double?) {
+        let changed = self.signatureChrome.update(distanceFromLatest: distanceFromLatest, allowsCompact: self.signatureChromeAllowed(self.presentationInterfaceState))
+        let desired = self.resolvedSignatureGlassType()
+        guard changed || desired != self.presentationInterfaceState.preferredGlassType else { return }
+        guard !self.signatureChromeUpdatePending else { return }
+        self.signatureChromeUpdatePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.signatureChromeUpdatePending = false
+            let desired = self.resolvedSignatureGlassType()
+            guard desired != self.presentationInterfaceState.preferredGlassType else { return }
+            let animated = BananaChatChromePolicy.allowsDecorativeMotion(reduceMotion: UIAccessibility.isReduceMotionEnabled || self.presentationData.reduceMotion, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, reduceTransparency: UIAccessibility.isReduceTransparencyEnabled)
+            let transition: ContainedViewLayoutTransition = animated ? .animated(duration: 0.18, curve: .easeInOut) : .immediate
+            self.updateChatPresentationInterfaceState(transition: transition, interactive: false, { $0.updatedPreferredGlassType(desired) })
+            self.updateNavigationBarPresentation(transition: transition)
+        }
+    }
     
-    func updateNavigationBarPresentation() {
+    func updateNavigationBarPresentation(transition: ContainedViewLayoutTransition = .immediate) {
         let navigationBarTheme: NavigationBarTheme
+        let opaqueFallback = UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled
+        func tint(_ theme: PresentationTheme) -> UIColor? {
+            if opaqueFallback { return theme.rootController.navigationBar.opaqueBackgroundColor.withAlphaComponent(1.0) }
+            if self.presentationInterfaceState.preferredGlassType == .compact { return theme.rootController.navigationBar.opaqueBackgroundColor.withAlphaComponent(0.96) }
+            return nil
+        }
         
         let presentationTheme: PresentationTheme
         if let forcedNavigationBarTheme = self.forcedNavigationBarTheme {
             presentationTheme = forcedNavigationBarTheme
-            navigationBarTheme = NavigationBarTheme(rootControllerTheme: forcedNavigationBarTheme, hideBadge: true, glassStyle: self.presentationInterfaceState.preferredGlassType == .clear ? .clear : .default)
+            navigationBarTheme = NavigationBarTheme(rootControllerTheme: forcedNavigationBarTheme, hideBadge: true, glassStyle: self.presentationInterfaceState.preferredGlassType == .clear ? .clear : .default, glassTintColor: tint(forcedNavigationBarTheme))
         } else {
             presentationTheme = self.presentationData.theme
-            navigationBarTheme = NavigationBarTheme(rootControllerTheme: self.presentationData.theme, hideBadge: false, glassStyle: self.presentationInterfaceState.preferredGlassType == .clear ? .clear : .default)
+            navigationBarTheme = NavigationBarTheme(rootControllerTheme: self.presentationData.theme, hideBadge: false, glassStyle: self.presentationInterfaceState.preferredGlassType == .clear ? .clear : .default, glassTintColor: tint(self.presentationData.theme))
         }
         
-        self.navigationBar?.updatePresentationData(NavigationBarPresentationData(theme: navigationBarTheme, strings: NavigationBarStrings(presentationStrings: self.presentationData.strings)), transition: .immediate)
+        self.navigationBar?.updatePresentationData(NavigationBarPresentationData(theme: navigationBarTheme, strings: NavigationBarStrings(presentationStrings: self.presentationData.strings)), transition: transition)
         
         self.moreBarButton.updateColor(color: presentationTheme.chat.inputPanel.panelControlColor)
     }
@@ -9142,15 +9203,27 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     func updateChatPresentationInterfaceState(transition: ContainedViewLayoutTransition, interactive: Bool, force: Bool = false, saveInterfaceState: Bool = false, _ f: (ChatPresentationInterfaceState) -> ChatPresentationInterfaceState, completion: @escaping (ContainedViewLayoutTransition) -> Void = { _ in }) {
+        var restoredChrome = false
         updateChatPresentationInterfaceStateImpl(
             selfController: self,
             transition: transition,
             interactive: interactive,
             force: force,
             saveInterfaceState: saveInterfaceState,
-            f,
+            { current in
+                var next = f(current)
+                if next.preferredGlassType == .compact && !self.signatureChromeAllowed(next) {
+                    self.signatureChrome.update(distanceFromLatest: nil, allowsCompact: false)
+                    next = next.updatedPreferredGlassType(.default)
+                    restoredChrome = true
+                }
+                return next
+            },
             completion: completion
         )
+        if restoredChrome {
+            self.updateNavigationBarPresentation(transition: .immediate)
+        }
     }
     
     func updateItemNodesSelectionStates(animated: Bool) {
@@ -9256,8 +9329,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 return nil
             }
         }
+        // The live loan remains the normal path. Reduced motion, power mode
+        // or an offscreen source uses the existing navigation fallback.
+        guard BananaChatChromePolicy.allowsDecorativeMotion(reduceMotion: UIAccessibility.isReduceMotionEnabled || self.presentationData.reduceMotion, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, reduceTransparency: UIAccessibility.isReduceTransparencyEnabled) else { return nil }
         // Saved Messages, reply threads and monoforums keep the slide.
-        guard let titleView = self.chatTitleView, titleView.glassPillFrame != nil, case let .peer(peerId) = self.chatLocation, peerId != self.context.account.peerId, !self.presentationInterfaceState.isNotAccessible else {
+        guard let titleView = self.chatTitleView, titleView.window != nil, let pillFrame = titleView.glassPillFrame, !pillFrame.isEmpty, !pillFrame.isInfinite, !pillFrame.isNull, case let .peer(peerId) = self.chatLocation, peerId != self.context.account.peerId, !self.presentationInterfaceState.isNotAccessible else {
             return nil
         }
         if case .push = operation {

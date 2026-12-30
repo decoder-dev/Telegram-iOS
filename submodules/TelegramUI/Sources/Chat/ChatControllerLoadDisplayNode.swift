@@ -5454,6 +5454,13 @@ extension ChatControllerImpl {
                 return
             }
 
+            // Use the already available distance (no independent scroll listener).
+            switch offset {
+            case let .known(distance): strongSelf.updateSignatureChrome(distanceFromLatest: Double(distance))
+            case .none: strongSelf.updateSignatureChrome(distanceFromLatest: 0)
+            case .unknown: break
+            }
+
             // While a scroll target is held, an arrival below it lands under the input panel instead of
             // pushing the chat up, so any hidden arrival shows the button; an ad alone still does not.
             var minOffsetForNavigation: CGFloat = strongSelf.chatDisplayNode.historyNode.isHoldingScrollTarget ? 0.5 : 40.0

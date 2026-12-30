@@ -482,7 +482,8 @@ final class ProfileHeaderView: UIView {
             // Today's label (`PeerInfoHeaderNode`); the photo's taps and menu are slice 2c's.
             avatarView.isAccessibilityElement = true
             avatarView.accessibilityLabel = strings.Privacy_ProfilePhoto
-            avatarView.accessibilityTraits = .image
+            avatarView.accessibilityIdentifier = "profile.avatar"
+            avatarView.accessibilityTraits = [.image, .button]
             if self.avatarMoreLabel != strings.Common_More {
                 self.avatarMoreLabel = strings.Common_More
                 self.updateAvatarAccessibilityActions()

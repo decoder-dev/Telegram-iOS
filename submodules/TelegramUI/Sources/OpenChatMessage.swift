@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import MediaPlayer
 import AVFAudio
 import Display
@@ -413,12 +414,13 @@ func openChatMessageImpl(_ params: OpenChatMessageParams) -> Bool {
                         params.centralItemUpdated?(messageId)
                     }
                     
-                    let arguments = GalleryControllerPresentationArguments(transitionArguments: { messageId, media in
-                        let selectedTransitionNode = params.transitionNode(messageId, media, false)
-                        if let selectedTransitionNode = selectedTransitionNode {
-                            return GalleryTransitionArguments(transitionNode: selectedTransitionNode, addToTransitionSurface: params.addToTransitionSurface)
-                        }
-                        return nil
+                    let allowsLiveTransition = BananaChatChromePolicy.allowsDecorativeMotion(reduceMotion: UIAccessibility.isReduceMotionEnabled || params.context.sharedContext.currentPresentationData.with { $0.reduceMotion }, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, reduceTransparency: UIAccessibility.isReduceTransparencyEnabled)
+                    let arguments = GalleryControllerPresentationArguments(animated: allowsLiveTransition, transitionArguments: { messageId, media in
+                        guard allowsLiveTransition,
+                              let selectedTransitionNode = params.transitionNode(messageId, media, false),
+                              selectedTransitionNode.0.isNodeLoaded, selectedTransitionNode.0.view.window != nil,
+                              !selectedTransitionNode.1.isEmpty, !selectedTransitionNode.1.isInfinite, !selectedTransitionNode.1.isNull else { return nil }
+                        return GalleryTransitionArguments(transitionNode: selectedTransitionNode, addToTransitionSurface: params.addToTransitionSurface)
                     })
                     
                     gallery.navigateToMessageContext = { message in
