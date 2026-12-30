@@ -69,8 +69,8 @@ private let themeSwatches: [PresentationBuiltinThemeReference: ThemeSwatch] = {
         (.nightAccent, 0x15202b, 0x263645, 0x356a9e),
         (.neutral, 0xffffff, 0xe9e9eb, 0xf4f4f4),
         (.neutralNight, 0x000000, 0x1d1d1f, 0x333333),
-        (.bananaGramCream, 0xf4e5c4, 0xfffcf4, 0xfae39e),
-        (.bananaGramGraphite, 0x090806, 0x292620, 0x433927),
+        (.bananaGramCream, 0xece6d9, 0xfffdf9, 0xf4deae),
+        (.bananaGramGraphite, 0x292826, 0x33312e, 0x514938),
         (.bananaGramSnow, 0xd7eff4, 0xffffff, 0xa7e8d6),
         (.bananaGramHalloween, 0x050b0c, 0x1b292b, 0x0d433f)
     ]
@@ -84,6 +84,7 @@ private let defaultSwatchImages = themeSwatches.compactMapValues { $0.image() }
 private final class ThemeSettingsControllerArguments {
     let context: AccountContext
     let selectTheme: (PresentationThemeReference) -> Void
+    let openStudio: () -> Void
     let openThemeSettings: () -> Void
     let openWallpaperSettings: () -> Void
     let openNameColorSettings: () -> Void
@@ -104,6 +105,7 @@ private final class ThemeSettingsControllerArguments {
     init(
         context: AccountContext,
         selectTheme: @escaping (PresentationThemeReference) -> Void,
+        openStudio: @escaping () -> Void,
         openThemeSettings: @escaping () -> Void,
         openWallpaperSettings: @escaping () -> Void,
         openNameColorSettings: @escaping () -> Void,
@@ -123,6 +125,7 @@ private final class ThemeSettingsControllerArguments {
     ) {
         self.context = context
         self.selectTheme = selectTheme
+        self.openStudio = openStudio
         self.openThemeSettings = openThemeSettings
         self.openWallpaperSettings = openWallpaperSettings
         self.openNameColorSettings = openNameColorSettings
@@ -179,6 +182,7 @@ public enum ThemeSettingsEntryTag: ItemListItemTag {
 }
 
 private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
+    case studio(PresentationTheme, String)
     case themeButton(PresentationTheme, PresentationThemeReference, String, Bool, ThemeSwatch?)
     case themeListHeader(PresentationTheme, String)
     case chatPreview(PresentationTheme, TelegramWallpaper, PresentationFontSize, PresentationChatBubbleCorners, PresentationStrings, PresentationDateTimeFormat, PresentationPersonNameOrder, [ChatPreviewMessageItem])
@@ -200,6 +204,8 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     
     var section: ItemListSectionId {
         switch self {
+            case .studio:
+                return -1
             case .themeButton(_, .builtin(.bananaGramCream), _, _, _),
                  .themeButton(_, .builtin(.bananaGramGraphite), _, _, _),
                  .themeButton(_, .builtin(.bananaGramSnow), _, _, _),
@@ -225,6 +231,7 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     
     var stableId: Int32 {
         switch self {
+        case .studio: return -14
         case let .themeButton(_, reference, _, _, _):
             switch reference {
             case .builtin(.dayClassic): return -11
@@ -278,6 +285,8 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     
     static func ==(lhs: ThemeSettingsControllerEntry, rhs: ThemeSettingsControllerEntry) -> Bool {
         switch lhs {
+            case let .studio(theme, title):
+                if case let .studio(otherTheme, otherTitle) = rhs { return theme === otherTheme && title == otherTitle }; return false
             case let .themeButton(theme, reference, text, selected, swatch):
                 if case let .themeButton(otherTheme, otherReference, otherText, otherSelected, otherSwatch) = rhs { return theme === otherTheme && reference == otherReference && text == otherText && selected == otherSelected && swatch == otherSwatch }
                 return false
@@ -393,6 +402,8 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! ThemeSettingsControllerArguments
         switch self {
+            case let .studio(_, title):
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", sectionId: self.section, style: .blocks, action: arguments.openStudio)
             case let .themeButton(_, reference, text, selected, swatch):
                 let icon: UIImage?
                 if case let .builtin(builtin) = reference, swatch == themeSwatches[builtin] {
@@ -505,6 +516,7 @@ private func themeSettingsControllerEntries(
         profileColor = nil
     }
     
+    entries.append(.studio(presentationData.theme, "Banana Studio"))
     entries.append(.chatPreview(presentationData.theme, presentationData.chatWallpaper, presentationData.chatFontSize, presentationData.chatBubbleCorners, presentationData.strings, presentationData.dateTimeFormat, presentationData.nameDisplayOrder, [ChatPreviewMessageItem(outgoing: false, reply: (authorName, presentationData.strings.Appearance_PreviewReplyText), text: presentationData.strings.Appearance_PreviewIncomingText, nameColor: nameColor, backgroundEmojiId: accountPeer?.backgroundEmojiId), ChatPreviewMessageItem(outgoing: true, reply: nil, text: presentationData.strings.Appearance_PreviewOutgoingText, nameColor: .preset(.blue), backgroundEmojiId: nil)]))
 
     let russianThemeNames = strings.primaryComponent.languageCode.lowercased().hasPrefix("ru")
@@ -700,8 +712,11 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
     let archivedPacks = Promise<[ArchivedStickerPackItem]?>()
     archivedPacks.set(.single(nil) |> then(context.engine.stickers.archivedStickerPacks() |> map(Optional.init)))
     
+    var openStudioImpl: (() -> Void)?
     let arguments = ThemeSettingsControllerArguments(context: context, selectTheme: { theme in
         selectThemeImpl?(theme)
+    }, openStudio: {
+        openStudioImpl?()
     }, openThemeSettings: {
         pushControllerImpl?(themePickerController(context: context))
     }, openWallpaperSettings: {
@@ -1236,6 +1251,13 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         return (controllerState, (listState, arguments))
     }
     
+    openStudioImpl = { [weak arguments] in
+        let _ = (context.sharedContext.accountManager.sharedData(keys: Set([ApplicationSpecificSharedDataKeys.presentationThemeSettings])) |> take(1) |> deliverOnMainQueue).start(next: { view in
+            guard let arguments else { return }
+            let settings = view.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings
+            pushControllerImpl?(bananaStudioController(context: context, settings: settings, icons: appIcons, currentIcon: context.sharedContext.applicationBindings.getAlternateIconName() ?? appIcons.first(where: { $0.isDefault })?.name, selectIcon: arguments.selectAppIcon))
+        })
+    }
     let controller = ThemeSettingsControllerImpl(context: context, state: signal)
     controller.alwaysSynchronous = true
     pushControllerImpl = { [weak controller] c in
@@ -1680,4 +1702,177 @@ private final class ContextControllerContentSourceImpl: ContextControllerContent
     
     func animatedIn() {
     }
+}
+
+// Studio uses the same production preview, sliders and icon picker as Appearance.
+// Only the explicit Apply action crosses the persistence boundary.
+private struct BananaStudioDraft: Equatable {
+    var theme: PresentationBuiltinThemeReference?
+    var systemFont: Bool
+    var fontSize: PresentationFontSize
+    var radius: Int
+    var merge: Bool
+    var iconName: String?
+}
+
+private func bananaStudioApplyingDraft(initial: BananaStudioDraft, selection: BananaStudioDraft, to current: PresentationThemeSettings) -> PresentationThemeSettings {
+    var current = current
+    if let theme = selection.theme { current = selectingTheme(.builtin(theme), in: current) }
+    if selection.systemFont != initial.systemFont { current.useSystemFont = selection.systemFont }
+    if selection.fontSize != initial.fontSize { current.fontSize = selection.fontSize }
+    if selection.radius != initial.radius {
+        let radius = max(4, min(30, selection.radius))
+        current.chatBubbleSettings.mainRadius = Int32(radius)
+        current.chatBubbleSettings.auxiliaryRadius = Int32(floor(4.0 + (Double(radius) - 4.0) * 0.4))
+    }
+    if selection.merge != initial.merge { current.chatBubbleSettings.mergeBubbleCorners = selection.merge }
+    return current
+}
+
+private struct BananaStudioEntry: ItemListNodeEntry {
+    enum Kind {
+        case preview
+        case theme(PresentationBuiltinThemeReference?, String)
+        case automatic
+        case size
+        case corners
+        case merge
+        case icons
+        case reset
+        case note
+        case header(String)
+    }
+    let stableId: Int32
+    let section: ItemListSectionId
+    let kind: Kind
+    let draft: BananaStudioDraft
+    let data: PresentationData
+    let previewTheme: PresentationTheme
+    let wallpaper: TelegramWallpaper
+    let corners: PresentationChatBubbleCorners
+    let icons: [PresentationAppIcon]
+    let context: AccountContext
+    let update: ((inout BananaStudioDraft) -> Void) -> Void
+    let reset: () -> Void
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.stableId < rhs.stableId }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.stableId == rhs.stableId && lhs.draft == rhs.draft && lhs.data.theme === rhs.data.theme && lhs.data.strings === rhs.data.strings && lhs.previewTheme === rhs.previewTheme && lhs.wallpaper == rhs.wallpaper && lhs.corners == rhs.corners && lhs.data.chatFontSize == rhs.data.chatFontSize && lhs.data.listsFontSize == rhs.data.listsFontSize
+    }
+    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
+        let strings = data.strings
+        let russian = ForkPresentationLanguage.prefersRussianStrings
+        switch kind {
+        case .preview:
+            return ThemeSettingsChatPreviewItem(context: context, systemStyle: .glass, theme: previewTheme, componentTheme: previewTheme, strings: strings, sectionId: section, fontSize: draft.systemFont ? PresentationFontSize(systemFontSize: UIFont.preferredFont(forTextStyle: .body).pointSize) : draft.fontSize, chatBubbleCorners: corners, wallpaper: wallpaper, dateTimeFormat: data.dateTimeFormat, nameDisplayOrder: data.nameDisplayOrder, messageItems: [
+                ChatPreviewMessageItem(outgoing: false, reply: nil, text: strings.Appearance_PreviewIncomingText, nameColor: .preset(.blue), backgroundEmojiId: nil),
+                ChatPreviewMessageItem(outgoing: true, reply: nil, text: strings.Appearance_PreviewOutgoingText, nameColor: .preset(.blue), backgroundEmojiId: nil)
+            ])
+        case let .theme(reference, title):
+            return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, icon: reference.flatMap { defaultSwatchImages[$0] }, title: title, style: .right, checked: draft.theme == reference, accessibilityIdentifier: "studio.theme.\(stableId)" + (draft.theme == reference ? ".selected" : ""), zeroSeparatorInsets: false, sectionId: section, action: { update { $0.theme = reference } })
+        case .automatic:
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: strings.Appearance_TextSize_Automatic, value: draft.systemFont, sectionId: section, style: .blocks, updated: { value in update { $0.systemFont = value } })
+        case .size:
+            return ThemeSettingsFontSizeItem(theme: data.theme, fontSize: draft.systemFont ? PresentationFontSize(systemFontSize: UIFont.preferredFont(forTextStyle: .body).pointSize) : draft.fontSize, enabled: !draft.systemFont, sectionId: section, updated: { value in update { $0.fontSize = value } }, accessibilityLabel: strings.Appearance_TextSizeSetting, accessibilitySizeUnits: "pt")
+        case .corners:
+            return BubbleSettingsRadiusItem(theme: data.theme, accessibilityLabel: strings.Appearance_BubbleCornersSetting, listFontSize: data.listsFontSize.baseDisplaySize, value: draft.radius, enabled: true, sectionId: section, updated: { value in update { $0.radius = max(4, min(30, value)) } })
+        case .merge:
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: strings.Appearance_BubbleCorners_AdjustAdjacent, value: draft.merge, sectionId: section, style: .blocks, updated: { value in update { $0.merge = value } })
+        case .icons:
+            return ThemeSettingsAppIconItem(theme: data.theme, strings: strings, listFontSize: data.listsFontSize.baseDisplaySize, systemStyle: .glass, sectionId: section, icons: icons, isPremium: true, currentIconName: draft.iconName, updated: { icon in update { $0.iconName = icon.name } }, tag: nil)
+        case .reset:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: russian ? "Отменить изменения предпросмотра" : "Reset preview changes", kind: .generic, alignment: .natural, sectionId: section, style: .blocks, action: reset)
+        case .note:
+            return ItemListTextItem(presentationData: presentationData, text: .plain(russian ? "Изменения сохраняются после нажатия «Применить». Иконку подтверждает iOS; если смена иконки не удастся, остальные изменения сохранятся." : "Changes are saved when you tap Apply. iOS confirms the app icon; other changes remain saved if the icon cannot be changed."), sectionId: section)
+        case let .header(title):
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: title, sectionId: section)
+        }
+    }
+}
+
+private func bananaStudioController(context: AccountContext, settings: PresentationThemeSettings, icons: [PresentationAppIcon], currentIcon: String?, selectIcon: @escaping (PresentationAppIcon) -> Void) -> ViewController {
+    let initial = BananaStudioDraft(theme: nil, systemFont: settings.useSystemFont, fontSize: settings.fontSize, radius: Int(settings.chatBubbleSettings.mainRadius), merge: settings.chatBubbleSettings.mergeBubbleCorners, iconName: currentIcon)
+    var draft = initial
+    let changes = ValuePromise(initial, ignoreRepeated: true)
+    var committing = false
+    var close: (() -> Void)?
+    let update: ((inout BananaStudioDraft) -> Void) -> Void = { f in
+        guard !committing else { return }
+        f(&draft)
+        changes.set(draft)
+    }
+    let reset: () -> Void = { update { $0 = initial } }
+    // Render each built-in candidate only once. Saved accent and wallpaper overrides are retained.
+    var previews: [PresentationBuiltinThemeReference: (PresentationTheme, TelegramWallpaper)] = [:]
+    let options: [PresentationBuiltinThemeReference] = [.bananaGramCream, .bananaGramGraphite, .dayClassic, .day, .night, .nightAccent, .neutral, .neutralNight, .bananaGramSnow, .bananaGramHalloween]
+    func preview(for builtin: PresentationBuiltinThemeReference) -> (PresentationTheme, TelegramWallpaper)? {
+        if let cached = previews[builtin] { return cached }
+        let reference = PresentationThemeReference.builtin(builtin)
+        let accent = settings.themeSpecificAccentColors[reference.index]
+        guard let theme = makePresentationTheme(mediaBox: context.sharedContext.accountManager.mediaBox, themeReference: reference, baseTheme: settings.themePreferredBaseTheme[reference.index], accentColor: accent?.color, bubbleColors: accent?.customBubbleColors ?? [], baseColor: accent?.baseColor) else { return nil }
+        let wallpaper = settings.themeSpecificChatWallpapers[coloredThemeIndex(reference: reference, accentColor: accent)] ?? settings.themeSpecificChatWallpapers[reference.index] ?? theme.chat.defaultWallpaper
+        previews[builtin] = (theme, wallpaper)
+        return (theme, wallpaper)
+    }
+    let apply: () -> Void = {
+        guard !committing else { return }
+        committing = true
+        let selection = draft
+        let _ = (updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
+            return bananaStudioApplyingDraft(initial: initial, selection: selection, to: current)
+        }) |> deliverOnMainQueue).start(completed: {
+            if selection.theme != nil {
+                let _ = applyTheme(accountManager: context.sharedContext.accountManager, account: context.account, theme: nil).start()
+            }
+            if selection.iconName != initial.iconName, let icon = icons.first(where: { $0.name == selection.iconName }) {
+                selectIcon(icon)
+            }
+            close?()
+        })
+    }
+    let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, changes.get()) |> map { data, draft -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let russian = ForkPresentationLanguage.prefersRussianStrings
+        let selected = draft.theme.flatMap { preview(for: $0) }
+        var bubbleSettings = settings.chatBubbleSettings
+        bubbleSettings.mainRadius = Int32(max(4, min(30, draft.radius)))
+        bubbleSettings.mergeBubbleCorners = draft.merge
+        let corners = higChatBubbleCorners(from: bubbleSettings)
+        func row(_ id: Int32, _ section: Int32, _ kind: BananaStudioEntry.Kind) -> BananaStudioEntry {
+            BananaStudioEntry(stableId: id, section: section, kind: kind, draft: draft, data: data, previewTheme: selected?.0 ?? data.theme, wallpaper: selected?.1 ?? data.chatWallpaper, corners: corners, icons: icons, context: context, update: update, reset: reset)
+        }
+        var rows: [BananaStudioEntry] = []
+        let titles = russian
+            ? ["BananaGram Cream", "BananaGram Graphite", "Классическая", "Дневная", "Ночная", "Тонированная", "Светлая нейтральная", "Тёмная нейтральная", "Новый год: светлая", "Новый год: тёмная"]
+            : ["BananaGram Cream", "BananaGram Graphite", "Classic", "Day", "Night", "Tinted", "Neutral Light", "Neutral Dark", "New Year Light", "New Year Dark"]
+        let previewTitle = draft.theme.flatMap { option in options.firstIndex(of: option).map { titles[$0] } } ?? (russian ? "Текущая тема" : "Current theme")
+        rows.append(row(-1, 0, .header((russian ? "Предпросмотр" : "Preview") + " · " + previewTitle)))
+        rows.append(row(0, 0, .preview))
+        rows.append(row(1, 0, .note))
+        rows.append(row(2, 1, .theme(nil, russian ? "Текущая тема" : "Current theme")))
+        for index in 0..<2 { rows.append(row(Int32(3 + index), 1, .theme(options[index], titles[index]))) }
+        rows.append(row(19, 2, .header(data.strings.Appearance_TextSizeSetting)))
+        rows.append(row(20, 2, .automatic))
+        rows.append(row(21, 2, .size))
+        if settings.chatBubbleSettings.bubbleMode {
+            rows.append(row(22, 3, .header(data.strings.Appearance_BubbleCornersSetting)))
+            rows.append(row(23, 3, .corners))
+            rows.append(row(24, 3, .merge))
+        }
+        if !icons.isEmpty {
+            rows.append(row(25, 4, .header(data.strings.Appearance_AppIcon)))
+            rows.append(row(26, 4, .icons))
+        }
+        rows.append(row(29, 5, .header(russian ? "Другие темы" : "Other themes")))
+        for index in 2..<options.count {
+            rows.append(row(Int32(30 + index), 5, .theme(options[index], titles[index])))
+        }
+        rows.append(row(50, 6, .reset))
+        let header = ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text("Banana Studio"), leftNavigationButton: ItemListNavigationButton(content: .text(data.strings.Common_Cancel), style: .regular, enabled: true, action: { if !committing { close?() } }), rightNavigationButton: ItemListNavigationButton(content: .text(russian ? "Применить" : "Apply"), style: .bold, enabled: draft != initial, action: apply), backNavigationButton: nil)
+        return (header, (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: rows, style: .blocks, animateChanges: false), ()))
+    }
+    let controller = ItemListController(context: context, state: signal)
+    close = { [weak controller] in
+        _ = controller?.navigationController?.popViewController(animated: true)
+    }
+    return controller
 }

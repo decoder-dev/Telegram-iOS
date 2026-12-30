@@ -88,29 +88,27 @@ func makeBasePresentationTheme(reference: PresentationBuiltinThemeReference, ext
 /// accent. Accent foregrounds are chosen for contrast (white on dark gold, near-black on yellow), and the chat screen
 /// (bubbles, input bar, scroll-down button, wallpaper) uses the same palette as the lists so the app reads as one theme.
 private func makeBananaGramTheme(dark: Bool, halloween: Bool = false, snow: Bool = false) -> PresentationTheme {
-    let background = UIColor(rgb: halloween ? 0x05090B : snow ? 0xF0F6F6 : dark ? 0x1D1C1A : 0xF6F0E3)
-    let surface = UIColor(rgb: halloween ? 0x101819 : snow ? 0xFFFFFF : dark ? 0x272522 : 0xFFFAF2)
-    let raisedSurface = UIColor(rgb: halloween ? 0x1A2729 : snow ? 0xFAFDFE : dark ? 0x312F2B : 0xFFFDF8)
-    let foreground = UIColor(rgb: halloween ? 0xF4FAF9 : snow ? 0x10272B : dark ? 0xEFEBE0 : 0x3A3430)
-    let secondary = UIColor(rgb: halloween ? 0xB8CECF : snow ? 0x435A60 : dark ? 0xB5B0A4 : 0x6A655D)
-    let accent = UIColor(rgb: halloween ? 0xFFDA83 : snow ? 0x00624F : dark ? 0xEBD58F : 0x8A5F1E)
+    let background = UIColor(rgb: halloween ? 0x05090B : snow ? 0xF0F6F6 : dark ? 0x1D1D1B : 0xF5F1E9)
+    let surface = UIColor(rgb: halloween ? 0x101819 : snow ? 0xFFFFFF : dark ? 0x272624 : 0xFCF9F3)
+    let raisedSurface = UIColor(rgb: halloween ? 0x1A2729 : snow ? 0xFAFDFE : dark ? 0x33312E : 0xFFFDF9)
+    let foreground = UIColor(rgb: halloween ? 0xF4FAF9 : snow ? 0x10272B : dark ? 0xF3EFE8 : 0x302C28)
+    let secondary = UIColor(rgb: halloween ? 0xB8CECF : snow ? 0x435A60 : dark ? 0xC1BBB0 : 0x635B51)
+    let accent = UIColor(rgb: halloween ? 0xFFDA83 : snow ? 0x00624F : dark ? 0xDFC67E : 0x76501A)
     // Text and glyphs drawn on an accent fill: white on dark gold, near-black on banana yellow.
     let onAccent = UIColor(rgb: halloween ? 0x132121 : snow ? 0xFFFFFF : dark ? 0x1B1A16 : 0xFFFFFF)
     let separator = UIColor(rgb: halloween ? 0x2C3D40 : snow ? 0xD1E0E1 : dark ? 0x3A3733 : 0xE6DDCC)
     let title = halloween ? "New Year Dark" : snow ? "New Year Light" : dark ? "BananaGram Graphite" : "BananaGram Cream"
     
-    // Outgoing bubbles: banana yellow with dark-gold details by day, deep olive gold with white text by night. The day
-    // bubble used to be cream (0xFCF2DC to 0xF8EBCB) on a cream wallpaper (0xFAF1DC to 0xF0E2C2): about 1:1, so one's own
-    // messages read as bare text on the wallpaper (QA run 30, colour difference dE about 1). Luminance cannot separate them
-    // (secondary text needs the bubble light), so hue does: a banana yellow about dE 20 from every wallpaper colour, plus a
-    // thin dark-gold edge below. Text 9.6:1, secondary 4.5:1, time, checks and links 6.7:1.
-    let outgoingBubbleColors: [UInt32] = halloween ? [0x13463D, 0x103934] : snow ? [0xC0F0DE, 0xACE7D3] : dark ? [0x5E5236, 0x4A4029] : [0xFAE6A0, 0xF8E39C]
+    // Muted honey distinguishes outgoing messages from Cream's paper wallpaper;
+    // warm mineral charcoal does the same in Graphite. Keep gold primarily in controls,
+    // with explicit readable outgoing semantic text and link colors below.
+    let outgoingBubbleColors: [UInt32] = halloween ? [0x13463D, 0x103934] : snow ? [0xC0F0DE, 0xACE7D3] : dark ? [0x514938, 0x433D32] : [0xF4DEAE, 0xEFDAA7]
     let outgoingAccent: UIColor? = dark ? nil : UIColor(rgb: snow ? 0x004A39 : 0x6A4510)
     // Branded pattern wallpaper. Negative intensity draws the colours through the pattern on a dark base.
     let wallpaper = defaultBuiltinWallpaper(
         data: (halloween || snow) ? .halloween : .default,
-        colors: halloween ? [0x06151B, 0x062C27, 0x0D222D, 0x030708] : snow ? [0xEDF8FF, 0xD8EEEA, 0xFDFDF7, 0xDCEEF6] : dark ? [0x5E5232, 0x34312B, 0x75653A, 0x2A2824] : [0xFAF1DC, 0xF4E7C9, 0xFCF6E8, 0xF0E2C2],
-        intensity: halloween ? -22 : snow ? 17 : dark ? -42 : 32
+        colors: halloween ? [0x06151B, 0x062C27, 0x0D222D, 0x030708] : snow ? [0xEDF8FF, 0xD8EEEA, 0xFDFDF7, 0xDCEEF6] : dark ? [0x37342E, 0x292826, 0x423E35, 0x242321] : [0xF5F0E5, 0xECE6D9, 0xF9F5ED, 0xE6DFD0],
+        intensity: halloween ? -22 : snow ? 17 : dark ? -19 : 18
     )
     
     let base = dark
@@ -199,8 +197,9 @@ private func makeBananaGramTheme(dark: Bool, halloween: Bool = false, snow: Bool
     let chat = theme.chat.withUpdated(
         message: theme.chat.message.withUpdated(
             incoming: incoming.withUpdated(bubble: incomingBubble, primaryTextColor: foreground, secondaryTextColor: secondary, linkTextColor: accent, linkHighlightColor: accent.withAlphaComponent(0.3)),
-            outgoing: outgoing.withUpdated(bubble: outgoingBubble),
-            infoLinkTextColor: accent
+            outgoing: (halloween || snow) ? outgoing.withUpdated(bubble: outgoingBubble) : outgoing.withUpdated(bubble: outgoingBubble, primaryTextColor: foreground, secondaryTextColor: dark ? UIColor(rgb: 0xD6CBBB) : UIColor(rgb: 0x5D4D36), linkTextColor: dark ? accent : UIColor(rgb: 0x65420F), linkHighlightColor: accent.withAlphaComponent(0.25), accentTextColor: dark ? accent : UIColor(rgb: 0x65420F)),
+            infoLinkTextColor: accent,
+            outgoingCheckColor: (halloween || snow) ? theme.chat.message.outgoingCheckColor : (dark ? accent : UIColor(rgb: 0x65420F))
         ),
         inputPanel: inputPanel,
         inputMediaPanel: mediaPanel,
