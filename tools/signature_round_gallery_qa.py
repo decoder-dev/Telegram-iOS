@@ -1,0 +1,245 @@
+"""Independent actual native round-gallery UI/AV export on a disposable simulator.
+
+No real message enqueue. The production picker smoke cancels before conversion;
+the guarded synthetic fixture calls the real encoder and captures local output.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import time
+
+from simulator_interactions import (Simulator, descendants, frame, has_id, has_label,
+                                    ux_next_viewport, signature_swipe, run_test)
+
+PREFIX="banana.roundVideo."
+FIXTURE={"accountId":777001,"screen":"round-video-gallery","source":"round-gallery-source.mp4","noNetworkEnqueue":True}
+SOURCE_SHA="eab1949f32f314f7c72028b5a79c0af83b6e2c3707382c23ef6a7b323699f152"
+LAYOUTS={"mobile":("cream","en"),"narrow":("graphite","ru"),"tablet":("cream","en")}
+
+
+def write_json(path,value):
+    path.write_text(json.dumps(value,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+
+
+def wait_json(path,timeout=90):
+    deadline=time.monotonic()+timeout
+    while not path.is_file():
+        if time.monotonic()>=deadline:
+            raise AssertionError("Native marker absent: "+path.name)
+        time.sleep(.5)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def fully_visible(sim,suffix,scroll=False):
+    """Find real view within viewport/scroll region, not hidden AX coordinates."""
+    predicate=has_id(PREFIX+suffix)
+    for attempt in range(10):
+        _,_,sw,sh=ux_next_viewport(sim)
+        nodes=list(descendants(sim.screen()))
+        candidates=[n for n in nodes if predicate(n) and min(frame(n)[2:])>0]
+        if scroll:
+            cancel=sim.wait("actual pinned Cancel",has_id(PREFIX+"cancel"))
+            send=sim.wait("actual pinned Send",has_id(PREFIX+"send"))
+            top=frame(cancel)[1]+frame(cancel)[3]+4
+            bottom=frame(send)[1]-4
+        else:
+            top,bottom=0,sh
+        for n in candidates:
+            x,y,w,h=frame(n)
+            if 0<=x<x+w<=sw+1 and top<=y<y+h<=bottom+1 and min(w,h)>=44:
+                return n
+        if not scroll:
+            time.sleep(.4)
+            continue
+        if bottom-top<70:
+            raise AssertionError("Native round preview has no reachable scroll area")
+        y1,y2=(bottom-10,top+10)
+        if candidates and frame(candidates[0])[1]<top:
+            y1,y2=y2,y1
+        elif not candidates and attempt>=5:
+            y1,y2=y2,y1
+        # Swipe near the content's leading edge away from slider thumbs;
+        # only the real scroll view is affected.
+        signature_swipe(sim,sw*.10,y1,y2)
+        time.sleep(.45)
+    raise AssertionError("Round preview control not fully visible: "+suffix)
+
+
+def tap_node(sim,node):
+    x,y,w,h=frame(node)
+    sim.tap_at(x+w/2,y+h/2)
+
+
+def check_fixture(sim,layout,language,theme,source,stage):
+    marker=sim.marker("ui-test-screen.started")
+    traits_path=sim.marker("ui-test-traits.json")
+    fixture_path=sim.marker("round-gallery-fixture.json")
+    sim.launch("--ui-test-keep-data","--ui-test-theme",theme,"--ui-test-language",language,
+               "--ui-test-screen","round-video-gallery")
+    sim.wait_for_marker(marker,"round-video-gallery",70)
+    evidence=wait_json(fixture_path,10)
+    if evidence!=FIXTURE or evidence.get("noNetworkEnqueue") is not True:
+        raise AssertionError("Invalid guarded synthetic round fixture; no send action permitted")
+    traits=wait_json(traits_path,10)
+    if traits.get("screen")!="round-video-gallery" or traits.get("tablet") is not (layout=="tablet") or traits.get("largestText") is not (layout!="mobile") or traits.get("highContrast") is not (layout!="mobile"):
+        raise AssertionError("Actual device XL/contrast traits missing")
+    if (layout=="narrow" and not 0<traits.get("width",0)<=390) or (layout=="mobile" and traits.get("width",0)<=390):
+        raise AssertionError("Actual native device class mismatch")
+    write_json(sim.output/(stage+"-fixture.json"),evidence)
+    write_json(sim.output/(stage+"-traits.json"),traits)
+    # Wait for actual AVAsset duration via slider's real accessibility value.
+    sim.wait("native local video is 4 seconds",lambda n: has_id(PREFIX+"end")(n) and str(n.get("AXValue"))=="0:04")
+    player=fully_visible(sim,"player",scroll=True)
+    _,_,w,h=frame(player)
+    if abs(w-h)>1 or w>280.5:
+        raise AssertionError("Actual circular player is not square/bounded")
+    expected="Предпросмотр кружка" if language=="ru" else "Circular video preview"
+    if player.get("AXLabel")!=expected:
+        raise AssertionError("Round preview accessibility label not localized")
+    sim.snapshot(stage+"-preview")
+
+
+def slider_drag(sim,suffix,from_right,fraction,expected,stage):
+    slider=fully_visible(sim,suffix,scroll=True)
+    x,y,w,h=frame(slider)
+    if min(w,h)<44:
+        raise AssertionError("Native trim target smaller than 44pt")
+    sim.input("swipe","--start-x",str(round(x+w-14 if from_right else x+14)),"--start-y",str(round(y+h/2)),
+              "--end-x",str(round(x+w*fraction)),"--end-y",str(round(y+h/2)),"--duration","0.5")
+    sim.wait("actual "+suffix+" trim value",lambda n: has_id(PREFIX+suffix)(n) and str(n.get("AXValue"))==expected)
+    sim.snapshot(stage+"-"+suffix)
+
+
+def trim(sim,stage):
+    # Source is precisely 4 seconds. Exercise BOTH actual UISliders.
+    slider_drag(sim,"start",False,.40,"0:01",stage)
+    slider_drag(sim,"end",True,.80,"0:03",stage)
+    # On compact XL the rows may require separate scrolling; each checkpoint
+    # contains the actual full target before/after the native drag.
+    if str(fully_visible(sim,"start",scroll=True).get("AXValue"))!="0:01":
+        raise AssertionError("Actual start trim was not retained after end edit")
+    if str(fully_visible(sim,"end",scroll=True).get("AXValue"))!="0:03":
+        raise AssertionError("Actual end trim was not retained")
+    player=fully_visible(sim,"player",scroll=True)
+    sim.snapshot(stage+"-trimmed-preview")
+
+
+def conversion(sim,layout,language,theme,source):
+    docs=source.parent
+    result=docs/"round-gallery-result.json"; cancel=docs/"round-gallery-cancelled"; encoded=docs/"round-gallery-encoded.mp4"
+    stem=theme+"-round-gallery-conversion"
+    check_fixture(sim,layout,language,theme,source,stem+"-cancel")
+    trim(sim,stem+"-cancel")
+    tap_node(sim,fully_visible(sim,"cancel"))
+    sim.wait_for_marker(cancel,"cancelled",15)
+    sim.wait("cancel dismissed actual circular player",has_id(PREFIX+"player"),absent=True)
+    # Allow any wrongly started async conversion to show its result.
+    time.sleep(.7)
+    if result.exists() or encoded.exists():
+        raise AssertionError("Cancel unexpectedly produced a round output")
+    shutil.copyfile(cancel,sim.output/"round-gallery-cancelled")
+    write_json(sim.output/"cancel-observation.json",{"encodedAbsent":not encoded.exists(),"resultAbsent":not result.exists()})
+    sim.snapshot(stem+"-cancel-dismissed")
+
+    check_fixture(sim,layout,language,theme,source,stem+"-export")
+    if cancel.exists() or result.exists() or encoded.exists():
+        raise AssertionError("Stale native output after new fixture launch")
+    trim(sim,stem+"-export")
+    play=fully_visible(sim,"play",scroll=True)
+    tap_node(sim,play)
+    pause="Пауза" if language=="ru" else "Pause"
+    playing=sim.wait("production preview plays selected part",lambda n: has_id(PREFIX+"play")(n) and n.get("AXLabel")==pause,timeout=8)
+    write_json(sim.output/(stem+"-play-observation.json"),playing)
+    # The selected range is short; observation proves real play action but don't
+    # assume it is still playing several seconds later. The movie captures it.
+    sim.snapshot(stem+"-export-playing")
+    send=fully_visible(sim,"send")
+    # This only operates after fresh actual fixture marker and safety proof.
+    # The app fixture callback builds the real round media, never enqueues.
+    tap_node(sim,send)
+    out=wait_json(result,90)
+    if out.get("round") is not True or out.get("audio") is not True or out.get("enqueued") is not False:
+        raise AssertionError("Native round export metadata incorrect or unsafe: "+str(out))
+    if out.get("width")!=out.get("height") or not 16<=out.get("width",0)<=480 or not .3<out.get("duration",0)<3.2:
+        raise AssertionError("Native round crop/trim metadata wrong")
+    if not encoded.is_file() or encoded.stat().st_size!=out.get("size") or cancel.exists():
+        raise AssertionError("Native export file absent, inconsistent size or cancelled")
+    shutil.copyfile(result,sim.output/result.name)
+    shutil.copyfile(encoded,sim.output/encoded.name)
+    shutil.copyfile(source,sim.output/source.name)
+    write_json(sim.output/"raw-media-sha256.json",{"source":hashlib.sha256(source.read_bytes()).hexdigest(),
+                                                    "encoded":hashlib.sha256(encoded.read_bytes()).hexdigest()})
+    sim.wait("fixture preview dismissed after local export",has_id(PREFIX+"player"),absent=True)
+
+
+def actual_gallery_cancel(sim,theme):
+    """Original attachment/gallery action smoke, no production Send tapped."""
+    stem=theme+"-round-gallery-menu-cancel"
+    sim.launch_screen("chat:user:1001",theme)
+    sim.tap("real chat attachment",has_id("chat.attachment"))
+    # Only one known synthetic video was imported on this fresh simulator;
+    # deliberately do not import the usual welcome PNG in this lane.
+    check=has_id("attachments.select-item")
+    sim.wait("actual gallery selectable asset",check)
+    candidates=[n for n in descendants(sim.screen()) if check(n) and min(frame(n)[2:])>0]
+    if len(candidates)!=1:
+        raise AssertionError("Expected exactly one synthetic photo-library asset; refusing ambiguous media selection")
+    tap_node(sim,candidates[0])
+    sim.wait("one selected gallery asset",lambda n: has_id("attachments.selected")(n) and has_label("1 Selected")(n))
+    sim.snapshot(stem+"-selected")
+    sim.tap("actual More menu",has_label("More"))
+    menu=lambda n: (n.get("AXLabel") or "").casefold()=="send as video message"
+    sim.wait("actual gallery action Send as Video Message",menu)
+    sim.snapshot(stem+"-menu")
+    sim.tap("open actual production round preview",menu)
+    fully_visible(sim,"player",scroll=True)
+    sim.wait("real 4 second synthetic gallery asset",lambda n: has_id(PREFIX+"end")(n) and str(n.get("AXValue"))=="0:04")
+    sim.snapshot(stem+"-preview")
+    # Never press Send on this original gallery route.
+    tap_node(sim,fully_visible(sim,"cancel"))
+    sim.wait("original gallery preview dismissed",has_id(PREFIX+"player"),absent=True)
+    sim.wait("original selected asset remains after cancel",lambda n: has_id("attachments.selected")(n) and has_label("1 Selected")(n))
+    sim.snapshot(stem+"-returned")
+
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--udid",required=True);ap.add_argument("--bundle-id",required=True)
+    ap.add_argument("--axe",type=Path,required=True);ap.add_argument("--output",type=Path,required=True)
+    ap.add_argument("--layout",choices=tuple(LAYOUTS),required=True)
+    args=ap.parse_args()
+    if os.environ.get("BANANA_QA_CREATED_UDID")!=args.udid:
+        ap.error("Only the internally created disposable simulator may run this fixture")
+    theme,language=LAYOUTS[args.layout]
+    args.output.mkdir(parents=True,exist_ok=True)
+    sim=Simulator(args.udid,args.bundle_id,args.axe,args.output)
+    sim.ensure_ready(theme)
+    sim.reset_test_keychain(theme)
+    sim.simctl("ui","content_size","large" if args.layout=="mobile" else "accessibility-extra-extra-extra-large")
+    sim.simctl("ui","increase_contrast","disabled" if args.layout=="mobile" else "enabled")
+    sim.seed()
+    source=sim.marker("round-gallery-source.mp4")
+    original=Path(__file__).resolve().parents[1]/"Tests/Camera/round-gallery-source.mp4"
+    if hashlib.sha256(original.read_bytes()).hexdigest()!=SOURCE_SHA:
+        raise AssertionError("Not the exact approved generated synthetic video source")
+    shutil.copyfile(original,source)
+    results=[]
+    def record(row):
+        results.append(row)
+        write_json(args.output/"results.json",results)
+    def round_gallery_conversion(sim):conversion(sim,args.layout,language,theme,source)
+    def round_gallery_menu_cancel(sim):actual_gallery_cancel(sim,theme)
+    try:
+        if args.layout=="mobile":
+            record(run_test(sim,round_gallery_menu_cancel,theme))
+        record(run_test(sim,round_gallery_conversion,theme))
+    finally:
+        sim.stop()
+    return 0 if len(results)==(2 if args.layout=="mobile" else 1) and all(r.get("passed") is True and r.get("failure") is None for r in results) else 1
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

@@ -13,6 +13,16 @@ curl -fsSL --retry 4 --retry-all-errors "https://github.com/cameroncooke/AXe/rel
 )
 xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
 xcrun simctl privacy "$UDID" grant contacts "$BUNDLE_ID"
+if [ "${BANANA_QA_SCOPE:-release}" = round-gallery ]; then
+  # Only the exact generated 4-second synthetic video, not the usual welcome PNG.
+  echo "eab1949f32f314f7c72028b5a79c0af83b6e2c3707382c23ef6a7b323699f152  Tests/Camera/round-gallery-source.mp4" | shasum -a 256 -c -
+  xcrun simctl addmedia "$UDID" Tests/Camera/round-gallery-source.mp4
+  printf '%s\n' '--round-gallery' > "$QA_OUT/interaction-scope.txt"
+  BANANA_QA_CREATED_UDID="$UDID" python3 tools/signature_round_gallery_qa.py \
+    --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
+    --layout "${BANANA_QA_ROUND_LAYOUT:?Missing round gallery device class}" --output "$QA_OUT/interactions" 2>&1 | tee "$QA_OUT/interactions.log"
+  exit 0
+fi
 xcrun simctl addmedia "$UDID" "$QA_OUT/welcome-light.png"
 case "${BANANA_QA_SCOPE:-release}" in
   release) scope_args=(--skip-round-video) ;;

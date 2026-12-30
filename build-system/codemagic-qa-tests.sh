@@ -4,6 +4,7 @@ cd "$(git rev-parse --show-toplevel)"
 for test in \
   Tests/Camera/live_photo_upload.py \
   Tests/Camera/round_video_upload.py \
+  Tests/Camera/round_video_gallery.py \
   Tests/Customization/relay_and_media.py \
   Tests/Customization/profile_preferences_layout.py \
   Tests/Customization/bookmark_facets.py \
