@@ -28,7 +28,10 @@ SCREENS = ("chats", "settings", "extras:appearance", "extras:chatList",
 def names_for(suite):
     if suite == "round":
         return {"light-round-video-playback", "dark-round-video-playback"}
-    cases = BASE + (["cold_peer_drafts", "unread_folder_search_navigation", "bookmark_facets_and_jump"] if suite == "release" else [])
+    cases = BASE + (["cold_peer_drafts", "unread_folder_search_navigation", "bookmark_facets_and_jump"] if suite in ("release", "ux-next") else [])
+    if suite == "ux-next":
+        cases += ["simple_settings_roundtrip", "reply_later_preserves_draft", "banana_search_explicit_filter",
+                  "quick_reply_draft_only", "focus_queue_filters"]
     return {a+"-"+n.replace("_", "-") for a in ("light", "dark") for n in cases} | {"light-phone-entry"}
 
 
@@ -92,9 +95,15 @@ def check(read, expected_commit, suite):
                 issues.append("wrong screen, theme or geometry: "+stem)
             else: theme_indices.add(idx)
         if len(theme_indices) != 1: issues.append("inconsistent rendered theme across screens: "+palette)
-    if suite == "release":
+    if suite in ("release", "ux-next"):
         for appearance in ("light", "dark"):
             for name in ("cold-draft-1001", "cold-draft-1002", "individual-chat-cold-lock", "unread-contacts", "bookmark-facets-intersection", "bookmark-jump-target"):
+                shot("interactions/"+appearance+"-"+name+".png")
+    if suite == "ux-next":
+        for appearance in ("light", "dark"):
+            for name in ("simple-settings-hub", "simple-settings-restored", "reply-later-bookmark", "reply-later-done",
+                         "banana-search-literal", "banana-search-filtered", "quick-reply-draft", "quick-reply-removed",
+                         "focus-unread", "focus-drafts"):
                 shot("interactions/"+appearance+"-"+name+".png")
     return issues
 
@@ -121,7 +130,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("bundle", type=Path)
     cli.add_argument("--commit", required=True)
-    cli.add_argument("--suite", choices=("baseline", "release", "round"), required=True)
+    cli.add_argument("--suite", choices=("baseline", "release", "round", "ux-next"), required=True)
     a = cli.parse_args()
     try: errors = inspect(a.bundle, a.commit, a.suite)
     except (OSError, ValueError, zipfile.BadZipFile) as e: errors = [str(e)]

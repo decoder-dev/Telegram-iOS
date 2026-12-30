@@ -1,0 +1,14 @@
+{
+  "title": "Frozen non-destructive local quick reply expectations",
+  "fixtures": {"accountA": 1001, "accountB": 1002, "baseDraft": "keep this draft", "templateText": "I will reply later", "longInputCharacters": 10000, "maxTemplatesPerAccountCeiling": 100},
+  "expectations": [
+    "Absent account starts with no templates.",
+    "Empty or whitespace-only add is rejected; an extremely oversized 10000-character string is rejected without truncation or modifying stored items.",
+    "Add creates exactly one account-scoped record with stable identity and original non-whitespace text, and persists it.",
+    "Same title/body text in a different account is isolated; removing a template from account A does not alter account B.",
+    "Template collection has a bounded capacity of at most 100; at capacity the add fails explicitly, existing user's prior records are not silently lost.",
+    "Appending to an empty draft yields the template content. Appending to nonempty draft yields a suffix, preserving the exact original draft prefix and template text; separator may be space or newline.",
+    "Invalid empty template or exceeding composer bound yields nil, never truncates existing user's text.",
+    "Production storage/model cannot send a message; actual UI must insert only into the current editor after stable account/peer/thread/draft context. Stale callback must not alter another draft; cancellation/no-account/locked route no-ops."
+  ]
+}

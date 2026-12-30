@@ -1334,6 +1334,259 @@ def bookmark_facets_and_jump(sim):
     sim.snapshot(f"{sim.appearance}-bookmark-jump-target")
 
 
+def ux_next_viewport(sim):
+    tree = sim.screen()
+    bounds = [frame(n) for n in descendants(tree) if n.get("type") == "Application"]
+    if not bounds:
+        raise AssertionError("Missing application viewport")
+    return max(bounds, key=lambda b: b[2] * b[3])
+
+
+def ux_next_visible(sim, predicate):
+    _, _, width, height = ux_next_viewport(sim)
+    return lambda n: predicate(n) and 0 < frame(n)[0] + frame(n)[2] / 2 < width and 0 < frame(n)[1] + frame(n)[3] / 2 < height
+
+
+def ux_next_toggle(sim, title, desired=None):
+    """State must be exposed as a semantic AXValue, never inferred from a screenshot."""
+    selector = has_label(title, prefix=True)
+    def state(node):
+        value = str(node.get("AXValue") or "").lower()
+        if value not in ("1", "0", "on", "off", "true", "false"):
+            raise AssertionError(f"Missing switch state for {title}: {value!r}")
+        return value in ("1", "on", "true")
+    visible = ux_next_visible(sim, selector)
+    for i in range(5):
+        try:
+            current = sim.wait("visible switch " + title, visible, timeout=8)
+            break
+        except AssertionError:
+            if i == 4:
+                raise
+            _, _, width, height = ux_next_viewport(sim)
+            sim.input("swipe", "--start-x", str(round(width * .45)), "--start-y", str(round(height * .75)),
+                      "--end-x", str(round(width * .45)), "--end-y", str(round(height * .3)), "--duration", "0.45")
+    before = state(current)
+    if desired is not None and before != desired:
+        x, y, w, h = frame(current)
+        sim.tap_at(x + w / 2, y + h / 2)
+        sim.wait("confirmed switch " + title, lambda n: visible(n) and state(n) == desired)
+    return before
+
+
+def simple_settings_roundtrip(sim):
+    sim.launch_screen("extras:tabBar", sim.appearance)
+    before = ux_next_toggle(sim, "Calls Tab")
+    sim.launch_screen("extras", sim.appearance)
+    ux_next_toggle(sim, "Simple Settings", False)
+    sim.wait("normal advanced Tab Bar destination", has_label("Tab Bar", prefix=True))
+    ux_next_toggle(sim, "Simple Settings", True)
+    core = has_label("Appearance", prefix=True)
+    sim.wait("appearance remains reachable", core)
+    sim.wait("chat list and folders remain reachable", has_label("Chat List and Folders", prefix=True))
+    sim.wait("advanced Tab Bar is disclosed only in full mode", has_label("Tab Bar", prefix=True), absent=True, required=core)
+    sim.snapshot(f"{sim.appearance}-simple-settings-hub")
+    sim.launch_screen("extras:tabBar", sim.appearance)
+    if ux_next_toggle(sim, "Calls Tab") != before:
+        raise AssertionError("Simple Settings changed the underlying Calls Tab preference")
+    sim.launch_screen("extras", sim.appearance)
+    if not ux_next_toggle(sim, "Simple Settings"):
+        raise AssertionError("Simple Settings did not survive cold launch")
+    ux_next_toggle(sim, "Simple Settings", False)
+    sim.wait("advanced Tab Bar restored", has_label("Tab Bar", prefix=True))
+    sim.launch_screen("extras:tabBar", sim.appearance)
+    if ux_next_toggle(sim, "Calls Tab") != before:
+        raise AssertionError("Turning Simple Settings off lost an unrelated preference")
+    sim.snapshot(f"{sim.appearance}-simple-settings-restored")
+
+
+def ux_next_require_exact_draft(sim, text):
+    exact = lambda n: INPUT(n) and n.get("AXValue") == text
+    sim.wait("exact existing draft retained", exact)
+    sent = lambda n: str(n.get("AXIdentifier") or n.get("AXUniqueId") or "").startswith("message.") and has_text(text)(n)
+    sim.wait("draft was not sent", sent, absent=True, required=exact)
+
+
+def ux_next_open_message_menu(sim, text):
+    msg = lambda n: str(n.get("AXIdentifier") or n.get("AXUniqueId") or "").startswith("message.") and has_text(text)(n)
+    x, y, w, h = frame(sim.wait("visible exact fixture message", ux_next_visible(sim,msg)))
+    sim.hold_at(x + w/2, y + h/2)
+    sim.wait("actual message menu", has_label("Reply"))
+    return msg
+
+
+def ux_next_menu_action(sim, title):
+    target = ux_next_visible(sim,has_label(title))
+    _, _, width, height = ux_next_viewport(sim)
+    for i in range(4):
+        try:
+            row = sim.wait("visible menu action " + title, target, timeout=7)
+            x, y, w, h = frame(row)
+            sim.tap_at(x+w/2,y+h/2)
+            return
+        except AssertionError:
+            if i == 3:
+                raise
+            # Move inside the action menu, which must expose a real row, rather
+            # than scrolling an arbitrary underlying chat. Never tap a different action.
+            anchor = sim.wait("action menu still present", ux_next_visible(sim,has_label("Copy")))
+            x, y, w, h = frame(anchor)
+            start_y = min(height-50, y+h/2+60)
+            end_y = max(80,start_y-200)
+            sim.input("swipe","--start-x",str(round(x+w/2)),"--start-y",str(round(start_y)),
+                      "--end-x",str(round(x+w/2)),"--end-y",str(round(end_y)),"--duration","0.4")
+
+
+def reply_later_preserves_draft(sim):
+    sim.launch_screen("extras:messagesMore", sim.appearance)
+    before = ux_next_toggle(sim,"Message Bookmarks with Tags",True)
+    sim.launch_screen("chats", sim.appearance)
+    open_chat(sim)
+    draft = "reply later independent draft"
+    x, y, w, h = frame(sim.wait("attachment anchor", ATTACHMENT))
+    sim.tap_at(x+w+30,y+h/2)
+    sim.type_append(INPUT,draft)
+    ux_next_require_exact_draft(sim,draft)
+    # Save through a real back gesture before cold-opening the same account/chat,
+    # not by racing the test-only seeded draft's asynchronous persistence.
+    go_back(sim)
+    sim.wait("chat list after draft",MARIA)
+    sim.launch_screen("chat:user:1001",sim.appearance)
+    ux_next_require_exact_draft(sim,draft)
+    snippet = "Как идёт работа над новым дизайном" if sim.appearance=="light" else "Отлично, почти готово."
+    ux_next_open_message_menu(sim,snippet)
+    # A disposable infrastructure retry can retain UserDefaults even when the
+    # synthetic Postbox account is reseeded. Reset only this fixture bookmark.
+    option=sim.wait("Reply Later or previously interrupted mark",
+                    lambda n: has_label("Reply Later")(n) or has_label("Mark Done")(n))
+    if has_label("Mark Done")(option):
+        ux_next_menu_action(sim,"Mark Done")
+        ux_next_open_message_menu(sim,snippet)
+    ux_next_menu_action(sim,"Reply Later")
+    ux_next_require_exact_draft(sim,draft)
+    sim.launch_screen("bookmarks", sim.appearance)
+    status = has_label("Status")
+    sim.tap("bookmark status", status)
+    sim.tap("select Later", has_label("Later"))
+    row = lambda n: has_label("Мария Козлова",prefix=True)(n) and has_text(snippet)(n)
+    sim.wait("exact marked bookmark in Later",row)
+    sim.snapshot(f"{sim.appearance}-reply-later-bookmark")
+    sim.tap("open saved Reply Later message",row)
+    sim.tap("go to original",has_label("Go to message"))
+    sim.wait("correct destination",lambda n: TITLE(n) and has_text("Мария Козлова")(n))
+    ux_next_require_exact_draft(sim,draft)
+    ux_next_open_message_menu(sim,snippet)
+    ux_next_menu_action(sim,"Mark Done")
+    ux_next_require_exact_draft(sim,draft)
+    sim.launch_screen("bookmarks",sim.appearance)
+    sim.tap("bookmark status",status)
+    sim.tap("filter Later again",has_label("Later"))
+    sim.wait("Done bookmark not in Later",row,absent=True,required=status)
+    sim.snapshot(f"{sim.appearance}-reply-later-done")
+    sim.launch_screen("extras:messagesMore",sim.appearance)
+    ux_next_toggle(sim,"Message Bookmarks with Tags",before)
+
+
+def quick_reply_draft_only(sim):
+    sim.launch_screen("chats",sim.appearance)
+    open_chat(sim)
+    prefix = "quick reply base draft"
+    template = "qa local reply " + sim.appearance
+    x, y, w, h = frame(sim.wait("attachment anchor", ATTACHMENT))
+    sim.tap_at(x+w+30,y+h/2)
+    sim.type_append(INPUT,prefix)
+    ux_next_require_exact_draft(sim,prefix)
+    go_back(sim)
+    sim.wait("chat list after draft",MARIA)
+    sim.launch_screen("chat:user:1001",sim.appearance)
+    ux_next_require_exact_draft(sim,prefix)
+    snippet = "Как идёт работа над новым дизайном"
+    ux_next_open_message_menu(sim,snippet)
+    ux_next_menu_action(sim,"Quick Reply")
+    sim.wait("explicit draft-only explanation",has_text("Insert a saved reply into the draft. Nothing is sent."))
+    sim.tap("create local reply",has_label("New Quick Reply"))
+    sim.wait("real native save-and-insert prompt",has_text("Save and Insert Quick Reply"))
+    field = has_label("Quick reply text")
+    subprocess.run(["xcrun","simctl","pbcopy",sim.udid],input=template,text=True,check=True,timeout=15)
+    sim.tap("focus template field",field)
+    x,y,w,h=frame(sim.wait("actual focused template field",field))
+    sim.hold_at(x+min(35,w/2),y+h/2)
+    sim.tap("paste local template",has_label("Paste"))
+    sim.wait("exact template text",lambda n: field(n) and n.get("AXValue")==template)
+    sim.tap("only Done (save and insert)",has_label("Done"))
+    def appended(n):
+        value=n.get("AXValue") or ""
+        return INPUT(n) and value.startswith(prefix) and value.endswith(template) and value.count(template)==1 and len(value)>len(prefix)+len(template)
+    observed=sim.wait("one template appended to unchanged prefix",appended).get("AXValue")
+    ux_next_require_exact_draft(sim,observed)
+    sim.wait("template never appears in sent history",lambda n: str(n.get("AXIdentifier") or n.get("AXUniqueId") or "").startswith("message.") and has_text(template)(n),absent=True,required=appended)
+    sim.snapshot(f"{sim.appearance}-quick-reply-draft")
+    go_back(sim)
+    sim.wait("chat list after local template insertion",MARIA)
+    sim.launch_screen("chat:user:1001",sim.appearance)
+    ux_next_require_exact_draft(sim,observed)
+    ux_next_open_message_menu(sim,snippet)
+    ux_next_menu_action(sim,"Quick Reply")
+    sim.wait("saved local template after cold restart",has_label(template))
+    sim.tap("open template management",has_label("Manage Replies"))
+    sim.wait("explicit remove-template prompt",has_text("Choose a reply to remove."))
+    sim.tap("remove exact fixture template",has_label(template))
+    # Reopen actual sheet; the account's saved row must be removed, but the
+    # inserted draft remains the user's text and must never be sent/deleted.
+    ux_next_require_exact_draft(sim,observed)
+    ux_next_open_message_menu(sim,snippet)
+    ux_next_menu_action(sim,"Quick Reply")
+    sim.wait("removed template no longer offered",has_label(template),absent=True,required=has_label("New Quick Reply"))
+    sim.snapshot(f"{sim.appearance}-quick-reply-removed")
+    sim.tap("close template sheet",has_label("Cancel"))
+    ux_next_require_exact_draft(sim,observed)
+
+
+def focus_queue_filters(sim):
+    sim.launch_screen("chats",sim.appearance)
+    victor=has_label("Виктор Кравцов",prefix=True)
+    team=has_label("Команда BananaGram",prefix=True)
+    sim.tap("open read fixture Victor",victor)
+    sim.wait("Victor chat",lambda n: TITLE(n) and has_text("Виктор Кравцов")(n))
+    draft="focus queue draft"
+    x,y,w,h=frame(sim.wait("draft attachment anchor",ATTACHMENT))
+    sim.tap_at(x+w+30,y+h/2)
+    sim.type_append(INPUT,draft)
+    ux_next_require_exact_draft(sim,draft)
+    go_back(sim)
+    sim.wait("chat list with saved draft",victor)
+    sim.launch_screen("extras",sim.appearance)
+    sim.tap("open Focus Queue",has_label("Focus Queue"))
+    show=has_label("Show")
+    sim.tap("choose metadata filter",show)
+    sim.tap("only unread",has_label("Unread"))
+    sim.wait("unread fixture channel",team)
+    sim.wait("read Victor excluded from Unread",victor,absent=True,required=team)
+    sim.snapshot(f"{sim.appearance}-focus-unread")
+    sim.tap("change to drafts",show)
+    sim.tap("drafts filter",has_label("Drafts"))
+    sim.wait("Victor with unsent draft",victor)
+    sim.wait("unrelated channel without draft excluded",team,absent=True,required=victor)
+    sim.snapshot(f"{sim.appearance}-focus-drafts")
+    sim.tap("open exact draft peer from Focus Queue",victor)
+    sim.wait("correct Victor destination",lambda n: TITLE(n) and has_text("Виктор Кравцов")(n))
+    ux_next_require_exact_draft(sim,draft)
+
+
+def banana_search_explicit_filter(sim):
+    sim.tap("open chat search", SEARCH_OPEN)
+    sim.tap("edit local query", SEARCH_FIELD)
+    query="show files report"
+    sim.type_append(SEARCH_FIELD,query)
+    sim.wait("literal query untouched before user choice",lambda n: SEARCH_FIELD(n) and n.get("AXValue")==query)
+    sim.snapshot(f"{sim.appearance}-banana-search-literal")
+    sim.tap("explicit Files suggestion",ux_next_visible(sim,has_label("Files")))
+    sim.wait("only residual typed query after explicit filter choice",lambda n: SEARCH_FIELD(n) and n.get("AXValue")=="report")
+    sim.snapshot(f"{sim.appearance}-banana-search-filtered")
+    sim.tap("intentional cancel",lambda n: has_id("search.cancel")(n) or has_label("Cancel")(n))
+    sim.wait("original chat list reachable",SEARCH_OPEN)
+
+
 def grant_photo_access(sim):
     # iOS presents this prompt in SpringBoard, outside Telegram's own window.
     x, y, width, height = frame(sim.wait("system photo access prompt", ALLOW_PHOTOS))
@@ -1495,6 +1748,11 @@ SIGNED_IN_TESTS = (
     (chat_folders, "chats-folders"),
     (unread_folder_search_navigation, "chats-folders"),
     (bookmark_facets_and_jump, None),
+    (simple_settings_roundtrip, None),
+    (reply_later_preserves_draft, None),
+    (banana_search_explicit_filter, "chats"),
+    (quick_reply_draft_only, None),
+    (focus_queue_filters, None),
     (mini_app_navigation, "chat:user:1001:mini-app"),
     (local_channel_news, "local-news"),
     (news_feed, "chats"),
@@ -1709,7 +1967,7 @@ def main():
                         if disposable:
                             sim.reset_test_keychain(appearance)
                         sim.seed()
-                    elif test in (composer, automatic_ai_composer, composer_paste, cold_peer_drafts, unread_folder_search_navigation, bookmark_facets_and_jump):
+                    elif test in (composer, automatic_ai_composer, composer_paste, cold_peer_drafts, unread_folder_search_navigation, bookmark_facets_and_jump, simple_settings_roundtrip, reply_later_preserves_draft, banana_search_explicit_filter, quick_reply_draft_only, focus_queue_filters):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
                     record_result(run_signed_in(sim, test, appearance, screen, disposable, args.output))

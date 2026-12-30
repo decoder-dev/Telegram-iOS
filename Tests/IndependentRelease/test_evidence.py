@@ -27,9 +27,15 @@ def example(suite):
                 files["screens/"+stem+".png"] = PNG
                 files["traits/"+stem+".json"] = json.dumps(dict(screen=screen, renderedThemeIndex=i,
                                                                width=390, height=844)).encode()
-    if suite == "release":
+    if suite in ("release","ux-next"):
         for a in ("light", "dark"):
             for name in ("cold-draft-1001","cold-draft-1002","individual-chat-cold-lock","unread-contacts","bookmark-facets-intersection","bookmark-jump-target"):
+                files["interactions/"+a+"-"+name+".png"] = PNG
+    if suite == "ux-next":
+        for a in ("light","dark"):
+            for name in ("simple-settings-hub","simple-settings-restored","reply-later-bookmark","reply-later-done",
+                         "banana-search-literal","banana-search-filtered","quick-reply-draft","quick-reply-removed",
+                         "focus-unread","focus-drafts"):
                 files["interactions/"+a+"-"+name+".png"] = PNG
     return files
 
@@ -39,11 +45,20 @@ class EvidenceTests(unittest.TestCase):
         return check(lambda name,n:files[name][:n],SHA,suite)
 
     def test_separate_diagnostics_and_release_matrices(self):
-        for scope, n in (("round",2),("baseline",75),("release",81)):
+        for scope, n in (("round",2),("baseline",75),("release",81),("ux-next",91)):
             with self.subTest(scope=scope):
                 self.assertEqual(len(names_for(scope)),n)
                 self.assertEqual(self.inspect(example(scope),scope),[])
         self.assertTrue(names_for("round").isdisjoint(names_for("release")))
+
+    def test_ux_next_requires_new_cases_without_changing_prior_81_scope(self):
+        self.assertLess(names_for("release"), names_for("ux-next"))
+        self.assertEqual(len(names_for("release")),81)
+        old=example("release")
+        self.assertNotEqual(self.inspect(old,"ux-next"),[])
+        new=example("ux-next")
+        del new["interactions/light-quick-reply-draft.png"]
+        self.assertTrue(any("light-quick-reply-draft" in issue for issue in self.inspect(new,"ux-next")))
 
     def test_rejects_old_sha_and_partial_workflow_despite_green_cases(self):
         files = example("release"); files.update({"commit.txt":b"0"*40,"status.txt":b"stage=interactions\nstatus=1\n"})

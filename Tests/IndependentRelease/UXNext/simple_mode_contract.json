@@ -1,0 +1,11 @@
+{
+  "title": "Frozen simple mode presentation/state contract",
+  "fixtures": {"accountA": 1001, "accountB": 1002, "sentinelUnrelatedPreferences": {"font": 22, "theme": "halloween", "archiveLock": true}},
+  "expectations": [
+    "Simple mode off by default; explicit setting true persists for A and does not make B enabled.",
+    "Turning Simple Mode off restores previously visible advanced affordances and leaves unrelated preferences byte-for-byte unchanged.",
+    "Simple Mode only changes disclosure of hub content; core appearance/folders/search/help and privacy remain accessible, no changes to authorization, data, saved choices, theme, chat filtering or sending.",
+    "Advanced hidden content is accessible via explicit More/settings search, no destructive preference reset. Mode is reversible and independent of other account choices.",
+    "All app interactions must remain accessible by VoiceOver and at largest Dynamic Type; simplified UI is not removal of essential features."
+  ]
+}
