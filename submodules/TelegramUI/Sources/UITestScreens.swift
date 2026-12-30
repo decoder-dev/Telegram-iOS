@@ -17,7 +17,6 @@ import TelegramAnimatedStickerNode
 import AuthorizationUI
 import GiftSetupScreen
 import LocalMediaResources
-import Postbox
 import AVFoundation
 import MediaPickerUI
 #endif
@@ -194,7 +193,7 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
             let fileId: Int64 = 777399
             let resource = LocalFileMediaResource(fileId: fileId)
             context.engine.resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: bytes, synchronous: true)
-            let file = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: fileId), partialReference: nil,
+            let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.CloudFile, id: fileId), partialReference: nil,
                 resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil,
                 mimeType: "application/x-tgsticker", size: Int64(bytes.count), attributes: [.Sticker(displayText: "🎁", packReference: nil, maskData: nil), .ImageSize(size: PixelDimensions(width: 512, height: 512))], alternativeRepresentations: [])
             let gift = StarGift.Gift(id: 777399, title: nil, file: file, price: 50, convertStars: 40, availability: nil, soldOut: nil, flags: [], upgradeStars: nil, releasedBy: nil, perUserLimit: nil, lockedUntilDate: nil, auctionSlug: nil, auctionGiftsPerRound: nil, auctionStartDate: nil, upgradeVariantsCount: nil, background: nil)
