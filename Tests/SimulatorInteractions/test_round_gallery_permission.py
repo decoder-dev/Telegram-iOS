@@ -26,6 +26,13 @@ class RoundGalleryPhotoPermissionTests(unittest.TestCase):
         self.assertIsNone(qa.photo_permission_button([sheet],BUNDLE))
         self.assertIsNone(qa.photo_permission_button([tree[0],dict(sheet,children=[dict(BUTTON,enabled=False)])],BUNDLE))
 
+    def test_modern_media_cell_discriminates_stock_photos(self):
+        cell={"AXLabel":"Video","AXValue":"0:04, Dec 30, 2026","frame":{"x":0,"y":200,"width":100,"height":100}}
+        self.assertTrue(qa.synthetic_video_cell(cell))
+        self.assertFalse(qa.synthetic_video_cell(dict(cell,AXLabel="Photo")))
+        self.assertFalse(qa.synthetic_video_cell(dict(cell,AXValue="0:40, Dec 30, 2026")))
+        self.assertFalse(qa.synthetic_video_cell(dict(cell,AXValue="Recorded 0:04")))
+
     def test_grant_is_exact_disposable_app_only(self):
         with tempfile.TemporaryDirectory() as d:
             sim=Mock(udid="test-created-udid",bundle_id=BUNDLE,output=Path(d))

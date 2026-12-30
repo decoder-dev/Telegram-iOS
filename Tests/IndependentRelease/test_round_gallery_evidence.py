@@ -72,6 +72,8 @@ def fixture():
             selected=node("attachments.selected","1 Selected")
             cap(menu,[selected]);files[menu+".mp4"]=MOV
             cap(menu+"-selected",[selected]);cap(menu+"-menu",[node("round","Send as Video Message")])
+            cap(menu+"-asset",[node("","Video","0:04, Dec 30, 2026",w=100,h=100),node("","Photo","Dec 30, 2026",w=100,h=100)])
+            files[menu+"-asset-selection.json"]=json.dumps({"route":"modern-video-cell"}).encode()
             cap(menu+"-initial-end",[{**end,"AXValue":"0:04"+sep+"0"}]);cap(menu+"-preview",[player]);cap(menu+"-returned",[selected])
     return files,static
 
@@ -92,6 +94,17 @@ class RoundGalleryEvidenceTest(unittest.TestCase):
         self.assertEqual(len(result["conversion_cases"]),3)
         self.assertTrue(result["original_gallery_menu_cancel_verified"])
         self.assertFalse(result["real_network_send_verified"])
+
+    def test_native_video_identity_not_generic_stock_photo(self):
+        files,static=fixture()
+        key="interactions/cream-round-gallery-menu-cancel-asset.json"
+        changed=json.loads(files[key]);changed[0]["AXLabel"]="Photo"
+        files[key]=json.dumps(changed).encode()
+        with self.assertRaises(ValueError):self.inspect(files,static)
+        files,static=fixture()
+        changed=json.loads(files[key]);changed.append(changed[0])
+        files[key]=json.dumps(changed).encode()
+        with self.assertRaises(ValueError):self.inspect(files,static)
 
     def test_grant_receipt_exact_native_scope(self):
         files,static=fixture()

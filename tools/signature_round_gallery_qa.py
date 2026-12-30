@@ -242,19 +242,57 @@ def conversion(sim,layout,language,theme,source):
     sim.wait("fixture preview dismissed after local export",has_id(PREFIX+"player"),absent=True)
 
 
+def synthetic_video_cell(node):
+    # MediaGrid's real accessibilityItem provides kind and exact duration
+    # (followed by the date) independently of the selection hit area.
+    return (node.get("AXLabel")=="Video" and
+            str(node.get("AXValue") or "").split(", ",1)[0]=="0:04" and
+            min(frame(node)[2:])>=44)
+
+
+def visible_gallery_nodes(sim,predicate):
+    _,_,sw,sh=ux_next_viewport(sim)
+    return [n for n in descendants(sim.screen()) if predicate(n)
+            and (lambda x,y,w,h: 0<=x<x+w<=sw+1 and 0<=y<y+h<=sh+1)(*frame(n))]
+
+
 def actual_gallery_cancel(sim,theme):
     """Original attachment/gallery action smoke, no production Send tapped."""
     stem=theme+"-round-gallery-menu-cancel"
     sim.launch_screen("chat:user:1001",theme)
     sim.tap("real chat attachment",has_id("chat.attachment"))
-    # Only one known synthetic video was imported on this fresh simulator;
-    # deliberately do not import the usual welcome PNG in this lane.
+    # A new simulator has six stock photos as well as the one imported video.
+    # Never select a generic Photos item. Modern MediaGrid announces video kind
+    # and four-second length; legacy exposes checkmarks but not media type,
+    # so enter the actual native Videos smart album before selecting.
     check=has_id("attachments.select-item")
-    wait_after_photo_permission(sim,"actual gallery selectable asset",check,stem)
-    candidates=[n for n in descendants(sim.screen()) if check(n) and min(frame(n)[2:])>0]
-    if len(candidates)!=1:
-        raise AssertionError("Expected exactly one synthetic photo-library asset; refusing ambiguous media selection")
-    tap_node(sim,candidates[0])
+    wait_after_photo_permission(sim,"actual gallery selectable asset",
+                                lambda n: synthetic_video_cell(n) or check(n),stem)
+    videos=visible_gallery_nodes(sim,synthetic_video_cell)
+    if len(videos)==1:
+        sim.snapshot(stem+"-asset")
+        write_json(sim.output/(stem+"-asset-selection.json"),{"route":"modern-video-cell"})
+        x,y,w,h=frame(videos[0])
+        # Production MediaPickerMediaGridHost.tapped uses a 44pt top-right
+        # selectable corner; the cell center would open the regular viewer.
+        sim.tap_at(x+w-min(44,w)/2,y+min(44,h)/2)
+    elif len(videos)==0 and visible_gallery_nodes(sim,check):
+        title=lambda n: n.get("AXLabel")=="Recents" and n.get("role") in ("AXButton","AXHeading")
+        tap_node(sim,sim.wait("native Recents album picker",title))
+        sim.wait("native Videos smart album",has_label("Videos"))
+        sim.snapshot(stem+"-video-album")
+        sim.tap("open Videos smart album",has_label("Videos"))
+        # Wait for the true album title and its settled selection controls.
+        sim.wait("native selected Videos album title",lambda n: n.get("AXLabel")=="Videos" and n.get("role") in ("AXButton","AXHeading"))
+        time.sleep(.7)
+        candidates=visible_gallery_nodes(sim,check)
+        if len(candidates)!=1:
+            raise AssertionError("Expected exactly one selectable video in native Videos album")
+        sim.snapshot(stem+"-asset")
+        write_json(sim.output/(stem+"-asset-selection.json"),{"route":"legacy-videos-album"})
+        tap_node(sim,candidates[0])
+    else:
+        raise AssertionError("Expected exactly one actual 4-second synthetic video; refusing ambiguous selection")
     sim.wait("one selected gallery asset",lambda n: has_id("attachments.selected")(n) and has_label("1 Selected")(n))
     sim.snapshot(stem+"-selected")
     sim.tap("actual More menu",has_label("More"))

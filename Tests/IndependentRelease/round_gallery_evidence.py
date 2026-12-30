@@ -239,6 +239,18 @@ def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id
             if layout=="mobile":
                 menu=prefix+theme+"-round-gallery-menu-cancel"
                 video(menu)
+                asset=capture(menu+"-asset")
+                route=obj(menu+"-asset-selection.json")
+                if route=={"route":"modern-video-cell"}:
+                    matches=[n for n in asset if n.get("AXLabel")=="Video" and str(n.get("AXValue") or "").split(", ",1)[0]=="0:04"]
+                    if len(matches)!=1:raise ValueError("Actual unique 4-second video cell not proven")
+                    target(matches[0],viewport)
+                elif route=={"route":"legacy-videos-album"}:
+                    if not any(n.get("AXLabel")=="Videos" for n in capture(menu+"-video-album")) or not any(n.get("AXLabel")=="Videos" and n.get("role") in ("AXButton","AXHeading") for n in asset):
+                        raise ValueError("Actual Videos album route not proven")
+                    getid(asset,"attachments.select-item")
+                else:
+                    raise ValueError("No actual video-specific gallery selection proof")
                 selected=capture(menu+"-selected")
                 if getid(selected,"attachments.selected").get("AXLabel")!="1 Selected":
                     raise ValueError("Original gallery did not select only the one synthetic asset")
