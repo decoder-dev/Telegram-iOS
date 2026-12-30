@@ -1163,6 +1163,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 NSLog("[UITestFixture] completed")
                 try? Data("ok".utf8).write(to: documentsUrl.appendingPathComponent("ui-test.log"))
                 let _ = try? Data("ok".utf8).write(to: markerUrl)
+                // Native XCTest cannot read another app's sandbox marker. Mirror the same
+                // completed fixture transaction as an accessibility signal, never before completion.
+                #if targetEnvironment(simulator)
+                DispatchQueue.main.async { [weak self] in
+                    self?.window?.accessibilityIdentifier = "UITestFixture.Success"
+                }
+                #endif
             })
 
             return true

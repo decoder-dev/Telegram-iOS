@@ -29,7 +29,7 @@ def example(suite):
                                                                width=390, height=844)).encode()
     if suite == "release":
         for a in ("light", "dark"):
-            for name in ("cold-draft-1001","cold-draft-1002","individual-chat-cold-lock"):
+            for name in ("cold-draft-1001","cold-draft-1002","individual-chat-cold-lock","unread-contacts"):
                 files["interactions/"+a+"-"+name+".png"] = PNG
     return files
 
@@ -39,7 +39,7 @@ class EvidenceTests(unittest.TestCase):
         return check(lambda name,n:files[name][:n],SHA,suite)
 
     def test_separate_diagnostics_and_release_matrices(self):
-        for scope, n in (("round",2),("baseline",75),("release",77)):
+        for scope, n in (("round",2),("baseline",75),("release",79)):
             with self.subTest(scope=scope):
                 self.assertEqual(len(names_for(scope)),n)
                 self.assertEqual(self.inspect(example(scope),scope),[])

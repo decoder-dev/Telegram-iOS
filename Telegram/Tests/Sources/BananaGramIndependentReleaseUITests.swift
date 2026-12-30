@@ -20,7 +20,17 @@ final class BananaGramIndependentReleaseUITests: XCTestCase {
     private func launch(_ screen: String, fresh: Bool = false, theme: String? = nil,
                         extra: [String] = []) {
         if app.state != .notRunning { app.terminate() }
-        var args = ["--ui-test", fresh ? "--ui-test-fixture" : "--ui-test-keep-data",
+        if fresh {
+            // Seed launch returns before installing the normal signed-in root.
+            // Wait for the real transaction completion (the same point as ui-test-login.done),
+            // then terminate and reopen the isolated account. No sleeps or personal account.
+            app.launchArguments = ["--ui-test", "--ui-test-fixture"] + extra
+            app.launch()
+            XCTAssertTrue(app.windows["UITestFixture.Success"].waitForExistence(timeout: 180),
+                          "Offline fixture transaction did not finish")
+            app.terminate()
+        }
+        var args = ["--ui-test", "--ui-test-keep-data",
                     "--ui-test-screen", screen, "--ui-test-language", "en",
                     "--ui-test-skip-permission-prompts"]
         if let theme { args += ["--ui-test-theme", theme] }
@@ -102,8 +112,8 @@ final class BananaGramIndependentReleaseUITests: XCTestCase {
             requireChat(peer)
             requireDraft(own)
             let sent = element(NSPredicate(format:
-                "identifier BEGINSWITH %@ AND (label CONTAINS %@ OR label CONTAINS %@)",
-                "message.", own, other))
+                "identifier BEGINSWITH %@ AND (label CONTAINS %@ OR label CONTAINS %@ OR value CONTAINS %@ OR value CONTAINS %@)",
+                "message.", own, other, own, other))
             XCTAssertFalse(sent.exists, "An unsent draft appeared in the message history")
             capture("Cold launch: \(peer)")
         }

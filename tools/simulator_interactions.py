@@ -1246,6 +1246,44 @@ def chat_folders(sim):
     sim.tap("return to all chats", has_label("All", prefix=True))
     sim.wait("channel back in All chats", has_label("Команда BananaGram", prefix=True))
 
+def unread_folder_search_navigation(sim):
+    """Unread filter is a mode of the selected folder; search/back must not mutate it."""
+    contacts = has_label("QA Contacts", prefix=True)
+    all_tab = has_label("All", prefix=True)
+    victor = has_label("Виктор Кравцов", prefix=True)
+    team = has_label("Команда BananaGram", prefix=True)
+    clear_unread = has_label("Show All Chats")
+    sim.tap("Contacts folder", contacts)
+    sim.wait("read contact in unfiltered folder", victor)
+    sim.wait("unread contact", MARIA)
+    sim.wait("channel not in Contacts", team, absent=True, required=MARIA)
+    x, y, w, h = frame(sim.wait("Contacts folder menu", contacts))
+    sim.hold_at(x + w / 2, y + h / 2, duration=0.9)
+    sim.tap("Show Unread in Contacts", has_label("Show Unread"))
+    sim.wait("clear unread mode control", clear_unread)
+    sim.wait("read contact excluded", victor, absent=True, required=MARIA)
+    sim.wait("only contact membership respected", team, absent=True, required=MARIA)
+    sim.tap("search within unread Contacts", SEARCH_OPEN)
+    sim.tap("focus search", SEARCH_FIELD)
+    subprocess.run(["xcrun", "simctl", "pbcopy", sim.udid], input="Мария", text=True, check=True, timeout=15)
+    fx, fy, fw, fh = frame(sim.wait("focused search field", SEARCH_FIELD))
+    sim.hold_at(fx + min(60, fw / 2), fy + fh / 2)
+    sim.tap("paste exact Cyrillic query", has_label("Paste"))
+    sim.wait("search shows typed query", lambda n: SEARCH_FIELD(n) and has_text("Мария")(n))
+    sim.wait("find contact via search", MARIA)
+    sim.tap("cancel search, not unread mode", lambda n: has_id("search.cancel")(n) or has_label("Cancel")(n))
+    sim.wait("unread mode after exiting search", clear_unread)
+    sim.wait("read peer stays excluded", victor, absent=True, required=MARIA)
+    sim.snapshot(f"{sim.appearance}-unread-contacts")
+    sim.tap("All folder", all_tab)
+    sim.wait("unread mode survives folder change", clear_unread)
+    sim.wait("unread channel visible in All", team)
+    sim.wait("read contact remains hidden", victor, absent=True, required=team)
+    sim.tap("exit Show Unread mode", clear_unread)
+    sim.wait("mode closed", clear_unread, absent=True, required=team)
+    sim.wait("normal read history restored", victor)
+
+
 def grant_photo_access(sim):
     # iOS presents this prompt in SpringBoard, outside Telegram's own window.
     x, y, width, height = frame(sim.wait("system photo access prompt", ALLOW_PHOTOS))
@@ -1405,6 +1443,7 @@ SIGNED_IN_TESTS = (
     (attachment_picker, "chats"),
     (customization, "customization"),
     (chat_folders, "chats-folders"),
+    (unread_folder_search_navigation, "chats-folders"),
     (mini_app_navigation, "chat:user:1001:mini-app"),
     (local_channel_news, "local-news"),
     (news_feed, "chats"),
@@ -1619,7 +1658,7 @@ def main():
                         if disposable:
                             sim.reset_test_keychain(appearance)
                         sim.seed()
-                    elif test in (composer, automatic_ai_composer, composer_paste, cold_peer_drafts):
+                    elif test in (composer, automatic_ai_composer, composer_paste, cold_peer_drafts, unread_folder_search_navigation):
                         # These scenarios depend on the absence of a saved draft.
                         sim.seed()
                     record_result(run_signed_in(sim, test, appearance, screen, disposable, args.output))
