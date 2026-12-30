@@ -2318,6 +2318,7 @@ def signature_constrained_composer(sim):
             before=sim.wait("active composer",INPUT).get("AXValue") or ""
             sim.type_append(INPUT,draft)
             expected=before+draft
+            sim.wait("exact unsent draft before menu",lambda n: INPUT(n) and n.get("AXValue")==expected)
             # Verify typing didn't dismiss the actual constrained keyboard.
             try:
                 wait_for_keyboard(sim,"software keyboard still present after typing")
@@ -2345,8 +2346,6 @@ def signature_constrained_composer(sim):
                 sim.snapshot(stem+"-editor")
                 record["status"]="direct-and-menu" if editor_nodes else "fallback-menu"
                 # This fixture is disposable; don't commit the draft or send.
-                if not expected.endswith(draft):
-                    raise AssertionError("Unexpected draft")
     (sim.output/"constrained-composer.json").write_text(json.dumps(record),encoding="utf-8")
 
 

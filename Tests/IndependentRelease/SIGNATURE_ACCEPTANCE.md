@@ -68,3 +68,12 @@ happens use the dedicated uncapped paired Mac runner, or stage both independentl
 built test bundles for measurement on one Mac. Do not compare samples from
 different hosts within a class. These workflows are capture-only; all prior
 normalization/evidence requirements still apply and a timeout is NOT VERIFIED.
+
+The narrow Signature layout case now also attempts the actual landscape keyboard
+and direct attachment/AI geometry, plus real Send long-press → Rewrite with AI →
+Editor. The aggregate requires the native screenshot/AX branch and exposes
+`constrainedComposer`: `fallback-menu` verifies the hidden direct control with
+actual accessible menu; `direct-and-menu` verifies only available direct/menu
+paths (fallback not reproduced); `orientation-not-reproduced` or
+`keyboard-not-reproduced` explicitly remain unverified fallback. These do not
+constitute physical VoiceOver verification. No extra case replaces baseline QA.

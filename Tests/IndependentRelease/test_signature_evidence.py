@@ -44,7 +44,7 @@ def fixture():
         out[stem+"-dialogue.png"]=PNG;out[stem+"-dialogue.json"]=ax(["chat.title","chat.pinned","chat.input"])
         if layout=="narrow":
             out[prefix+"interactions/constrained-composer.json"]=json.dumps(dict(screen="chat:user:1001:ai-composer",width=844,height=390,status="fallback-menu",directEditorVisible=False)).encode()
-            out[stem+"-constrained.png"]=PNG;out[stem+"-constrained.json"]=ax(["chat.attachment"])
+            out[stem+"-constrained.png"]=PNG;out[stem+"-constrained.json"]=json.dumps([dict(AXIdentifier="chat.attachment",frame=dict(x=0,y=0,width=44,height=44)),dict(AXLabel="q",frame=dict(x=0,y=200,width=44,height=44))]).encode()
             for stage,label in (("menu","Rewrite with AI"),("editor","Fix")):
                 out[stem+"-constrained-"+stage+".png"]=PNG
                 out[stem+"-constrained-"+stage+".json"]=json.dumps([dict(AXLabel=label,frame=dict(x=0,y=0,width=44,height=44))]).encode()

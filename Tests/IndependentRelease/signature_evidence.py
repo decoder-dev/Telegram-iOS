@@ -172,6 +172,13 @@ def inspect_signature(paths, commit, sums, ids):
                                        all(type((n.get("frame") or {}).get(k)) in (float,int) and (n["frame"])[k]>=44 for k in ("width","height")) for n in nodes)
                         if not target("chat.attachment") or (state=="direct-and-menu" and not target("chat.ai-editor")):
                             issues.append("invalid constrained native accessibility targets")
+                        actual_editor=any("chat.ai-editor" in (n.get("AXIdentifier"),n.get("AXUniqueId")) and
+                                          all(type((n.get("frame") or {}).get(k)) in (float,int) and n["frame"][k]>0 for k in ("width","height")) for n in nodes)
+                        actual_keyboard=any(str(n.get("AXLabel","")).lower()=="q" and type((n.get("frame") or {}).get("y")) in (int,float) and
+                                            type((n.get("frame") or {}).get("height")) in (int,float) and
+                                            0<n["frame"]["y"]<n["frame"]["y"]+n["frame"]["height"]<=bounds[1] for n in nodes)
+                        if actual_editor!=(state=="direct-and-menu") or not actual_keyboard:
+                            issues.append("constrained composer AX did not prove keyboard and expected editor presence")
                         shot(stem+"-menu.png");ax(stem+"-menu.json")
                         if not any(n.get("AXLabel")=="Rewrite with AI" for n in descendants(report(stem+"-menu.json"))):
                             issues.append("missing actual rewrite menu label")
