@@ -174,6 +174,20 @@ public struct ForkMessageBookmark: Codable, Equatable {
     }
 }
 
+/// Marking a message for a later reply is a single state transition. Existing
+/// tags, identity and creation date are retained; no draft or send is performed.
+public func bananaBookmarkMarkForLater(_ items: [ForkMessageBookmark], bookmark: ForkMessageBookmark) -> [ForkMessageBookmark] {
+    var updated = items
+    if let index = updated.firstIndex(where: { $0.identity == bookmark.identity }) {
+        updated[index].readingState = .later
+    } else {
+        var marked = bookmark
+        marked.readingState = .later
+        updated.insert(marked, at: 0)
+    }
+    return updated
+}
+
 public enum ForkMessageBookmarks {
     private static let store = BananaAccountListStore<ForkMessageBookmark>(keyPrefix: "ForkExtras.messageBookmarks")
 
@@ -193,6 +207,13 @@ public enum ForkMessageBookmarks {
             bookmark.readingState = items.first(where: { $0.identity == bookmark.identity })?.readingState
             items.removeAll(where: { $0.identity == bookmark.identity })
             items.insert(bookmark, at: 0)
+        }
+    }
+
+    /// One write against this account's existing bookmark list.
+    public static func markForLater(accountPeerId: EnginePeer.Id, _ bookmark: ForkMessageBookmark) {
+        self.store.update(accountPeerId: accountPeerId) { items in
+            items = bananaBookmarkMarkForLater(items, bookmark: bookmark)
         }
     }
 

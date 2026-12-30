@@ -2193,9 +2193,35 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 bookmarkTitle = extrasMenuIsRussian ? "В закладки" : "Bookmark"
             }
             let bookmarkChatTitle = message.peers[message.id.peerId].flatMap { EnginePeer($0).displayTitle(strings: chatPresentationInterfaceState.strings, displayOrder: context.sharedContext.currentPresentationData.with { $0 }.nameDisplayOrder) } ?? ""
-            let bookmarkSnippet = String(message.text.prefix(120))
+            // A saved preview should not reveal text that remains hidden in a spoiler.
+            let hasSpoiler = message.attributes.contains { attribute in
+                guard let entities = attribute as? TextEntitiesMessageAttribute else { return false }
+                return entities.entities.contains(where: { $0.type == .Spoiler })
+            }
+            let bookmarkSnippet = hasSpoiler ? "•••" : String(message.text.prefix(120))
             let bookmarkThreadId = message.threadId
             let bookmarkDate = message.timestamp
+            let markedForLater = existingBookmark?.readingState == .later
+            actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.bookmarks, text: markedForLater ? (extrasMenuIsRussian ? "Ответ обработан" : "Mark Done") : (extrasMenuIsRussian ? "Ответить позже" : "Reply Later"), icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Fave"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                f(.dismissWithoutContent)
+                if markedForLater, let existingBookmark {
+                    ForkMessageBookmarks.setReadingState(accountPeerId: accountPeerId, identity: existingBookmark.identity, state: .done)
+                } else {
+                    ForkMessageBookmarks.markForLater(accountPeerId: accountPeerId, ForkMessageBookmark(
+                        peerId: messagePeerId,
+                        threadId: bookmarkThreadId,
+                        messageNamespace: message.id.namespace,
+                        messageId: message.id.id,
+                        chatTitle: bookmarkChatTitle,
+                        snippet: bookmarkSnippet,
+                        tags: [],
+                        messageDate: bookmarkDate,
+                        createdAt: Int32(clamping: Int(Date().timeIntervalSince1970))
+                    ))
+                }
+            })))
             actions.append(.action(ContextMenuActionItem(id: ForkMessageMenuItem.bookmarks, text: bookmarkTitle, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Fave"), color: theme.actionSheet.primaryTextColor)
             }, action: { _, f in
