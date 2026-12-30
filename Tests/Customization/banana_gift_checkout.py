@@ -106,6 +106,72 @@ var (confirmed, confirmedId) = submitted()
 confirmed.finish(id: confirmedId, .confirmed)
 precondition(confirmed.stage == .sent)
 precondition(!confirmed.beginConfirmation(action: .send))
+precondition(confirmed.previewStatus(isSelf: false) == .sent)
+precondition(confirmed.previewStatus(isSelf: true) == .purchased)
+precondition(verification.previewStatus(isSelf: false) == .notConfirmed)
+precondition(unknown.previewStatus(isSelf: false) == .notConfirmed)
+precondition(P().previewStatus(isSelf: false) == .notSent)
+var (waiting, waitingId) = submitted()
+precondition(waiting.previewStatus(isSelf: false) == .processing)
+precondition(!waiting.allowLeavingAfterWait(id: UUID()))
+precondition(waiting.allowLeavingAfterWait(id: waitingId))
+precondition(waiting.stage == .waitingForResult && waiting.attemptId == waitingId)
+precondition(waiting.previewStatus(isSelf: false) == .processing)
+precondition(!waiting.allowLeavingAfterWait(id: waitingId))
+waiting.cancelBeforeSubmission()
+precondition(waiting.isAwaitingResult(id: waitingId))
+precondition(!waiting.beginConfirmation(action: .send))
+precondition(!waiting.submit(id: waitingId, action: .send, snapshotMatches: true, visibleAuthorizedContext: true, invoiceMatches: true))
+waiting.finish(id: waitingId, .confirmed)
+precondition(waiting.previewStatus(isSelf: false) == .sent)
+var (lateUnknown, lateUnknownId) = submitted()
+precondition(lateUnknown.allowLeavingAfterWait(id: lateUnknownId))
+lateUnknown.finish(id: lateUnknownId, .ambiguous)
+precondition(lateUnknown.stage == .unconfirmed && lateUnknown.previewStatus(isSelf: false) == .notConfirmed)
+typealias Ledger = BananaGiftPendingLedger
+var ledger = Ledger()
+let key = Ledger.Key(account: 1, recipient: 2, item: "gift:50", price: 50, currency: "XTR")
+let id1 = UUID()
+let id2 = UUID()
+precondition(ledger.reserve(key: key, id: id1))
+precondition(ledger.pending(for: key)?.id == id1)
+precondition(!ledger.reserve(key: key, id: id2))
+let changedPrice = Ledger.Key(account: 1, recipient: 2, item: "gift:50", price: 70, currency: "XTR")
+let changedPayment = Ledger.Key(account: 1, recipient: 2, item: "gift:50", price: 50, currency: "USD")
+precondition(!ledger.reserve(key: changedPrice, id: id2))
+precondition(!ledger.reserve(key: changedPayment, id: id2))
+precondition(!ledger.acknowledge(key: key, id: id1))
+precondition(!ledger.resolve(key: key, id: id2))
+precondition(ledger.pending(for: key)?.status == .inFlight)
+let otherAccount = Ledger.Key(account: 3, recipient: 2, item: "gift:50", price: 50, currency: "XTR")
+let otherRecipient = Ledger.Key(account: 1, recipient: 3, item: "gift:50", price: 50, currency: "XTR")
+let otherGift = Ledger.Key(account: 1, recipient: 2, item: "gift:51", price: 50, currency: "XTR")
+precondition(ledger.reserve(key: otherAccount, id: UUID()))
+precondition(ledger.reserve(key: otherRecipient, id: UUID()))
+precondition(ledger.reserve(key: otherGift, id: UUID()))
+precondition(ledger.markUnconfirmed(key: key, id: id1))
+precondition(!ledger.markUnconfirmed(key: key, id: id1))
+precondition(!ledger.reserve(key: changedPrice, id: id2))
+precondition(!ledger.acknowledge(key: key, id: id2))
+precondition(ledger.acknowledge(key: key, id: id1))
+precondition(ledger.reserve(key: key, id: id2))
+precondition(!ledger.resolve(key: key, id: id1))
+precondition(ledger.resolve(key: key, id: id2))
+precondition(ledger.pending(for: key) == nil)
+var capped = Ledger()
+for i in 0..<64 {
+    precondition(capped.reserve(key: Ledger.Key(account: 1, recipient: 1, item: String(i), price: 50, currency: "XTR"), id: UUID()))
+}
+precondition(!capped.hasCapacity)
+precondition(!capped.reserve(key: Ledger.Key(account: 1, recipient: 1, item: "65", price: 50, currency: "XTR"), id: UUID()))
+precondition(capped.pending(for: Ledger.Key(account: 1, recipient: 1, item: "0", price: 50, currency: "XTR")) != nil)
+precondition(BananaGiftCheckoutCopy.previewStatus(.purchasedNotDelivered, "en").contains("delivery not confirmed"))
+precondition(BananaGiftCheckoutCopy.previewStatus(.notSent, "en") == "Not sent yet")
+precondition(BananaGiftCheckoutCopy.previewStatus(.processing, "en") != "Not sent yet")
+precondition(BananaGiftCheckoutCopy.previewStatus(.notConfirmed, "en") != "Not sent yet")
+precondition(BananaGiftCheckoutCopy.previewStatus(.sent, "en") == "Gift sent")
+precondition(BananaGiftCheckoutCopy.previewStatus(.previousProcessing, "en").contains("Previous"))
+precondition(BananaGiftCheckoutCopy.previewStatus(.previousNotConfirmed, "en").contains("Previous"))
 struct Snapshot: Equatable {
     var account: Int
     var recipient: Int
@@ -166,6 +232,13 @@ preview = read("submodules/TelegramUI/Components/Gifts/GiftSetupScreen/Sources/C
 fixture_src = read("submodules/TelegramUI/Sources/UITestScreens.swift")
 shared = read("submodules/TelegramUI/Sources/SharedAccountContext.swift")
 assert "entryAttributes.isGiftSetupPreview = isPreview && isGiftSetupPreview" in shared
+assert "entryAttributes.giftSetupPreviewStatus = entryAttributes.isGiftSetupPreview ? giftSetupPreviewStatus : nil" in shared
+assert "giftSetupPreviewStatus: item.giftSetupPreviewStatus" in preview
+assert "item.attributes.giftSetupPreviewStatus ?? BananaGiftCheckoutCopy.notSent" in gift
+assert "string: giftSetupStatus" in gift
+assert "strongSelf.labelNode.accessibilityLabel = giftSetupStatus" in gift
+assert "giftSetupPreviewStatus: giftPreviewStatusText" in setup
+assert 'introContentView.accessibilityLabel = BananaGiftCheckoutCopy.title(language) + ". " + giftPreviewStatusText' in setup
 assert "item.presentationData.isPreview && item.attributes.isGiftSetupPreview" in gift
 assert "BananaGiftCheckoutCopy.notSent(item.presentationData.strings.baseLanguageCode)" in gift
 assert "buttonTitle = \"\"" in gift[gift.index("Never render a fabricated sent"):gift.index("} else if isGiftMessageComposerPreview")]
@@ -213,7 +286,30 @@ assert "case .done:" in send and "checkoutPolicy.finish(id: attemptId, .confirme
 assert "case .externalVerificationRequired:" in send and "checkoutPolicy.finish(id: attemptId, .verificationRequired)" in send
 assert "checkoutPolicy.finish(id: attemptId, .ambiguous)" in send
 assert "checkoutPolicy.finish(id: attemptId, .definiteFailure)" in send
-assert "self.checkoutPolicy.stage == .submitted" in send
+assert "self.checkoutPolicy.isAwaitingResult(id: attemptId)" in send
+assert "GiftSetupPendingRegistry.reserve(key: pendingKey, id: attemptId)" in send
+assert "GiftSetupPendingRegistry.resolve(key: pendingKey, id: attemptId)" in send
+assert "GiftSetupPendingRegistry.markUnconfirmed(key: pendingKey, id: attemptId)" in send
+assert "guard !wasWaitingForResult, self.isCurrentVisibleCheckout" in send
+assert "self.startPaymentWaitTimer(attemptId: attemptId)" in send
+assert "SwiftSignalKit.Timer(timeout: 30.0, repeat: false" in setup
+assert "self.checkoutPolicy.allowLeavingAfterWait(id: attemptId)" in setup
+assert "return self.checkoutPolicy.stage == .submitted" in setup
+assert "case .waitingForResult:" in setup
+assert "BananaGiftCheckoutCopy.longWait(language)" in setup
+assert "self.checkoutPolicy.previewStatus(isSelf:" in setup
+assert "if self.storePurchaseFinished { return .purchasedNotDelivered }" in setup
+store = setup[setup.index("private func proceedWithPremiumGift()"):setup.index("private func presentGiftCheckoutError(")]
+assert "case .purchased = status" in store
+assert "GiftSetupPendingRegistry.markUnconfirmed(key: pendingKey, id: storePreparationId)" in store
+assert "hintPlayNextOutgoingGift" not in store
+assert "completion()" not in store
+assert "setViewControllers(" not in store
+assert "ConfettiView" not in store
+review = setup[setup.index("private func reviewPreviousPayment("):setup.index("private func startPaymentWaitTimer(")]
+assert "GiftSetupPendingRegistry.acknowledge(key: entry.key, id: entry.id)" in review
+assert "sendStarsPaymentForm" not in review and "buyProduct(" not in review
+assert "self.pendingEntry() == entry" in review
 assert "self.checkoutPolicy.cancelBeforeSubmission()" in setup
 assert "UIAccessibility.isReduceMotionEnabled ? .immediate : transition" in setup
 assert "starsContext.onUpdate" not in send

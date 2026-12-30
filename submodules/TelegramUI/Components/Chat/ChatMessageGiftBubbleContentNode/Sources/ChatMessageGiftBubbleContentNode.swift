@@ -566,6 +566,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                         
             return (contentProperties, nil, CGFloat.greatestFiniteMagnitude, { [weak self] constrainedSize, position in
                 let isGiftSetupPreview = item.presentationData.isPreview && item.attributes.isGiftSetupPreview
+                let giftSetupStatus = item.attributes.giftSetupPreviewStatus ?? BananaGiftCheckoutCopy.notSent(item.presentationData.strings.baseLanguageCode)
                 let previewTheme = item.presentationData.theme.theme
                 let previewSurface = previewTheme.list.itemBlocksBackgroundColor.withAlphaComponent(1.0)
                 var giftSize = CGSize(width: 220.0, height: 240.0)
@@ -1066,7 +1067,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                     hasServiceMessage = true
                     topAttributedString = nil
                     attributedString = NSAttributedString(
-                        string: BananaGiftCheckoutCopy.notSent(item.presentationData.strings.baseLanguageCode),
+                        string: giftSetupStatus,
                         font: Font.semibold(max(13.0, floor(item.presentationData.fontSize.baseDisplaySize * 13.0 / 17.0))),
                         textColor: previewTheme.list.itemSecondaryTextColor.readableThemeColor(on: previewTheme.list.blocksBackgroundColor, minimumRatio: 4.5),
                         paragraphAlignment: .center
@@ -1524,7 +1525,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                             strongSelf.labelNode.frame = labelFrame
                             if isGiftSetupPreview {
                                 strongSelf.labelNode.isAccessibilityElement = true
-                                strongSelf.labelNode.accessibilityLabel = BananaGiftCheckoutCopy.notSent(item.presentationData.strings.baseLanguageCode)
+                                strongSelf.labelNode.accessibilityLabel = giftSetupStatus
                                 strongSelf.labelNode.accessibilityIdentifier = "gift.preview.status"
                             }
                             

@@ -40,6 +40,7 @@ final class ChatGiftPreviewItem: ListViewItem, ItemListItem, ListItemComponentAd
     let contentHeight: CGFloat
     let maximumBubbleBottom: CGFloat?
     let isGiftSetupPreview: Bool
+    let giftSetupPreviewStatus: String?
     let action: (() -> Void)?
     let activateInput: (() -> Void)?
     
@@ -65,6 +66,7 @@ final class ChatGiftPreviewItem: ListViewItem, ItemListItem, ListItemComponentAd
         contentHeight: CGFloat = 370.0,
         maximumBubbleBottom: CGFloat? = nil,
         isGiftSetupPreview: Bool = false,
+        giftSetupPreviewStatus: String? = nil,
         action: (() -> Void)? = nil,
         activateInput: (() -> Void)? = nil
     ) {
@@ -89,6 +91,7 @@ final class ChatGiftPreviewItem: ListViewItem, ItemListItem, ListItemComponentAd
         self.contentHeight = contentHeight
         self.maximumBubbleBottom = maximumBubbleBottom
         self.isGiftSetupPreview = isGiftSetupPreview
+        self.giftSetupPreviewStatus = giftSetupPreviewStatus
         self.action = action
         self.activateInput = activateInput
     }
@@ -179,7 +182,7 @@ final class ChatGiftPreviewItem: ListViewItem, ItemListItem, ListItemComponentAd
         if lhs.contentHeight != rhs.contentHeight {
             return false
         }
-        if lhs.maximumBubbleBottom != rhs.maximumBubbleBottom || lhs.isGiftSetupPreview != rhs.isGiftSetupPreview {
+        if lhs.maximumBubbleBottom != rhs.maximumBubbleBottom || lhs.isGiftSetupPreview != rhs.isGiftSetupPreview || lhs.giftSetupPreviewStatus != rhs.giftSetupPreviewStatus {
             return false
         }
         if (lhs.action == nil) != (rhs.action == nil) {
@@ -315,7 +318,7 @@ final class ChatGiftPreviewItemNode: ListViewItemNode {
                 let message = EngineRawMessage(stableId: 1, stableVersion: 0, id: EngineMessage.Id(peerId: chatPeerId, namespace: 0, id: 1), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 66000, flags: messageFlags, tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: peers[authorPeerId], text: "", attributes: [], media: media, peers: peers, associatedMessages: messages, associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
                 items.append(item.context.sharedContext.makeChatMessagePreviewItem(context: item.context, messages: [EngineMessage(message)], theme: item.componentTheme, strings: item.strings, wallpaper: item.wallpaper, fontSize: item.fontSize, chatBubbleCorners: item.chatBubbleCorners, dateTimeFormat: item.dateTimeFormat, nameOrder: item.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: item.action.map { action in
                     return { _ in action() }
-                }, clickThroughMessage: nil, backgroundNode: currentBackgroundNode, availableReactions: nil, accountPeer: item.action == nil ? nil : peers[authorPeerId].flatMap(EnginePeer.init), isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: item.action != nil, activateGiftMessageInput: item.activateInput, isGiftSetupPreview: item.isGiftSetupPreview))
+                }, clickThroughMessage: nil, backgroundNode: currentBackgroundNode, availableReactions: nil, accountPeer: item.action == nil ? nil : peers[authorPeerId].flatMap(EnginePeer.init), isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: item.action != nil, activateGiftMessageInput: item.activateInput, isGiftSetupPreview: item.isGiftSetupPreview, giftSetupPreviewStatus: item.giftSetupPreviewStatus))
             }
             
             var nodes: [ListViewItemNode] = []

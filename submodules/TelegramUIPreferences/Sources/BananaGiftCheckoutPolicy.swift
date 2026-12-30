@@ -20,10 +20,22 @@ public struct BananaGiftCheckoutPolicy {
         case confirming
         case preparing
         case submitted
+        case waitingForResult
         case sent
         case verificationRequired
         case unconfirmed
     }
+    public enum PreviewStatus: Equatable {
+        case notSent
+        case processing
+        case notConfirmed
+        case previousProcessing
+        case previousNotConfirmed
+        case sent
+        case purchased
+        case purchasedNotDelivered
+    }
+
     public enum PaymentResult {
         case confirmed
         case verificationRequired
@@ -117,8 +129,28 @@ public struct BananaGiftCheckoutPolicy {
         return true
     }
 
+    public func isAwaitingResult(id: UUID) -> Bool {
+        return (stage == .submitted || stage == .waitingForResult) && attemptId == id
+    }
+
+    /// The authorized request is still live. The sheet may be dismissed, not retried.
+    @discardableResult public mutating func allowLeavingAfterWait(id: UUID) -> Bool {
+        guard stage == .submitted, attemptId == id else { return false }
+        stage = .waitingForResult
+        return true
+    }
+
+    public func previewStatus(isSelf: Bool) -> PreviewStatus {
+        switch stage {
+        case .idle, .topUp, .confirming, .preparing: return .notSent
+        case .submitted, .waitingForResult: return .processing
+        case .verificationRequired, .unconfirmed: return .notConfirmed
+        case .sent: return isSelf ? .purchased : .sent
+        }
+    }
+
     public mutating func finish(id: UUID, _ result: PaymentResult) {
-        guard stage == .submitted, attemptId == id else { return }
+        guard isAwaitingResult(id: id) else { return }
         attemptId = nil
         switch result {
         case .confirmed: stage = .sent
@@ -130,12 +162,100 @@ public struct BananaGiftCheckoutPolicy {
 
 }
 
+/// Process-memory guard. No message text, entity data, display names or persistent
+/// records. The same account/recipient/gift cannot be charged again while its
+/// previous result is unresolved (even if the price or payment method changes).
+public struct BananaGiftPendingLedger {
+    public struct Key: Hashable {
+        public let account: Int64
+        public let recipient: Int64
+        public let item: String
+        public let price: Int64
+        public let currency: String
+
+        public init(account: Int64, recipient: Int64, item: String, price: Int64, currency: String) {
+            self.account = account
+            self.recipient = recipient
+            self.item = item
+            self.price = price
+            self.currency = currency
+        }
+    }
+    public enum Status: Equatable { case inFlight, unconfirmed }
+    public struct Entry: Equatable {
+        public let key: Key
+        public let id: UUID
+        public var status: Status
+    }
+    private var entries: [Key: Entry] = [:]
+    public var hasCapacity: Bool { entries.count < 64 }
+    public init() {}
+
+    public func pending(for key: Key) -> Entry? {
+        return entries.values.first {
+            $0.key.account == key.account && $0.key.recipient == key.recipient && $0.key.item == key.item
+        }
+    }
+
+    @discardableResult public mutating func reserve(key: Key, id: UUID) -> Bool {
+        // Do not evict outstanding requests: bounded memory is safer than allowing a duplicate.
+        guard hasCapacity, pending(for: key) == nil else { return false }
+        entries[key] = Entry(key: key, id: id, status: .inFlight)
+        return true
+    }
+
+    @discardableResult public mutating func markUnconfirmed(key: Key, id: UUID) -> Bool {
+        guard var entry = entries[key], entry.id == id, entry.status == .inFlight else { return false }
+        entry.status = .unconfirmed
+        entries[key] = entry
+        return true
+    }
+
+    @discardableResult public mutating func resolve(key: Key, id: UUID) -> Bool {
+        guard let entry = entries[key], entry.id == id else { return false }
+        entries.removeValue(forKey: key)
+        return true
+    }
+
+    /// Only a finished request with unknown delivery may be acknowledged. A still
+    /// running request cannot be cleared by a second purchase tap.
+    @discardableResult public mutating func acknowledge(key: Key, id: UUID) -> Bool {
+        guard let entry = entries[key], entry.id == id, entry.status == .unconfirmed else { return false }
+        entries.removeValue(forKey: key)
+        return true
+    }
+}
+
 /// The fork ships its additional EN/RU phrases locally, using the active app
 /// language (rather than the system device language). No recipient data persists.
 public enum BananaGiftCheckoutCopy {
     public static func russian(_ language: String) -> Bool { language.lowercased().hasPrefix("ru") }
     public static func title(_ language: String) -> String { russian(language) ? "Предпросмотр подарка" : "Gift preview" }
     public static func notSent(_ language: String) -> String { russian(language) ? "Ещё не отправлен" : "Not sent yet" }
+    public static func previewStatus(_ status: BananaGiftCheckoutPolicy.PreviewStatus, _ language: String) -> String {
+        switch status {
+        case .notSent: return notSent(language)
+        case .processing: return russian(language) ? "Оплата обрабатывается" : "Payment processing"
+        case .notConfirmed: return russian(language) ? "Отправка не подтверждена" : "Delivery not confirmed"
+        case .previousProcessing: return russian(language) ? "Предыдущая оплата обрабатывается" : "Previous gift payment processing"
+        case .previousNotConfirmed: return russian(language) ? "Предыдущая отправка не подтверждена" : "Previous gift delivery not confirmed"
+        case .sent: return russian(language) ? "Подарок отправлен" : "Gift sent"
+        case .purchased: return russian(language) ? "Покупка подтверждена" : "Purchase confirmed"
+        case .purchasedNotDelivered: return russian(language) ? "Покупка в App Store завершена. Доставка не подтверждена." : "App Store purchase complete. Gift delivery not confirmed."
+        }
+    }
+    public static func longWait(_ language: String) -> String {
+        russian(language) ? "Оплата ещё обрабатывается. Можно закрыть экран, проверить чат и историю звёзд позже. Не отправляйте подарок повторно." : "Payment is still processing. You can close and check the chat and Stars history later. Do not send this gift again."
+    }
+    public static func closeAndCheckLater(_ language: String) -> String { russian(language) ? "Закрыть и проверить позже" : "Close and check later" }
+    public static func reviewStatus(_ language: String) -> String { russian(language) ? "Проверить статус оплаты" : "Review payment status" }
+    public static func acknowledgement(_ language: String) -> String { russian(language) ? "Я проверил историю" : "I checked history" }
+    public static func pendingLimit(_ language: String) -> String {
+        russian(language) ? "Есть неподтверждённые платежи. Проверьте историю перед новой покупкой." : "There are unresolved gift payments. Review your history before another purchase."
+    }
+    public static func reviewWarning(_ language: String) -> String {
+        russian(language) ? "Предыдущая отправка не подтверждена. Проверьте чат и историю покупок или звёзд. Повторная отправка может списать оплату снова. Подтвердите только после проверки." : "The previous delivery is not confirmed. Check the chat and purchase or Stars history. Another send may charge again. Only acknowledge after checking."
+    }
     public static func topUp(_ language: String) -> String { russian(language) ? "Пополнить баланс звёзд" : "Get more Stars" }
     public static func checkBalance(_ language: String) -> String { russian(language) ? "Проверить баланс" : "Check Stars balance" }
     public static func pending(_ language: String) -> String { russian(language) ? "Баланс обновляется. Отправка пока недоступна." : "Balance is updating. Sending is not available yet." }
