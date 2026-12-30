@@ -185,6 +185,10 @@ public protocol NavigationExpansionDestinationProviding: NavigationExpansionDest
     var expansionPath: ExpansionPath { get }
     func lendExpansionDestination(in screenView: UIView) -> NavigationExpansionDestinationLoan?
     func returnExpansionDestination()
+    /// `atTop` is the coordinator's actual outcome, also for a cancelled
+    /// interactive transition. Always restore the loan; expensive visible-page
+    /// restoration may be unnecessary when the destination was dismissed.
+    func returnExpansionDestination(atTop: Bool)
     var expansionOpenSpring: NavigationTransitionSpring? { get }
     var expansionCloseSpring: NavigationTransitionSpring? { get }
     func expansionDidLand()
@@ -195,6 +199,10 @@ public protocol NavigationExpansionDestinationProviding: NavigationExpansionDest
 }
 
 public extension NavigationExpansionDestinationProviding {
+    func returnExpansionDestination(atTop: Bool) {
+        self.returnExpansionDestination()
+    }
+
     var expansionOpenSpring: NavigationTransitionSpring? {
         return nil
     }

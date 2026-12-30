@@ -44,7 +44,11 @@ final class ProfileExpansionDestination: NavigationExpansionDestinationProviding
     }
 
     func returnExpansionDestination() {
-        (self.heldPageView ?? self.pageView)?.returnExpansionDestination()
+        self.returnExpansionDestination(atTop: true)
+    }
+
+    func returnExpansionDestination(atTop: Bool) {
+        (self.heldPageView ?? self.pageView)?.returnExpansionDestination(atTop: atTop)
         self.heldPageView = nil
     }
 }

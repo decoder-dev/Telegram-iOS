@@ -97,6 +97,7 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
     var hasStatus = true
     var lends = 0
     var returns = 0
+    var returnOutcomes: [Bool] = []
     private(set) weak var top: UIView?
 
     init(top: UIView) {
@@ -130,6 +131,11 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
             labels.append(NavigationExpansionLabel(view: self.statusView, textCenter: CGPoint(x: 65.0, y: 10.0), textSize: CGSize(width: 130.0, height: 20.0), screenCenter: g.labels[1].destinationCenter, coloring: .multiply([self.statusView.layer], .white), followers: self.statusFollowers))
         }
         return NavigationExpansionDestinationLoan(avatar: g.avatar, photo: g.photo, avatarView: self.avatarView, avatarRestFrame: self.path == .photo ? g.photo! : g.avatar!, labels: labels, labelColors: labels.map { _ in .white }, carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, backgroundViews: [self.background], listViews: [self.list], pageViews: self.pageViews, pageEdgeViews: self.pageEdgeViews, landingViews: self.landingViews, patternViews: [], glassTint: .purple, screenCornerRadii: self.screenCornerRadii, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0), avatarCornerFraction: self.avatarCornerFraction)
+    }
+
+    func returnExpansionDestination(atTop: Bool) {
+        self.returnOutcomes.append(atTop)
+        self.returnExpansionDestination()
     }
 
     func returnExpansionDestination() {
@@ -1277,6 +1283,24 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertEqual(source.avatarView.frame, home)
         XCTAssertTrue(source.avatarView.transform.isIdentity)
         XCTAssertEqual(source.avatarView.alpha, 1.0)
+    }
+
+    func testDestinationReturnReportsActualOutcomeAndRestoresViews() {
+        // Repeated open/back, including a cancelled push and cancelled pop.
+        // The callback must not infer the outcome from the operation.
+        for _ in 0 ..< 3 {
+            for opening in [true, false] {
+                for atTop in [true, false] {
+                    let (renderer, _, top, _, destination) = self.make(opening: opening)
+                    renderer.end(atTop: atTop)
+                    XCTAssertEqual(destination.returnOutcomes, [atTop])
+                    XCTAssertEqual(destination.returns, 1)
+                    XCTAssertTrue(destination.avatarView.superview === top)
+                    XCTAssertTrue(destination.titleView.superview === destination.home)
+                    XCTAssertTrue(destination.statusView.superview === destination.home)
+                }
+            }
+        }
     }
 
     // A destination whose bar has a button of its own where the chat has its avatar (a bot's profile page: ⋯) keeps the

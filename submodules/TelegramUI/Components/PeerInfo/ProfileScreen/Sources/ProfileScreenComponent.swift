@@ -855,6 +855,10 @@ final class ProfileScreenComponent: Component {
         private(set) var isLentToExpansion = false
         /// The loan stopped a release's motion (a settle, a stretch's or an end overscroll's return) where it was.
         private var loanStoppedHeldMotion = false
+        // A completed pop (or cancelled push) gives back the hierarchy but does
+        // not need another full page layout. If this controller is reused, the
+        // next appearance restores its layout before it is displayed.
+        private var hasOffscreenExpansionReturn = false
         /// The page's offset when its header views were lent: the header cannot follow the page while they are away, so
         /// the page waits there until they come back (as today's `contentOffsetWhenLent`).
         private var contentOffsetWhenLent: CGFloat?
@@ -1161,7 +1165,7 @@ final class ProfileScreenComponent: Component {
                 self.avatarActions = ProfileAvatarActions(context: component.context)
             }
             self.avatarActions?.controller = self.controller
-            if self.isLentToExpansion || self.rowsInMenu > 0 {
+            if self.isLentToExpansion || self.hasOffscreenExpansionReturn || self.rowsInMenu > 0 {
                 // Re-laid out when the views come back (`returnExpansionDestination`, `updateRowMenuHold`).
                 return availableSize
             }
@@ -4978,7 +4982,15 @@ final class ProfileScreenComponent: Component {
         }
 
 
-        func returnExpansionDestination() {
+        func restoreOffscreenExpansionReturnIfNeeded() {
+            guard self.hasOffscreenExpansionReturn else {
+                return
+            }
+            self.hasOffscreenExpansionReturn = false
+            self.state?.updated(transition: .immediate)
+        }
+
+        func returnExpansionDestination(atTop: Bool) {
             guard self.isLentToExpansion else {
                 return
             }
@@ -5001,14 +5013,21 @@ final class ProfileScreenComponent: Component {
             }
             self.isLentToExpansion = false
             self.contentOffsetWhenLent = nil
+            let stoppedMotion = self.loanStoppedHeldMotion
+            self.loanStoppedHeldMotion = false
+            // The renderer has already decided where navigation ended. Keep
+            // the restored views, but do not rebuild the offscreen profile,
+            // start its scroll spring, or land its gift animation on the chat.
+            self.hasOffscreenExpansionReturn = !atTop
+            guard atTop else {
+                return
+            }
             self.state?.updated(transition: .immediate)
             // The expansion has landed: the live orbit takes over in the next turn, after this layout (about 100 ms on K2,
             // debug), which the gifts' bake plays through on the render server (`ProfileOrbitIntro.landsOnReturn`).
             DispatchQueue.main.async { [weak self] in
                 self?.controller?.landOrbitIntro()
             }
-            let stoppedMotion = self.loanStoppedHeldMotion
-            self.loanStoppedHeldMotion = false
             self.core.resumeMotionAfterLoan(stoppedMotion: stoppedMotion)
         }
 

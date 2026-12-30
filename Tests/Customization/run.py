@@ -79,3 +79,5 @@ subprocess.run([sys.executable, str(root / 'Tests/Customization/action_sheet_lay
 subprocess.run([sys.executable, str(root / 'Tests/Customization/media_placeholder.py')], check=True)
 
 subprocess.run([sys.executable, str(root / "Tests/Customization/profile_saved_scroll.py")], check=True)
+
+subprocess.run([sys.executable, str(root / "Tests/Customization/profile_pop_lifecycle.py")], check=True)

@@ -1061,7 +1061,7 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             self.source.returnExpansionSource()
         }
         if self.destinationLoan != nil {
-            self.destination.returnExpansionDestination()
+            self.destination.returnExpansionDestination(atTop: atTop)
         }
         self.sourceLoan = nil
         self.destinationLoan = nil

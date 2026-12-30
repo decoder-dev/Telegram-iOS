@@ -618,6 +618,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     /// Between `viewWillDisappear` and the next appearance (a swipe back holding the push, an expansion's close): no intro
     /// starts, and the open's hand-off timer leaves the landing to `viewDidAppear`.
     private var isDisappearing = false
+    private var needsGiftOrbitsUpdateOnAppearance = false
 
     /// The open looks landed (its hand-off time, `viewDidAppear` at the latest, or the chat-title expansion returning the
     /// page): the live orbit takes over from the baked spring. Once; `relayout` false when the caller lays the page out
@@ -732,6 +733,13 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     /// The gifts or their intro changed: the orbits view alone takes them, else (no orbits view or no pass yet) the page
     /// lays out.
     private func updateGiftOrbits() {
+        // Keep incoming model changes, but do not rebuild decorative views
+        // while a navigation transition is taking this page off screen.
+        guard !self.isDisappearing else {
+            self.needsGiftOrbitsUpdateOnAppearance = true
+            return
+        }
+        self.needsGiftOrbitsUpdateOnAppearance = false
         #if DEBUG
         let start = CACurrentMediaTime()
         #endif
@@ -994,6 +1002,9 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         self.isDisappearing = true
+        // Pause only the decorative orbit and music visualization, not the
+        // shared player or the native avatar/navigation transition.
+        self.pageView?.setGiftOrbitsVisible(false)
         self.dismissAllTooltips()
     }
 
@@ -1005,6 +1016,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         }
         #endif
         self.isDisappearing = false
+        self.pageView?.restoreOffscreenExpansionReturnIfNeeded()
         // The gifts' orbits move while the page is on screen (slice 8a).
         self.pageView?.setGiftOrbitsVisible(true)
         // The gifts spring in with the push (`startOrbitIntro`); a chat-title expansion's loan, in this same turn, starts
@@ -1087,6 +1099,9 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         self.refreshPersonalChannelsIfNeeded()
+        if self.needsGiftOrbitsUpdateOnAppearance {
+            self.updateGiftOrbits()
+        }
         // The chat-title expansion's intro waits for the page's return (`ProfileOrbitIntro.landsOnReturn`).
         if !(self.orbitIntro.landsOnReturn && self.pageView?.isLentToExpansion == true) {
             self.landOrbitIntro()
