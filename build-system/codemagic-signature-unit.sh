@@ -49,4 +49,23 @@ if not re.search(r"Test Case ['\"].*SmartShelfProtectionTests[ .][Tt]?estCachedR
 if not re.search(r"Executed 1 test[s]?, with 0 failures", log):
     raise SystemExit("Missing exact one-test, zero-failure XCTest summary")
 PY
+stage=renderer-test
+python3 -u build-system/Make/Make.py --overrideXcodeVersion \
+    --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
+    --cacheDir="$cache" --bazelArguments="--test_output=all" \
+    test --configurationPath=build-system/sideload-configuration.json \
+    --disableProvisioningProfiles \
+    --target=//submodules/TelegramUI/Components/NavigationExpansionTransition:NavigationExpansionTransitionTests \
+    --testFilter=NavigationExpansionRendererTests/testDestinationReturnReportsActualOutcomeAndRestoresViews 2>&1 | tee "$out/renderer-unit.log"
+renderer_dir=bazel-testlogs/submodules/TelegramUI/Components/NavigationExpansionTransition/NavigationExpansionTransitionTests
+cp -R "$renderer_dir" "$out/renderer-bazel-testlogs"
+python3 - "$out/renderer-bazel-testlogs/test.log" <<'PYRENDERER'
+from pathlib import Path
+import re,sys
+log=Path(sys.argv[1]).read_text(errors="replace")
+if not re.search(r"Test Case ['\"].*NavigationExpansionRendererTests[ .]testDestinationReturnReportsActualOutcomeAndRestoresViews\]?[\"'] passed",log):
+    raise SystemExit("Actual profile expansion renderer lifecycle XCTest method pass absent")
+if not re.search(r"Executed 1 test[s]?, with 0 failures",log):
+    raise SystemExit("Missing exact one-test, zero-failure renderer XCTest summary")
+PYRENDERER
 stage=complete

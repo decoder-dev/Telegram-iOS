@@ -143,7 +143,21 @@ def verify(archive,commit,digest,build_id,static_archive,static_digest,static_id
             returned=capture("-saved-return");after=capture("-return-scroll")
             again=move(returned,after,viewport)
             collapsed(capture("-expanded-return"),after,viewport)
-            summary.append(dict(layout=layout,appearance=appearance,language="ru",actual_up_ordinal_delta=delta,actual_down_ordinal_delta=reverse,actual_return_scroll_delta=again))
+            case=dict(layout=layout,appearance=appearance,language="ru",actual_up_ordinal_delta=delta,actual_down_ordinal_delta=reverse,actual_return_scroll_delta=again)
+            if layout=="narrow":
+                for i in range(1,6):
+                    chat=capture(f"-pop-{i}-chat")
+                    if avatar(chat,viewport) is not None or not any("chat.title" in (n.get("AXUniqueId"),n.get("AXIdentifier")) for n in chat):
+                        raise ValueError("Repeated actual normal pop did not return the chat")
+                    if avatar(capture(f"-pop-{i}-profile"),viewport) is None:
+                        raise ValueError("Repeated actual profile reopen missing visible avatar")
+                if avatar(capture("-edge-before"),viewport) is None or avatar(capture("-edge-return"),viewport) is None:
+                    raise ValueError("Short real edge drag did not retain profile")
+                case["actual_pop_roundtrips"]=5
+                case["short_edge_drag_retained_profile"]=True
+                case["post_pop_saved_scroll_delta"]=move(capture("-pop-saved-before"),capture("-pop-saved-after"),viewport)
+                case["animation_timing_not_verified"]=True
+            summary.append(case)
     return {"status":"VERIFIED_SAVED_PROFILE_SCROLL","commit":commit,"buildId":build_id,"cases":summary,"real_account_or_send":False}
 
 

@@ -163,6 +163,50 @@ def seed(sim):
     sim.wait_for_marker(marker,"ok",180)
 
 
+def profile_pop_reopen(sim,stem,width,height):
+    """Functional continuity only. The actual movie is reviewed for canceled motion/hitches."""
+    back=lambda n: has_label("Назад",prefix=True)(n) or has_label("Back",prefix=True)(n)
+    title=has_id("chat.title")
+    # Five genuine normal navigation round trips, without relaunch or fixture reset.
+    for i in range(1,6):
+        sim.tap("actual profile back control",back)
+        sim.wait("original chat restored after normal pop",title)
+        sim.wait("profile avatar gone after normal pop",has_id(AVATAR),absent=True,required=title)
+        snap(sim,stem+f"-pop-{i}-chat")
+        sim.tap("actual chat title reopens same contact",title)
+        sim.wait("real contact profile after normal push",has_id(AVATAR))
+        tree=snap(sim,stem+f"-pop-{i}-profile")
+        if not avatar_visible(tree,width,height):
+            raise AssertionError("Reopened profile avatar not actually visible")
+    # Deliberate short slow edge swipe should retain the real profile. AX cannot
+    # establish whether its animation began; recording review is required for
+    # interactive cancellation and smoothness, not a synthetic timing metric.
+    snap(sim,stem+"-edge-before")
+    sim.input("swipe","--start-x","3","--start-y",str(round(height*.53)),
+              "--end-x",str(round(width*.18)),"--end-y",str(round(height*.53)),
+              "--duration","0.85")
+    sim.wait("short edge gesture retains profile",has_id(AVATAR))
+    tree=snap(sim,stem+"-edge-return")
+    if not avatar_visible(tree,width,height):
+        raise AssertionError("Profile did not retain visible header after short edge swipe")
+    # The previously troublesome Saved tab must still scroll after all pops.
+    tab,tree=show_tab(sim,SAVED_TAB,width,height)
+    if not visible_rows(tree,width,height):
+        tap_node(sim,tab);tree=settled(sim)
+    for _ in range(11):
+        nxt=drag(sim,tree,width,height,True)
+        if movement(tree,nxt,width,height) is not None:
+            break
+        tree=nxt
+    else:
+        raise AssertionError("Saved history not actually scrollable after repeated opening/closing")
+    baseline=snap(sim,stem+"-pop-saved-before")
+    pinned_drag(sim,baseline,width,height,True)
+    after=snap(sim,stem+"-pop-saved-after")
+    if movement(baseline,after,width,height) is None:
+        raise AssertionError("Saved history stopped scrolling after repeated profile pops")
+
+
 def saved_profile_scroll(sim,layout,appearance):
     stem=appearance+"-saved-profile-scroll"
     started=sim.marker("ui-test-screen.started")
@@ -238,6 +282,8 @@ def saved_profile_scroll(sim,layout,appearance):
     expanded_again=snap(sim,stem+"-expanded-return")
     if not collapsed_vs(expanded_again,moved,width,height):
         raise AssertionError("Reverse drag did not return the actual expanded header")
+    if layout=="narrow":
+        profile_pop_reopen(sim,stem,width,height)
 
 
 def main():

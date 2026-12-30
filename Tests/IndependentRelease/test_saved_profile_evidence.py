@@ -33,6 +33,14 @@ def fixture():
             ("-history-down",view([18,19,20,21])),("-media",view([])),("-saved-return",view([18,19,20,21])),
             ("-return-scroll",view([14,15,16,17])),("-expanded-return",view([],320,True))):
             d[stem+suffix+".png"]=PNG;d[stem+suffix+".json"]=json.dumps(nodes).encode()
+        if layout=="narrow":
+            for i in range(1,6):
+                d[stem+f"-pop-{i}-chat.png"]=PNG
+                d[stem+f"-pop-{i}-chat.json"]=json.dumps([node("chat.title","Мария",30)]).encode()
+                d[stem+f"-pop-{i}-profile.png"]=PNG
+                d[stem+f"-pop-{i}-profile.json"]=json.dumps(view([],320,True)).encode()
+            for suffix,nodes in (("-edge-before",view([],320,True)),("-edge-return",view([],320,True)),("-pop-saved-before",view([20,21,22,23])),("-pop-saved-after",view([16,17,18,19]))):
+                d[stem+suffix+".png"]=PNG;d[stem+suffix+".json"]=json.dumps(nodes).encode()
     return d,s
 
 

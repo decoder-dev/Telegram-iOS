@@ -28,3 +28,44 @@ offscreen-only accessibility rows, wrong direction, lost scroll on tab return,
 missing XL traits or mismatched commit/runtime. Review the native recording for
 gesture continuity, no header jump and correct layout. Not evidence of any
 real account or message send.
+
+## Narrow phone profile-closing regression
+
+The narrow case now also performs five actual normal Back → original chat →
+actual title → same contact profile round trips (no fixture reset, relaunch or
+fake screen state), and one slow short left-edge drag with the profile retained.
+The archive must contain a chat screenshot/AX tree and re-opened visible avatar
+for every round trip, before/after AX for the short edge drag, and actual Saved
+history motion after returning. Review the uncut native recording for whether
+the interactive transition visibly started and canceled; merely retaining a
+profile is not proof that gesture recognizer began a transition. Likewise
+functional navigation is not proof of smooth animation or frame timing.
+
+The separate `bananagram-signature-native-unit` lane also runs the exact real
+`NavigationExpansionRendererTests/testDestinationReturnReportsActualOutcomeAndRestoresViews`
+on its existing iPhone 17 / iOS 26.5 target, in addition to the unchanged
+SmartShelfProtection test. The renderer method tests the 2 opening/closing ×
+2 actual final outcomes three times; require its actual native method pass and
+one-test/zero-failure summary independently of the protection test's original
+log and count.
+
+## Optional paired close-animation measurement
+
+Do not delay the functional release for this separate performance measurement.
+The existing XCTest performance suite measures launch/scroll/typing/search/idle,
+not this profile transition. For the profile comparison specifically, prebuild
+the exact Postbox-fix/no-pop-fix ancestor and final candidate, install each
+on the *same* disposable device/OS/host, use the same five-round-trip driver
+source bytes and same synthetic profile fixture/traits; alternate measurement
+order across repeats and let the device settle. Capture real synchronized
+Core Animation/Animation Hitches Instruments traces (`.trace`) or supported
+XCTest signpost/animation metrics, plus original native recordings and raw
+exported frame timing. Compare per-round-trip actual frame interval distribution
+(median/p95/p99), missed display intervals/hitch count, total hitch duration
+in milliseconds, and wall time between real navigation action and stable
+rendered destination when timing boundaries can be observed in native trace.
+Keep the exact runtime, refresh cadence, source, build optimization, device,
+thermal/idle settings and raw trace provenance. Recorder output PTS alone is
+not compositor frame timing; AX waits and video appearance cannot quantify
+stutter. No invented speedup/hitch threshold, no performance verdict from host
+tests or recording-only evidence.

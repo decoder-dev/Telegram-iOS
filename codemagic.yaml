@@ -121,7 +121,7 @@ workflows:
   # Real cached copy-protection XCTest on the Mac, outside screenshot shard budgets.
   bananagram-signature-native-unit:
     <<: *sim_qa
-    name: BananaGram Signature Native Protection Unit
+    name: BananaGram Signature Native Protection and Profile Renderer
     scripts:
       - name: Execute real cached-user protection XCTest
         script: bash build-system/codemagic-signature-unit.sh
