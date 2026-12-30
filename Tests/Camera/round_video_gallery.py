@@ -41,11 +41,29 @@ class RoundGalleryTests(unittest.TestCase):
         self.assertIn("session.metadata = []", preview)
         self.assertIn("session.metadataItemFilter = .forSharing()", preview)
         self.assertIn("!bananaRoundVideoHasPrivateMetadata(output)", preview)
-        self.assertIn("self.isForegroundVisible(in: host), self.validate()", preview)
+        self.assertIn("self.isExplicitSendTargetVisible(in: host), self.validate()", preview)
         self.assertIn("window.hitTest(point, with: nil)", preview)
         self.assertIn("owner.traceVisibility()", read("submodules/MediaPickerUI/Sources/MediaPickerScreen.swift"))
         self.assertIn("readableThemeColor(on: sendFill, minimumRatio: 4.5)", preview)
         self.assertIn("class BananaRoundTrimSlider: UISlider", preview)
+
+    def test_export_completion_checks_visible_viewport_not_disabled_send_target(self):
+        preview = read("submodules/MediaPickerUI/Sources/BananaRoundVideoPreview.swift")
+        visibility = preview.split("public func isForegroundVisible(in host: UIView)", 1)[1].split("private func isExplicitSendTargetVisible", 1)[0]
+        explicit = preview.split("private func isExplicitSendTargetVisible", 1)[1].split("@objc private func sendPressed", 1)[0]
+        finish = preview.split("session.exportAsynchronously", 1)[1].split("private func fail", 1)[0]
+        self.assertIn("self.scrollViewport.convert(self.scrollViewport.bounds", visibility)
+        self.assertIn("window.hitTest(point, with: nil)", visibility)
+        self.assertIn("self.cancelButton", visibility)
+        self.assertNotIn("self.sendButton", visibility)
+        self.assertIn("self.sendButton.isEnabled", explicit)
+        self.assertIn("hit === self.sendButton", explicit)
+        self.assertIn("self.isForegroundVisible(in: host)", finish)
+        self.assertNotIn("isExplicitSendTargetVisible", finish)
+        self.assertNotIn("scrollViewport.isScrollEnabled = false", preview)
+        self.assertIn("guard self.validate()", finish)
+        self.assertIn("UIAccessibility.post(notification: .announcement", finish)
+        self.assertIn("self.cancelFromGallery()", finish)
 
     def test_chat_guard_and_unsent_fixture(self):
         chat = read("submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift")

@@ -17,8 +17,12 @@
   Telegram media-message size rule and .instantRoundVideo flag are used.
   Source metadata is discarded and the sharing filter applied; the exported
   metadata keys are checked before acceptance to reject location/device/personal
-  metadata. Both the owning visible gallery and the actual foreground preview
-  hit target must still be active at encode start and result delivery.
+  metadata. The owning gallery and current foreground preview must be visible
+  at encode start and result delivery. The explicit Send control must have a
+  visible hit target at invocation; result delivery instead checks the actual
+  scroll viewport (or pinned Cancel on extreme layouts), so scrolling/text
+  reflow during export does not invalidate an already authorized send. Genuine
+  failures announce a localized reason in the foreground.
   No per-frame custom work or polling. App background, gallery dismissal,
   account changes and cancel invalidate the preview and cancel active export.
   Rejected/cancelled temporary output is removed; accepted output transfers

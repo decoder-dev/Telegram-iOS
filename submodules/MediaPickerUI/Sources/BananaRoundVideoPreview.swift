@@ -68,6 +68,7 @@ public final class BananaRoundVideoPreview: UIView {
     private var inactiveObserver: NSObjectProtocol?
     private static let maximumTrim = 59.95 // Leave one frame for encoder/timebase rounding.
     private static let maximumBytes: Int64 = 32 * 1024 * 1024
+    private let scrollViewport = UIScrollView()
     private let playerView = BananaRoundPlayerView()
     private let startSlider = BananaRoundTrimSlider()
     private let endSlider = BananaRoundTrimSlider()
@@ -107,7 +108,7 @@ public final class BananaRoundVideoPreview: UIView {
         self.accessibilityViewIsModal = true
         self.accessibilityIdentifier = "banana.roundVideo.preview"
 
-        let scroll = UIScrollView()
+        let scroll = self.scrollViewport
         let stack = UIStackView()
         stack.axis = .vertical
         stack.spacing = 12
@@ -349,28 +350,53 @@ public final class BananaRoundVideoPreview: UIView {
         }
     }
 
-    /// A mounted view alone is not evidence of visibility. Check the actual
-    /// control at its rendered position, the ancestor chain, and the active
-    /// foreground window. The caller additionally verifies gallery ownership.
+    /// A mounted view alone is not evidence of visibility. Check the preview's
+    /// actual visible viewport, not the Send target: after explicit confirmation
+    /// the user may scroll or text may reflow, and the CTA is disabled.
     public func isForegroundVisible(in host: UIView) -> Bool {
         guard !self.cancelled, self.superview === host, let window = self.window,
               window === host.window, window.isKeyWindow, !window.isHidden,
               UIApplication.shared.applicationState == .active,
               isViewVisibleInHierarchy(self), isViewVisibleInHierarchy(host),
-              !self.bounds.isEmpty, !self.sendButton.bounds.isEmpty else { return false }
+              !self.bounds.isEmpty else { return false }
         if #available(iOS 13.0, *), let scene = window.windowScene, scene.activationState != .foregroundActive {
             return false
         }
+        let viewport = self.scrollViewport.convert(self.scrollViewport.bounds, to: window).intersection(window.bounds)
+        if !viewport.isNull, viewport.width > 1, viewport.height > 1 {
+            // Sample actual viewport points, so a shifted clip/label or partial
+            // overlay does not falsely invalidate the user's visible preview.
+            for y in [CGFloat(0.5), 0.25, 0.75] {
+                for x in [CGFloat(0.5), 0.25, 0.75] {
+                    let point = CGPoint(x: viewport.minX + viewport.width * x, y: viewport.minY + viewport.height * y)
+                    if let hit = window.hitTest(point, with: nil), hit === self || hit.isDescendant(of: self) {
+                        return true
+                    }
+                }
+            }
+        }
+        // In extreme Dynamic Type/landscape layouts the pinned cancel control
+        // may be the only remaining visible preview surface. It is not the CTA.
+        let cancelPoint = self.cancelButton.convert(CGPoint(x: self.cancelButton.bounds.midX, y: self.cancelButton.bounds.midY), to: window)
+        guard !self.cancelButton.bounds.isEmpty, window.bounds.contains(cancelPoint),
+              let hit = window.hitTest(cancelPoint, with: nil) else { return false }
+        return hit === self.cancelButton || hit.isDescendant(of: self.cancelButton)
+    }
+
+    /// Only the initial explicit action still requires its own rendered target.
+    private func isExplicitSendTargetVisible(in host: UIView) -> Bool {
+        guard self.isForegroundVisible(in: host), self.sendButton.isEnabled,
+              let window = self.window, !self.sendButton.bounds.isEmpty else { return false }
         let point = self.sendButton.convert(CGPoint(x: self.sendButton.bounds.midX, y: self.sendButton.bounds.midY), to: window)
         guard window.bounds.contains(point), let hit = window.hitTest(point, with: nil) else { return false }
-        return hit === self || hit.isDescendant(of: self)
+        return hit === self.sendButton || hit.isDescendant(of: self.sendButton)
     }
 
     @objc private func sendPressed() {
         guard !self.cancelled, self.export == nil, let asset, let track = asset.tracks(withMediaType: .video).first,
               self.end > self.start, self.end - self.start <= 60.000001,
               let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else { return }
-        guard let host = self.superview, self.isForegroundVisible(in: host), self.validate() else {
+        guard let host = self.superview, self.isExplicitSendTargetVisible(in: host), self.validate() else {
             self.fail(self.tr("Video messages are not available in this chat now.", "Сейчас кружки недоступны в этом чате."))
             return
         }
@@ -444,13 +470,25 @@ public final class BananaRoundVideoPreview: UIView {
                 }
             }
             DispatchQueue.main.async {
-                guard let self, !self.cancelled, let host = self.superview, self.isForegroundVisible(in: host), self.validate() else {
+                guard let self, !self.cancelled else {
                     try? FileManager.default.removeItem(at: url)
-                    self?.cancelFromGallery()
                     return
                 }
                 self.export = nil
                 self.outputURL = nil
+                guard let host = self.superview, self.isForegroundVisible(in: host) else {
+                    try? FileManager.default.removeItem(at: url)
+                    if UIApplication.shared.applicationState == .active, self.window != nil {
+                        UIAccessibility.post(notification: .announcement, argument: self.tr("Video message was not sent.", "Кружок не отправлен."))
+                    }
+                    self.cancelFromGallery()
+                    return
+                }
+                guard self.validate() else {
+                    try? FileManager.default.removeItem(at: url)
+                    self.fail(self.tr("Video message was not sent. Return to the gallery and try again.", "Кружок не отправлен. Вернитесь в галерею и попробуйте снова."))
+                    return
+                }
                 if let result, self.commit(result) {
                     self.committed = true
                     self.cancel()
