@@ -1475,11 +1475,14 @@ def ux_next_reminder_roundtrip(sim, row):
         if not change(select_row()):
             raise AssertionError("Accepted reminder not shown as active")
         sim.wait("active reminder can be cancelled",cancel)
+        sim.wait("active reminder displays actual scheduled local date",lambda n: has_text("Reminder: ")(n) and any(ch.isdigit() for ch in str(n.get("AXLabel") or n.get("AXValue") or n.get("title") or "")))
+        sim.snapshot(f"{sim.appearance}-reply-later-reminder-date")
         sim.tap("cancel exact fixture reminder",cancel)
         sim.wait("bookmark after cancel",row)
         if not remind(select_row()):
             raise AssertionError("Canceled reminder still active")
         sim.wait("no stale Cancel Reminder action",cancel,absent=True,required=remind)
+        sim.wait("no stale scheduled date",has_text("Reminder: "),absent=True,required=remind)
         sim.snapshot(f"{sim.appearance}-reply-later-reminder-canceled")
         # Keep the exact bookmark action sheet open for the subsequent
         # original-message jump and Done assertions.
@@ -1552,10 +1555,14 @@ def reply_later_preserves_draft(sim):
 
 
 def quick_reply_draft_only(sim):
+    """Two distinct same-prefix templates: full AX/preview, cancel, exact insertion and deletion."""
     sim.launch_screen("chats",sim.appearance)
     open_chat(sim)
     prefix = "quick reply base draft"
-    template = "qa local reply " + sim.appearance
+    common = "qa shared template " + "same prefix " * 6
+    first = common + "first " + sim.appearance
+    second = common + "second " + sim.appearance
+    assert len(common)>80 and first[:80]==second[:80] and first!=second
     x, y, w, h = frame(sim.wait("attachment anchor", ATTACHMENT))
     sim.tap_at(x+w+30,y+h/2)
     sim.type_append(INPUT,prefix)
@@ -1565,45 +1572,93 @@ def quick_reply_draft_only(sim):
     sim.launch_screen("chat:user:1001",sim.appearance)
     ux_next_require_exact_draft(sim,prefix)
     snippet = "Как идёт работа над новым дизайном"
-    ux_next_open_message_menu(sim,snippet)
-    ux_next_menu_action(sim,"Quick Reply")
-    sim.wait("explicit draft-only explanation",has_text("Insert a saved reply into the draft. Nothing is sent."))
-    sim.tap("create local reply",has_label("New Quick Reply"))
-    sim.wait("real native save-and-insert prompt",has_text("Save and Insert Quick Reply"))
-    field = has_label("Quick reply text")
-    subprocess.run(["xcrun","simctl","pbcopy",sim.udid],input=template,text=True,check=True,timeout=15)
-    sim.tap("focus template field",field)
-    x,y,w,h=frame(sim.wait("actual focused template field",field))
-    sim.hold_at(x+min(35,w/2),y+h/2)
-    sim.tap("paste local template",has_label("Paste"))
-    sim.wait("exact template text",lambda n: field(n) and n.get("AXValue")==template)
-    sim.tap("only Done (save and insert)",has_label("Done"))
-    def appended(n):
-        value=n.get("AXValue") or ""
-        return INPUT(n) and value.startswith(prefix) and value.endswith(template) and value.count(template)==1 and len(value)>len(prefix)+len(template)
-    observed=sim.wait("one template appended to unchanged prefix",appended).get("AXValue")
-    ux_next_require_exact_draft(sim,observed)
-    sim.wait("template never appears in sent history",lambda n: str(n.get("AXIdentifier") or n.get("AXUniqueId") or "").startswith("message.") and has_text(template)(n),absent=True,required=appended)
+    new_template = has_label("New Template")
+    def open_templates():
+        ux_next_open_message_menu(sim,snippet)
+        ux_next_menu_action(sim,"Insert Saved Reply")
+        sim.wait("explicit draft-only explanation",has_text("Insert a saved reply into the draft. Nothing is sent."))
+    def template_row(text):
+        return lambda n: bool(re.fullmatch(r"\d+\. "+re.escape(text), n.get("AXLabel") or ""))
+    def no_sent_template(text):
+        return lambda n: str(n.get("AXIdentifier") or n.get("AXUniqueId") or "").startswith("message.") and has_text(text)(n)
+    def assert_draft(value):
+        ux_next_require_exact_draft(sim,value)
+        exact=lambda n: INPUT(n) and n.get("AXValue")==value
+        for text in (first,second):
+            sim.wait("template never appears in sent history",no_sent_template(text),absent=True,required=exact)
+    def save_and_append(template,base):
+        open_templates()
+        sim.tap("create local template",new_template)
+        sim.wait("real native save-and-insert prompt",has_text("Save and Insert Template"))
+        field = has_label("Template text")
+        subprocess.run(["xcrun","simctl","pbcopy",sim.udid],input=template,text=True,check=True,timeout=15)
+        sim.tap("focus template field",field)
+        x,y,w,h=frame(sim.wait("actual focused template field",field))
+        sim.hold_at(x+min(35,w/2),y+h/2)
+        sim.tap("paste local template",has_label("Paste"))
+        sim.wait("exact template text",lambda n: field(n) and n.get("AXValue")==template)
+        sim.tap("only Done (save and insert)",has_label("Done"))
+        # The separator must preserve the complete previous draft byte for byte.
+        expected=base+"\n"+template
+        assert_draft(expected)
+        return expected
+    observed=save_and_append(first,prefix)
+    observed=save_and_append(second,observed)
     sim.snapshot(f"{sim.appearance}-quick-reply-draft")
     go_back(sim)
     sim.wait("chat list after local template insertion",MARIA)
     sim.launch_screen("chat:user:1001",sim.appearance)
-    ux_next_require_exact_draft(sim,observed)
-    ux_next_open_message_menu(sim,snippet)
-    ux_next_menu_action(sim,"Quick Reply")
-    sim.wait("saved local template after cold restart",has_label(template))
-    sim.tap("open template management",has_label("Manage Replies"))
-    sim.wait("explicit remove-template prompt",has_text("Choose a reply to remove."))
-    sim.tap("remove exact fixture template",has_label(template))
-    # Reopen actual sheet; the account's saved row must be removed, but the
-    # inserted draft remains the user's text and must never be sent/deleted.
-    ux_next_require_exact_draft(sim,observed)
-    ux_next_open_message_menu(sim,snippet)
-    ux_next_menu_action(sim,"Quick Reply")
-    sim.wait("removed template no longer offered",has_label(template),absent=True,required=has_label("New Quick Reply"))
+    assert_draft(observed)
+    def distinct_rows():
+        a=sim.wait("first numbered full accessibility label",template_row(first))
+        b=sim.wait("second numbered full accessibility label",template_row(second))
+        if a.get("AXLabel").split(". ",1)[0] == b.get("AXLabel").split(". ",1)[0]:
+            raise AssertionError("Identical template prefix did not expose distinct numbered rows")
+    def review_insert(text):
+        sim.tap("select exact numbered long template",template_row(text))
+        sim.wait("long template confirmation title",has_text("Insert this template into the draft?"))
+        sim.wait("full exact template preview",has_label(text))
+    open_templates()
+    distinct_rows()
+    sim.snapshot(f"{sim.appearance}-quick-reply-distinct")
+    review_insert(first)
+    sim.snapshot(f"{sim.appearance}-quick-reply-full-preview")
+    sim.tap("cancel long template insertion",has_label("Cancel"))
+    assert_draft(observed)
+    open_templates()
+    review_insert(second)
+    sim.tap("confirm exact second template, not send",has_label("Insert Template"))
+    observed+="\n"+second
+    assert_draft(observed)
+    if observed.count(first)!=1 or observed.count(second)!=2:
+        raise AssertionError("Wrong same-prefix identity or repeated insertion")
+    def review_delete(text):
+        sim.tap("open template management",has_label("Manage Templates"))
+        sim.wait("explicit review-and-delete prompt",has_text("Choose a template to review and delete."))
+        sim.tap("select exactly one numbered template",template_row(text))
+        sim.wait("delete confirmation",has_text("Delete this template?"))
+        sim.wait("full exact text in delete confirmation",has_label(text))
+    open_templates()
+    review_delete(first)
+    sim.tap("cancel template deletion",has_label("Cancel"))
+    assert_draft(observed)
+    open_templates()
+    distinct_rows()
+    review_delete(first)
+    sim.snapshot(f"{sim.appearance}-quick-reply-delete-preview")
+    sim.tap("delete only first confirmed identity",has_label("Delete Template"))
+    assert_draft(observed)
+    open_templates()
+    sim.wait("first removed, second still saved",template_row(first),absent=True,required=template_row(second))
+    review_delete(second)
+    sim.tap("clean up only second synthetic template",has_label("Delete Template"))
+    assert_draft(observed)
+    open_templates()
+    for text in (first,second):
+        sim.wait("removed fixture template no longer offered",template_row(text),absent=True,required=new_template)
     sim.snapshot(f"{sim.appearance}-quick-reply-removed")
     sim.tap("close template sheet",has_label("Cancel"))
-    ux_next_require_exact_draft(sim,observed)
+    assert_draft(observed)
 
 
 def focus_queue_filters(sim):
@@ -1622,11 +1677,42 @@ def focus_queue_filters(sim):
     sim.launch_screen("extras",sim.appearance)
     sim.tap("open Focus Queue",has_label("Focus Queue"))
     show=has_label("Show")
+    tip=has_text("Tip: Touch and hold a message to mark it Reply Later.")
+    got_it=has_label("Got It")
+    refresh=has_label("Refresh")
+    sim.wait("actual Focus Queue header",show)
+    # Require the fresh light fixture to demonstrate explicit dismissal. A shared
+    # fixture account may already have persisted that dismissal in the dark pass.
+    if sim.appearance == "light" or any(got_it(n) for n in descendants(sim.screen())):
+        sim.wait("visible contextual tip",tip)
+        sim.wait("explicit acknowledgement action",got_it)
+        sim.snapshot(f"{sim.appearance}-focus-tip")
+        sim.tap("explicitly dismiss contextual tip",got_it)
+        sim.wait("tip removed after acknowledgement",tip,absent=True,required=show)
+    else:
+        sim.wait("previously dismissed fixture tip stays absent",tip,absent=True,required=show)
+        sim.snapshot(f"{sim.appearance}-focus-tip")
+    sim.launch_screen("extras",sim.appearance)
+    sim.tap("reopen Focus Queue after cold launch",has_label("Focus Queue"))
+    sim.wait("tip dismissal persisted across cold launch",tip,absent=True,required=show)
+    sim.wait("acknowledgement action also gone",got_it,absent=True,required=show)
+    sim.snapshot(f"{sim.appearance}-focus-tip-dismissed")
     sim.tap("choose metadata filter",show)
     sim.tap("only unread",has_label("Unread"))
     sim.wait("unread fixture channel",team)
     sim.wait("read Victor excluded from Unread",victor,absent=True,required=team)
     sim.snapshot(f"{sim.appearance}-focus-unread")
+    # Open the previously unread fixture channel, then request a fresh bounded
+    # snapshot on the same Focus controller. Maria remains an unread control.
+    sim.tap("open unread fixture channel",team)
+    sim.wait("actual channel reached",lambda n: TITLE(n) and has_text("Команда BananaGram")(n))
+    go_back(sim)
+    sim.wait("back to same Focus Queue",refresh)
+    sim.tap("refresh current Unread filter",refresh)
+    sim.wait("fresh unread metadata result",MARIA)
+    sim.wait("read channel removed after refresh",team,absent=True,required=MARIA)
+    sim.wait("Unread still selected",lambda n: show(n) and has_text("Unread")(n))
+    sim.snapshot(f"{sim.appearance}-focus-refreshed")
     sim.tap("change to drafts",show)
     sim.tap("drafts filter",has_label("Drafts"))
     sim.wait("Victor with unsent draft",victor)
