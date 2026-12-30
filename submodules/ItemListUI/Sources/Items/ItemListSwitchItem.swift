@@ -762,8 +762,13 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode, UIGestu
         }
     }
     
-    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === self.rowWidePanRecognizer, let pan = gestureRecognizer as? UIPanGestureRecognizer,
+    override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // ASDisplayNode also forwards this hook for other gestures in the row.
+        // Leave its default routing intact outside the opt-in track pan.
+        guard gestureRecognizer === self.rowWidePanRecognizer else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let item = self.item, item.rowWideToggle, item.action == nil,
               item.enableInteractiveChanges, item.enabled, !item.displayLocked else { return false }
         let velocity = pan.velocity(in: self.view)

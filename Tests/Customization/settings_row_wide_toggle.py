@@ -83,6 +83,8 @@ assert "rowWideToggle: Bool = false" in source
 assert "item.rowWideToggle && item.action == nil" in source
 assert "switchView.isUserInteractionEnabled = false" in source and "switchTapRecognizer?.require(toFail: pan)" in source
 assert "abs(velocity.x) > abs(velocity.y)" in source
+assert "override public func gestureRecognizerShouldBegin(" in source
+assert "return super.gestureRecognizerShouldBegin(gestureRecognizer)" in source
 assert "switchGestureNode.frame = rowWideToggle ? CGRect" in source
 extras = (ROOT / "submodules/SettingsUI/Sources/ForkExtrasController.swift").read_text()
 assert "rowWideToggle: id == 1827" in extras
