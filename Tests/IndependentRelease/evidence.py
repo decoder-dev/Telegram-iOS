@@ -97,6 +97,12 @@ def check(read, expected_commit, suite):
         if len(theme_indices) != 1: issues.append("inconsistent rendered theme across screens: "+palette)
     if suite in ("release", "ux-next"):
         for appearance in ("light", "dark"):
+            for name in ("profile-music-compact-target","profile-music-expanded-target","unread-menu-safe"):
+                stem="interactions/"+appearance+"-"+name
+                shot(stem+".png")
+                tree=report(stem+".json")
+                if not isinstance(tree,(dict,list)) or not tree:
+                    issues.append("missing/empty AX evidence: "+stem)
             for name in ("cold-draft-1001", "cold-draft-1002", "individual-chat-cold-lock", "unread-contacts", "bookmark-facets-intersection", "bookmark-jump-target"):
                 shot("interactions/"+appearance+"-"+name+".png")
     if suite == "ux-next":

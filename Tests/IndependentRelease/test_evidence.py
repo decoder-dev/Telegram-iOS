@@ -29,6 +29,10 @@ def example(suite):
                                                                width=390, height=844)).encode()
     if suite in ("release","ux-next"):
         for a in ("light", "dark"):
+            for name in ("profile-music-compact-target","profile-music-expanded-target","unread-menu-safe"):
+                stem="interactions/"+a+"-"+name
+                files[stem+".png"]=PNG
+                files[stem+".json"]=b'{"type":"Application"}'
             for name in ("cold-draft-1001","cold-draft-1002","individual-chat-cold-lock","unread-contacts","bookmark-facets-intersection","bookmark-jump-target"):
                 files["interactions/"+a+"-"+name+".png"] = PNG
     if suite == "ux-next":

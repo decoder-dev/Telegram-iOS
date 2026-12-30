@@ -7,6 +7,39 @@ from tools.simulator_interactions import Simulator, gallery_photo, select_galler
 
 
 class SimulatorInputTests(unittest.TestCase):
+    def test_qa96_switch_uses_actual_control_and_scrolls_past_home_indicator(self):
+        from tools.simulator_interactions import switch_control_point
+        top={"frame": {"x":16,"y":138,"width":370,"height":102}}
+        low={"frame": {"x":16,"y":817,"width":370,"height":52}}
+        self.assertEqual(switch_control_point(top,402,874),(339.5,189))
+        self.assertIsNone(switch_control_point(low,402,874))
+
+    def test_qa96_folder_menu_rejects_clipped_action_and_accepts_safe_44pt_rows(self):
+        from tools.simulator_interactions import folder_menu_target
+        def node(name,y): return {"type":"Button","AXLabel":name,"frame":{"x":166,"y":y,"width":220,"height":44}}
+        tree=[node("Dismiss Context Menu",-242),node("Mute All",-38),node("Show Unread",6),node("Remove",50),node("Reorder Tabs",114)]
+        self.assertIsNone(folder_menu_target(tree,402,874,64))
+        for row in tree[1:]: row["frame"]["y"]+=130
+        self.assertEqual(folder_menu_target(tree,402,874,64)["AXLabel"],"Show Unread")
+
+    def test_qa96_first_reply_later_marker_only_retries_with_independent_capture_failure(self):
+        import subprocess
+        from contextlib import nullcontext
+        from tools import simulator_interactions as qa
+        for data, capture, disposable, attempts in ((b"",True,True,2),(b"x",True,True,1),(b"",False,True,1),(b"",True,False,1)):
+            with self.subTest(data=data,capture=capture,disposable=disposable), tempfile.TemporaryDirectory() as directory:
+                output=Path(directory)
+                sim=Mock(output=output)
+                sim.recording.return_value=nullcontext()
+                sim.launch_screen.side_effect=RuntimeError("ui-test-screen.started did not confirm extras:messagesMore")
+                (output/"dark-reply-later-preserves-draft.mp4").write_bytes(data)
+                if capture: sim.snapshot.side_effect=subprocess.TimeoutExpired(["simctl","screenshot"],60)
+                with patch("builtins.print"):
+                    result=qa.run_signed_in(sim,qa.reply_later_preserves_draft,"dark","extras:messagesMore",disposable,output)
+                self.assertFalse(result["passed"])
+                self.assertEqual(sim.launch_screen.call_count,attempts)
+                self.assertEqual(sim.seed.call_count,attempts-1)
+
     def test_phone_entry_restarts_only_after_disposable_simulator_shutdown(self):
         from tools import simulator_interactions as qa
         for disposable, failure, attempts in (

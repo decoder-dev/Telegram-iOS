@@ -582,10 +582,11 @@ def profile_music_and_avatar(sim):
         identifier = "PeerInfo.ProfileMusic.Expanded" if expanded else "PeerInfo.ProfileMusic"
         variant = has_id(identifier)
         music_frame = frame(sim.wait(f"music in {identifier}", lambda node: music(node) and variant(node), timeout=85))
-        if music_frame[3] < 44:
-            raise AssertionError(f"Music control is too short in {identifier}: {music_frame}")
+        if min(music_frame[2:]) < 44:
+            raise AssertionError(f"Music control is smaller than 44pt in {identifier}: {music_frame}")
         call_frame = frame(sim.wait("profile call button", call))
         check_profile_targets(sim.screen(), call_frame, music_frame)
+        sim.snapshot(f"{appearance}-profile-music-{'expanded' if expanded else 'compact'}-target")
 
 
 def check_playback(sim, marker, screen, name):
@@ -1246,6 +1247,39 @@ def chat_folders(sim):
     sim.tap("return to all chats", has_label("All", prefix=True))
     sim.wait("channel back in All chats", has_label("Команда BananaGram", prefix=True))
 
+def folder_menu_target(tree,width,height,safe_top):
+    nodes = list(descendants(tree))
+    if not any(has_label("Dismiss Context Menu")(n) for n in nodes):
+        return None
+    buttons = [n for n in nodes if n.get("type")=="Button" and n.get("AXLabel")
+               and not has_label("Dismiss Context Menu")(n)]
+    matches = [n for n in buttons if has_label("Show Unread")(n)]
+    if len(matches)!=1 or not any(has_label("Remove")(n) for n in buttons):
+        return None
+    # Every actionable item in the physical menu must fit, not just target center.
+    for n in buttons:
+        x,y,w,h=frame(n)
+        if min(w,h)<44 or x<0 or y<safe_top or x+w>width or y+h>height-34:
+            return None
+    return matches[0]
+
+
+def wait_safe_folder_menu(sim,width,height,safe_top):
+    deadline=time.monotonic()+12
+    previous=None
+    while time.monotonic()<deadline:
+        node=folder_menu_target(sim.screen(),width,height,safe_top)
+        if node is not None:
+            current=frame(node)
+            if current==previous:
+                return node
+            previous=current
+        else:
+            previous=None
+        time.sleep(0.35)
+    raise AssertionError("Folder context menu actions not entirely inside safe area or stable")
+
+
 def unread_folder_search_navigation(sim):
     """Unread filter is a mode of the selected folder; search/back must not mutate it."""
     contacts = has_label("QA Contacts", prefix=True)
@@ -1258,8 +1292,14 @@ def unread_folder_search_navigation(sim):
     sim.wait("unread contact", MARIA)
     sim.wait("channel not in Contacts", team, absent=True, required=MARIA)
     x, y, w, h = frame(sim.wait("Contacts folder menu", contacts))
+    _, _, width, height = ux_next_viewport(sim)
+    # Derive the top inset from the actually rendered navigation control.
+    safe_top = frame(sim.wait("top navigation Edit",has_label("Edit")))[1]
     sim.hold_at(x + w / 2, y + h / 2, duration=0.9)
-    sim.tap("Show Unread in Contacts", has_label("Show Unread"))
+    target=wait_safe_folder_menu(sim,width,height,safe_top)
+    sim.snapshot(f"{sim.appearance}-unread-menu-safe")
+    x,y,w,h=frame(target)
+    sim.tap_at(x+w/2,y+h/2)
     sim.wait("clear unread mode control", clear_unread)
     sim.wait("read contact excluded", victor, absent=True, required=MARIA)
     sim.wait("only contact membership respected", team, absent=True, required=MARIA)
@@ -1347,6 +1387,15 @@ def ux_next_visible(sim, predicate):
     return lambda n: predicate(n) and 0 < frame(n)[0] + frame(n)[2] / 2 < width and 0 < frame(n)[1] + frame(n)[3] / 2 < height
 
 
+def switch_control_point(node,width,height):
+    # ItemListSwitchItem's AX element is the whole row; actual UISwitch is
+    # right inset 15pt, width ~63pt on the recorded iOS 26 glass layout.
+    x,y,w,h=frame(node)
+    if w<100 or h<44 or x<0 or x+w>width or y<100 or y+h>height-44:
+        return None
+    return (x+w-46.5,y+h/2)
+
+
 def ux_next_toggle(sim, title, desired=None):
     """State must be exposed as a semantic AXValue, never inferred from a screenshot."""
     selector = has_label(title, prefix=True)
@@ -1355,22 +1404,26 @@ def ux_next_toggle(sim, title, desired=None):
         if value not in ("1", "0", "on", "off", "true", "false"):
             raise AssertionError(f"Missing switch state for {title}: {value!r}")
         return value in ("1", "on", "true")
-    visible = ux_next_visible(sim, selector)
-    for i in range(5):
-        try:
-            current = sim.wait("visible switch " + title, visible, timeout=8)
+    for i in range(6):
+        _, _, width, height = ux_next_viewport(sim)
+        nodes=list(descendants(sim.screen()))
+        current=next((n for n in nodes if selector(n) and frame(n)[2]>0 and frame(n)[3]>0),None)
+        point=switch_control_point(current,width,height) if current is not None else None
+        if point is not None:
             break
-        except AssertionError:
-            if i == 4:
-                raise
-            _, _, width, height = ux_next_viewport(sim)
-            sim.input("swipe", "--start-x", str(round(width * .45)), "--start-y", str(round(height * .75)),
-                      "--end-x", str(round(width * .45)), "--end-y", str(round(height * .3)), "--duration", "0.45")
+        if i==5:
+            raise AssertionError("Switch control not entirely within usable viewport: "+title)
+        # A partially visible row at the bottom cannot be tapped through the
+        # home-indicator area. Scroll the entire switch target into safe space.
+        above=current is not None and frame(current)[1]<100
+        start_y,end_y=(height*.3,height*.75) if above else (height*.75,height*.3)
+        sim.input("swipe","--start-x",str(round(width*.45)),"--start-y",str(round(start_y)),
+                  "--end-x",str(round(width*.45)),"--end-y",str(round(end_y)),"--duration","0.45")
+        time.sleep(0.45)
     before = state(current)
     if desired is not None and before != desired:
-        x, y, w, h = frame(current)
-        sim.tap_at(x + w / 2, y + h / 2)
-        sim.wait("confirmed switch " + title, lambda n: visible(n) and state(n) == desired)
+        sim.tap_at(*point)
+        sim.wait("confirmed switch " + title,lambda n: selector(n) and state(n)==desired)
     return before
 
 
@@ -1505,7 +1558,8 @@ def ux_next_reminder_roundtrip(sim, row):
 
 
 def reply_later_preserves_draft(sim):
-    sim.launch_screen("extras:messagesMore", sim.appearance)
+    # Registry owns this first, pre-mutation launch so an independent recording
+    # and screenshot failure can be classified as a simulator interruption.
     before = ux_next_toggle(sim,"Message Bookmarks with Tags",True)
     sim.launch_screen("chats", sim.appearance)
     open_chat(sim)
@@ -1590,7 +1644,7 @@ def quick_reply_draft_only(sim):
         open_templates()
         sim.tap("create local template",new_template)
         sim.wait("real native save-and-insert prompt",has_text("Save and Insert Template"))
-        field = has_label("Template text")
+        field = lambda n: n.get("type")=="TextArea" and has_label("Template text")(n)
         subprocess.run(["xcrun","simctl","pbcopy",sim.udid],input=template,text=True,check=True,timeout=15)
         sim.tap("focus template field",field)
         x,y,w,h=frame(sim.wait("actual focused template field",field))
@@ -1899,7 +1953,7 @@ SIGNED_IN_TESTS = (
     (unread_folder_search_navigation, "chats-folders"),
     (bookmark_facets_and_jump, None),
     (simple_settings_roundtrip, None),
-    (reply_later_preserves_draft, None),
+    (reply_later_preserves_draft, "extras:messagesMore"),
     (banana_search_explicit_filter, "chats"),
     (quick_reply_draft_only, None),
     (focus_queue_filters, None),
@@ -1927,10 +1981,12 @@ def run_test(sim, test, appearance, screen=None):
     print(f"RUN {name}", flush=True)
     started = time.monotonic()
     failure = None
+    scenario_started = False
     try:
         with sim.recording(name):
             if screen:
                 sim.launch_screen(screen, appearance)
+            scenario_started = True
             test(sim)
             time.sleep(0.35)
     except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
@@ -1957,6 +2013,14 @@ def run_test(sim, test, appearance, screen=None):
             # infrastructure interruption even if the UI assertion passed.
             # A disposable simulator must rerun the entire scenario after reboot.
             capture_stalled = failure is None or (screen is not None and failure == f"ui-test-screen.started did not confirm {screen}")
+            if test is reply_later_preserves_draft and failure is not None:
+                # QA96 dark: first marker never appeared; final video was 0B
+                # and both independent screenshots timed out. Never qualify a
+                # later marker/gesture failure after the fixture was mutated.
+                movie=sim.output/f"{name}.mp4"
+                capture_stalled=(failure=="ui-test-screen.started did not confirm extras:messagesMore"
+                                 and movie.is_file() and movie.stat().st_size==0
+                                 and not scenario_started)
             if failure and failure.startswith("ui-test-playback.done did not confirm "):
                 movie = sim.output / f"{name}.mp4"
                 capture_stalled = movie.is_file() and movie.stat().st_size == 0
