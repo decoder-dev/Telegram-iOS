@@ -1,0 +1,38 @@
+"""Synthetic archives test verification policy; these are not native results."""
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+from Tests.IndependentRelease.signature_unit_evidence import verify
+
+
+class SignatureUnitEvidenceTest(unittest.TestCase):
+    def test_native_archive_binding(self):
+        sha = "a" * 40
+        files = {
+            "commit.txt": sha,
+            "build-id.txt": "native-id",
+            "status.txt": "stage=complete\nstatus=0\n",
+            "environment.txt": "Xcode\n",
+            "prepare.log": "Prepared\n",
+            "unit.log": "Test Case '-[Module.SmartShelfProtectionTests testCachedRestrictionTransitionsFailClosed]' passed (0.001 seconds).\n",
+            "bazel-testlogs/test.log": "Test Case '-[Module.SmartShelfProtectionTests testCachedRestrictionTransitionsFailClosed]' passed (0.001 seconds).\nExecuted 1 test, with 0 failures (0 unexpected)\n",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "unit.zip"
+            def archive(data):
+                with ZipFile(path, "w") as zipped:
+                    for name, value in data.items():
+                        zipped.writestr(name, value)
+                return hashlib.sha256(path.read_bytes()).hexdigest()
+            digest = archive(files)
+            self.assertEqual(verify(path, digest, sha, "native-id")["tests"], 1)
+            for changed in ("commit.txt", "build-id.txt", "status.txt", "bazel-testlogs/test.log", "unit.log"):
+                digest = archive({**files, changed: "invalid"})
+                with self.assertRaises(ValueError):
+                    verify(path, digest, sha, "native-id")
+            digest = archive(files)
+            with self.assertRaises(ValueError):
+                verify(path, "f"*64, sha, "native-id")

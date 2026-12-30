@@ -2024,8 +2024,7 @@ def signature_adaptive_navigation(sim):
     signature_target(sim,"chat.title")
     signature_target(sim,"chat.pinned")
     original=frame(sim.wait("input next to native attachment control",INPUT))
-    if min(frame(sim.wait("actual attachment",ATTACHMENT))[2:])<44:
-        raise AssertionError("Attachment touch target below 44pt")
+    signature_target(sim,"chat.attachment")
     sim.snapshot(f"{sim.appearance}-signature-dialogue-pinned")
     sim.tap("tap preserved pinned message jump",has_id("chat.pinned"))
     sim.wait("exact original pinned message",lambda n: has_text("Пришли, пожалуйста, новые макеты")(n) and (n.get("AXUniqueId") or "").startswith("message."))

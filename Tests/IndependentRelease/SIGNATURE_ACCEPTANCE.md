@@ -44,3 +44,14 @@ thermal context, and the extra Signature-only workloads before invoking the
 full normalization gate above. Missing native runtime/scheme/tests, unreviewed
 context, or absent measurements must remain NOT VERIFIED. Never treat the
 runner's completion note as a performance verdict.
+
+Native private-user copy-protection has an additional independent unit lane
+`bananagram-signature-native-unit`. It is separate from, not a substitute for,
+all four capture shards. After its external successful build, verify the real
+archive with:
+```sh
+python3 Tests/IndependentRelease/signature_unit_evidence.py UNIT.zip --sha256 ARCHIVE_SHA256 \
+  --commit FULL_CANDIDATE_SHA --build-id EXTERNAL_NATIVE_BUILD_ID
+```
+The verifier requires exact candidate and build identifier, digest, native setup
+and execution logs, and one actual method passed with zero failures.
