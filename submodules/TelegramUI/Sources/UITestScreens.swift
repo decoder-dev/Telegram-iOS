@@ -238,6 +238,7 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                     "round": media.isInstantVideo, "duration": output.duration,
                     "width": output.dimensions.width, "height": output.dimensions.height,
                     "audio": !asset.tracks(withMediaType: .audio).isEmpty, "size": output.size,
+                    "privateMetadata": bananaRoundVideoHasPrivateMetadata(asset),
                     "enqueued": false
                 ]
                 do {

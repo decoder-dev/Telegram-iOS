@@ -38,6 +38,14 @@ class RoundGalleryTests(unittest.TestCase):
         self.assertIn("self.export?.cancelExport()", preview)
         self.assertIn("self.window != nil", preview)
         self.assertIn("UIApplication.willResignActiveNotification", preview)
+        self.assertIn("session.metadata = []", preview)
+        self.assertIn("session.metadataItemFilter = .forSharing()", preview)
+        self.assertIn("!bananaRoundVideoHasPrivateMetadata(output)", preview)
+        self.assertIn("self.isForegroundVisible(in: host), self.validate()", preview)
+        self.assertIn("window.hitTest(point, with: nil)", preview)
+        self.assertIn("owner.traceVisibility()", read("submodules/MediaPickerUI/Sources/MediaPickerScreen.swift"))
+        self.assertIn("readableThemeColor(on: sendFill, minimumRatio: 4.5)", preview)
+        self.assertIn("class BananaRoundTrimSlider: UISlider", preview)
 
     def test_chat_guard_and_unsent_fixture(self):
         chat = read("submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift")
@@ -46,7 +54,7 @@ class RoundGalleryTests(unittest.TestCase):
         for required in ("self.chatLocation == destination", "state.interfaceState.replyMessageSubject == reply",
                          "state.sendPaidMessageStars == nil", "state.slowmodeState == nil",
                          "state.voiceMessagesAvailable", ".banSendInstantVideos", "Namespaces.Peer.SecretChat",
-                         "!state.copyProtectionEnabled", "state.autoremoveTimeout == nil"):
+                         "!state.copyProtectionEnabled", "state.autoremoveTimeout == nil", "state.interfaceState.postSuggestionState == nil"):
             self.assertIn(required, guards)
         self.assertIn("self.enqueuePreparedMediaMessages(.single([prepared])", chat[start:])
         fixture = read("submodules/TelegramUI/Sources/UITestScreens.swift")
@@ -59,6 +67,9 @@ class RoundGalleryTests(unittest.TestCase):
         self.assertIn(b"ftyp", media[:32])
         self.assertIn(b"avc1", media)
         self.assertIn(b"mp4a", media)
+        self.assertIn(b"+00.0000+000.0000/", media)
+        self.assertIn(b"QA-Not-a-Device", media)
+        self.assertIn('"privateMetadata": bananaRoundVideoHasPrivateMetadata(asset)', route)
 
 if __name__ == "__main__":
     unittest.main()

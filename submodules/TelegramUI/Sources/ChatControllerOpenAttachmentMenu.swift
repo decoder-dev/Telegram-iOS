@@ -1804,7 +1804,7 @@ extension ChatControllerImpl {
                       !state.copyProtectionEnabled, !state.myCopyProtectionEnabled,
                       state.autoremoveTimeout == nil, state.isGeneralThreadClosed != true,
                       state.threadData?.isClosed != true, state.forumTopicData?.isClosed != true,
-                      state.interfaceState.editMessage == nil, state.interfaceState.forwardMessageIds == nil,
+                      state.interfaceState.editMessage == nil, state.interfaceState.forwardMessageIds == nil, state.interfaceState.postSuggestionState == nil,
                       state.interfaceState.replyMessageSubject == reply, state.currentSendAsPeerId == sendAs,
                       let peer = state.renderedPeer?.peer,
                       peer.id.namespace != Namespaces.Peer.SecretChat,
@@ -1834,7 +1834,7 @@ extension ChatControllerImpl {
                 let media = output.media(resource: resource, previewRepresentations: previews)
                 let message = EnqueueMessage.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: media), threadId: self.chatLocation.threadId, replyToMessageId: reply?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
                 let prepared = LegacyAssetPickerEnqueueMessage(message: message, uniqueId: nil, isFile: false)
-                self.enqueuePreparedMediaMessages(.single([prepared]), count: 1, silentPosting: false, scheduleTime: nil, replyToSubject: reply, parameters: nil, fromGallery: true, completion: completion)
+                self.enqueuePreparedMediaMessages(.single([prepared]), count: 1, silentPosting: self.presentationInterfaceState.interfaceState.silentPosting, scheduleTime: nil, replyToSubject: reply, parameters: nil, fromGallery: true, completion: completion)
                 return true
             })
         }

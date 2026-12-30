@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import Display
 import AVFoundation
 import CoreMedia
 import Photos
@@ -18,6 +19,31 @@ public struct BananaRoundVideoOutput {
 
     public func media(resource: LocalFileMediaResource, previewRepresentations: [TelegramMediaImageRepresentation]) -> TelegramMediaFile {
         return TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: Int64.random(in: Int64.min ... Int64.max)), partialReference: nil, resource: resource, previewRepresentations: previewRepresentations, videoThumbnails: [], immediateThumbnailData: nil, mimeType: "video/mp4", size: size, attributes: [.FileName(fileName: "video.mp4"), .Video(duration: duration, size: dimensions, flags: [.instantRoundVideo], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: [])
+    }
+}
+
+/// Check every locally readable metadata namespace after export. Never inspect or
+/// log values from the user's source; key names alone identify private tags.
+public func bananaRoundVideoHasPrivateMetadata(_ asset: AVAsset) -> Bool {
+    let privateKeys = ["location", "iso6709", "gps", "latitude", "longitude", "device", "serial", "make", "model", "author", "artist", "title", "©xyz", "©mak", "©mod"]
+    let items = asset.commonMetadata + asset.availableMetadataFormats.flatMap { asset.metadata(forFormat: $0) }
+    return items.contains { item in
+        let key = ((item.identifier?.rawValue ?? "") + " " + (item.commonKey?.rawValue ?? "") + " " + (item.key.map { String(describing: $0) } ?? "")).lowercased()
+        return privateKeys.contains { key.contains($0) }
+    }
+}
+
+private final class BananaRoundTrimSlider: UISlider {
+    private var adjustment: Float { self.maximumValue > 60 ? 1 : 0.5 }
+    override func accessibilityIncrement() {
+        guard self.isEnabled else { return }
+        self.value = min(self.maximumValue, self.value + self.adjustment)
+        self.sendActions(for: .valueChanged)
+    }
+    override func accessibilityDecrement() {
+        guard self.isEnabled else { return }
+        self.value = max(self.minimumValue, self.value - self.adjustment)
+        self.sendActions(for: .valueChanged)
     }
 }
 
@@ -43,8 +69,8 @@ public final class BananaRoundVideoPreview: UIView {
     private static let maximumTrim = 59.95 // Leave one frame for encoder/timebase rounding.
     private static let maximumBytes: Int64 = 32 * 1024 * 1024
     private let playerView = BananaRoundPlayerView()
-    private let startSlider = UISlider()
-    private let endSlider = UISlider()
+    private let startSlider = BananaRoundTrimSlider()
+    private let endSlider = BananaRoundTrimSlider()
     private let startLabel = UILabel()
     private let endLabel = UILabel()
     private let statusLabel = UILabel()
@@ -72,8 +98,12 @@ public final class BananaRoundVideoPreview: UIView {
         self.onCancel = onCancel
         self.validate = validate
         super.init(frame: .zero)
-        self.backgroundColor = presentationData.theme.list.plainBackgroundColor
-        self.tintColor = presentationData.theme.list.itemAccentColor
+        let surface = presentationData.theme.list.plainBackgroundColor.withAlphaComponent(1)
+        let ink = presentationData.theme.list.itemPrimaryTextColor.readableThemeColor(on: surface, minimumRatio: 4.5)
+        let accent = presentationData.theme.list.itemAccentColor.withAlphaComponent(1).readableThemeColor(on: surface, minimumRatio: 4.5)
+        let control = presentationData.theme.list.itemAccentColor.withAlphaComponent(1).readableThemeColor(on: surface, minimumRatio: 3.0)
+        self.backgroundColor = surface
+        self.tintColor = accent
         self.accessibilityViewIsModal = true
         self.accessibilityIdentifier = "banana.roundVideo.preview"
 
@@ -116,7 +146,7 @@ public final class BananaRoundVideoPreview: UIView {
         header.numberOfLines = 0
         header.textAlignment = .center
         header.accessibilityTraits = .header
-        header.textColor = presentationData.theme.list.itemPrimaryTextColor
+        header.textColor = ink
         stack.addArrangedSubview(header)
         let container = UIView()
         self.playerView.backgroundColor = .black
@@ -143,13 +173,16 @@ public final class BananaRoundVideoPreview: UIView {
             label.font = .preferredFont(forTextStyle: .body)
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
-            label.textColor = presentationData.theme.list.itemPrimaryTextColor
+            label.textColor = ink
         }
         for (label, slider, title, id) in [(self.startLabel, self.startSlider, self.tr("Start", "Начало"), "start"), (self.endLabel, self.endSlider, self.tr("End", "Конец"), "end")] {
             label.text = title
             stack.addArrangedSubview(label)
             slider.accessibilityLabel = title
             slider.accessibilityIdentifier = "banana.roundVideo." + id
+            slider.minimumTrackTintColor = control
+            slider.maximumTrackTintColor = presentationData.theme.list.itemSecondaryTextColor.readableThemeColor(on: surface, minimumRatio: 3.0)
+            slider.thumbTintColor = ink
             slider.isEnabled = false
             slider.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             slider.addTarget(self, action: #selector(self.trimChanged(_:)), for: .valueChanged)
@@ -163,6 +196,7 @@ public final class BananaRoundVideoPreview: UIView {
             (self.cancelButton, self.tr("Cancel", "Отмена"), #selector(self.cancelPressed), "cancel")
         ] {
             button.setTitle(title, for: .normal)
+            button.setTitleColor(accent, for: .normal)
             button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.titleLabel?.numberOfLines = 0
@@ -176,8 +210,10 @@ public final class BananaRoundVideoPreview: UIView {
         }
         self.playButton.isEnabled = false
         self.sendButton.isEnabled = false
-        self.sendButton.backgroundColor = presentationData.theme.list.itemAccentColor
-        self.sendButton.setTitleColor(presentationData.theme.list.itemCheckColors.foregroundColor, for: .normal)
+        let sendFill = control.withAlphaComponent(1)
+        let sendInk = presentationData.theme.list.itemCheckColors.foregroundColor.readableThemeColor(on: sendFill, minimumRatio: 4.5)
+        self.sendButton.backgroundColor = sendFill
+        self.sendButton.setTitleColor(sendInk, for: .normal)
         self.sendButton.layer.cornerRadius = 14
         self.sendButton.alpha = 0.5
         self.inactiveObserver = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -255,8 +291,9 @@ public final class BananaRoundVideoPreview: UIView {
     }
 
     private func format(_ seconds: Double) -> String {
-        let value = Int(seconds.rounded(.down))
-        return String(format: "%d:%02d", value / 60, value % 60)
+        let value = Int((seconds * 10).rounded())
+        let separator = self.russian ? "," : "."
+        return String(format: "%d:%02d", value / 600, (value / 10) % 60) + separator + String(value % 10)
     }
 
     private func updateTrim(seek: Bool) {
@@ -312,11 +349,28 @@ public final class BananaRoundVideoPreview: UIView {
         }
     }
 
+    /// A mounted view alone is not evidence of visibility. Check the actual
+    /// control at its rendered position, the ancestor chain, and the active
+    /// foreground window. The caller additionally verifies gallery ownership.
+    public func isForegroundVisible(in host: UIView) -> Bool {
+        guard !self.cancelled, self.superview === host, let window = self.window,
+              window === host.window, window.isKeyWindow, !window.isHidden,
+              UIApplication.shared.applicationState == .active,
+              isViewVisibleInHierarchy(self), isViewVisibleInHierarchy(host),
+              !self.bounds.isEmpty, !self.sendButton.bounds.isEmpty else { return false }
+        if #available(iOS 13.0, *), let scene = window.windowScene, scene.activationState != .foregroundActive {
+            return false
+        }
+        let point = self.sendButton.convert(CGPoint(x: self.sendButton.bounds.midX, y: self.sendButton.bounds.midY), to: window)
+        guard window.bounds.contains(point), let hit = window.hitTest(point, with: nil) else { return false }
+        return hit === self || hit.isDescendant(of: self)
+    }
+
     @objc private func sendPressed() {
         guard !self.cancelled, self.export == nil, let asset, let track = asset.tracks(withMediaType: .video).first,
               self.end > self.start, self.end - self.start <= 60.000001,
               let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else { return }
-        guard self.validate() else {
+        guard let host = self.superview, self.isForegroundVisible(in: host), self.validate() else {
             self.fail(self.tr("Video messages are not available in this chat now.", "Сейчас кружки недоступны в этом чате."))
             return
         }
@@ -352,6 +406,10 @@ public final class BananaRoundVideoPreview: UIView {
         session.outputURL = url
         session.outputFileType = .mp4
         session.shouldOptimizeForNetworkUse = true
+        // Do not carry library GPS, device, author, or private metadata into
+        // the outgoing round-video resource. Only normal container tags remain.
+        session.metadata = []
+        session.metadataItemFilter = .forSharing()
         session.fileLengthLimit = Self.maximumBytes
         self.export = session
         self.outputURL = url
@@ -373,6 +431,7 @@ public final class BananaRoundVideoPreview: UIView {
                     let duration = output.duration.seconds
                     let codec = (video.formatDescriptions as? [CMFormatDescription])?.first.map { CMFormatDescriptionGetMediaSubType($0) }
                     if codec == kCMVideoCodecType_H264, width.isFinite, height.isFinite, width == height, width >= 16, width <= 480, duration.isFinite, duration > 0, duration <= 60,
+                       !bananaRoundVideoHasPrivateMetadata(output),
                        (!requiresAudio || !output.tracks(withMediaType: .audio).isEmpty),
                        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
                        let fileSize = attributes[.size] as? NSNumber, fileSize.int64Value > 0, fileSize.int64Value <= Self.maximumBytes {
@@ -385,8 +444,9 @@ public final class BananaRoundVideoPreview: UIView {
                 }
             }
             DispatchQueue.main.async {
-                guard let self, !self.cancelled, self.window != nil else {
+                guard let self, !self.cancelled, let host = self.superview, self.isForegroundVisible(in: host), self.validate() else {
                     try? FileManager.default.removeItem(at: url)
+                    self?.cancelFromGallery()
                     return
                 }
                 self.export = nil

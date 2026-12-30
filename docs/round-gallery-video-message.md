@@ -7,7 +7,7 @@
   The same action is available in the modern and legacy gallery's long-press
   send menu. It is never an ordinary-video send or a direct auto-send.
 - A circular, center-cropped AVPlayer preview opens in the gallery, with
-  start/end trim, play/pause, explicit Send, and a permanently reachable Cancel.
+  start/end trim in tenths, precise VoiceOver adjustment, play/pause, explicit Send, and a permanently reachable Cancel.
   The selected clip is at most one minute (one-frame safety margin). Only a
   local PHAsset is requested; iCloud-only media reports that it must be local.
 - On explicit Send, a single AVFoundation export applies the same oriented
@@ -15,6 +15,10 @@
   pixels, positive duration no greater than 60 seconds, positive size no larger
   than 32 MiB, and contain audio if the source contains audio. The existing
   Telegram media-message size rule and .instantRoundVideo flag are used.
+  Source metadata is discarded and the sharing filter applied; the exported
+  metadata keys are checked before acceptance to reject location/device/personal
+  metadata. Both the owning visible gallery and the actual foreground preview
+  hit target must still be active at encode start and result delivery.
   No per-frame custom work or polling. App background, gallery dismissal,
   account changes and cancel invalidate the preview and cancel active export.
   Rejected/cancelled temporary output is removed; accepted output transfers
@@ -33,7 +37,8 @@
 ## Offline native QA
 
 Tests/Camera/round-gallery-source.mp4 is an original synthetic 4-second
-320×240 H264 test pattern with a generated AAC test tone. No personal media.
+320×240 H264 test pattern with a generated AAC test tone and explicitly fictitious
+ISO6709 coordinates, device/model and title metadata. No personal media.
 
 The simulator-only route --ui-test --ui-test-keep-data --ui-test-screen
 round-video-gallery --ui-test-theme cream --ui-test-language en requires the
@@ -44,7 +49,8 @@ It uses the production preview, trim, export, metadata and round-flag builder.
   noNetworkEnqueue true.
 - round-gallery-cancelled: "cancelled" when cancelled; no output should exist.
 - round-gallery-result.json: round true, duration, width/height, audio,
-  size and enqueued false; round-gallery-encoded.mp4: local validated output.
+  size, privateMetadata false, and enqueued false; round-gallery-encoded.mp4:
+  local validated output. Inspect source/output metadata independently with ffprobe.
 
 An executable driver tools/round_video_gallery_qa.py accepts a freshly
 created disposable simulator (BANANA_QA_CREATED_UDID must match), installed

@@ -1845,6 +1845,32 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
             })
         }
         
+        private func roundVideoOwner(for host: UIView) -> ViewController? {
+            guard let controller = self.controller, controller.isViewLoaded,
+                  controller.view.window != nil, host.window != nil else { return nil }
+            if let gallery = self.currentChatMediaGallery, gallery.isViewLoaded, gallery.view === host {
+                return gallery
+            }
+            if self.currentGalleryController != nil, let gallery = self.currentGalleryParentController,
+               gallery.isViewLoaded, gallery.view === host {
+                return gallery
+            }
+            if let parent = controller.parentController(), parent.isViewLoaded, parent.view === host,
+               controller.view.isDescendant(of: host), isViewVisibleInHierarchy(controller.view),
+               self.currentChatMediaGallery == nil, self.currentGalleryController == nil {
+                return parent
+            }
+            return nil
+        }
+
+        private func isActiveRoundVideoPreview(host: UIView) -> Bool {
+            guard let controller = self.controller, !controller.isDismissing, !controller.completed,
+                  let preview = controller.roundVideoPreview, preview.superview === host,
+                  let owner = self.roundVideoOwner(for: host), owner.traceVisibility(),
+                  preview.isForegroundVisible(in: host) else { return false }
+            return true
+        }
+
         fileprivate func roundVideoAction(id: String, host: UIView?) -> Bool {
             guard let controller = self.controller, controller.roundVideoAccountIsCurrent,
                   !controller.isScheduledMessages, !controller.isActionButtonDone,
@@ -1867,7 +1893,9 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                   controller.isRoundVideoCaptionEmpty,
                   controller.chatMediaEditorItemStore?.isEdited(id) != true else { return false }
             guard let host else { return true }
-            guard host.window != nil, controller.roundVideoPreview == nil else { return false }
+            guard host.window != nil, controller.roundVideoPreview == nil,
+                  UIApplication.shared.applicationState == .active,
+                  self.roundVideoOwner(for: host) != nil, isViewVisibleInHierarchy(host) else { return false }
             let wasGallery = self.hasGallery
             self.hasGallery = true
             self.updateIsCameraActive()
@@ -1876,10 +1904,10 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 self.hasGallery = wasGallery
                 if host?.window != nil, self.controller?.roundVideoAccountIsCurrent == true { self.updateIsCameraActive() }
             }, validate: { [weak self, weak host] in
-                guard let self, let host, host.window != nil else { return false }
+                guard let self, let host, self.isActiveRoundVideoPreview(host: host) else { return false }
                 return self.roundVideoAction(id: id, host: nil)
             }, commit: { [weak self, weak host] output in
-                guard let self, let controller = self.controller, let host, host.window != nil,
+                guard let self, let controller = self.controller, let host, self.isActiveRoundVideoPreview(host: host),
                       self.roundVideoAction(id: id, host: nil), let commit = controller.roundVideoCommit else { return false }
                 controller.completed = true
                 controller.isDismissing = true
