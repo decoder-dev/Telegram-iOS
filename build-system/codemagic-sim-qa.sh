@@ -13,7 +13,7 @@ export BAZEL_REPO_CACHE_MAX_SIZE="${BAZEL_REPO_CACHE_MAX_SIZE:-700M}"
 export SIM_CONFIGURATION=debug_sim_arm64
 QA_OUT="${QA_OUT:-qa-artifacts}"
 QA_PHASE="${BANANA_QA_PHASE:-full}"
-case "$QA_PHASE" in full|static|light|dark|signature|gift|round-gallery) ;; *) echo "Invalid QA phase" >&2; exit 2 ;; esac
+case "$QA_PHASE" in full|static|light|dark|signature|gift|round-gallery|saved-profile) ;; *) echo "Invalid QA phase" >&2; exit 2 ;; esac
 # Each bounded shard must fail rather than claim success when time runs out.
 # Leave ~20 minutes of script-time headroom for final ZIP/upload; the scheduler's
 # independent 120-minute limit can still interrupt an exceptionally slow build.
@@ -269,6 +269,31 @@ run_interaction_phase() {
   echo "$interaction_status" > "$QA_OUT/interaction-status.txt" || return $?
   return "$interaction_status"
 }
+if [ "$QA_PHASE" = saved-profile ]; then
+  export BANANA_QA_SCOPE=saved-profile
+  export BANANA_QA_SAVED_PROFILE_LAYOUT=mobile
+  echo "saved-profile mobile $DEVICE_TYPE $UDID" >> "$QA_OUT/environment.txt"
+  run_interaction_phase
+  jq -e 'type == "array" and length == 1 and all(.[]; .passed == true and .failure == null)' "$QA_OUT/interactions/results.json" >/dev/null
+  xcrun simctl shutdown "$UDID"
+  check_qa_budget
+  qa_stage=saved-profile-layout:narrow
+  devices="$(echo "$RUNTIMES" | jq -e --arg runtime "$RUNTIME" '.runtimes[] | select(.identifier == $runtime) | .supportedDeviceTypes')"
+  model="$(echo "$devices" | jq -er '[.[] | select(.name | test("^iPhone (SE|1[23] mini|1[234]$|16e$|17e$)"))] | sort_by(if .name | contains("SE") then 0 elif .name | contains("mini") then 1 else 2 end) | first | .identifier')"
+  export BANANA_QA_SAVED_PROFILE_LAYOUT=narrow
+  UDID="$(xcrun simctl create "BananaGram-SavedProfile-Narrow" "$model" "$RUNTIME")"
+  echo "saved-profile narrow $model $UDID" >> "$QA_OUT/environment.txt"
+  xcrun simctl bootstatus "$UDID" -b
+  apply_status_bar
+  xcrun simctl install "$UDID" "$APP"
+  layout_out="$QA_OUT/layouts/narrow"
+  mkdir -p "$layout_out"
+  bash build-system/codemagic-interactions.sh "$UDID" "$BUNDLE_ID" "$layout_out"
+  jq -e 'type == "array" and length == 1 and all(.[]; .passed == true and .failure == null)' "$layout_out/interactions/results.json" >/dev/null
+  xcrun simctl shutdown "$UDID"
+  qa_stage=complete
+  exit 0
+fi
 if [ "$QA_PHASE" = round-gallery ]; then
   export BANANA_QA_SCOPE=round-gallery
   export BANANA_QA_ROUND_LAYOUT=mobile

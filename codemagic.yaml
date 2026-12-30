@@ -175,3 +175,13 @@ workflows:
       vars:
         CM_CLONE_DEPTH: "1"
         BANANA_QA_PHASE: round-gallery
+
+  # Other-contact Saved Messages embedded history gesture regression.
+  bananagram-sim-qa-saved-profile:
+    <<: *sim_qa
+    name: BananaGram Simulator QA Saved Profile History
+    environment:
+      <<: *sim_qa_environment
+      vars:
+        CM_CLONE_DEPTH: "1"
+        BANANA_QA_PHASE: saved-profile

@@ -1,0 +1,68 @@
+"""Synthetic archive policy tests; not executed native gestures."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+from saved_profile_evidence import verify
+from shard_evidence import sha256
+from test_evidence import SHA, PNG, MOV
+
+
+def fixture():
+    d,s={},{}
+    env=(SHA+"\nXcode 26.6\nBuild version 17F113\niOS 26.5\n").encode()
+    p=dict(commit=SHA,phase="saved-profile",buildId="profile-build",ipaSha256="a"*64)
+    d.update({"commit.txt":SHA.encode(),"phase.txt":b"saved-profile","status.txt":b"stage=complete\nstatus=0\n","shard-provenance.json":json.dumps(p).encode(),"environment.txt":env,"interaction-status.txt":b"0","simulator-build.log":b"native build","preflight.log":b"host preflight"})
+    s.update({"commit.txt":SHA.encode(),"shard-provenance.json":json.dumps({**p,"phase":"static","buildId":"static-build"}).encode(),"environment.txt":env})
+    def node(i,label,y,w=90,h=44,x=20):return dict(AXIdentifier=i,AXLabel=label,frame=dict(x=x,y=y,width=w,height=h))
+    def view(ordinals,tab_y=110,expanded=False):
+        nodes=[node("tab.saved","Избранное",tab_y,x=20),node("tab.media","Медиа",tab_y,x=115)]
+        if expanded:nodes.append(node("profile.avatar","Avatar",130,w=100,h=100))
+        for i,n in enumerate(ordinals):nodes.append(node("message."+str(n),"Saved scroll item "+str(n),tab_y+55+i*50,w=225))
+        return nodes
+    for layout,appearance,prefix in (("mobile","light",""),("narrow","dark","layouts/narrow/")):
+        stem=prefix+"interactions/"+appearance+"-saved-profile-scroll"
+        d[prefix+"interaction-scope.txt"]=b"--saved-profile"
+        d[prefix+"interactions/results.json"]=json.dumps([dict(scenario=appearance+"-saved-profile-scroll",passed=True,failure=None,seconds=5)]).encode()
+        d[stem+"-traits.json"]=json.dumps(dict(screen="chat:user:1001:profile",tablet=False,largestText=layout=="narrow",highContrast=layout=="narrow",width=390 if layout=="narrow" else 402,height=844)).encode()
+        d[stem+".mp4"]=MOV
+        for suffix,nodes in (
+            ("",view([],320,True)),("-saved-opened",view([29,30,31])),("-expanded",view([],320,True)),
+            ("-pinned-before",view([20,21,22,23])),("-history-up",view([16,17,18,19])),
+            ("-history-down",view([18,19,20,21])),("-media",view([])),("-saved-return",view([18,19,20,21])),
+            ("-return-scroll",view([14,15,16,17])),("-expanded-return",view([],320,True))):
+            d[stem+suffix+".png"]=PNG;d[stem+suffix+".json"]=json.dumps(nodes).encode()
+    return d,s
+
+
+class SavedProfileEvidenceTests(unittest.TestCase):
+    def inspect(self,data,static):
+        with tempfile.TemporaryDirectory() as td:
+            paths=[Path(td)/"profile.zip",Path(td)/"static.zip"]
+            for path,contents in zip(paths,(data,static)):
+                with zipfile.ZipFile(path,"w") as archive:
+                    for name,raw in contents.items():archive.writestr(name,raw)
+            return verify(paths[0],SHA,sha256(paths[0]),"profile-build",paths[1],sha256(paths[1]),"static-build")
+
+    def test_exact_two_actual_cases_no_real_send(self):
+        d,s=fixture()
+        result=self.inspect(d,s)
+        self.assertEqual(len(result["cases"]),2)
+        self.assertFalse(result["real_account_or_send"])
+
+    def test_static_rows_reverse_and_header_motion_are_mandatory(self):
+        stem="interactions/light-saved-profile-scroll"
+        for wrong,source in (("-history-up","-pinned-before"),("-history-down","-history-up"),("-expanded-return","-return-scroll"),("-media","-saved-return"),("-return-scroll","-saved-return")):
+            d,s=fixture();d[stem+wrong+".json"]=d[stem+source+".json"]
+            with self.assertRaises(ValueError):self.inspect(d,s)
+        d,s=fixture()
+        key=stem+"-history-up.json"
+        nodes=json.loads(d[key]);nodes[0]["frame"]["y"]+=30;d[key]=json.dumps(nodes).encode()
+        with self.assertRaises(ValueError):self.inspect(d,s)
+
+    def test_narrow_largest_text_required(self):
+        d,s=fixture()
+        key="layouts/narrow/interactions/dark-saved-profile-scroll-traits.json"
+        traits=json.loads(d[key]);traits["largestText"]=False;d[key]=json.dumps(traits).encode()
+        with self.assertRaises(ValueError):self.inspect(d,s)

@@ -13,6 +13,13 @@ curl -fsSL --retry 4 --retry-all-errors "https://github.com/cameroncooke/AXe/rel
 )
 xcrun simctl privacy "$UDID" grant photos "$BUNDLE_ID"
 xcrun simctl privacy "$UDID" grant contacts "$BUNDLE_ID"
+if [ "${BANANA_QA_SCOPE:-release}" = saved-profile ]; then
+  printf '%s\n' '--saved-profile' > "$QA_OUT/interaction-scope.txt"
+  BANANA_QA_CREATED_UDID="$UDID" python3 tools/saved_profile_scroll_qa.py \
+    --udid "$UDID" --bundle-id "$BUNDLE_ID" --axe "$AXE_DIR/axe" \
+    --layout "${BANANA_QA_SAVED_PROFILE_LAYOUT:?Missing saved profile device class}" --output "$QA_OUT/interactions" 2>&1 | tee "$QA_OUT/interactions.log"
+  exit 0
+fi
 if [ "${BANANA_QA_SCOPE:-release}" = round-gallery ]; then
   # Only the exact generated 4-second synthetic video, not the usual welcome PNG.
   echo "4ea36ac8b4239b0542453cc23dad422dd0178cfe5c259a1c263b7a17fcfe5399  Tests/Camera/round-gallery-source.mp4" | shasum -a 256 -c -
