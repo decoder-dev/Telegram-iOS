@@ -129,3 +129,29 @@ workflows:
       - artifacts/*-signature-unit.zip
       - artifacts/*.sha256
       - signature-unit-artifacts/**
+
+  # Optional post-functional-QA A/B; each pair shares one host, model and runtime.
+  # A cool/cold two-build cache miss can exceed 105min; partial evidence is NOT VERIFIED.
+  bananagram-signature-perf-narrow: &signature_perf
+    <<: *sim_qa
+    name: BananaGram Signature Performance A/B Narrow
+    environment:
+      <<: *sim_qa_environment
+      vars:
+        CM_CLONE_DEPTH: "1"
+        BANANA_PERF_CLASS: narrow
+    scripts:
+      - name: Compare 4851 and candidate on the same narrow native simulator
+        script: bash build-system/codemagic-signature-perf.sh
+    artifacts:
+      - artifacts/*-perf-*.zip
+      - artifacts/*.sha256
+
+  bananagram-signature-perf-large:
+    <<: *signature_perf
+    name: BananaGram Signature Performance A/B Large
+    environment:
+      <<: *sim_qa_environment
+      vars:
+        CM_CLONE_DEPTH: "1"
+        BANANA_PERF_CLASS: large

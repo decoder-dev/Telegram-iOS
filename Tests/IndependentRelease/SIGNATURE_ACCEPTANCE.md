@@ -55,3 +55,16 @@ python3 Tests/IndependentRelease/signature_unit_evidence.py UNIT.zip --sha256 AR
 ```
 The verifier requires exact candidate and build identifier, digest, native setup
 and execution logs, and one actual method passed with zero failures.
+
+For the existing Codemagic Mac-only environment, optional workflows
+`bananagram-signature-perf-narrow` and `bananagram-signature-perf-large` each
+run one paired class on the **same** Mac and device UDID. Launch only after
+functional QA or explicit performance request (not a functional QA dependency).
+They fetch exact 4851, reuse existing cache and run the common suite after
+building both commits. A 105-minute soft worker deadline preserves partial
+logs and xcresults in the ZIP, with nonzero status. Cache misses or two full
+builds may exceed this cap; neither lane has a measured duration yet. If that
+happens use the dedicated uncapped paired Mac runner, or stage both independently
+built test bundles for measurement on one Mac. Do not compare samples from
+different hosts within a class. These workflows are capture-only; all prior
+normalization/evidence requirements still apply and a timeout is NOT VERIFIED.

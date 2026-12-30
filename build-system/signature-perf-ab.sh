@@ -20,6 +20,8 @@ source_path=Telegram/Tests/Sources/BananaGramUXPerformanceUITests.swift
 fixture_path=submodules/TelegramCore/Sources/Utils/TestOfflineFixture.swift
 test "$base" != "$candidate"
 test "$narrow_type" != "$large_type"
+class="${BANANA_PERF_CLASS:-both}"
+case "$class" in both|narrow|large) ;; *) exit 2 ;; esac
 test "$expected" != "$base_sha"
 test "$(git -C "$base" rev-parse HEAD)" = "$base_sha"
 test "$(git -C "$candidate" rev-parse HEAD)" = "$expected"
@@ -65,8 +67,10 @@ cleanup() {
     exit "$rc"
 }
 trap cleanup EXIT
-narrow="$(xcrun simctl create Banana-Perf-Narrow "$narrow_type" "$runtime")"
-large="$(xcrun simctl create Banana-Perf-Large "$large_type" "$runtime")"
+trap 'exit 124' TERM INT
+if [ "$class" != large ]; then narrow="$(xcrun simctl create Banana-Perf-Narrow "$narrow_type" "$runtime")"; fi
+if [ "$class" != narrow ]; then large="$(xcrun simctl create Banana-Perf-Large "$large_type" "$runtime")"; fi
+build_udid="${large:-$narrow}"
 printf '%s\n%s\n' "$narrow" "$large" > "$out/disposable-udids.txt"
 export LIBXRAY_CACHE="${LIBXRAY_CACHE:-$HOME/banana-libxray}"
 export BAZEL_REPO_CACHE="${BAZEL_REPO_CACHE:-$HOME/banana-bazel-qa-repositories}"
@@ -93,7 +97,7 @@ assert "Telegram" in json.load(open(sys.argv[1]))["project"]["schemes"], "Expect
 PY
     # Build first, measure only after both revisions are compiled.
     xcodebuild -project Telegram.xcodeproj -scheme Telegram -configuration Debug \
-      -destination "platform=iOS Simulator,id=$large" \
+      -destination "platform=iOS Simulator,id=$build_udid" \
       -derivedDataPath "$out/$label-derived" \
       -only-testing:iOSAppUITestSuite/BananaGramUXPerformanceUITests \
       -parallel-testing-enabled NO -collect-test-diagnostics never \
@@ -148,8 +152,12 @@ PY
 )
 # Fixed balanced order across classes; no simultaneous tests/compilation.
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-run baseline "$base" large "$large"
-run candidate "$candidate" large "$large"
-run candidate "$candidate" narrow "$narrow"
-run baseline "$base" narrow "$narrow"
+if [ "$class" != narrow ]; then
+    run baseline "$base" large "$large"
+    run candidate "$candidate" large "$large"
+fi
+if [ "$class" != large ]; then
+    run candidate "$candidate" narrow "$narrow"
+    run baseline "$base" narrow "$narrow"
+fi
 printf 'Native XCTest A/B capture complete; requires raw metric comparability, peak RSS, idle/background traces and thermal review.\n' > "$out/measurement-note.txt"
