@@ -298,6 +298,18 @@ func runUITestScreenIfRequested(applicationContext: AuthorizedApplicationContext
                                     return
                                 }
                                 if variant == "profile" {
+#if targetEnvironment(simulator)
+                                    // The production ProfileScreen no longer reads the legacy GhostProfileCover
+                                    // preference. Explicit geometry fixtures use the real avatar-open parameter,
+                                    // which still requires a real peer photo and a layout that fits.
+                                    if arguments.contains("--ui-test-profile-v2") {
+                                        let expanded = arguments.contains("--ui-test-profile-expanded")
+                                        context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: expanded, fromChat: true, source: chat) { controller in
+                                            rootController.pushViewController(controller)
+                                        }
+                                        return
+                                    }
+#endif
                                     chat.openPeer(peer: peer, navigation: .info(nil), fromMessage: nil)
                                     return
                                 }

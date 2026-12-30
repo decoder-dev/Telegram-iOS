@@ -576,11 +576,11 @@ def profile_music_and_avatar(sim):
     music = has_label("Simulator Profile Track QA Artist")
     call = has_label("Call")
 
-    # The argument domain sets each cover for this launch only. Open the fixture
-    # profile directly so a late AX frame or chat-list tap cannot select the wrong screen.
+    # Force the actual V2 production route, and request its real avatar-open
+    # parameter for the expanded variant. Legacy GhostProfileCover is not read by V2.
     for expanded in (False, True):
-        sim.launch_screen("chat:user:1001:profile", appearance,
-                          "-GhostProfileV2", "YES", "-GhostProfileCover", "YES" if expanded else "NO")
+        extra=("--ui-test-profile-v2","--ui-test-profile-expanded") if expanded else ("--ui-test-profile-v2",)
+        sim.launch_screen("chat:user:1001:profile",appearance,*extra)
         identifier = "PeerInfo.ProfileMusic.Expanded" if expanded else "PeerInfo.ProfileMusic"
         variant = has_id(identifier)
         music_frame = frame(sim.wait(f"music in {identifier}", lambda node: music(node) and variant(node), timeout=85))
@@ -604,7 +604,7 @@ def capture_expanded_profile_xl_contrast(sim):
         sim.simctl("ui","content_size","accessibility-extra-extra-extra-large")
         sim.simctl("ui","increase_contrast","enabled")
         marker=sim.marker("ui-test-traits.json")
-        sim.launch_screen("chat:user:1001:profile","dark","-GhostProfileV2","YES","-GhostProfileCover","YES")
+        sim.launch_screen("chat:user:1001:profile","dark","--ui-test-profile-v2","--ui-test-profile-expanded")
         traits=json.loads(marker.read_text(encoding="utf-8"))
         if (traits.get("screen")!="chat:user:1001:profile"
                 or traits.get("largestText") is not True or traits.get("highContrast") is not True):

@@ -89,6 +89,17 @@ class MediaAndThemes(unittest.TestCase):
             else:
                 check()
 
+    def test_profile_geometry_fixture_uses_native_v2_avatar_open_path(self):
+        from tools import simulator_interactions as qa
+        from unittest.mock import Mock, call, patch
+        sim=Mock(appearance="light")
+        sim.wait.return_value={"frame":{"x":80,"y":250,"width":242,"height":44}}
+        with patch.object(qa,"check_profile_targets"):
+            qa.profile_music_and_avatar(sim)
+        self.assertEqual(sim.launch_screen.call_args_list,[
+            call("chat:user:1001:profile","light","--ui-test-profile-v2"),
+            call("chat:user:1001:profile","light","--ui-test-profile-v2","--ui-test-profile-expanded")])
+
     def test_profile_v2_music_can_be_above_action_row_but_never_overlap(self):
         from tools.simulator_interactions import check_profile_targets
         call={"AXLabel":"Call","frame":{"x":14,"y":318,"width":74,"height":73}}
