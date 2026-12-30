@@ -113,6 +113,7 @@ public enum BananaBookmarkReminders {
         let busyKeys = operations.busyKeys
         let storage = readStorage()
         let requestedIds = storage.cancellationIds
+        let addingAtSnapshot = addingIds
         guard !recoveringInterrupted,
               !requestedIds.isEmpty || storage.records.contains(where: { $0.pending == true && !busyKeys.contains($0.operationKey) }) else {
             lock.unlock()
@@ -132,7 +133,7 @@ public enum BananaBookmarkReminders {
                 let storage = readStorage()
                 let result = BananaReminderLedger.recover(records: storage.records, availableIDs: available, busyKeys: operations.busyKeys)
                 let updated = storage.replacing(records: result.records, removing: result.removed)
-                    .confirmingAbsent(requested: requestedIds, available: available, adding: addingIds)
+                    .confirmingAbsent(requested: requestedIds, available: available, adding: addingAtSnapshot.union(addingIds))
                 let persisted = writeStorage(updated)
                 lock.unlock()
                 if persisted { cancelOS(result.removed) }

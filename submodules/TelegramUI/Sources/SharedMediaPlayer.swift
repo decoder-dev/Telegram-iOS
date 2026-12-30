@@ -10,6 +10,7 @@ import AccountContext
 import TelegramUniversalVideoContent
 import DeviceProximity
 import PeerMessagesMediaPlaylist
+import MediaResources
 
 private enum SharedMediaPlaybackItem: Equatable {
     case audio(ChunkMediaPlayer)
@@ -306,6 +307,24 @@ final class SharedMediaPlayer {
                             Queue.mainQueue().async {
                                 if let strongSelf = self {
                                     if strongSelf.type == .voice, let completedType = state.item?.playbackData?.type {
+                                        // Forget a saved voice/circle resume when this actual item finishes.
+                                        // No query or extra playback observer; use its already loaded metadata.
+                                        if let item = state.item as? MessageMediaPlaylistItem,
+                                           strongSelf.stateValue?.item?.id.isEqual(to: item.id) == true,
+                                           item.message.id.namespace == Namespaces.Message.Cloud,
+                                           item.message.id.peerId.namespace != Namespaces.Peer.SecretChat,
+                                           !item.message.isCopyProtected(), item.message.minAutoremoveOrClearTimeout == nil {
+                                            switch completedType {
+                                            case .voice, .instantVideo:
+                                                if item.message.media.contains(where: { media in
+                                                    guard let file = media as? TelegramMediaFile, let duration = file.duration else { return false }
+                                                    return Double(duration) >= BananaVoiceResumePolicy.pausedVoiceMinimumDuration
+                                                }) {
+                                                    let _ = updateMediaPlaybackStoredStateInteractively(engine: strongSelf.engine, messageId: item.message.id, state: nil).startStandalone()
+                                                }
+                                            default: break
+                                            }
+                                        }
                                         var shouldStop = false
                                         switch completedType {
                                         case .voice:

@@ -267,6 +267,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     private let logoutDisposable = MetaDisposable()
     
+    private let bananaAppShortcutDisposable = MetaDisposable()
     private let openNotificationSettingsWhenReadyDisposable = MetaDisposable()
     private let openChatWhenReadyDisposable = MetaDisposable()
     private var openChatWhenReadyChatReadHold: NotificationOpenChatReadHold?
@@ -3463,6 +3464,37 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         return true
     }
     
+    /// Only the latest explicit request is retained while the foreground app becomes
+    /// ready. Authentication is required by AppIntents; the app's own passcode,
+    /// active scene and authorized account gate are still mandatory independently.
+    func enqueueBananaAppShortcut(_ destination: BananaAppShortcutDestination) {
+        self.bananaAppShortcutDisposable.set((self.sharedContextPromise.get()
+        |> take(1)
+        |> mapToSignal { [weak self] shared -> Signal<AuthorizedApplicationContext?, NoError> in
+            guard let self, let lock = shared.sharedContext.appLockContext as? AppLockContextImpl else { return .single(nil) }
+            return combineLatest(self.context.get(), self.authContext.get())
+            |> filter { $0 != nil || $1 != nil }
+            |> take(1)
+            |> mapToSignal { authorized, _ -> Signal<AuthorizedApplicationContext?, NoError> in
+                guard let authorized else { return .single(nil) }
+                return combineLatest(authorized.isReady.get(), lock.isCurrentlyLocked)
+                |> filter { $0 && !$1 }
+                |> take(1)
+                |> map { _ -> AuthorizedApplicationContext? in authorized }
+            }
+        }
+        |> deliverOnMainQueue).start(next: { [weak self] authorized in
+            guard let self, let authorized, self.contextValue === authorized,
+                  UIApplication.shared.applicationState == .active else { return }
+            switch destination {
+            case .bookmarks:
+                authorized.rootController.pushViewController(forkMessageBookmarksController(context: authorized.context))
+            case .newDraft:
+                authorized.openRootCompose()
+            }
+        }))
+    }
+
     func handleShortcutItem(_ shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
         let _ = (self.sharedContextPromise.get()
         |> take(1)

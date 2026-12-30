@@ -90,9 +90,12 @@ public final class MediaManagerImpl: NSObject, MediaManager {
     private var nextPlayerIndex: Int32 = 0
     
     private let voiceMediaPlayerStateDisposable = MetaDisposable()
+    // Last active voice state only; no history cache or extra signal subscription.
+    private var lastVoicePlayback: (id: EngineMessage.Id, playing: Bool)?
     private var voiceMediaPlayer: SharedMediaPlayer? {
         didSet {
             if self.voiceMediaPlayer !== oldValue {
+                self.lastVoicePlayback = nil
                 if let voiceMediaPlayer = self.voiceMediaPlayer {
                     let account = voiceMediaPlayer.engine.account
                     self.voiceMediaPlayerStateDisposable.set((voiceMediaPlayer.playbackState
@@ -105,10 +108,12 @@ public final class MediaManagerImpl: NSObject, MediaManager {
                             return
                         }
                         if case let .item(item) = state {
+                            strongSelf.persistVoicePauseIfNeeded(account: account, item: item)
                             strongSelf.voiceMediaPlayerStateValue.set(.single((account, .state(item))))
                             let audioLevelValue: (AccountRecordId, SharedMediaPlaylistId, SharedMediaPlaylistItemId, Signal<Float, NoError>)? = (account.id, item.playlistId, item.item.id, voiceMediaPlayer.audioLevel)
                             strongSelf.voiceMediaPlayerAudioLevelEvents.set(.single(audioLevelValue))
                         } else {
+                            strongSelf.lastVoicePlayback = nil
                             strongSelf.voiceMediaPlayerStateValue.set(.single((account, .loading)))
                             strongSelf.voiceMediaPlayerAudioLevelEvents.set(.single(nil))
                         }
@@ -121,6 +126,53 @@ public final class MediaManagerImpl: NSObject, MediaManager {
             }
         }
     }
+    private func persistVoicePauseIfNeeded(account: Account, item: SharedMediaPlayerItemPlaybackState) {
+        guard let messageItem = item.item as? MessageMediaPlaylistItem,
+              messageItem.message.id.namespace == Namespaces.Message.Cloud,
+              messageItem.message.id.peerId.namespace != Namespaces.Peer.SecretChat,
+              !messageItem.message.isCopyProtected(), messageItem.message.minAutoremoveOrClearTimeout == nil else {
+            self.lastVoicePlayback = nil
+            return
+        }
+        if let type = messageItem.playbackData?.type {
+            switch type {
+            case .voice, .instantVideo: break
+            default:
+                self.lastVoicePlayback = nil
+                return
+            }
+        } else {
+            self.lastVoicePlayback = nil
+            return
+        }
+        let id = messageItem.message.id
+        let wasPlaying = self.lastVoicePlayback?.id == id && self.lastVoicePlayback?.playing == true
+        switch item.status.status {
+        case .playing:
+            self.lastVoicePlayback = (id, true)
+        case .paused:
+            self.lastVoicePlayback = (id, false)
+            // A transition to pause only, not every paused status update or drag.
+            guard wasPlaying else { return }
+            self.persistResumeCheckpoint(account: account, item: item, messageId: id, minimumDuration: BananaVoiceResumePolicy.pausedVoiceMinimumDuration)
+        case .buffering:
+            // Do not mistake buffering for user pause; keep the playing transition
+            // state only for the same item.
+            if self.lastVoicePlayback?.id != id { self.lastVoicePlayback = (id, false) }
+        }
+    }
+
+    private func persistResumeCheckpoint(account: Account, item: SharedMediaPlayerItemPlaybackState, messageId: EngineMessage.Id, minimumDuration: Double) {
+        let storedState: MediaPlaybackStoredState?
+        switch BananaVoiceResumePolicy.decision(duration: item.status.duration, timestamp: item.status.timestamp, rate: item.status.baseRate, minimumDuration: minimumDuration) {
+        case .ignore: return
+        case .clear: storedState = nil
+        case let .checkpoint(timestamp, rate):
+            storedState = MediaPlaybackStoredState(timestamp: timestamp, playbackRate: AudioPlaybackRate(rate))
+        }
+        let _ = updateMediaPlaybackStoredStateInteractively(engine: TelegramEngine(account: account), messageId: messageId, state: storedState).startStandalone()
+    }
+
     private let voiceMediaPlayerStateValue = Promise<(Account, SharedMediaPlayerItemPlaybackStateOrLoading)?>(nil)
     var voiceMediaPlayerState: Signal<(Account, SharedMediaPlayerItemPlaybackStateOrLoading)?, NoError> {
         return self.voiceMediaPlayerStateValue.get()
@@ -462,7 +514,7 @@ public final class MediaManagerImpl: NSObject, MediaManager {
             return .single(next) |> then(.complete() |> delay(15.0, queue: Queue.concurrentDefaultQueue()))
         }
         
-        self.mediaPlaybackStateDisposable.set(throttledSignal.startStrict(next: { accountStateAndType in
+        self.mediaPlaybackStateDisposable.set(throttledSignal.startStrict(next: { [weak self] accountStateAndType in
             let minimumStoreDuration: Double?
             if let (account, stateOrLoading, type) = accountStateAndType {
                 switch type {
@@ -476,11 +528,7 @@ public final class MediaManagerImpl: NSObject, MediaManager {
             
                 if let minimumStoreDuration = minimumStoreDuration, case let .state(state) = stateOrLoading, state.status.duration >= minimumStoreDuration, case .playing = state.status.status {
                     if let item = state.item as? MessageMediaPlaylistItem {
-                        var storedState: MediaPlaybackStoredState?
-                        if state.status.timestamp > 5.0 && state.status.timestamp < state.status.duration - 5.0 {
-                            storedState = MediaPlaybackStoredState(timestamp: state.status.timestamp, playbackRate: state.status.baseRate > 1.0 ? .x2 : .x1)
-                        }
-                        let _ = updateMediaPlaybackStoredStateInteractively(engine: TelegramEngine(account: account), messageId: item.message.id, state: storedState).startStandalone()
+                        self?.persistResumeCheckpoint(account: account, item: state, messageId: item.message.id, minimumDuration: minimumStoreDuration)
                     }
                 }
             }

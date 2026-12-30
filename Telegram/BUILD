@@ -404,6 +404,17 @@ objc_library(
     ],
 )
 
+# rules_apple's App Intents aspect extracts the metadata of this dedicated target.
+# AppIntents is weak-linked so iOS 15 retains the rest of the app.
+swift_library(
+    name = "BananaAppIntents",
+    module_name = "BananaAppIntents",
+    srcs = ["Telegram-iOS/BananaAppShortcuts.swift"],
+    alwayslink = True,
+    linkopts = ["-Wl,-weak_framework,AppIntents"],
+    deps = ["//submodules/TelegramUI:TelegramUI"],
+)
+
 swift_library(
     name = "Lib",
     module_name = "Lib",
@@ -2108,9 +2119,11 @@ ios_application(
         ":embedWatchAppSetting": ":TelegramWatchApp",
         "//conditions:default": None,
     }),
+    app_intents = [":BananaAppIntents"],
     deps = [
         ":Main",
         ":Lib",
+        ":BananaAppIntents",
     ],
     visibility = ["//visibility:public"],
 )
