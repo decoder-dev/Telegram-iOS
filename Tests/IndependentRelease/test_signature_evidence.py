@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from signature_evidence import CASES, CHECKPOINTS, inspect_signature
 from shard_evidence import sha256
@@ -59,7 +60,10 @@ class SignatureEvidence(unittest.TestCase):
                 p=paths[phase]=Path(tmp)/(phase+".zip")
                 with zipfile.ZipFile(p,"w") as z:
                     for name,data in members.items():z.writestr(name,data)
-            return inspect_signature(paths,SHA,sums or {p:sha256(f) for p,f in paths.items()},ids or {p:"build-"+p for p in paths})
+            # Synthetic legacy archive fixtures contain only minimal PNG
+            # headers; the actual pixel policy has its own full RGB tests.
+            with patch("signature_evidence.inspect_profile_contrast",return_value=([],{"synthetic_policy_only":True})):
+                return inspect_signature(paths,SHA,sums or {p:sha256(f) for p,f in paths.items()},ids or {p:"build-"+p for p in paths})
 
     def test_full_101_plus_177(self):
         issues,summary=self.inspect(fixture())

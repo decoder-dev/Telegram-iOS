@@ -7,6 +7,7 @@ from pathlib import Path
 import zipfile
 from shard_evidence import inspect_shards, PHASES, EvidenceArchive, sha256, HEX64
 from evidence import png
+from profile_photo_contrast import inspect_profile_contrast
 
 CASES = ("signature-adaptive-navigation", "signature-profile-transitions",
          "signature-studio-roundtrip", "signature-shelf-routes")
@@ -192,6 +193,9 @@ def inspect_signature(paths, commit, sums, ids):
                                   "buildId":ids["signature"],"artifactSha256":sums["signature"],"ipaSha256":p.get("ipaSha256")}
     except (OSError,KeyError,ValueError,TypeError,AttributeError,zipfile.BadZipFile) as exc:
         issues.append("signature: "+str(exc))
+    contrast_issues,contrast_results=inspect_profile_contrast(paths)
+    issues.extend(contrast_issues)
+    summary["profilePhotoContrast"]=contrast_results
     return issues,summary
 
 

@@ -68,4 +68,23 @@ if not re.search(r"Test Case ['\"].*NavigationExpansionRendererTests[ .]testDest
 if not re.search(r"Executed 1 test[s]?, with 0 failures",log):
     raise SystemExit("Missing exact one-test, zero-failure renderer XCTest summary")
 PYRENDERER
+stage=photo-contrast-tint-test
+python3 -u build-system/Make/Make.py --overrideXcodeVersion \
+    --bazelUserRoot=/private/var/tmp/_bazel_signature_units \
+    --cacheDir="$cache" --bazelArguments="--test_output=all" \
+    test --configurationPath=build-system/sideload-configuration.json \
+    --disableProvisioningProfiles \
+    --target=//submodules/TelegramUI/Components/NavigationBarComponent:NavigationBarComponentTests \
+    --testFilter=NavigationBarComponentViewTests/test_photoContrastBackingOnlyGenericControls 2>&1 | tee "$out/photo-contrast-unit.log"
+contrast_dir=bazel-testlogs/submodules/TelegramUI/Components/NavigationBarComponent/NavigationBarComponentTests
+cp -R "$contrast_dir" "$out/photo-contrast-bazel-testlogs"
+python3 - "$out/photo-contrast-bazel-testlogs/test.log" <<'PYCONTRAST'
+from pathlib import Path
+import re,sys
+log=Path(sys.argv[1]).read_text(errors="replace")
+if not re.search(r"Test Case ['\"].*NavigationBarComponentViewTests[ .]test_photoContrastBackingOnlyGenericControls\]?[\"'] passed",log):
+    raise SystemExit("Actual photo navigation tint mapping native XCTest method pass absent")
+if not re.search(r"Executed 1 test[s]?, with 0 failures",log):
+    raise SystemExit("Missing exact one-test, zero-failure photo tint XCTest summary")
+PYCONTRAST
 stage=complete

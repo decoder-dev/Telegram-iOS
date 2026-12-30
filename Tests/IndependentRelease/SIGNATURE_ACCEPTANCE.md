@@ -77,3 +77,32 @@ actual accessible menu; `direct-and-menu` verifies only available direct/menu
 paths (fallback not reproduced); `orientation-not-reproduced` or
 `keyboard-not-reproduced` explicitly remain unverified fallback. These do not
 constitute physical VoiceOver verification. No extra case replaces baseline QA.
+
+### Expanded-photo navigation actual contrast gate
+
+The exact Signature aggregate now also verifies six real screenshot checkpoints:
+static legacy expanded light/dark (actual same-device viewport and native AX
+nav geometry), actual V2 expanded light/dark and actual V2 expanded light/dark
+with system largest Dynamic Type + Increase Contrast. The last light checkpoint
+is a targeted addition within the existing profile interaction, not a new case
+or a substitute for baseline captures.
+
+`profile_photo_contrast.py` decodes the native actual sRGB PNG (no Pillow or
+theme-color assumptions), uses actual Back/Edit control bounds, samples four
+inner background patches away from the glyph and glass rim, identifies the
+repeated solid ink pixel plateau instead of anti-aliased edge pixels, and
+requires the minimum representative ratio ≥3:1 for Back icon and ≥4.5:1 for
+Edit text. Missing/ambiguous ink, unsupported screenshot color space, missing
+actual expanded V2 AX witness or applied XL/contrast traits and wrong geometry
+are NOT VERIFIED. The measurements are local to the two reported controls;
+review the actual full photo/header and animation separately. They do not prove
+every screen/theme/physical device is accessible.
+
+Historical validation only: the actual rejected 1a142425 static light Edit
+image measures 3.91:1 (FAIL); prior actual qa-shards static light Edit measures
+5.73:1 (PASS). Neither historical artifact is reused as final candidate proof.
+
+The separate actual native unit lane retains both prior methods and additionally
+requires `NavigationBarComponentViewTests/test_photoContrastBackingOnlyGenericControls`
+in its existing native runner, with exact actual method pass and one-test
+zero-failure summary.

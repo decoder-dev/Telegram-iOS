@@ -592,21 +592,22 @@ def profile_music_and_avatar(sim):
         check_profile_targets(sim.screen(), call_frame, music_frame)
         sim.snapshot(f"{appearance}-profile-music-{'expanded' if expanded else 'compact'}-target")
 
-    # Add just one real expanded profile under the largest accessibility text
-    # size and Increase Contrast. Do not change a person's own simulator.
-    if appearance=="dark" and os.environ.get("BANANA_QA_CREATED_UDID")==sim.udid:
+    # Both actual expanded appearances must keep readable nav controls at the
+    # largest accessibility text size + Increase Contrast. Disposable only.
+    if appearance in ("light","dark") and os.environ.get("BANANA_QA_CREATED_UDID")==sim.udid:
         capture_expanded_profile_xl_contrast(sim)
 
 
 def capture_expanded_profile_xl_contrast(sim):
-    name="dark-profile-music-expanded-xl-contrast"
+    appearance=sim.appearance
+    name=f"{appearance}-profile-music-expanded-xl-contrast"
     # The workflow explicitly sets large/disabled before the interaction suite.
     # Restore both even if launch, geometry, trait or screenshot asserts fail.
     try:
         sim.simctl("ui","content_size","accessibility-extra-extra-extra-large")
         sim.simctl("ui","increase_contrast","enabled")
         marker=sim.marker("ui-test-traits.json")
-        sim.launch_screen("chat:user:1001:profile","dark","--ui-test-profile-v2","--ui-test-profile-expanded")
+        sim.launch_screen("chat:user:1001:profile",appearance,"--ui-test-profile-v2","--ui-test-profile-expanded")
         traits=json.loads(marker.read_text(encoding="utf-8"))
         if (traits.get("screen")!="chat:user:1001:profile"
                 or traits.get("largestText") is not True or traits.get("highContrast") is not True):

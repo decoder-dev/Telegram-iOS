@@ -8,6 +8,7 @@ from zipfile import ZipFile, BadZipFile
 
 METHOD = re.compile(r"Test Case ['\"].*SmartShelfProtectionTests[ .]testCachedRestrictionTransitionsFailClosed\]?[\"'] passed")
 RENDERER = re.compile(r"Test Case ['\"].*NavigationExpansionRendererTests[ .]testDestinationReturnReportsActualOutcomeAndRestoresViews\]?[\"'] passed")
+PHOTO = re.compile(r"Test Case ['\"].*NavigationBarComponentViewTests[ .]test_photoContrastBackingOnlyGenericControls\]?[\"'] passed")
 SUMMARY = re.compile(r"Executed 1 test[s]?, with 0 failures")
 
 
@@ -42,10 +43,14 @@ def verify(archive, digest, sha, build_id):
         renderer_log=read("renderer-bazel-testlogs/test.log")
         if not RENDERER.search(renderer_log) or not SUMMARY.search(renderer_log) or not RENDERER.search(read("renderer-unit.log")):
             raise ValueError("Missing actual separate exact renderer XCTest pass/count/execution")
+        photo_log=read("photo-contrast-bazel-testlogs/test.log")
+        if not PHOTO.search(photo_log) or not SUMMARY.search(photo_log) or not PHOTO.search(read("photo-contrast-unit.log")):
+            raise ValueError("Missing actual separate photo navigation tint XCTest pass/count/execution")
     return {"status": "VERIFIED_UNIT", "commit": sha, "build_id": build_id,
             "native_test": "SmartShelfProtectionTests/testCachedRestrictionTransitionsFailClosed",
             "native_tests": ["SmartShelfProtectionTests/testCachedRestrictionTransitionsFailClosed",
-                             "NavigationExpansionRendererTests/testDestinationReturnReportsActualOutcomeAndRestoresViews"], "tests": 2}
+                             "NavigationExpansionRendererTests/testDestinationReturnReportsActualOutcomeAndRestoresViews",
+                             "NavigationBarComponentViewTests/test_photoContrastBackingOnlyGenericControls"], "tests": 3}
 
 
 def main():

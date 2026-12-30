@@ -21,6 +21,8 @@ class SignatureUnitEvidenceTest(unittest.TestCase):
             "bazel-testlogs/test.log": "Test Case '-[Module.SmartShelfProtectionTests testCachedRestrictionTransitionsFailClosed]' passed (0.001 seconds).\nExecuted 1 test, with 0 failures (0 unexpected)\n",
             "renderer-unit.log": "Test Case '-[Module.NavigationExpansionRendererTests testDestinationReturnReportsActualOutcomeAndRestoresViews]' passed (0.001 seconds).\n",
             "renderer-bazel-testlogs/test.log": "Test Case '-[Module.NavigationExpansionRendererTests testDestinationReturnReportsActualOutcomeAndRestoresViews]' passed (0.001 seconds).\nExecuted 1 test, with 0 failures (0 unexpected)\n",
+            "photo-contrast-unit.log": "Test Case '-[Module.NavigationBarComponentViewTests test_photoContrastBackingOnlyGenericControls]' passed (0.001 seconds).\n",
+            "photo-contrast-bazel-testlogs/test.log": "Test Case '-[Module.NavigationBarComponentViewTests test_photoContrastBackingOnlyGenericControls]' passed (0.001 seconds).\nExecuted 1 test, with 0 failures (0 unexpected)\n",
         }
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "unit.zip"
@@ -30,8 +32,8 @@ class SignatureUnitEvidenceTest(unittest.TestCase):
                         zipped.writestr(name, value)
                 return hashlib.sha256(path.read_bytes()).hexdigest()
             digest = archive(files)
-            self.assertEqual(verify(path, digest, sha, "native-id")["tests"], 2)
-            for changed in ("commit.txt", "build-id.txt", "status.txt", "bazel-testlogs/test.log", "unit.log","renderer-bazel-testlogs/test.log","renderer-unit.log"):
+            self.assertEqual(verify(path, digest, sha, "native-id")["tests"], 3)
+            for changed in ("commit.txt", "build-id.txt", "status.txt", "bazel-testlogs/test.log", "unit.log","renderer-bazel-testlogs/test.log","renderer-unit.log","photo-contrast-bazel-testlogs/test.log","photo-contrast-unit.log"):
                 digest = archive({**files, changed: "invalid"})
                 with self.assertRaises(ValueError):
                     verify(path, digest, sha, "native-id")
